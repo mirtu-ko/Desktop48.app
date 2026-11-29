@@ -323,10 +323,10 @@ export function usePocketRooms() {
   const channelNames = ref<{ serverId: string, map: Map<string, string> }>({ serverId: '', map: new Map() })
   /** serverId → 频道名表缓存（含空表：接口通了但没给名字，不重复打接口） */
   const serverChannelNameCache = new Map<string, Map<string, string>>()
-  /** 当前小房间的暗号问题（channelId → 问题缓存，含 null：room/info 未被拦，即无门禁） */
+  /** 当前小房间的暗号问题（channelId → 带 TTL 的问题缓存，含 null：room/info 未被拦，即无门禁） */
   const smallQuestion = ref<PocketRoomQuestion | null>(null)
   const smallQuestionLoading = ref(false)
-  const smallQuestionCache = new Map<string, PocketRoomQuestion | null>()
+  const smallQuestionCache = new Map<string, { question: PocketRoomQuestion | null, at: number }>()
   /**
    * 当前小房间的门禁（含 null = 无门禁）。与暗号问题分开存：
    * 不可作答的门禁只说明、不给输入框，题面也只在暗号门禁下才有。
@@ -1494,14 +1494,15 @@ export function usePocketRooms() {
       smallGate.value = null
       return
     }
-    if (smallQuestionCache.has(channel.channelId)) {
-      smallQuestion.value = smallQuestionCache.get(channel.channelId) ?? null
+    const cached = smallQuestionCache.get(channel.channelId)
+    if (cached && Date.now() - cached.at < SMALL_GATE_TTL) {
+      smallQuestion.value = cached.question
     }
     else {
       smallQuestionLoading.value = true
       try {
         const question = await window.mainAPI.pocketGetRoomQuestion(channel.channelId)
-        smallQuestionCache.set(channel.channelId, question)
+        smallQuestionCache.set(channel.channelId, { question, at: Date.now() })
         if (selectedUserId.value !== null && smallChannel.value?.channelId === channel.channelId)
           smallQuestion.value = question
       }

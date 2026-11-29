@@ -12,9 +12,11 @@ import useMediaDownload from '@renderer/composables/use-media-download'
 import { useMediaShortcuts } from '@renderer/composables/use-media-shortcuts'
 import { useOnlinePoll } from '@renderer/composables/use-online-poll'
 import { usePlayerControlsVisibility } from '@renderer/composables/use-player-controls-visibility'
+import { isShowLive } from '@renderer/composables/use-show-actions'
 import { useSleepBlocker } from '@renderer/composables/use-sleep-blocker'
 import { useStreamRetry } from '@renderer/composables/use-stream-retry'
 import { useVideoRotation } from '@renderer/composables/use-video-rotation'
+import Apis from '@renderer/services/apis'
 import EventBus from '@renderer/services/event-bus'
 import { loadLiveResult } from '@renderer/services/live-result'
 import { danmakuPlacement, ensureDanmakuPlacement, setDanmakuPlacement } from '@renderer/stores/danmaku-placement'
@@ -219,8 +221,9 @@ const session = useLiveSession({
 const { localPlaybackUrl, coverImage, realName, carousels, carouselTime, chatroomId, ownerUserId, activeRtmpUrl } = session
 
 // 弹幕订阅须在 session 之后创建：口袋源读 session.chatroomId，同步时立即求值
-const pocketChatroomId = computed(() => (props.source === 'user' ? chatroomId.value : ''))
-/** 有任一弹幕源才显示气泡层与开关（个人直播未登录时两边都没有，连开关都不给） */
+const pocketChatroomId = computed(() =>
+  props.source === 'user' && pocketAuthState.value.loggedIn ? chatroomId.value : '')
+/** 有任一弹幕源才显示气泡层与开关：未登录无口袋会话，公演的 B 站弹幕不受影响 */
 const hasDanmakuRoom = computed(() => danmakuRoomId.value !== undefined || !!pocketChatroomId.value)
 const showDanmaku = computed(() => hasDanmakuRoom.value && danmakuEnabled.value)
 
@@ -285,7 +288,8 @@ const endTopUsers = computed(() => liveResult.value?.topUsers.slice(0, 3) ?? [])
  */
 async function handleDisableSpeak(notice: PocketDisableNotice) {
   if (notice.op === 3) {
-    if (notice.targetId && notice.targetId !== pocketAuthState.value.userId)
+    const myId = pocketAuthState.value.userId
+    if (!myId || !notice.targetId || notice.targetId !== myId)
       return
     ElMessage.warning('你已经被踢出直播间')
     emit('close')
@@ -529,6 +533,7 @@ function markLoadFailed(kind: LoadFailureKind) {
   loadFailureKind.value = resolved
   stopStallTimer()
   retry.clearTimer()
+  releaseSleepBlocker()
   trackEvent('live:load-failed', { by: resolved })
   debugLog('live', `①直播:加载失败（${resolved}），交出失败卡`)
 }
@@ -644,6 +649,12 @@ async function recoverStream() {
       return
     }
     session.applyLiveDetail(data)
+    if (!data.playStreamPath) {
+      debugLog('live', '①直播:重试时未返回可用播放地址')
+      throw new Error('未获取到直播播放地址')
+    }
+    if (!chatroomId.value)
+      void session.refreshChatroomId()
     await session.restartLiveStream(data.playStreamPath)
   }
   catch (error) {
@@ -690,6 +701,7 @@ function onPlayerCanPlay() {
       source: props.source === 'open' ? 'open' : 'user',
     })
   }
+  void acquireSleepBlocker()
   applySavedVolume()
   if (!isRadio.value)
     updateVideoDimensions()
@@ -748,6 +760,7 @@ async function enterLiveEnded() {
   session.stopStreamNow()
   player.destroyPlayer()
   player.resetMediaElement()
+  releaseSleepBlocker()
   mediaLoading.value = false
   EventBus.emit('live-unavailable', props.liveId)
   // 游客（未登录）拿不到复盘：接口必须带 token，必然 400 —— 直接停在简版卡，不白跑一次
@@ -801,6 +814,23 @@ async function confirmExhaustedEnding() {
         debugLog('live', `①直播:直播状态查询失败，按加载失败处理 ${error}`)
       }
     }
+    else if (props.source === 'open') {
+      try {
+        const content = await Apis.openLives(0, '0', false, { silent: true })
+        if (isStale())
+          return
+        const matched = (content.liveList || []).find(item => String(item.liveId) === String(props.liveId))
+        if (!matched || !isShowLive(matched)) {
+          debugLog('live', '①直播:开放公演列表已无本场进行中公演，判定下播')
+          finishLiveEnded('list')
+          return
+        }
+        debugLog('live', '①直播:本场公演仍在进行中，按加载失败处理')
+      }
+      catch (error) {
+        debugLog('live', `①直播:开放公演状态查询失败，按加载失败处理 ${error}`)
+      }
+    }
     if (isStale())
       return
     markLoadFailed('stream')
@@ -836,6 +866,13 @@ async function handleLiveRestream() {
       return
     }
     session.applyLiveDetail(data)
+    if (!data.playStreamPath) {
+      debugLog('live', '①直播:换流时未返回可用播放地址，转重试链兜底')
+      retry.schedule()
+      return
+    }
+    if (!chatroomId.value)
+      void session.refreshChatroomId()
     if (data.playStreamPath === activeRtmpUrl.value) {
       debugLog('live', '①直播:换流信号但详情地址未变，跳过重建')
       mediaLoading.value = false
