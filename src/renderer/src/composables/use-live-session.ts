@@ -225,6 +225,12 @@ export function useLiveSession(options: {
         return
       }
       applyLiveDetail(data)
+      // 公演选流为空等无可用地址场景：不喂给 createLiveStream（避免主进程拒空串弹错）
+      if (!data.playStreamPath) {
+        debugLog('live', `②拉详情: liveId=${options.liveId()} 未返回可用播放地址`)
+        options.onSessionError(new Error('未获取到直播播放地址'))
+        return
+      }
       void refreshChatroomId()
       await restartLiveStream(data.playStreamPath)
     }
@@ -273,6 +279,7 @@ export function useLiveSession(options: {
     activeRtmpUrl,
     fetchLiveDetail,
     applyLiveDetail,
+    refreshChatroomId,
     getLiveOne,
     restartLiveStream,
     stopStreamNow,

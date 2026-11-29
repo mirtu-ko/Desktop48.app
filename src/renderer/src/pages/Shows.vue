@@ -81,7 +81,7 @@ const { onInfiniteScroll } = useLoadMore({
     if (!noMore.value) {
       const ok = await fetchShows()
       if (noMore.value)
-        await fetchHistoryShows()
+        return await fetchHistoryShows()
       return ok
     }
     return await fetchHistoryShows()
