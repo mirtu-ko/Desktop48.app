@@ -17,7 +17,7 @@ import { app, clipboard, ClipboardItem, dialog, net, shell } from 'electron'
 import { isPathInAllowedRoots } from '../allowed-path'
 import { clearBrowserCache, getStorageUsage } from '../cache-storage'
 import { ConfigStore } from '../config-store'
-import { collectFeedbackMeta, isFeedbackEndpointReady, submitFeedback } from '../feedback'
+import { collectFeedbackMeta, feedbackCooldownRemainingMs, isFeedbackEndpointReady, submitFeedback } from '../feedback'
 import { inspectFfmpegDir, resolveFfmpegEnvironment } from '../ffmpeg/ffmpeg-process'
 import { decodePngDataUrl, ensurePngExtension, safePngFileName } from '../image-file'
 import { log } from '../logger'
@@ -320,6 +320,7 @@ export function registerSystemIPC(): void {
   handleTraced('feedbackMeta', () => ({
     meta: collectFeedbackMeta(),
     endpointReady: isFeedbackEndpointReady(),
+    cooldownRemainingMs: feedbackCooldownRemainingMs(),
   }))
   handleTraced('submitFeedback', (_event: IpcMainInvokeEvent, input: FeedbackInput) => submitFeedback(input))
 }

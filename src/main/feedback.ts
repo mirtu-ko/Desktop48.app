@@ -12,7 +12,7 @@
 
 import type { FeedbackInput, FeedbackMeta, FeedbackPayload } from '@common/feedback'
 import type { Buffer } from 'node:buffer'
-import { FEEDBACK_ENDPOINT, validateFeedbackInput } from '@common/feedback'
+import { FEEDBACK_COOLDOWN_MS, FEEDBACK_ENDPOINT, validateFeedbackInput } from '@common/feedback'
 import { POCKET_CLIENT_LABEL } from '@common/pocket-client-profile'
 import { app, net } from 'electron'
 import { log } from './logger'
@@ -23,6 +23,15 @@ const FEEDBACK_RESPONSE_MAX_BYTES = 64 * 1024
 
 /** 同一时刻只允许一次上报：渲染层按钮有 loading，但主窗口与独立播放窗可能同时发起 */
 let inFlight = false
+
+/** 上次成功提交的时间戳（0 表示从未提交）。用于本机冷却，见 FEEDBACK_COOLDOWN_MS 的说明 */
+let lastSuccessAt = 0
+
+/** 距离可再次提交的剩余毫秒：设置页据此禁用按钮并显示倒计时 */
+export function feedbackCooldownRemainingMs(): number {
+  const remaining = lastSuccessAt + FEEDBACK_COOLDOWN_MS - Date.now()
+  return remaining > 0 ? remaining : 0
+}
 
 /** 采集运行环境摘要（只读，不含账号信息） */
 export function collectFeedbackMeta(): FeedbackMeta {
@@ -55,6 +64,11 @@ export async function submitFeedback(input: FeedbackInput): Promise<void> {
   if (!validation.ok)
     throw new Error(validation.reason)
 
+  // 冷却在 inFlight 之前判断：连点两次时第二次会拿到剩余秒数，而不是含糊的「正在提交」
+  const cooldown = feedbackCooldownRemainingMs()
+  if (cooldown > 0)
+    throw new Error(`提交过于频繁，请 ${Math.ceil(cooldown / 1000)} 秒后再试`)
+
   if (inFlight)
     throw new Error('正在提交，请稍候')
 
@@ -65,6 +79,8 @@ export async function submitFeedback(input: FeedbackInput): Promise<void> {
       meta: collectFeedbackMeta(),
     }
     await postJson(FEEDBACK_ENDPOINT, JSON.stringify(payload))
+    // 只有成功才起冷却：失败（超时 / 429 / 5xx）应当允许用户立刻修正后重试
+    lastSuccessAt = Date.now()
     // 只记长度不记正文：反馈内容可能含用户个人信息
     log(`[feedback] 已提交反馈（正文 ${payload.content.length} 字，${payload.contact ? '含' : '无'}联系方式）`)
   }
@@ -112,6 +128,9 @@ function postJson(url: string, body: string): Promise<void> {
         const status = response.statusCode
         if (status >= 200 && status < 300)
           resolve()
+        else if (status === 429)
+          // 服务端两种 429：同 IP 10 分钟 3 条、每日入库上限。合成一句，避免暴露阈值的具体维度
+          reject(new Error('提交过于频繁或今日反馈量已达上限，请稍后再试'))
         else
           reject(new Error(`提交失败（HTTP ${status}），请稍后重试或通过其它渠道反馈`))
       })

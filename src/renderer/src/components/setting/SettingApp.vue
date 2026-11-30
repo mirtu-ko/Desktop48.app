@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import type { useUpdater } from '@renderer/stores/use-updater'
 
-import { FEEDBACK_CONTACT_MAX, FEEDBACK_CONTENT_MAX } from '@common/feedback'
+import { FEEDBACK_CONTACT_MAX, FEEDBACK_CONTENT_MAX, FEEDBACK_COOLDOWN_MS } from '@common/feedback'
 import { ChatDotRound, Coin, Connection, Download, Refresh, Top } from '@element-plus/icons-vue'
 import { useCacheCleanup } from '@renderer/composables/use-cache-cleanup'
 import { trackEvent } from '@renderer/utils/umami'
 import { previewReleaseNotes } from '@renderer/utils/update-notes'
 import { DOWNLOAD_PAGE_URL, formatBytes, downloadSizeText as formatDownloadProgress } from '@renderer/utils/updater-view'
 import { ElMessage } from 'element-plus'
-import { computed, onActivated, onMounted, ref } from 'vue'
+import { computed, onActivated, onMounted, onUnmounted, ref, watch } from 'vue'
 
 /**
  * 应用组：版本 / 自动更新、网络诊断、问题反馈、缓存占用。
@@ -179,6 +179,18 @@ const feedbackContent = ref('')
 const feedbackContact = ref('')
 const feedbackSubmitting = ref(false)
 
+/**
+ * 提交成功后的冷却：主进程持有真相（跨窗口、跨页面重载），这里只负责倒计时展示。
+ * 冷却期内按钮禁用，避免连点把服务端同 IP 10 分钟 3 条的额度一次性用掉。
+ */
+const feedbackCooldownUntil = ref(0)
+/** 倒计时心跳：只在弹窗打开时运行，关窗即停 */
+const feedbackNow = ref(Date.now())
+let feedbackTicker: ReturnType<typeof setInterval> | null = null
+const feedbackCooldownLeft = computed(() =>
+  Math.max(0, Math.ceil((feedbackCooldownUntil.value - feedbackNow.value) / 1000)),
+)
+
 const feedbackReady = computed(() => feedbackState.value?.endpointReady ?? false)
 /** 剩余可写字数：负数不展示（超长由主进程校验兜底并回报具体原因） */
 const feedbackRemaining = computed(() => FEEDBACK_CONTENT_MAX - feedbackContent.value.length)
@@ -195,12 +207,38 @@ function openFeedbackReplies() {
 
 async function loadFeedbackMeta() {
   try {
-    feedbackState.value = await window.mainAPI.feedbackMeta()
+    const state = await window.mainAPI.feedbackMeta()
+    feedbackState.value = state
+    // 主进程的时钟是唯一真相：页面重载后仍能接着上次的冷却继续倒计时
+    feedbackCooldownUntil.value = Date.now() + state.cooldownRemainingMs
   }
   catch (error) {
     console.error('[feedback] 环境摘要读取失败:', error)
   }
 }
+
+/** 开窗时对齐冷却状态并启动心跳；关窗停表，避免设置页常驻时每秒空转 */
+watch(feedbackDialogVisible, (visible) => {
+  if (!visible) {
+    if (feedbackTicker) {
+      clearInterval(feedbackTicker)
+      feedbackTicker = null
+    }
+    return
+  }
+  feedbackNow.value = Date.now()
+  feedbackTicker ??= setInterval(() => {
+    feedbackNow.value = Date.now()
+  }, 1000)
+  void loadFeedbackMeta()
+})
+
+onUnmounted(() => {
+  if (feedbackTicker) {
+    clearInterval(feedbackTicker)
+    feedbackTicker = null
+  }
+})
 
 async function handleSubmitFeedback() {
   if (!feedbackContent.value.trim()) {
@@ -214,6 +252,7 @@ async function handleSubmitFeedback() {
       contact: feedbackContact.value,
     })
     ElMessage({ message: '反馈已提交，感谢你的反馈', type: 'success' })
+    feedbackCooldownUntil.value = Date.now() + FEEDBACK_COOLDOWN_MS
     feedbackContent.value = ''
     feedbackContact.value = ''
     feedbackDialogVisible.value = false
@@ -535,11 +574,11 @@ async function clearCache() {
           </el-button>
           <el-button
             type="primary"
-            :disabled="!feedbackReady"
+            :disabled="!feedbackReady || feedbackCooldownLeft > 0"
             :loading="feedbackSubmitting"
             @click="handleSubmitFeedback"
           >
-            提交
+            {{ feedbackCooldownLeft > 0 ? `${feedbackCooldownLeft} 秒后可提交` : '提交' }}
           </el-button>
         </div>
       </div>

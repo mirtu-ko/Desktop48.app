@@ -23,6 +23,14 @@ export const FEEDBACK_CONTENT_MAX = 200
 /** 联系方式长度上限（邮箱 / 社交账号等，可选填） */
 export const FEEDBACK_CONTACT_MAX = 100
 
+/**
+ * 提交成功后的冷却时间。
+ *
+ * 作用范围仅限「本机误操作」：挡住连点与失败后立即重试把服务端额度（同 IP 10 分钟 3 条）
+ * 挥霍掉。真正的节流在服务端，这里不承担防刷职责，所以取值远小于服务端窗口。
+ */
+export const FEEDBACK_COOLDOWN_MS = 60 * 1000
+
 /** 运行环境摘要：由主进程采集，不含任何账号或内容信息 */
 export interface FeedbackMeta {
   /** 应用版本（package.json version） */
@@ -53,6 +61,13 @@ export interface FeedbackPayload {
 export interface FeedbackMetaResponse {
   meta: FeedbackMeta
   endpointReady: boolean
+  /**
+   * 距离可再次提交的剩余毫秒，0 表示可立即提交。
+   *
+   * 由主进程持有而不是渲染层自己计时：设置页会被 KeepAlive 缓存、也可能被重新加载，
+   * 只有主进程的时钟在两者之间保持一致。
+   */
+  cooldownRemainingMs: number
 }
 
 /** 渲染层提交的原始输入（环境摘要由主进程补齐） */
