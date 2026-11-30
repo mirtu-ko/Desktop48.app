@@ -32,6 +32,8 @@ export function useLiveSession(options: {
   source: () => string
   /** open 模式下的顶部头像（公演封面，完整 URL） */
   avatarUrl: () => string
+  /** 首帧加载态封面兜底（相对路径或完整 URL）：在详情接口返回前即可展示背景图 */
+  coverUrl?: () => string
   isRadio: () => boolean
   /** 卸载标记：置位后一切异步回包直接丢弃 */
   isDisposed: Ref<boolean>
@@ -56,7 +58,7 @@ export function useLiveSession(options: {
   const activeSessionLiveId = ref('')
   /** 流重启序号：拼进播放地址，防止同 URL 复用旧连接 */
   const streamRestartToken = ref(0)
-  const coverImage = ref('')
+  const coverImage = ref(Tools.sourceUrl(options.coverUrl?.() || (options.source() === 'open' ? options.avatarUrl() : '')))
   const realName = ref('')
   const userAvatar = ref('')
   /** 口袋聊天室 ID（getLiveOne 详情携带）：口袋互动弹幕的会话锚点；空串 = 无（公演/回放/已结束） */
@@ -74,7 +76,8 @@ export function useLiveSession(options: {
 
   /** 直播详情与界面状态同步，不直接处理播放器 */
   function applyLiveDetail(view: LiveDetailView) {
-    coverImage.value = view.coverUrl
+    if (view.coverUrl)
+      coverImage.value = view.coverUrl
     chatroomId.value = view.chatroomId || ''
     ownerUserId.value = view.ownerUserId || ''
     // 电台无轮播图时回退封面单张展示（live-stream.ts 内 resolveCarouselImages 的既定契约）

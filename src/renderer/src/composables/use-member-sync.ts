@@ -49,7 +49,7 @@ export function useMemberSync() {
     try {
       const ok = await syncInfo()
       if (ok) {
-        ElMessage({ message: '更新完毕！注意不要频繁更新～', type: 'success' })
+        ElMessage({ message: '更新完成，请勿频繁刷新', type: 'success' })
       }
       return ok
     }

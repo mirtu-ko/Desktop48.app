@@ -19,6 +19,7 @@
  */
 import type { AllMemberItem, StarAdjunctItem } from '@preload/ipc-contract'
 import Constants from '@renderer/utils/constants'
+import { normalizeWeiboUid } from '@renderer/utils/member-text'
 import Tools from '@renderer/utils/tools'
 
 /** 合并后的成员记录：starInfo 字段为主，allmembers 补齐官网字段 */
@@ -153,6 +154,16 @@ function text(raw: unknown): string {
   return value === '0' ? '' : value
 }
 
+/**
+ * 合并微博 UID：优先以官网 allmembers.weibo_uid 为准；
+ * 当 allmembers 明确给出了 weibo_uid（含 0 / 空 / '-'）时直接采用该结果，不再回退 starInfo.wbUid。
+ */
+function resolveMergedWeiboUid(member: TreeMemberLike, record: AllMemberItem | undefined): string {
+  if (record !== undefined && record.weibo_uid !== undefined)
+    return normalizeWeiboUid(record.weibo_uid)
+  return normalizeWeiboUid(member.wbUid)
+}
+
 /** 姓名去空白后作比较键（两侧可能带全角空格） */
 function nameKey(name: unknown): string {
   return String(name ?? '').replace(/\s+/g, '')
@@ -221,7 +232,7 @@ function buildMember(
     specialty: text(member.specialty) || text(extra.speciality),
     hobbies: text(member.hobbies) || text(extra.hobby),
     wbName: text(member.wbName),
-    wbUid: text(member.wbUid) || text(extra.weibo_uid),
+    wbUid: resolveMergedWeiboUid(member, record),
     photos: [member.fullPhoto1, member.fullPhoto2, member.fullPhoto3, member.fullPhoto4]
       .map(photo => Tools.sourceUrl(text(photo)))
       .filter(Boolean),

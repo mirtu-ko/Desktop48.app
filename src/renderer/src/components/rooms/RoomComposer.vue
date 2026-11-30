@@ -37,6 +37,16 @@ const emit = defineEmits<{
 
 const draftInput = ref<InputInstance | null>(null)
 
+/** Enter 发送（阻止默认换行）、Shift+Enter 正常换行；组词态不拦截 */
+function onKeydown(event: KeyboardEvent | Event) {
+  if (!(event instanceof KeyboardEvent))
+    return
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing)
+    return
+  event.preventDefault()
+  emit('draftEnter', event)
+}
+
 /** 供页面点「回复」后把焦点交回输入框 */
 function focus(): void {
   draftInput.value?.focus()
@@ -73,7 +83,7 @@ defineExpose({ focus })
         clearable
         @update:model-value="emit('update:draft', $event)"
         @click="emit('composerClick')"
-        @keyup.enter="emit('draftEnter', $event)"
+        @keydown="onKeydown"
       >
         <!-- 禁言状态合并进输入框：即使草稿仍占着 placeholder，左侧标记也能持续说明原因 -->
         <template #prefix>

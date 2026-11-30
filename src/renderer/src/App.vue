@@ -234,12 +234,11 @@ onErrorCaptured((error, instance, info) => {
   display: flex;
   flex-direction: column;
 
-  /* 整窗唯一的画布背景：柔和渐变底 + 两角淡彩光晕。
+  /* 整窗唯一的画布背景：保留轻盈通透的淡紫氛围，去掉杂乱的底部副光晕，让内容卡片与前景色彩更利落。
    * 页面内容与底部 Dock、右上角浮层都透明地叠在这层之上，彼此之间不存在色差 */
   background:
-    radial-gradient(1100px 480px at 90% -8%, rgba(var(--brand-rgb), 0.07), transparent 60%),
-    radial-gradient(900px 420px at -8% 108%, rgba(255, 143, 184, 0.06), transparent 55%),
-    linear-gradient(180deg, #f3f3fb, var(--el-bg-color-page));
+    radial-gradient(1100px 520px at 88% -10%, rgba(var(--brand-rgb), 0.065), transparent 62%),
+    linear-gradient(180deg, #f4f3fc 0%, var(--el-bg-color-page) 46%);
 
   > * {
     flex: 1;

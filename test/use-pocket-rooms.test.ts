@@ -910,8 +910,10 @@ describe('use-pocket-rooms / 官方频道', () => {
     const official = api.rooms.value.find(room => room.userId === 63)
     expect(official?.nickname).toBe('袋王')
     expect(official?.avatar).toBe('https://source.48.cn/mediasource/avatar/daiwang.jpg')
-    // 官方号没有队伍归属，队伍标不渲染
+    // 官方号没有队伍归属，队伍标不渲染；通过 isOfficialAccount 暴露官方标识
     expect(official?.teamName).toBe('')
+    expect(api.isOfficialAccount(63)).toBe(true)
+    expect(api.isOfficialAccount(10001)).toBe(false)
     // 走同一条频道解析路径，不因不在成员名录里被过滤
     expect(calls.channelFetched).toContain(63)
   })

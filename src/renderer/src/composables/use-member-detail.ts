@@ -14,15 +14,15 @@ export function useMemberDetail() {
   /** 当前查看详情的成员（null = 卡片关闭） */
   const selectedMember = ref<MemberDetail | null>(null)
 
-  /** 抽屉所在页面（直播页 / 回放页共用本 composable） */
+  /** 抽屉所在页面（直播页 / 回放页 / 房间页共用本 composable） */
   const detailPage = ref<MemberActionPage>('lives')
 
   /** 卡片里的关注 / 屏蔽态：跟着当前成员走，打开卡片本身不改名单 */
   const detailFollowed = computed(() => !!selectedMember.value?.userId && isFollowed(selectedMember.value.userId))
   const detailBlocked = computed(() => !!selectedMember.value?.userId && isBlocked(selectedMember.value.userId))
 
-  /** 打开卡片：入参是列表条目上的 userId（number / string 都收，归一化在 store） */
-  async function openMemberDetail(userId: number | string | undefined | null, from: 'live' | 'playback') {
+  /** 打开卡片：入参是列表条目或房间里的 userId（number / string 都收，归一化在 store） */
+  async function openMemberDetail(userId: number | string | undefined | null, from: 'live' | 'playback' | 'room') {
     let member: MemberDetail | null = null
     try {
       member = await findMemberByUserId(userId)
@@ -38,7 +38,7 @@ export function useMemberDetail() {
       return
     }
     selectedMember.value = member
-    detailPage.value = from === 'playback' ? 'playbacks' : 'lives'
+    detailPage.value = from === 'playback' ? 'playbacks' : from === 'room' ? 'rooms' : 'lives'
     trackEvent('member:detail_open', { starName: member.realName || member.nickname, from })
   }
 

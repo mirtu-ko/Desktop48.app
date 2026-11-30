@@ -97,17 +97,28 @@ const liveBadge = computed(() => {
         {{ item.title }}
       </p>
       <div class="member-info">
-        <!-- 成员名可点开详情抽屉；点击不冒泡，否则连带触发卡片播放。
-             抽屉内的操作键盘可达，故入口本身必须是 button 而非裸 span。 -->
-        <button
-          type="button"
-          class="nickname ellipsis"
-          :aria-label="`查看 ${item.userInfo.nickname} 的成员详情`"
-          :title="`查看 ${item.userInfo.nickname} 的成员详情`"
-          @click.stop="emit('selectMember', item.userInfo.userId)"
-        >
-          {{ item.userInfo.nickname }}
-        </button>
+        <div class="member-main">
+          <!-- 成员名可点开详情抽屉；点击不冒泡，否则连带触发卡片播放。
+               抽屉内的操作键盘可达，故入口本身必须是 button 而非裸 span。 -->
+          <button
+            type="button"
+            class="nickname ellipsis"
+            :aria-label="`查看 ${item.userInfo.nickname} 的成员详情`"
+            :title="`查看 ${item.userInfo.nickname} 的成员详情`"
+            @click.stop="emit('selectMember', item.userInfo.userId)"
+          >
+            {{ item.userInfo.nickname }}
+          </button>
+          <el-icon
+            v-if="followed"
+            class="follow-star"
+            :size="13"
+            aria-hidden="true"
+            title="已关注成员"
+          >
+            <StarFilled />
+          </el-icon>
+        </div>
         <span
           v-if="team.teamName"
           class="team-badge"
@@ -276,7 +287,21 @@ const liveBadge = computed(() => {
     justify-content: space-between;
     gap: 8px;
 
+    .member-main {
+      display: flex;
+      align-items: center;
+      /* 10px 扣除 .nickname 右侧负外边距 6px，恰好留出 4px 间距 */
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .follow-star {
+      flex: none;
+      color: var(--color-follow);
+    }
+
     .nickname {
+      flex: 0 1 auto;
       min-width: 0;
       /* 负外边距抵消内边距：悬浮片撑开但文字不位移 */
       margin: -2px -6px;

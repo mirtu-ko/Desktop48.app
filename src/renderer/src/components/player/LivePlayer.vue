@@ -51,6 +51,8 @@ const props = defineProps({
   source: { type: String, default: 'user' },
   /** open 模式下的顶部头像（公演封面，完整 URL） */
   avatarUrl: { type: String, default: '' },
+  /** 首帧加载态封面兜底（相对路径或完整 URL） */
+  coverUrl: { type: String, default: '' },
   /** 紧凑模式：隐藏次要信息，适配小尺寸独立播放窗 */
   compact: { type: Boolean, default: false },
   /** 该公演在 B 站的直播间号；0 = 没有对应房间（个人直播），不显示弹幕入口 */
@@ -198,6 +200,7 @@ const session = useLiveSession({
   liveId: () => props.liveId,
   source: () => props.source,
   avatarUrl: () => props.avatarUrl,
+  coverUrl: () => props.coverUrl,
   isRadio: () => isRadio.value,
   isDisposed: isManuallyUnmounted,
   onAvatar: avatarUrl => emit('avatar', avatarUrl),
@@ -1326,7 +1329,7 @@ onUnmounted(() => {
 }
 
 .video-box-background {
-  background: #0c0c0c;
+  background: #12131d;
 }
 
 /* 下播结束卡：盖住整块画面（官方 LiveCloseFragment 同构）——停流后仍停留，点关闭才关窗。
@@ -1344,7 +1347,7 @@ onUnmounted(() => {
   justify-content: center;
   gap: calc(var(--fp-gap) * 2);
   padding: fp(13px, 22px);
-  background: #0c0c0c;
+  background: #12131d;
   color: #fff;
   text-align: center;
   user-select: none;
@@ -1448,7 +1451,7 @@ onUnmounted(() => {
 }
 
 .live-end__close:hover {
-  filter: brightness(1.12);
+  background: var(--gradient-brand-hover);
 }
 
 /* 加载失败卡复用结束卡外壳，只补一行原因说明 */
@@ -1456,7 +1459,7 @@ onUnmounted(() => {
   max-width: fp(240px, 340px);
   font-size: var(--le-text);
   line-height: 1.6;
-  opacity: 0.55;
+  opacity: 0.72;
 }
 
 /* compact 小浮窗：收紧间距与字号，榜单同步缩小保留（窄窗高度够，只省横向） */
@@ -1717,7 +1720,7 @@ onUnmounted(() => {
   line-height: 1.5;
   text-align: center;
   color: #fff;
-  background: linear-gradient(135deg, var(--brand-primary-light), var(--brand-primary));
+  background: var(--brand-primary);
 }
 
 /* 贡献值：金色数字列，定宽右对齐 + tabular-nums */

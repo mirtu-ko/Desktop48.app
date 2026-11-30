@@ -83,6 +83,7 @@ export function useShowActions() {
       source: 'open',
       // 公演没有主播头像，用封面作窗口头像（与录播窗口一致）
       avatar: show.coverPath,
+      cover: show.coverPath,
       liveType: 1,
       liveMode: 0,
       bilibiliRoomId,
@@ -114,6 +115,7 @@ export function useShowActions() {
       source: 'open',
       // 公演没有主播头像，用封面作窗口头像（与录播窗口一致）
       avatar: show.coverPath,
+      cover: show.coverPath,
       liveType: 1,
       liveMode: 0,
     })

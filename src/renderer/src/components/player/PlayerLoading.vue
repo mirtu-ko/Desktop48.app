@@ -1,14 +1,16 @@
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+
 /**
- * 播放器统一加载态：双环 spinner + 主文案 + 可选提示与封面图淡显背景。
+ * 播放器统一加载态：双环 spinner + 主文案 + 可选提示与封面图背景。
  * 直播（LivePlayer）与回放（PlaybackPlayer）共用，覆盖在视频容器上。
  */
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   /** 主文案，如「正在加载直播」 */
   label?: string
   /** 次级提示文案 */
   hint?: string
-  /** 封面图 URL：以 0.1 透明度铺底 */
+  /** 封面图 URL：淡显铺底，中心微压暗保证文案可读 */
   background?: string
   /** 深色不透明蒙层：电台轮播等亮背景场景使用 */
   masked?: boolean
@@ -18,11 +20,26 @@ withDefaults(defineProps<{
   background: '',
   masked: false,
 })
+
+const bgFailed = ref(false)
+watch(() => props.background, () => {
+  bgFailed.value = false
+})
+const showBackground = computed(() => Boolean(props.background) && !bgFailed.value)
 </script>
 
 <template>
   <div class="player-loading" :class="{ 'is-masked': masked }">
-    <div v-if="background" class="loading-bg" :style="{ backgroundImage: `url(${background})` }" />
+    <!-- 用带 no-referrer 的 <img> 铺底：CSS background-image 无法关闭 Referer，容易被图床 WAF 拦截 -->
+    <img
+      v-if="showBackground"
+      class="loading-bg"
+      :src="background"
+      referrerpolicy="no-referrer"
+      alt=""
+      draggable="false"
+      @error="bgFailed = true"
+    >
     <div class="loading-spinner" aria-hidden="true">
       <div class="ring ring--outer" />
       <div class="ring ring--inner" />
@@ -58,13 +75,26 @@ withDefaults(defineProps<{
   background: rgba(0, 0, 0, 0.9);
 }
 
-/* 封面图淡显铺底，不遮挡居中内容 */
+/* 封面图铺底：保留清晰氛围，同时叠加中心轻暗角护字 */
 .loading-bg {
   position: absolute;
   inset: 0;
-  background-size: cover;
-  background-position: center;
-  opacity: 0.1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.45;
+  z-index: 0;
+}
+
+.loading-scrim {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle at center,
+    rgba(18, 19, 29, 0.36) 0%,
+    rgba(18, 19, 29, 0.06) 62%,
+    rgba(18, 19, 29, 0.2) 100%
+  );
   z-index: 0;
 }
 

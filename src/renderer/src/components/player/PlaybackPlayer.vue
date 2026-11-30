@@ -32,6 +32,8 @@ const props = defineProps({
   source: { type: String, default: 'user' },
   /** open 模式下的顶部头像（公演封面，完整 URL） */
   avatarUrl: { type: String, default: '' },
+  /** 首帧加载态封面兜底（相对路径或完整 URL） */
+  coverUrl: { type: String, default: '' },
   /** 紧凑模式：缩小弹幕字号与玻璃条尺寸，适配小尺寸独立播放窗 */
   compact: { type: Boolean, default: false },
 })
@@ -47,6 +49,7 @@ const carousels = ref<string[]>([])
 const carouselTime = ref(5000)
 const realName = ref('')
 const userAvatar = ref('')
+const coverImage = ref(Tools.sourceUrl(props.coverUrl || (props.source === 'open' ? props.avatarUrl : '')))
 // 观看人数：取自回放详情 onlineNum，供「全部弹幕」面板头部展示（公演回放无此数据）
 const onlineNumber = ref(0)
 
@@ -418,6 +421,8 @@ async function getLiveOne() {
     onlineNumber.value = view.onlineNum ?? 0
     realName.value = view.realName
     userAvatar.value = view.userAvatar
+    if (view.coverUrl)
+      coverImage.value = view.coverUrl
     emit('avatar', userAvatar.value)
     // 电台无轮播图时回退封面单张展示（与直播链路同一契约）
     carousels.value = resolveCarouselImages(
@@ -571,6 +576,8 @@ onUnmounted(() => {
 
           <PlayerLoading
             v-if="isLoading && !playbackError"
+            :masked="isRadio"
+            :background="coverImage"
             label="正在加载录播"
             hint="连接回放源中，请稍候"
           />
@@ -717,7 +724,7 @@ onUnmounted(() => {
   min-width: 0;
   min-height: 0;
   display: flex;
-  background: #000;
+  background: #0c0c0c;
 }
 
 .video-box-inner {

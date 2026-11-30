@@ -84,14 +84,17 @@ const emit = defineEmits<{ open: [] }>()
 
 <style scoped lang="scss">
 .msg-live {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   width: 272px;
+  max-width: 100%;
   min-width: 0;
   padding: 0;
   border: none;
   font: inherit;
   text-align: left;
+  white-space: normal;
   color: inherit;
   background: none;
   /* 与气泡内壁同心：外角取同心内角，收角一侧与气泡收角对齐 */
@@ -206,7 +209,9 @@ const emit = defineEmits<{ open: [] }>()
   }
 }
 
+/* 显式声明 border-box：项目无全局 reset，width:100% + padding 会让 content-box 向右溢出气泡边缘 */
 .msg-live-text {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 5px;

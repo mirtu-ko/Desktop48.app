@@ -5,7 +5,7 @@ import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { resolveMemberRoomChannel } from '@renderer/services/room-channel'
 import Constants from '@renderer/utils/constants'
 import { formatBirthdayCountdown, memberDaysUntilBirthday } from '@renderer/utils/member-birthday'
-import { toExperienceLines, toTags } from '@renderer/utils/member-text'
+import { resolveMemberWeibo, toExperienceLines, toTags } from '@renderer/utils/member-text'
 import Tools from '@renderer/utils/tools'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -122,6 +122,9 @@ const hobbyTags = computed(() => toTags(props.member?.hobbies))
 
 /** 经历：接口用 <br> 分行，拆成行数组渲染（避免 v-html 引入 XSS） */
 const experienceLines = computed(() => toExperienceLines(props.member?.experience))
+
+/** 微博跳转：与房间资料卡共用解析口径，过滤空 / 0 / '-' 等无效占位 */
+const weiboLink = computed(() => resolveMemberWeibo(props.member))
 
 /** 官网独有的补充成员没有口袋 userId：屏蔽与回放入口都不可用 */
 const actionable = computed(() => typeof props.member?.userId === 'number')
@@ -373,13 +376,13 @@ function openRoom() {
           </div>
 
           <a
-            v-if="member.wbUid"
+            v-if="weiboLink"
             class="weibo-link"
-            :href="`https://weibo.com/u/${member.wbUid}`"
+            :href="weiboLink.url"
             target="_blank"
             rel="noopener"
           >
-            {{ member.wbName || member.wbUid }}
+            {{ weiboLink.label }}
             <el-icon class="link-icon">
               <Link />
             </el-icon>
