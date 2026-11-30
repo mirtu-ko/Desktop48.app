@@ -3,9 +3,9 @@ import type { PocketRoom } from '@renderer/composables/use-pocket-rooms'
 </script>
 
 <script setup lang="ts">
-import { Close, StarFilled } from '@element-plus/icons-vue'
+import { Close } from '@element-plus/icons-vue'
+import TeamBadge from '@renderer/components/rooms/TeamBadge.vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
-import Tools from '@renderer/utils/tools'
 
 /**
  * 左列条目：房间本体 + 页面已派生好的展示字段。
@@ -22,8 +22,8 @@ export interface RoomListEntry extends PocketRoom {
   hint: string
   /** 房间已关闭 */
   closed: boolean
-  /** 口袋账号侧有关注（pocket / both） */
-  pocketFollowed: boolean
+  /** 官方频道（袋王 / 各团官方号，无队伍归属） */
+  official: boolean
 }
 
 defineProps<{
@@ -97,23 +97,16 @@ const emit = defineEmits<{
 
         <span v-if="room.preview" class="room-preview ellipsis">{{ room.preview }}</span>
       </span>
-      <!-- 右缘竖排小标签：星星在上（口袋关注），队伍徽标在下 -->
+      <!-- 右缘：队伍徽标（官方号显示「官方」），三处共用 TeamBadge -->
       <span
-        v-if="room.teamName || room.pocketFollowed"
+        v-if="room.displayTeam.teamName || room.official"
         class="room-side-tags"
       >
-        <el-tooltip
-          v-if="room.pocketFollowed"
-          content="口袋账号关注（可在设置页拉取同步）"
-          placement="top"
-        >
-          <el-icon class="room-follow-ico"><StarFilled /></el-icon>
-        </el-tooltip>
-        <span
-          v-if="room.displayTeam.teamName"
-          class="room-team"
-          :style="Tools.colorVarStyle('--tb-color', room.displayTeam.teamColor)"
-        >{{ Tools.shortTeamName(room.displayTeam.teamName) }}</span>
+        <TeamBadge
+          :team-name="room.displayTeam.teamName"
+          :team-color="room.displayTeam.teamColor"
+          :official="room.official"
+        />
       </span>
     </button>
 
@@ -470,17 +463,6 @@ const emit = defineEmits<{
   color: var(--color-rooms);
 }
 
-/* 队伍徽标 / 临时标记：右栏头部与本组件共用同一外观。
-   那两份留在 pages/Rooms.vue（scoped 不跨组件），改形状时两处一起改。 */
-.room-team {
-  @extend %soft-tag;
-
-  --tag-color: var(--tb-color, var(--brand-primary));
-
-  /* 队伍色只做淡底不加描边：它是身份标识，不像下面两个是状态提示 */
-  box-shadow: none;
-}
-
 /* 「本地」关注标记：只在仅本地关注的房间出现——账号关注会被同步并进本地名单（both），
  * 用中性色与「临时 / 已关闭」同规格，表达「这个房间只靠本机记录留着」 */
 .room-local-tag {
@@ -504,32 +486,23 @@ const emit = defineEmits<{
   --tag-color: var(--el-text-color-secondary);
 }
 
-/* 条目右缘竖排小标签列：口袋关注星标在上、队伍徽标在下。
- * 固定列宽：队伍徽标宽窄不一时，各行星星仍横向对齐（过长的队名截断省略） */
+/* 条目右缘：队伍徽标列。
+ * 固定列宽，各行徽标横向对齐；队名过长时截断，不挤掉昵称与预览 */
 .room-side-tags {
   display: flex;
   flex: none;
   flex-direction: column;
   align-items: center;
-  /* 星标 11 + 队伍徽标 16 + 间隔 = 29，低于头像 42，两条都在也不撑高行 */
+  /* 徽标 16，低于头像 42，不撑高行 */
   gap: 2px;
   width: 38px;
   margin-left: 6px;
-}
 
-.room-side-tags .room-team {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 口袋关注星标：11px 品牌色（语义：已关注），详情看 tooltip 与资料卡 */
-.room-follow-ico {
-  flex: none;
-  font-size: 11px;
-  color: var(--brand-primary);
-  opacity: 0.8;
+  :deep(.team-badge) {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 
 /* 左列预览：频道最新一条消息（批量接口一次拉全，选中房间轮询到时本地即时补） */

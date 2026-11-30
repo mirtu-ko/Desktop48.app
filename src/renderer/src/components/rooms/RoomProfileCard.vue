@@ -4,10 +4,12 @@ import type { MemberDetail } from '@renderer/utils/member-merge'
 import { isTraineeTeam } from '@common/member-team-promotion'
 import { Star, StarFilled } from '@element-plus/icons-vue'
 import RoomPromotionDialog from '@renderer/components/rooms/RoomPromotionDialog.vue'
+import TeamBadge from '@renderer/components/rooms/TeamBadge.vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { useFloatPlayersStore } from '@renderer/stores/float-players'
 import { useMemberDirectoryStore } from '@renderer/stores/member-directory'
 import { useMemberTeamPromotionStore } from '@renderer/stores/member-team-promotion'
+import { resolveMemberWeibo } from '@renderer/utils/member-text'
 import Tools from '@renderer/utils/tools'
 import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
@@ -20,6 +22,8 @@ const props = defineProps<{
   avatar: string
   teamName: string
   teamColor: string
+  /** 官方频道（袋王 / 各团官方号，无队伍归属） */
+  official?: boolean
   live: LiveListItem | null
   /** 口袋账号侧是否已关注（未登录 / 本地独有时为 false） */
   pocketFollowed?: boolean
@@ -33,8 +37,8 @@ const props = defineProps<{
   pocketUnavailable?: boolean
 }>()
 
-/** 关注开关：状态与数据编排留在房间页，卡片只负责展示与触发 */
-const emit = defineEmits<{ togglePocketFollow: [], toggleLocalFollow: [] }>()
+/** 关注开关与详情入口：状态与数据编排留在房间页，卡片只负责展示与触发 */
+const emit = defineEmits<{ togglePocketFollow: [], toggleLocalFollow: [], openDetail: [] }>()
 
 /**
  * 层级而不是并列：口袋关注是主操作，本机名单只作为状态呈现；
@@ -93,10 +97,15 @@ const promotionState = computed<PromotionState>(() => {
   return isTrainee.value ? 'active' : 'fulfilled'
 })
 const promotionButtonLabel = computed(() => ({
-  none: '让她升格（仅本机）',
-  active: '调整升格队伍',
+  none: '为她升格（仅本机）',
+  active: '调整或取消升格',
   fulfilled: '她已正式升格，点击清除本机记录',
 })[promotionState.value])
+const promoteIcon = computed(() => ({
+  none: 'promote',
+  active: 'unpromote',
+  fulfilled: 'check',
+} as const)[promotionState.value])
 
 /** 弹窗开关：队伍目录、预演与写入都在 RoomPromotionDialog 里，这里只管按钮三态 */
 const promotionOpen = ref(false)
@@ -142,6 +151,13 @@ const liveTime = computed(() => {
   return Number.isFinite(time) && time > 0 ? dayjs(time).format('MM-DD HH:mm') : ''
 })
 
+/** 微博跳转：空 / 0 / '-' 等无效 uid 一律不展示 */
+const weiboLink = computed(() => resolveMemberWeibo(member.value))
+
+const hasProfileInfo = computed(() =>
+  Boolean(birthdayLine.value || member.value?.groupName || member.value?.joinTime),
+)
+
 function enterLive() {
   const live = props.live
   if (!live)
@@ -154,6 +170,7 @@ function enterLive() {
     startTime: Number.parseInt(live.ctime, 10) || Date.now(),
     liveType: live.liveType,
     liveMode: live.liveMode,
+    cover: live.coverPath,
   })
 }
 </script>
@@ -161,19 +178,42 @@ function enterLive() {
 <template>
   <section class="profile-card">
     <div class="profile-head">
-      <span class="profile-avatar">
-        <img
-          v-if="cardAvatar"
-          :src="cardAvatar"
-          :alt="nickname"
-          referrerpolicy="no-referrer"
-        >
-        <span v-else class="profile-avatar-fallback">{{ nickname.slice(0, 1) }}</span>
-      </span>
-      <div class="profile-title">
-        <h4 class="profile-name ellipsis">
-          {{ nickname }}
-        </h4>
+      <button
+        v-if="member"
+        type="button"
+        class="profile-identity"
+        title="查看完整资料"
+        @click="emit('openDetail')"
+      >
+        <span class="profile-avatar">
+          <img
+            v-if="cardAvatar"
+            :src="cardAvatar"
+            :alt="nickname"
+            referrerpolicy="no-referrer"
+          >
+          <span v-else class="profile-avatar-fallback">{{ nickname.slice(0, 1) }}</span>
+        </span>
+        <span class="profile-title">
+          <span class="profile-name ellipsis">{{ nickname }}</span>
+          <MediaIcon name="chevronRight" :size="12" class="profile-name-arrow" />
+        </span>
+      </button>
+      <div v-else class="profile-identity is-static">
+        <span class="profile-avatar">
+          <img
+            v-if="cardAvatar"
+            :src="cardAvatar"
+            :alt="nickname"
+            referrerpolicy="no-referrer"
+          >
+          <span v-else class="profile-avatar-fallback">{{ nickname.slice(0, 1) }}</span>
+        </span>
+        <div class="profile-title">
+          <h4 class="profile-name ellipsis">
+            {{ nickname }}
+          </h4>
+        </div>
       </div>
       <button
         v-if="promotionState !== 'none' || isTrainee"
@@ -184,30 +224,37 @@ function enterLive() {
         :aria-label="promotionButtonLabel"
         @click="onPromotionButton"
       >
-        <span v-if="promotionState === 'none'">升</span>
-        <MediaIcon
-          v-else
-          :name="promotionState === 'fulfilled' ? 'check' : 'undo'"
-          :size="11"
-        />
+        <MediaIcon :name="promoteIcon" :size="13" />
       </button>
-      <span
-        v-if="shownTeam.teamName"
-        class="profile-team"
-        :style="Tools.colorVarStyle('--tb-color', shownTeam.teamColor)"
-      >{{ Tools.shortTeamName(shownTeam.teamName) }}</span>
+      <a
+        v-if="weiboLink"
+        class="weibo-icon-btn"
+        :href="weiboLink.url"
+        target="_blank"
+        rel="noopener"
+        :title="`访问微博：${weiboLink.label}`"
+        :aria-label="`访问微博：${weiboLink.label}`"
+      >
+        <MediaIcon name="weiboFilled" :size="13" />
+      </a>
+      <TeamBadge
+        v-if="shownTeam.teamName || official"
+        :team-name="shownTeam.teamName"
+        :team-color="shownTeam.teamColor"
+        :official="official"
+      />
     </div>
 
-    <dl v-if="member" class="profile-info">
+    <dl v-if="hasProfileInfo" class="profile-info">
       <div v-if="birthdayLine" class="profile-info-row">
         <dt>生日</dt>
         <dd>{{ birthdayLine }}</dd>
       </div>
-      <div v-if="member.groupName" class="profile-info-row">
+      <div v-if="member?.groupName" class="profile-info-row">
         <dt>团体</dt>
         <dd>{{ member.groupName }}</dd>
       </div>
-      <div v-if="member.joinTime" class="profile-info-row">
+      <div v-if="member?.joinTime" class="profile-info-row">
         <dt>入团</dt>
         <dd>{{ member.joinTime }}</dd>
       </div>
@@ -289,9 +336,6 @@ function enterLive() {
     </span>
     <span class="profile-live-action">进入</span>
   </button>
-  <span v-else class="profile-offline">
-    未开播
-  </span>
 
   <!-- 预备生升格弹窗：队伍目录与写入都在子组件里，资料卡只给身份与开关 -->
   <RoomPromotionDialog
@@ -314,12 +358,52 @@ function enterLive() {
 .profile-head {
   display: flex;
   align-items: center;
+  gap: 8px;
+}
+
+.profile-identity {
+  display: flex;
+  flex: 1;
+  align-items: center;
   gap: 10px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: none;
+
+  &:not(.is-static) {
+    cursor: pointer;
+
+    &:hover {
+      .profile-name {
+        color: var(--brand-primary);
+      }
+
+      .profile-name-arrow {
+        color: var(--brand-primary);
+        transform: translateX(2px);
+      }
+    }
+  }
 }
 
 .profile-title {
+  display: flex;
   flex: 1;
+  align-items: center;
+  gap: 2px;
   min-width: 0;
+}
+
+.profile-name-arrow {
+  flex: none;
+  color: var(--el-text-color-placeholder);
+  transition:
+    color 0.16s ease,
+    transform 0.16s ease;
 }
 
 .profile-avatar {
@@ -354,60 +438,74 @@ function enterLive() {
   line-height: 1.4;
 }
 
-/* 队伍徽标：以队色渐变的小药丸（与全局 .icon-tile 配色同式），替换此前未生效的 .room-team */
-.profile-team {
-  padding: 1px 8px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  line-height: 16px;
-  color: #fff;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--tb-color) 72%, #fff), var(--tb-color));
-  box-shadow: 0 3px 8px -3px color-mix(in srgb, var(--tb-color) 55%, transparent);
+/* 队伍徽标本体在 components/rooms/TeamBadge.vue（三处共用）；
+   这里只让它在头部右侧的按钮堆里不被挤压，过长队名截断 */
+.profile-head :deep(.team-badge) {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-/* 升格入口：20px 单字徽章。渐变亮底 = 还没升格，浅底描边 = 已设好队伍，绿勾 = 她已正式升格 */
+/* 微博跳转：与升格入口同规格的 22px 淡底圆钮，鼠标悬停转实色 */
+.weibo-icon-btn {
+  --wb-color: #e64a38;
+
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: var(--wb-color);
+  background: color-mix(in srgb, var(--wb-color) 10%, transparent);
+  text-decoration: none;
+  transition:
+    color 0.16s ease,
+    background-color 0.16s ease,
+    transform 0.16s ease;
+
+  &:hover {
+    color: #fff;
+    background: var(--wb-color);
+  }
+
+  &:active {
+    transform: scale(0.94);
+  }
+}
+
+/* 升格入口：去高光/紫雾光晕，与微博按钮同尺 22px 淡底圆钮；已设态收为中性细描边，正式升格态用语义绿 */
 .promote-btn {
   flex: none;
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border: 0;
   border-radius: 50%;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
-  color: #fff;
-  background: radial-gradient(72% 72% at 32% 24%, rgba(255, 255, 255, 0.55), transparent 62%), var(--gradient-brand);
-  box-shadow: 0 2px 7px -3px rgba(var(--brand-rgb), 0.7);
+  color: var(--brand-primary);
+  background: rgba(var(--brand-rgb), 0.1);
   cursor: pointer;
-  /* 光晕走 filter：box-shadow 要留给 hover 的描边，同一属性挂两条动画会互相覆盖 */
-  animation: promote-breathe 3.4s ease-in-out infinite;
   transition:
-    box-shadow 0.22s ease,
-    transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
+    color 0.16s ease,
+    background-color 0.16s ease,
+    transform 0.16s ease;
 
   &:hover {
-    box-shadow:
-      0 3px 10px -3px rgba(var(--brand-rgb), 0.7),
-      0 0 0 3px rgba(var(--brand-rgb), 0.13);
-    transform: scale(1.1);
+    color: #fff;
+    background: var(--brand-primary);
   }
 
   &:active {
     transform: scale(0.94);
   }
 
-  /* 已设好队伍（含她已正式升格）：收成浅底描边，不再抢眼 */
+  /* 已设好队伍（调整或取消升格）：与未升格态同为轻柔实底圆钮，只弱化到中性灰不抢队标 */
   &.is-revert {
     color: var(--el-text-color-secondary);
     background: var(--el-fill-color-light);
-    box-shadow: inset 0 0 0 1px var(--el-border-color);
-    filter: none;
-    animation: none;
+    box-shadow: inset 0 0 0 1px var(--el-border-color-lighter);
 
     &:hover {
       color: var(--el-text-color-primary);
@@ -415,30 +513,31 @@ function enterLive() {
     }
   }
 
-  /* 她已正式升格：换完成色 + 勾，点击直接清本地记录而不再开弹窗 */
+  /* 她已正式升格：语义绿淡底 + 勾，点击直接清本地记录 */
   &.is-fulfilled {
     color: var(--el-color-success);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--el-color-success) 40%, transparent);
-  }
-}
+    background: color-mix(in srgb, var(--el-color-success) 10%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--el-color-success) 28%, transparent);
 
-@keyframes promote-breathe {
-  0%,
-  100% {
-    filter: drop-shadow(0 0 2px rgba(var(--brand-rgb), 0.12));
-  }
-
-  50% {
-    filter: drop-shadow(0 0 5px rgba(var(--brand-rgb), 0.42));
+    &:hover {
+      color: var(--el-color-success);
+      background: color-mix(in srgb, var(--el-color-success) 16%, transparent);
+    }
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .profile-name-arrow,
+  .weibo-icon-btn,
   .promote-btn {
-    animation: none;
+    transition: none;
+
+    &:active {
+      transform: none;
+    }
   }
 
-  .promote-btn:hover {
+  .profile-identity:not(.is-static):hover .profile-name-arrow {
     transform: none;
   }
 }
@@ -656,16 +755,5 @@ function enterLive() {
   font-size: 12px;
   color: var(--el-text-color-secondary);
   transition: color 0.18s ease;
-}
-
-.profile-offline {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 10px;
-  border-radius: 8px;
-  font-size: 12px;
-  color: var(--el-text-color-placeholder);
-  background: var(--el-fill-color-light);
 }
 </style>

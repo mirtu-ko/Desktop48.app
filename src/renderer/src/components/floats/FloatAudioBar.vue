@@ -512,8 +512,8 @@ onUnmounted(() => {
 /* 左下角浮动播放条：与底部 Dock 同层的磨砂玻璃质感 */
 .float-audio {
   position: fixed;
-  left: 14px;
-  bottom: 14px;
+  left: 16px;
+  bottom: 16px;
   z-index: 99;
 }
 
@@ -522,12 +522,12 @@ onUnmounted(() => {
   --glass-fill: color-mix(in srgb, var(--el-bg-color) 90%, transparent);
   position: absolute;
   left: 0;
-  bottom: calc(100% + 10px);
-  width: min(340px, calc(100vw - 28px));
-  border: 1px solid color-mix(in srgb, var(--brand-primary) 20%, var(--el-border-color-lighter));
+  bottom: calc(100% + 12px);
+  width: min(340px, calc(100vw - 32px));
+  border: 1px solid color-mix(in srgb, var(--brand-primary) 18%, var(--el-border-color-lighter));
   border-radius: var(--radius-lg);
   box-shadow:
-    0 14px 36px -10px rgba(var(--brand-rgb), 0.26),
+    0 12px 32px -10px rgba(var(--brand-rgb), 0.18),
     var(--shadow-lg),
     var(--glass-lip);
   overflow: hidden;
@@ -671,18 +671,18 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 50px;
-  height: 50px;
+  width: 48px;
+  height: 48px;
   padding: 0;
   border: none;
   border-radius: 50%;
   box-shadow:
-    0 10px 26px -6px rgba(var(--brand-rgb), 0.34),
-    0 4px 10px -2px rgba(var(--shadow-rgb), 0.16),
+    0 10px 24px -8px rgba(var(--brand-rgb), 0.24),
+    0 4px 10px -2px rgba(var(--shadow-rgb), 0.14),
     var(--glass-lip);
   cursor: pointer;
   transition:
-    transform 0.2s ease,
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 0.25s ease;
 
   /* 外圈实时进度环：品牌紫→玫瑰粉渐变 */
@@ -713,7 +713,7 @@ onUnmounted(() => {
   }
 
   &:hover {
-    transform: translateY(-2px) scale(1.04);
+    transform: translateY(-2px);
   }
 
   &:active {
@@ -729,27 +729,27 @@ onUnmounted(() => {
   align-items: center;
   gap: 8px;
   width: 320px;
-  padding: 7px 8px 7px 10px;
-  border: 1px solid color-mix(in srgb, var(--brand-primary) 26%, var(--el-border-color-lighter));
+  padding: 8px 8px 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--brand-primary) 22%, var(--el-border-color-lighter));
   border-radius: var(--radius-pill);
   background:
-    radial-gradient(110% 160% at 0% 50%, rgba(var(--brand-rgb), 0.15), transparent 56%),
-    radial-gradient(90% 150% at 100% 50%, rgba(255, 143, 184, 0.1), transparent 52%), var(--glass-sheen),
+    radial-gradient(110% 160% at 0% 50%, rgba(var(--brand-rgb), 0.11), transparent 56%),
+    radial-gradient(90% 150% at 100% 50%, rgba(255, 143, 184, 0.08), transparent 52%), var(--glass-sheen),
     var(--glass-fill);
   box-shadow:
-    0 12px 30px -8px rgba(var(--brand-rgb), 0.3),
-    0 4px 12px -2px rgba(var(--shadow-rgb), 0.16),
+    0 12px 28px -10px rgba(var(--brand-rgb), 0.22),
+    0 4px 12px -2px rgba(var(--shadow-rgb), 0.14),
     var(--glass-lip);
   transition:
     border-color 0.25s ease,
     box-shadow 0.25s ease;
 
   &.is-playing {
-    border-color: color-mix(in srgb, var(--brand-primary) 44%, transparent);
+    border-color: color-mix(in srgb, var(--brand-primary) 38%, transparent);
     box-shadow:
-      0 14px 34px -8px rgba(var(--brand-rgb), 0.4),
-      0 4px 14px -2px rgba(var(--shadow-rgb), 0.18),
-      0 0 0 1px rgba(var(--brand-rgb), 0.1),
+      0 14px 30px -10px rgba(var(--brand-rgb), 0.28),
+      0 4px 14px -2px rgba(var(--shadow-rgb), 0.16),
+      0 0 0 1px rgba(var(--brand-rgb), 0.08),
       var(--glass-lip);
   }
 }
@@ -889,8 +889,6 @@ onUnmounted(() => {
   transition:
     transform 0.15s ease,
     opacity 0.15s ease;
-
-  .bar-progress:not(.is-disabled):hover &,
   .bar-progress.is-dragging & {
     transform: translate(50%, -50%) scale(1);
     opacity: 1;
@@ -1267,7 +1265,7 @@ onUnmounted(() => {
 .panel-pop-leave-active {
   transition:
     opacity 0.2s ease,
-    transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .panel-pop-enter-from,

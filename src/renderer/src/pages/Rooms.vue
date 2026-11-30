@@ -14,10 +14,12 @@ import RoomListItem from '@renderer/components/rooms/RoomListItem.vue'
 import RoomLiveCard from '@renderer/components/rooms/RoomLiveCard.vue'
 import RoomMessageMenu from '@renderer/components/rooms/RoomMessageMenu.vue'
 import RoomProfileCard from '@renderer/components/rooms/RoomProfileCard.vue'
-
 import RoomVoiceBar from '@renderer/components/rooms/RoomVoiceBar.vue'
+import TeamBadge from '@renderer/components/rooms/TeamBadge.vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
+import MemberDetailCard from '@renderer/components/ui/MemberDetailCard.vue'
 import PreviewImage from '@renderer/components/ui/PreviewImage.vue'
+import { useMemberDetail } from '@renderer/composables/use-member-detail'
 import { usePocketRooms } from '@renderer/composables/use-pocket-rooms'
 import { useUnreadSeenGuard } from '@renderer/composables/use-unread-seen'
 import { useMemberDirectoryStore } from '@renderer/stores/member-directory'
@@ -65,6 +67,7 @@ const {
   chatStatusText,
   roomClosed,
   isRoomClosedOf,
+  isOfficialAccount,
   archiveChannelOf,
   historyExhausted,
   loadingMore,
@@ -132,6 +135,15 @@ function trackRoomFollow(action: 'follow' | 'unfollow', target: 'pocket' | 'loca
 }
 
 const { findMemberByUserId } = useMemberDirectoryStore()
+const {
+  selectedMember,
+  detailFollowed,
+  detailBlocked,
+  openMemberDetail,
+  closeMemberDetail,
+  toggleFollowMember,
+  toggleBlockMember,
+} = useMemberDetail()
 /** 本地关注名单：资料卡「本地关注」开关的写入口（见 toggleLocalFollow） */
 const { followMember, unfollowMember } = useFollowedMembersStore()
 
@@ -155,13 +167,15 @@ const displayRooms = computed(() => rooms.value.map(room => ({
   unreadText: unreadCountOf(room.userId) ? roomUnreadText(room.userId) : '',
   hint: roomItemHint(room),
   closed: isRoomClosedOf(room.userId),
-  pocketFollowed: isPocketFollowed(room.followSource),
+  official: isOfficialAccount(room.userId),
 })))
 /** 当前列表里的置顶条数：置顶过但已取消关注 / 房间关掉的成员不算，免得数与所见不一致 */
 const pinnedRoomCount = computed(() => displayRooms.value.filter(room => room.pinned).length)
 const selectedRoomTeam = computed(() => selectedRoom.value
   ? displayTeamOf(selectedRoom.value.userId, selectedRoom.value.teamName, selectedRoom.value.teamColor)
   : { teamName: '', teamColor: '' })
+const selectedRoomOfficial = computed(() =>
+  !!selectedRoom.value && !selectedRoomTeam.value.teamName && isOfficialAccount(selectedRoom.value.userId))
 /** 头部置顶按钮的当前态：入口与左列标记共用同一份名单 */
 const selectedRoomPinned = computed(() => !!selectedRoom.value && isRoomPinned(selectedRoom.value.userId))
 
@@ -1656,6 +1670,49 @@ const dividerMap = computed(() => {
   return map
 })
 
+/** 同人连续消息聚合阈值：2 分钟内连发隐藏重复头像与昵称行，保持聊天流清爽 */
+const COMPACT_GAP_MS = 2 * 60 * 1000
+
+const compactSet = computed(() => {
+  const set = new Set<number>()
+  const list = messages.value
+  const unreadIdx = unreadAnchor.value ? unreadIndex.value : -1
+  for (let index = 1; index < list.length; index += 1) {
+    if (dividerMap.value.has(index) || index === unreadIdx)
+      continue
+    const curr = list[index]
+    const prev = list[index - 1]
+    if (!curr || !prev || curr.kind === 'system' || prev.kind === 'system')
+      continue
+    if (curr.isMember !== prev.isMember)
+      continue
+    const sameSender = curr.userId && prev.userId
+      ? curr.userId === prev.userId
+      : (!!curr.nick && curr.nick === prev.nick)
+    if (!sameSender)
+      continue
+    const gap = curr.msgTime - prev.msgTime
+    if (curr.msgTime > 0 && prev.msgTime > 0 && gap >= 0 && gap <= COMPACT_GAP_MS)
+      set.add(index)
+  }
+  return set
+})
+
+/** 聚合消息左侧 hover 展示的精简时刻（HH:mm） */
+function compactTime(msgTime: number) {
+  return msgTime ? dayjs(msgTime).format('HH:mm') : ''
+}
+
+/** 消息行是否存在任意快捷操作（回复 / 复制 / 删除） */
+function hasQuickActions(message: PocketRoomMessageView): boolean {
+  return canReplyMessage(message) || !!copyHint(message) || canDeleteMessage(message)
+}
+
+/** 悬浮条点击回复：带入引用并聚焦输入框 */
+function onQuickReply(message: PocketRoomMessageView) {
+  startReply(message)
+  void nextTick(() => composerEl.value?.focus())
+}
 /**
  * 直播分享卡角标（类型语义对齐 LiveItem）：回放 > 录屏 > 电台 > 直播。
  * 在播与否优先于 liveType：分享消息本身不带可靠回放标记（yaya_msg 同款），
@@ -1826,10 +1883,15 @@ watch([chatStatus, chatStatusText], () => {
                   {{ selectedRoom.nickname }}
                 </h3>
                 <span
-                  v-if="selectedRoomTeam.teamName"
-                  class="room-team"
-                  :style="Tools.colorVarStyle('--tb-color', selectedRoomTeam.teamColor)"
-                >{{ Tools.shortTeamName(selectedRoomTeam.teamName) }}</span>
+                  v-if="selectedRoomTeam.teamName || selectedRoomOfficial"
+                  class="main-head-team"
+                >
+                  <TeamBadge
+                    :team-name="selectedRoomTeam.teamName"
+                    :team-color="selectedRoomTeam.teamColor"
+                    :official="selectedRoomOfficial"
+                  />
+                </span>
                 <span v-if="selectedRoom.temporary" class="room-temp-tag">临时</span>
                 <span v-if="selectedRoom.live" class="main-live-tag">直播中</span>
               </div>
@@ -1970,7 +2032,7 @@ watch([chatStatus, chatStatusText], () => {
                   </div>
                   <div
                     class="msg-row"
-                    :class="[`msg-row--${message.kind}`, { 'msg-row--member': message.isMember, 'msg-row--member-visitor': message.isMember && !isRoomOwner(message), 'msg-row--member-reply': message.isMember && message.quote && message.kind !== 'flip', 'is-arriving': arrivingIds.has(message.id) }]"
+                    :class="[`msg-row--${message.kind}`, { 'is-compact': compactSet.has(index), 'msg-row--member': message.isMember, 'msg-row--member-visitor': message.isMember && !isRoomOwner(message), 'msg-row--member-reply': message.isMember && message.quote && message.kind !== 'flip', 'is-arriving': arrivingIds.has(message.id) }]"
                     @contextmenu.prevent="openMessageMenu($event, message)"
                   >
                     <template v-if="message.kind === 'system'">
@@ -1979,8 +2041,52 @@ watch([chatStatus, chatStatusText], () => {
                       </div>
                     </template>
                     <template v-else>
+                      <!-- 悬浮快捷操作条：hover 或键盘聚焦时浮在右上角（回复 / 复制 / 删除） -->
+                      <div v-if="hasQuickActions(message)" class="msg-actions" role="toolbar" aria-label="消息操作">
+                        <button
+                          v-if="canReplyMessage(message)"
+                          type="button"
+                          class="msg-action-btn"
+                          title="回复"
+                          :aria-label="`回复 ${message.nick || '用户'}`"
+                          @click="onQuickReply(message)"
+                        >
+                          <el-icon :size="13">
+                            <ChatDotRound />
+                          </el-icon>
+                        </button>
+                        <button
+                          v-if="copyHint(message)"
+                          type="button"
+                          class="msg-action-btn"
+                          :title="copyHint(message)"
+                          :aria-label="`${copyHint(message)}：${message.nick || '用户'}的消息`"
+                          @click="copyPrimary(message)"
+                        >
+                          <el-icon :size="13">
+                            <DocumentCopy />
+                          </el-icon>
+                        </button>
+                        <button
+                          v-if="canDeleteMessage(message)"
+                          type="button"
+                          class="msg-action-btn msg-action-btn--danger"
+                          title="删除"
+                          aria-label="删除消息"
+                          @click="confirmDeleteOwn(message)"
+                        >
+                          <el-icon :size="13">
+                            <Delete />
+                          </el-icon>
+                        </button>
+                      </div>
+
+                      <!-- 同人连续消息：隐藏重复头像，左侧占位处 hover 显示精简时刻 -->
+                      <span v-if="compactSet.has(index)" class="msg-avatar-spacer">
+                        <span class="msg-compact-time" :title="messageTime(message.msgTime)">{{ compactTime(message.msgTime) }}</span>
+                      </span>
                       <img
-                        v-if="message.avatar"
+                        v-else-if="message.avatar"
                         class="msg-avatar"
                         :src="avatarUrl(message.avatar)"
                         :alt="message.nick"
@@ -1988,25 +2094,12 @@ watch([chatStatus, chatStatusText], () => {
                       >
                       <span v-else class="msg-avatar msg-avatar--fallback">{{ message.nick.slice(0, 1) }}</span>
                       <div class="msg-main">
-                        <div class="msg-meta">
+                        <div v-if="!compactSet.has(index)" class="msg-meta">
                           <span class="msg-nick ellipsis">{{ message.nick || '用户' }}</span>
                           <span v-if="message.isMember" class="msg-member-tag">{{ isRoomOwner(message) ? '房主' : '成员' }}</span>
                           <!-- 等级徽章：房主标签与等级互斥展示，语义对齐弹幕气泡的 Lv 徽章 -->
                           <span v-else-if="message.level > 0" class="msg-level">Lv{{ message.level }}</span>
                           <span class="msg-time">{{ messageTime(message.msgTime) }}</span>
-                          <!-- hover 复制：压在时间戳上（绝对定位不占位），键盘可达；右键菜单是完整入口 -->
-                          <button
-                            v-if="copyHint(message)"
-                            type="button"
-                            class="msg-copy"
-                            :title="copyHint(message)"
-                            :aria-label="`${copyHint(message)}：${message.nick || '用户'}的消息`"
-                            @click="copyPrimary(message)"
-                          >
-                            <el-icon :size="12">
-                              <DocumentCopy />
-                            </el-icon>
-                          </button>
                         </div>
 
                         <!-- 引用块：被回复消息的摘要（昵称 + 内容），只读展示。
@@ -2297,6 +2390,7 @@ watch([chatStatus, chatStatusText], () => {
                 :avatar="selectedRoom.avatar"
                 :team-name="selectedRoom.teamName"
                 :team-color="selectedRoom.teamColor"
+                :official="selectedRoomOfficial"
                 :live="selectedRoom.live"
                 :pocket-followed="selectedPocketFollowed"
                 :local-followed="selectedLocalFollowed"
@@ -2305,6 +2399,7 @@ watch([chatStatus, chatStatusText], () => {
                 :pocket-unavailable="!!pocketFollowError"
                 @toggle-pocket-follow="togglePocketFollow"
                 @toggle-local-follow="toggleLocalFollow"
+                @open-detail="openMemberDetail(selectedRoom.userId, 'room')"
               />
               <RoomAlbum :messages="messages" :owner-name="selectedRoom?.nickname ?? ''" />
             </aside>
@@ -2352,6 +2447,16 @@ watch([chatStatus, chatStatusText], () => {
       :items="menuItems"
       @pick="onMenuPick"
       @close="closeMenu"
+    />
+
+    <!-- 成员详情抽屉：点右侧资料卡头像 / 昵称或「查看完整资料」打开，与直播 / 回放页共用同一组件 -->
+    <MemberDetailCard
+      :member="selectedMember"
+      :blocked="detailBlocked"
+      :followed="detailFollowed"
+      @close="closeMemberDetail"
+      @toggle-block="toggleBlockMember"
+      @toggle-follow="toggleFollowMember"
     />
   </div>
 </template>
@@ -2404,7 +2509,9 @@ watch([chatStatus, chatStatusText], () => {
     background-color 0.15s ease;
 }
 
-/* 软标签：队伍徽标 / 本地 / 临时 / 已关闭四个状态标记共用，色相由 --tag-color 给出 */
+/* 软标签：本地 / 临时 / 已关闭三个状态标记共用，色相由 --tag-color 给出。
+   队伍徽标由 components/rooms/TeamBadge.vue 独立实现，规格与此一致（淡底 + 淡描边），
+   那边跨不了组件边界不能直接 @extend，改形状时两处一起改 */
 %soft-tag {
   flex: none;
   padding: 0 6px;
@@ -3218,52 +3325,104 @@ watch([chatStatus, chatStatusText], () => {
   color: var(--el-text-color-placeholder);
 }
 
-/* hover 复制按钮：绝对定位压在时间戳上，不占位（否则每行的时刻都会向左缩一格）；
- * 自身有底色与描边，盖住时刻仍看得清。默认不可点，避免点到隐形按钮 */
-.msg-copy {
+/* 悬浮快捷操作条：hover 或键盘聚焦时浮在消息行右上角（回复 / 复制 / 删除） */
+.msg-actions {
   position: absolute;
-  top: 50%;
-  right: 0;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 18px;
-  padding: 0;
+  gap: 2px;
+  padding: 2px;
   border: 1px solid var(--el-border-color-lighter);
-  border-radius: var(--radius-xs);
-  color: var(--el-text-color-secondary);
+  border-radius: var(--radius-sm);
   background: var(--el-bg-color);
-  cursor: pointer;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 10%);
   opacity: 0;
   pointer-events: none;
-  transform: translateY(-50%);
-  transition:
-    opacity 0.15s ease,
-    color 0.15s ease,
-    border-color 0.15s ease;
+  transition: opacity 0.14s ease;
 
-  &:hover {
-    color: var(--brand-primary);
-    border-color: color-mix(in srgb, var(--brand-primary) 40%, var(--el-border-color-lighter));
+  .msg-row.is-compact & {
+    top: 5px;
   }
 }
 
-.msg-row:hover .msg-copy,
-.msg-copy:focus-visible {
+.msg-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  color: var(--el-text-color-secondary);
+  background: transparent;
+  cursor: pointer;
+  transition:
+    color 0.14s ease,
+    background-color 0.14s ease;
+
+  &:hover {
+    color: var(--color-rooms);
+    background: color-mix(in srgb, var(--color-rooms) 10%, transparent);
+  }
+
+  &--danger:hover {
+    color: var(--el-color-danger);
+    background: color-mix(in srgb, var(--el-color-danger) 10%, transparent);
+  }
+}
+
+.msg-row:hover .msg-actions,
+.msg-row:focus-within .msg-actions {
   opacity: 1;
   pointer-events: auto;
 }
 
-/* 按钮正好铺在时刻那一格上：显示时把时刻让开（保留占位），
- * 否则会从按钮边上露出半截时间戳，看着像渲染坏了 */
-.msg-row:hover .msg-time,
-.msg-row:focus-within .msg-time {
+/* 快捷条落在右上角时刻位：有快捷条的行在 hover/focus 时把时刻让开，避免文字穿帮 */
+.msg-row:has(.msg-actions):hover .msg-time,
+.msg-row:has(.msg-actions):focus-within .msg-time {
   visibility: hidden;
 }
 
+/* 聚合消息的左侧头像占位：保持气泡左对齐，hover 时淡入精简时刻 */
+.msg-avatar-spacer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: fluid(30px, 34px);
+  padding-top: 7px;
+}
+
+.msg-compact-time {
+  font-size: 10px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--el-text-color-placeholder);
+  opacity: 0;
+  user-select: none;
+  transition: opacity 0.14s ease;
+}
+
+.msg-row:hover .msg-compact-time,
+.msg-row:focus-within .msg-compact-time {
+  opacity: 1;
+}
+
+/* 同人连续消息：保留 8px 呼吸间距，同时比换人时的组间留白更紧凑 */
+.msg-row.is-compact {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .msg-copy {
+  .msg-row,
+  .msg-compact-time,
+  .msg-actions,
+  .msg-action-btn {
     transition: none;
   }
 }
@@ -3638,6 +3797,7 @@ watch([chatStatus, chatStatusText], () => {
   color: #fff;
   background: var(--brand-primary, var(--el-color-primary));
   box-shadow: var(--el-box-shadow-light);
+
   cursor: pointer;
 
   .el-icon {
@@ -3697,16 +3857,18 @@ watch([chatStatus, chatStatusText], () => {
   color: var(--el-text-color-secondary);
 }
 
-/* 天气标签：右栏头部（.main-head-name 旁）与本页左列条目共用同一外观。
-   条目已抽到 components/rooms/RoomListItem.vue，scoped 样式跨不过去，
-   那边有一份同样的定义；改形状时两处要一起改（与 %soft-tag 同步）。 */
-.room-team {
-  @extend %soft-tag;
+/* 头部队伍徽标本体在 components/rooms/TeamBadge.vue（三处共用），
+   这里只负责它在名字行里的落位与收缩 */
+.main-head-team {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
 
-  --tag-color: var(--tb-color, var(--brand-primary));
-
-  /* 队伍色只做淡底不加描边：它是身份标识，不像下面两个是状态提示 */
-  box-shadow: none;
+  :deep(.team-badge) {
+    max-width: 96px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 
 .room-temp-tag {

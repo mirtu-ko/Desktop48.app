@@ -26,7 +26,7 @@ import { trackEvent } from '@renderer/utils/umami'
 export type MemberActionFrom = 'card' | 'detail' | 'room'
 
 /** 详情抽屉所在页面（卡片路径不带） */
-export type MemberActionPage = 'members' | 'lives' | 'playbacks'
+export type MemberActionPage = 'members' | 'lives' | 'playbacks' | 'rooms'
 
 /** 页面维度仅在有值时上报 */
 function pageData(page?: MemberActionPage): { page?: MemberActionPage } {

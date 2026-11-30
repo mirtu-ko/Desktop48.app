@@ -112,9 +112,9 @@ describe('房间入口与关注要能分清来源', () => {
     expect(ROOMS.match(/toggleRoomPin\(/g) ?? []).toHaveLength(1)
   })
 
-  it('详情抽屉的关注/屏蔽带上页面维度：三处抽屉共用 from=detail', () => {
+  it('详情抽屉的关注/屏蔽带上页面维度：各处抽屉共用 from=detail', () => {
     expect(MEMBER_DETAIL).toContain('detailPage.value')
-    expect(MEMBER_DETAIL).toContain('detailPage.value = from === \'playback\' ? \'playbacks\' : \'lives\'')
+    expect(MEMBER_DETAIL).toContain('detailPage.value = from === \'playback\' ? \'playbacks\' : from === \'room\' ? \'rooms\' : \'lives\'')
     expect(MEMBERS).toContain('toggleFollowMember(m, \'detail\', \'members\')')
     expect(MEMBERS).toContain('toggleBlockMember(m, \'detail\', \'members\')')
   })

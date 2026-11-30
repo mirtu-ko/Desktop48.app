@@ -2146,6 +2146,7 @@ export function usePocketRooms() {
     chatStatusText,
     roomClosed,
     isRoomClosedOf,
+    isOfficialAccount,
     archiveChannelOf,
     historyExhausted,
     loadingMore,

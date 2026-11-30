@@ -181,6 +181,34 @@ describe('mergeMembers（两数据源合并的纯函数）', () => {
     expect(onlyTree.company).toBe('')
     expect(onlyTree.status).toBe(1)
   })
+
+  it('优先使用 allmembers.weibo_uid；明确为 0 / 空 / - 时直接视为无微博，不回退 starInfo.wbUid', () => {
+    const sampleTree: MemberTreeLike[] = [{
+      groupName: 'SNH48',
+      groupId: 10,
+      children: [{
+        teamName: 'TEAM SII',
+        children: [
+          { userId: 10, realName: '错号被官网零覆盖', wbUid: '2023050206' },
+          { userId: 11, realName: '官网有效覆盖口袋', wbUid: '1111111' },
+          { userId: 12, realName: '官网空串覆盖口袋', wbUid: '2023050206' },
+          { userId: 13, realName: '无官网记录用口袋', wbUid: '5460991756' },
+          { userId: 14, realName: '无官网记录且口袋无效', wbUid: '0' },
+        ],
+      }],
+    }]
+    const sampleAll: AllMemberItem[] = [
+      { pocket_id: '10', sname: '错号被官网零覆盖', weibo_uid: '0' },
+      { pocket_id: '11', sname: '官网有效覆盖口袋', weibo_uid: '5460991756' },
+      { pocket_id: '12', sname: '官网空串覆盖口袋', weibo_uid: '' },
+    ]
+    const result = mergeMembers(sampleTree, sampleAll)
+    expect(result.find(m => m.userId === 10)?.wbUid).toBe('')
+    expect(result.find(m => m.userId === 11)?.wbUid).toBe('5460991756')
+    expect(result.find(m => m.userId === 12)?.wbUid).toBe('')
+    expect(result.find(m => m.userId === 13)?.wbUid).toBe('5460991756')
+    expect(result.find(m => m.userId === 14)?.wbUid).toBe('')
+  })
 })
 
 /**
