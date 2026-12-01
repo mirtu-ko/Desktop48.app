@@ -11,8 +11,14 @@ const CROSTINI_CHECK = '[ -n "$SOMMELIER_VERSION" ] || [ -n "$SOMMELIER_VM_IDENT
  * 生成同名 shell 包装脚本。
  *
  * 参数必须在命令行上：Chromium 在 main 脚本执行前就解析完 ozone 后端，
- * `appendSwitch` / `relaunch` 都改不动它。`--no-sandbox` 不在此处理 ——
- * electron-builder 的 AppRun 已按 `unshare -Ur true` 实测结果决定是否追加。
+ * `appendSwitch` / `relaunch` 都改不动它。
+ *
+ * `--no-sandbox` 同理必须在脚本里补：legacy AppImage 工具集的 AppRun 会无条件追加，
+ * 但静态 runtime 工具集（toolsets.appimage >= 1.0.0）完全不加，而 Chrome 沙箱依赖
+ * user namespace（Ubuntu 23.10+ 的 AppArmor 限制）、SUID helper 或无 SUID 挂载三种路径，
+ * 构建期无法判定。这里按运行时探测结果决定，探测不到就退回无沙箱启动（可用性优先）。
+ *
+ * DESKTOP48_TEST_SANDBOX 仅供测试注入，产物运行时不会设置。
  */
 export function buildWrapperScript(binaryName) {
   return `#!/bin/sh
@@ -20,6 +26,23 @@ ${WRAPPER_MARKER}
 # 打包时由 scripts/after-pack.mjs 生成，真二进制是同目录的 ${binaryName}
 HERE="$(dirname "$(readlink -f "$0")")"
 EXTRA_ARGS=""
+
+# 与 Electron 自身的定位顺序一致：SUID 版 chrome-sandbox 须 root:root 且 setuid。
+# 先后用 \$() 取值 → dash 会 fork 子 shell，末尾的 exit 不会带倒主脚本。
+CHROME_SANDBOX="$HERE/chrome-sandbox"
+SANDBOX_OK=""
+if [ -n "\${DESKTOP48_TEST_SANDBOX-}" ]; then
+  [ "$DESKTOP48_TEST_SANDBOX" = "ok" ] && SANDBOX_OK=1
+elif [ -u "$CHROME_SANDBOX" ] && [ "$(stat -c '%u:%g' "$CHROME_SANDBOX")" = "0:0" ]; then
+  SANDBOX_OK=1
+elif [ "$(cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null)" = "0" ]; then
+  : # Debian/Ubuntu 显式关闭了非特权 user namespace
+elif [ -n "\${XDG_RUNTIME_DIR-}" ] && [ -f "\${XDG_RUNTIME_DIR}/chromium/.sandbox-ok" ]; then
+  SANDBOX_OK=1
+elif unshare -Ur true 2>/dev/null; then
+  SANDBOX_OK=1
+fi
+[ -n "$SANDBOX_OK" ] || EXTRA_ARGS="$EXTRA_ARGS --no-sandbox"
 
 if ${CROSTINI_CHECK}; then
   # sommelier 的 Wayland 路径不认识缩放与最大化，钉死 X11 才正常；用户自带开关则以用户为准
