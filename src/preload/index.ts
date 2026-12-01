@@ -1,6 +1,6 @@
 import type { AppConfig, ConfigKey, FloatTopmost } from '@common/app-config'
 import type { FeedbackInput } from '@common/feedback'
-import type { DanmakuBatch, FfmpegDownloadProgress, FloatPlayerKind, FloatPlayerPayload, IpcEventArgs, IpcEventChannel, IpcInvokeArgs, IpcInvokeChannel, IpcInvokeReturn, mainAPI, MemberDataContent, MemberFlagKind, MemberTeamPromotion, NetRequestOptions, PocketDanmakuBatch, PocketRoomBatch, PocketRoomReplyTarget, PocketUnreadBatch, RoomAlbumDownloadProgress, RoomAlbumDownloadSource, TaskSnapshot, UpdaterState } from './ipc-contract'
+import type { DanmakuBatch, FfmpegDownloadProgress, FloatPlayerKind, FloatPlayerPayload, IpcEventArgs, IpcEventChannel, IpcInvokeArgs, IpcInvokeChannel, IpcInvokeReturn, mainAPI, MemberDataContent, MemberFlagKind, MemberTeamPromotion, NetRequestOptions, PocketAuthState, PocketDanmakuBatch, PocketRoomBatch, PocketRoomReplyTarget, PocketUnreadBatch, RoomAlbumDownloadProgress, RoomAlbumDownloadSource, TaskSnapshot, UpdaterState } from './ipc-contract'
 import { contextBridge, ipcRenderer } from 'electron'
 
 /**
@@ -187,14 +187,18 @@ const api = {
   pocketLoginByToken: (token: string, mobile?: string) =>
     invokeIpc('pocketLoginByToken', token, mobile),
   pocketGetAuthState: () => invokeIpc('pocketGetAuthState'),
+  pocketGetLinkedAccounts: () => invokeIpc('pocketGetLinkedAccounts'),
+  pocketSwitchLinkedAccount: (userId: string) => invokeIpc('pocketSwitchLinkedAccount', userId),
   pocketLogout: () => invokeIpc('pocketLogout'),
   pocketGetChatroomId: (liveId: string) => invokeIpc('pocketGetChatroomId', liveId),
   pocketGetLiveResult: (liveId: string) => invokeIpc('pocketGetLiveResult', liveId),
   pocketVerifyLogin: () => invokeIpc('pocketVerifyLogin'),
   pocketCheckIn: () => invokeIpc('pocketCheckIn'),
-  pocketGetFollowedIds: () => invokeIpc('pocketGetFollowedIds'),
-  pocketFollowMember: (userId: number) => invokeIpc('pocketFollowMember', userId),
-  pocketUnfollowMember: (userId: number) => invokeIpc('pocketUnfollowMember', userId),
+  pocketGetFollowedIds: (account: string) => invokeIpc('pocketGetFollowedIds', account),
+  pocketGetConversations: (lastTime?: number) => invokeIpc('pocketGetConversations', lastTime),
+  pocketGetConversationMessages: (targetUserId: string, lastTime?: number) => invokeIpc('pocketGetConversationMessages', targetUserId, lastTime),
+  pocketFollowMember: (userId: number, account: string) => invokeIpc('pocketFollowMember', userId, account),
+  pocketUnfollowMember: (userId: number, account: string) => invokeIpc('pocketUnfollowMember', userId, account),
   pocketGetRoomChannel: (userId: number) => invokeIpc('pocketGetRoomChannel', userId),
   pocketGetRoomChannels: (userIds: number[]) => invokeIpc('pocketGetRoomChannels', userIds),
   pocketGetRoomPermissions: (channelId: string) => invokeIpc('pocketGetRoomPermissions', channelId),
@@ -214,6 +218,8 @@ const api = {
   // pocketAuthExpired 由 IpcEventMap 派生：主进程清失效凭证时广播
   pocketAuthExpired: (callback: () => void) =>
     onIpc('pocketAuthExpired', callback),
+  pocketAuthChanged: (callback: (_state: PocketAuthState) => void) =>
+    onIpc('pocketAuthChanged', callback),
 
   // 房间消息发送（QChat 圈组长连接）：对端 main/pocket48/pocket-room-qchat.ts
   pocketRoomQChatEnter: (serverId: string, channelId: string) => invokeIpc('pocketRoomQChatEnter', serverId, channelId),
