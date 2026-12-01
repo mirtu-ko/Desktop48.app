@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { PocketConversation, PocketDirectMessage } from '@preload/ipc-contract'
-import { ArrowRight, ChatDotRound, Message, Refresh } from '@element-plus/icons-vue'
+import { ChatDotRound, Message, Microphone, Refresh, VideoCamera } from '@element-plus/icons-vue'
 import RoomVoiceBar from '@renderer/components/rooms/RoomVoiceBar.vue'
+import LoginGate from '@renderer/components/ui/LoginGate.vue'
 import MessageVideo from '@renderer/components/ui/MessageVideo.vue'
 import { usePocketMessages } from '@renderer/composables/use-pocket-messages'
 import { useSettingsNav } from '@renderer/composables/use-settings-nav'
@@ -15,6 +16,13 @@ const { selected, conversations, history, selectConversation, reset } = usePocke
 const { openSettings } = useSettingsNav()
 const ready = ref(pocketAuthState.value.loggedIn)
 const active = ref(false)
+
+/** 登录引导卡片的功能提要（与房间页共用 LoginGate，只换文案与主题色） */
+const gatePoints = [
+  { icon: Message, label: '私信会话' },
+  { icon: Microphone, label: '语音消息' },
+  { icon: VideoCamera, label: '视频与翻牌' },
+]
 const sidebarList = ref<HTMLDivElement>()
 const historyList = ref<HTMLDivElement>()
 const { items: sessions, loading: sessionsLoading, error: sessionsError, cursor: sessionsCursor } = conversations
@@ -108,21 +116,15 @@ function isOutgoing(message: PocketDirectMessage) {
       </el-icon>
       <span>正在读取账号…</span>
     </div>
-    <div v-else-if="!pocketAuthState.loggedIn" class="message-gate">
-      <section class="message-panel message-login" aria-labelledby="message-login-heading">
-        <span class="icon-tile login-icon"><el-icon :size="24"><Message /></el-icon></span>
-        <h1 id="message-login-heading">
-          消息
-        </h1>
-        <p>登录口袋48账号后即可查看消息</p>
-        <el-button type="primary" round @click="openSettings">
-          去设置页登录
-          <el-icon class="el-icon--right">
-            <ArrowRight />
-          </el-icon>
-        </el-button>
-      </section>
-    </div>
+    <LoginGate
+      v-else-if="!pocketAuthState.loggedIn"
+      color="var(--color-messages)"
+      :icon="Message"
+      title="登录后查看消息"
+      description="消息页展示口袋48账号的私信会话，登录后可读文字、图片、语音、视频与翻牌问答。"
+      :points="gatePoints"
+      @login="openSettings()"
+    />
 
     <template v-else>
       <aside class="message-panel conversation-sidebar" aria-labelledby="conversation-heading">
@@ -527,30 +529,6 @@ time {
 }
 .message-placeholder {
   flex-direction: column;
-}
-
-.message-login {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding: 24px 32px;
-  text-align: center;
-
-  h1 {
-    margin: 0;
-    color: var(--el-text-color-primary);
-    font-size: 17px;
-  }
-
-  p {
-    margin: 0 0 4px;
-  }
-}
-
-.login-icon {
-  width: 42px;
-  height: 42px;
 }
 
 @media (max-width: 960px) {
