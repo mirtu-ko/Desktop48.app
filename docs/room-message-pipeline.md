@@ -1,6 +1,6 @@
 # 房间消息链路
 
-本文说明「房间」页的核心架构、跨进程边界、数据流与关键约束。与之并行的直播播放链路见 [live-playback-pipeline.md](./live-playback-pipeline.md)，房间发言与 QChat 协议细节见 [room-message-send.md](./room-message-send.md)。
+本文说明「房间」页的核心架构、跨进程边界、数据流与关键约束。与之并行的直播播放链路见 [live-playback-pipeline.md](./live-playback-pipeline.md)，私信「消息」页见 [message-box-pipeline.md](./message-box-pipeline.md)，房间发言与 QChat 协议细节见 [room-message-send.md](./room-message-send.md)。
 
 ## 1. 架构定位与分层
 

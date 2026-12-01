@@ -105,6 +105,10 @@ describe('消息页签的只读接口', () => {
       { messageType: 'AUDIO', content: { url: 'javascript:alert(1)' } },
       { messageType: 'FLIPCARD_ANSWER', content: { answerType: 2, text: wrapped } },
       { messageType: 'TEXT', content: { text: other } },
+      // answerType 才是翻牌语音的唯一判据：扩展名不对、甚至没有扩展名也要按语音播
+      { messageType: 'FLIPCARD_ANSWER', content: { answerType: 2, text: other } },
+      { messageType: 'FLIPCARD_ANSWER', content: { answerType: 2, text: JSON.stringify({ ...audio, url: '/noext' }) } },
+      { messageType: 'FLIPCARD_ANSWER', content: { answerType: 2, text: '语音已过期' } },
     ], lastTime: 0 } })
 
     const sessions = await getConversations()
@@ -118,6 +122,9 @@ describe('消息页签的只读接口', () => {
       ['[语音消息不可播放]', undefined],
       ['[翻牌回答·语音]', attachment],
       [other, undefined],
+      ['[翻牌回答·语音]', { ...attachment, url: url.replace('.aac', '.jpg') }],
+      ['[翻牌回答·语音]', { ...attachment, url: 'https://mp4.48.cn/noext' }],
+      ['[翻牌回答·语音不可播放]', undefined],
     ])
   })
 
@@ -162,7 +169,7 @@ describe('消息页签的只读接口', () => {
     const result = await getConversationMessages('123')
     expect(result.items.map(row => [row.senderId, row.senderName, row.senderIsClub, row.text])).toEqual([
       ['123', '用户', false, '[翻牌提问·媒体]'],
-      ['456', '俱乐部', true, '[翻牌回答·媒体]'],
+      ['456', '俱乐部', true, '[翻牌回答·语音]'],
       ['123', '', false, '文字回答'],
     ])
   })
