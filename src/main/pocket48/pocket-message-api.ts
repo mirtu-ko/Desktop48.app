@@ -36,6 +36,14 @@ function mediaUrl(value: unknown, base = 'https://mp4.48.cn'): URL | undefined {
   return url && !url.username && !url.password && isAllowedUrl(url.href) ? url : undefined
 }
 
+/**
+ * 翻牌回答的载体：1 文字 / 2 语音 / 3 视频。
+ * 来源：口袋48 7.1.44 `BoxQaIncomingMediaMsgVH`——answerType 为 2 时切语音条，为 3 时切视频播放面。
+ * 服务端据此声明载体，URL 是否带音频/视频扩展名不作判据（CDN 会给出签名路径或错扩展名）。
+ */
+const FLIP_ANSWER_AUDIO = 2
+const FLIP_ANSWER_VIDEO = 3
+
 const audioExtension = /\.(?:aac|m4a|mp3|wav|ogg|opus|amr|flac)$/i
 const videoExtension = /\.(?:mp4|mov|m4v|webm)$/i
 
@@ -149,10 +157,12 @@ export async function getConversationMessages(targetUserId: string, lastTime = 0
     const content = isRecord(entry.content) ? entry.content : {}
     const type = entry.messageType
     const image = type === 'IMAGE' ? text(content.image) : ''
-    const typedAudio = type === 'AUDIO'
     const flipLabel = type === 'FLIPCARD_QUESTION' ? '翻牌提问' : type === 'FLIPCARD_ANSWER' ? '翻牌回答' : ''
+    const flipAnswer = type === 'FLIPCARD_ANSWER'
     const answerType = natural(content.answerType)
-    const typedVideo = type === 'VIDEO' || (type === 'FLIPCARD_ANSWER' && answerType === 3)
+    // 翻牌回答的载体由 answerType 决定（与 Android 一致），不靠扩展名猜测
+    const typedAudio = type === 'AUDIO' || (flipAnswer && answerType === FLIP_ANSWER_AUDIO)
+    const typedVideo = type === 'VIDEO' || (flipAnswer && answerType === FLIP_ANSWER_VIDEO)
     const media = mediaRecord(content.text)
     const audio = image || typedVideo ? undefined : messageAudio(media, typedAudio) ?? (typedAudio ? messageAudio(content, true) : undefined)
     const video = image || audio || typedAudio
@@ -164,12 +174,16 @@ export async function getConversationMessages(targetUserId: string, lastTime = 0
       body = ''
     else if (!body && !image && !video)
       body = '[消息内容不可预览]'
-    if (typedAudio && !audio)
+    if (type === 'AUDIO' && !audio)
       body = '[语音消息不可播放]'
     if (type === 'VIDEO' && !video)
       body = '[视频消息不可播放]'
-    if (flipLabel && (answerType > 1 || video))
-      body = `[${flipLabel}·${video ? '视频' : audio ? '语音' : '媒体'}]`
+    if (flipLabel && (answerType > 1 || video || audio)) {
+      // 回答的载体由 answerType 声明，解析不出附件时补「不可播放」；提问没这一约定，仍按解析结果命名
+      const declared = !flipAnswer ? '' : answerType === FLIP_ANSWER_AUDIO ? '语音' : answerType === FLIP_ANSWER_VIDEO ? '视频' : ''
+      const kind = video ? '视频' : audio ? '语音' : declared || '媒体'
+      body = `[${flipLabel}·${kind}${audio || video || !declared ? '' : '不可播放'}]`
+    }
     items.push({
       id: toMessageId(entry.messageId),
       senderId: toMessageId(user ? user.userId : club ? club.clubId : entry.userId),
