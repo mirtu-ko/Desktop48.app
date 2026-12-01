@@ -73,6 +73,7 @@ const api = {
   // 线上返回 string；键值关联在此断言
   getConfig: <K extends ConfigKey>(key: K) => invokeIpc('getConfig', key) as Promise<AppConfig[K]>,
   setConfig: <K extends ConfigKey>(key: K, value: AppConfig[K]) => invokeIpc('setConfig', key, value),
+  danmakuRetainedCountChanged: (callback: (count: number) => void) => onIpc('danmakuRetainedCountChanged', callback),
 
   // ===== 文件系统与目录 =====
   // 对端：main/ipc/register-system-ipc.ts（相册下载在 main/pocket48/room-album-download.ts）

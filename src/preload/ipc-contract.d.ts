@@ -922,6 +922,7 @@ type TaskEventMap = {
 }
 
 export type IpcEventMap = {
+  danmakuRetainedCountChanged: [count: number]
   ffmpegDownloadProgress: [progress: FfmpegDownloadProgress]
   /** 相册批量下载逐张进度，仅回推发起窗口 */
   roomAlbumDownloadProgress: [progress: RoomAlbumDownloadProgress]

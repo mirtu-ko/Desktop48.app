@@ -2,7 +2,9 @@
 import type { BilibiliCookieStatus, BilibiliCookieValidation } from '@preload/ipc-contract'
 import type { useAppConfig } from '@renderer/composables/use-app-config'
 import type { useFfmpegSetup } from '@renderer/composables/use-ffmpeg-setup'
-import { Cpu, Folder, Position, VideoPlay } from '@element-plus/icons-vue'
+import { MAX_DANMAKU_ITEMS } from '@common/app-config'
+import { ChatDotRound, Cpu, Folder, Position, VideoPlay } from '@element-plus/icons-vue'
+import { useDanmakuRetention } from '@renderer/composables/use-danmaku-retention'
 import { describeFfmpegProblem } from '@renderer/composables/use-ffmpeg-setup'
 import { BILIBILI_GLYPH } from '@renderer/data/setting-links'
 import { floatTopmost, setFloatTopmost } from '@renderer/stores/float-topmost'
@@ -12,7 +14,7 @@ import { ElMessage } from 'element-plus'
 import { computed, onMounted, ref } from 'vue'
 
 /**
- * 播放与文件组：下载目录、FFmpeg、置顶策略。
+ * 播放与文件组：下载目录、弹幕驻留、公演直播源、FFmpeg、置顶策略。
  * 状态都在外部 composable / store，本组件只做模板接线与提示。
  * 缓存占用归「应用」组（见 SettingApp.vue）：那是应用级维护。
  * ⚠️ composable 返回普通对象、内部 ref 不会自动解包，需解构到 setup 顶层。
@@ -29,6 +31,20 @@ const {
   showLiveSource,
   setShowLiveSource,
 } = props.appConfig
+
+const retainedCount = useDanmakuRetention()
+
+async function setRetainedCount(value: number | null | undefined) {
+  if (value == null || value === retainedCount.value)
+    return
+  try {
+    await window.mainAPI.setConfig('danmakuRetainedCount', String(value))
+  }
+  catch {
+    ElMessage.error('保存弹幕驻留条数失败')
+  }
+}
+
 // 置顶能力：Crostini 的窗口管理器不采信置顶请求，这行要能说明「为什么不生效」
 void ensureTopmostSupport()
 const {
@@ -304,6 +320,36 @@ onMounted(() => {
         >
           选择
         </el-button>
+      </div>
+    </div>
+  </section>
+
+  <section class="setting-card glass-card">
+    <div class="setting-row">
+      <span
+        class="row-icon icon-tile"
+        :style="{ '--tile-color': 'var(--color-lives)' }"
+      >
+        <el-icon><ChatDotRound /></el-icon>
+      </span>
+      <div class="row-text row-text--fluid">
+        <div class="row-title">
+          弹幕驻留条数
+        </div>
+        <div class="row-desc">
+          直播和个人回放最多保留最近 {{ MAX_DANMAKU_ITEMS }} 条弹幕。设为 0 时，弹幕显示 6 秒后消失。
+        </div>
+      </div>
+      <div class="row-actions">
+        <el-input-number
+          :model-value="retainedCount"
+          :min="0"
+          :max="MAX_DANMAKU_ITEMS"
+          :precision="0"
+          :value-on-clear="0"
+          aria-label="弹幕驻留条数"
+          @change="setRetainedCount"
+        />
       </div>
     </div>
   </section>

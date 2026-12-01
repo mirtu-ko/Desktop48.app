@@ -2,6 +2,7 @@
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { useDanmakuLayer } from '@renderer/composables/use-danmaku-layer'
 import { findBarrageIndex } from '@renderer/composables/use-danmaku-overlay'
+import { useDanmakuRetention } from '@renderer/composables/use-danmaku-retention'
 import useMediaDownload from '@renderer/composables/use-media-download'
 import { useMediaShortcuts } from '@renderer/composables/use-media-shortcuts'
 import { usePlaybackDanmaku } from '@renderer/composables/use-playback-danmaku'
@@ -125,8 +126,10 @@ const {
 watch(playing, value => emit('playing', value))
 
 // 弹幕以「左下角玻璃条」呈现
+const retainedCount = useDanmakuRetention()
 const danmaku = usePlaybackDanmaku({
   getMedia: getActiveMediaElement,
+  getRetainedCount: () => props.source === 'open' ? 0 : retainedCount.value,
 })
 const {
   currentTime,

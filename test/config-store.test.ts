@@ -41,6 +41,21 @@ describe('configStore 配置读写', () => {
     expect(readConfigFile(configPath)).toEqual(CONFIG_DEFAULTS)
   })
 
+  it('弹幕默认不驻留，保存后重启保留条数，非法值不会覆盖已保存的设置', () => {
+    const store = new ConfigStore(configPath)
+    store.init()
+    expect(store.getConfig('danmakuRetainedCount')).toBe('0')
+    store.setConfig('danmakuRetainedCount', '30')
+    for (const invalid of ['-1', '2.5', '31', '', 'NaN'])
+      expect(() => store.setConfig('danmakuRetainedCount', invalid)).toThrow('Invalid config value')
+
+    const reopened = new ConfigStore(configPath)
+    reopened.init()
+    expect(reopened.getConfig('danmakuRetainedCount')).toBe('30')
+    reopened.setConfig('danmakuRetainedCount', '0')
+    expect(readConfigFile(configPath).danmakuRetainedCount).toBe('0')
+  })
+
   it('init 注入的平台默认值会作为未设置配置的初值', () => {
     const store = new ConfigStore(configPath)
     store.init({ downloadDirectory: '/System/Downloads' })

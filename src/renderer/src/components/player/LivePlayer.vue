@@ -9,6 +9,7 @@ import { POCKET_DANMAKU_MAX_LENGTH } from '@common/live-danmaku'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { useBilibiliRoom } from '@renderer/composables/use-bilibili-room'
 import { useDanmakuLayer } from '@renderer/composables/use-danmaku-layer'
+import { useDanmakuRetention } from '@renderer/composables/use-danmaku-retention'
 import { useLiveDanmaku } from '@renderer/composables/use-live-danmaku'
 import { useLivePlayer } from '@renderer/composables/use-live-player'
 import { useLiveSession } from '@renderer/composables/use-live-session'
@@ -457,7 +458,9 @@ async function handleDisableSpeak(notice: PocketDisableNotice) {
   }
 }
 
+const retainedCount = useDanmakuRetention()
 const { danmakuItems, stop: stopDanmaku, sendBarrage, pocketStatus } = useLiveDanmaku({
+  getRetainedCount: () => retainedCount.value,
   roomId: () => danmakuRoomId.value,
   liveId: () => props.liveId,
   pocketRoomId: () => pocketChatroomId.value,

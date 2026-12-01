@@ -1,5 +1,6 @@
 import type { DanmakuEmoteMap } from '@common/live-danmaku'
 import type { DanmakuSegment } from '@renderer/utils/danmaku-content'
+import { MAX_DANMAKU_ITEMS } from '@common/app-config'
 import { splitDanmakuContent } from '@renderer/utils/danmaku-content'
 import { shallowRef } from 'vue'
 
@@ -23,18 +24,20 @@ export interface DanmakuOverlayItem {
   /** 发送者等级；缺省不显示等级徽章 */
   level?: number
   segments: DanmakuSegment[]
+  // 气泡可被回收的时刻，使用宿主的时间轴
   expireAt: number
 }
 
 interface UseDanmakuOverlayOptions {
   /** 全量弹幕数据源（按 seconds 升序） */
   getEntries: () => DanmakuOverlayEntry[]
+  /** 没有新弹幕时保留最近几条气泡 */
+  getRetainedCount?: () => number
 }
 
 // 与录播分开：两边密度差一个数量级，要能各自调
 const PLAYBACK_DISPLAY_SECONDS = 6
 const LIVE_DISPLAY_SECONDS = 6
-const MAX_ITEMS = 30
 
 /** 二分查找第一条 seconds >= target 的弹幕下标 */
 export function findBarrageIndex(entries: Array<{ seconds: number }>, target: number): number {
@@ -51,12 +54,12 @@ export function findBarrageIndex(entries: Array<{ seconds: number }>, target: nu
 }
 
 /**
- * 掐掉数组尾部已过期的气泡（最新一条在 [0]）。只在宿主推进时调用，故暂停 / seek 期间不回收。
- * 一条都没过期时返回原数组：引用不变，shallowRef 不触发重渲染。
+ * 掐掉数组尾部已过期的气泡（最新一条在 [0]），保留指定数量的最新气泡。
+ * 无需移除时原样返回同一个数组：引用不变，shallowRef 不触发重渲染。
  */
-function dropExpired(items: DanmakuOverlayItem[], time: number): DanmakuOverlayItem[] {
+function dropExpired(items: DanmakuOverlayItem[], time: number, retainedCount = 0): DanmakuOverlayItem[] {
   let drop = 0
-  while (drop < items.length && items[items.length - 1 - drop].expireAt < time)
+  while (drop < items.length - retainedCount && items[items.length - 1 - drop].expireAt < time)
     drop++
   return drop > 0 ? items.slice(0, items.length - drop) : items
 }
@@ -66,7 +69,7 @@ function dropExpired(items: DanmakuOverlayItem[], time: number): DanmakuOverlayI
  * 不自带渲染循环，宿主在 timeupdate 调 advanceTo 推进，seek/重播走 seekTo。
  */
 export function useDanmakuOverlay(options: UseDanmakuOverlayOptions) {
-  const { getEntries } = options
+  const { getEntries, getRetainedCount = () => 0 } = options
 
   // 可见气泡，[0] 为最新；旧的自数组尾部挤出
   const items = shallowRef<DanmakuOverlayItem[]>([])
@@ -85,7 +88,7 @@ export function useDanmakuOverlay(options: UseDanmakuOverlayOptions) {
       segments: splitDanmakuContent(entry.content, entry.emots),
       expireAt: entry.seconds + PLAYBACK_DISPLAY_SECONDS,
     }
-    items.value = [item, ...items.value].slice(0, MAX_ITEMS)
+    items.value = [item, ...items.value].slice(0, MAX_DANMAKU_ITEMS)
   }
 
   function processUpTo(time: number) {
@@ -99,16 +102,17 @@ export function useDanmakuOverlay(options: UseDanmakuOverlayOptions) {
   /** 推进进度（timeupdate 唯一入口）；反向跳转一律走 seekTo */
   function advanceTo(time: number) {
     processUpTo(time)
-    items.value = dropExpired(items.value, time)
+    items.value = dropExpired(items.value, time, getRetainedCount())
   }
 
   /**
-   * seek / 重播统一入口：游标定位到「展示窗口起点」而非目标时刻，再由 advanceTo 把窗口内
-   * 仍在展示期的弹幕填回 —— 否则拖到密集处会先空窗 PLAYBACK_DISPLAY_SECONDS 秒。
+   * seek / 重播时恢复展示窗口内的弹幕。启用保留时，从窗口起点再往前取几条，
+   * 确保跳到长时间无新弹幕的位置时也能恢复当时可见的气泡。
    */
   function seekTo(time: number) {
     items.value = []
-    cursor = findBarrageIndex(getEntries(), time - PLAYBACK_DISPLAY_SECONDS)
+    const windowStart = findBarrageIndex(getEntries(), time - PLAYBACK_DISPLAY_SECONDS)
+    cursor = Math.max(0, windowStart - getRetainedCount())
     advanceTo(time)
   }
 
@@ -132,7 +136,7 @@ const MAX_PENDING = 300
  * 直播弹幕叠加层引擎。与录播引擎的关键差别：条目到达即排入待投放队列，不保留历史条目 ——
  * 录播用游标索引数组，头部裁剪会让游标错位，两者不能共用同一份状态。
  */
-export function useLiveDanmakuOverlay() {
+export function useLiveDanmakuOverlay(getRetainedCount: () => number = () => 0) {
   // 可见气泡，[0] 为最新；旧的自数组尾部挤出
   const items = shallowRef<DanmakuOverlayItem[]>([])
   let pending: PendingDanmaku[] = []
@@ -184,11 +188,11 @@ export function useLiveDanmakuOverlay() {
           segments: item.segments,
           expireAt: time + LIVE_DISPLAY_SECONDS,
         }))
-        items.value = [...spawned, ...items.value].slice(0, MAX_ITEMS)
+        items.value = [...spawned, ...items.value].slice(0, MAX_DANMAKU_ITEMS)
       }
     }
 
-    items.value = dropExpired(items.value, time)
+    items.value = dropExpired(items.value, time, getRetainedCount())
   }
 
   /** 会话切换时清空：时间轴原点会重置，遗留的待投放弹幕在新轴上全是错时刻 */

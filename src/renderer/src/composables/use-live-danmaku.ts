@@ -20,6 +20,7 @@ const SELF_ECHO_TTL_MS = 10_000
  * 不做延迟补偿 —— 48 官方源的画面比 B 站推送更早，到手即投放才对得齐；失败静默降级，只提示一次。
  */
 export function useLiveDanmaku(options: {
+  getRetainedCount?: () => number
   /** B 站房间号；undefined = 个人直播，无此源 */
   roomId: () => number | undefined
   /** 真 liveId（非聊天室 ID）：消息扩展里的 liveId 串扰过滤要用它 */
@@ -38,7 +39,7 @@ export function useLiveDanmaku(options: {
   /** 连麦/PK 换流（INFORM_PULL_STREAM）：宿主拉详情重建流 */
   onLiveRestream?: () => void
 }) {
-  const { items: danmakuItems, push, tick, reset } = useLiveDanmakuOverlay()
+  const { items: danmakuItems, push, tick, reset } = useLiveDanmakuOverlay(options.getRetainedCount)
 
   /** 会话起点（毫秒）：把墙钟折成引擎认得的秒数轴 */
   let originMs = 0
@@ -97,9 +98,11 @@ export function useLiveDanmaku(options: {
   }
 
   function stopPocket() {
-    // 按当前房间断开：在册会话由 service 层管理，destroy 幂等
-    if (activePocketRoomId)
+    // 按当前房间断开：在途/已建会话都由 service 层在册管理，destroy 幂等
+    if (activePocketRoomId) {
       disconnectPocketChatroom(activePocketRoomId)
+      reset()
+    }
     activePocketRoomId = ''
     pocketStatus.value = 'disconnected'
     pocketReceivedCount = 0
@@ -185,8 +188,12 @@ export function useLiveDanmaku(options: {
     if (!roomId)
       throw new Error('互动消息未连接，请稍后再试')
     const text = content.trim()
-    const result = await sendPocketBarrage(roomId, options.liveId?.() || '', text)
-    // 服务端收下即先上屏：上行不保证回推，只等 13/7 会像什么都没发生。
+    const liveId = options.liveId?.() || ''
+    const result = await sendPocketBarrage(roomId, liveId, text)
+    if (roomId !== activePocketRoomId || liveId !== (options.liveId?.() || ''))
+      return
+    // 服务端收下即先上屏：聊天室上行不保证把自己发的消息回推，
+    // 只等 13/7 会让「已发送」变成屏幕上什么都没发生。
     // 认领依据记全（消息 ID + 本人口袋 userId）：正文相同不构成「这条是我发的」
     pendingSelfEcho.push({
       uuid: result.uuid,

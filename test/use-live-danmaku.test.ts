@@ -75,7 +75,7 @@ function createMainApi() {
   }
 }
 
-function setup(options: { roomId?: number, pocketRoomId?: string, liveId?: string, enabled?: boolean } = {}) {
+function setup(options: { roomId?: number, pocketRoomId?: string, liveId?: string, enabled?: boolean, retainedCount?: number } = {}) {
   const roomId = ref(options.roomId)
   const pocketRoomId = ref(options.pocketRoomId)
   const enabled = ref(options.enabled ?? true)
@@ -91,6 +91,7 @@ function setup(options: { roomId?: number, pocketRoomId?: string, liveId?: strin
 
   const scope = effectScope()
   const danmaku = scope.run(() => useLiveDanmaku({
+    getRetainedCount: () => options.retainedCount ?? 0,
     roomId: () => roomId.value,
     pocketRoomId: () => pocketRoomId.value,
     liveId: () => options.liveId ?? '',
@@ -326,8 +327,8 @@ describe('useLiveDanmaku / 投放节拍与回收', () => {
     expect(danmakuItems.value.map(item => item.content)).toEqual(['后到', '先到'])
   })
 
-  it('展示时长到期后回收（默认 6 秒）', async () => {
-    const { api, danmakuItems } = setup({ roomId: 48 })
+  it('没有新弹幕时继续显示最近的气泡', async () => {
+    const { api, danmakuItems } = setup({ roomId: 48, retainedCount: 1 })
     api.finishHandshake(true)
     await flushMicrotasks()
 
@@ -335,12 +336,8 @@ describe('useLiveDanmaku / 投放节拍与回收', () => {
     vi.advanceTimersByTime(250)
     expect(danmakuItems.value).toHaveLength(1)
 
-    // 到期时刻（投放 + 6 秒）仍保留，越过才回收
-    vi.advanceTimersByTime(6000)
-    expect(danmakuItems.value).toHaveLength(1)
-
-    vi.advanceTimersByTime(250)
-    expect(danmakuItems.value).toHaveLength(0)
+    vi.advanceTimersByTime(60_000)
+    expect(danmakuItems.value.map(item => item.content)).toEqual(['hi'])
   })
 
   it('关掉再打开会清空堆叠（时间轴原点已重置，旧时刻全是错的）', async () => {
@@ -412,8 +409,8 @@ describe('useLiveDanmaku / 自发弹幕回推认领', () => {
   /** 每个用例自己收摊：泄漏实例会留着 watch 与节拍，后被登录态变化唤醒 */
   const stops: Array<() => void> = []
 
-  function setupPocket() {
-    const ctx = setup({ pocketRoomId: 'room-9', liveId: 'live-9' })
+  function setupPocket(retainedCount = 0) {
+    const ctx = setup({ pocketRoomId: 'room-9', liveId: 'live-9', retainedCount })
     stops.push(ctx.stop)
     return ctx
   }
@@ -455,6 +452,27 @@ describe('useLiveDanmaku / 自发弹幕回推认领', () => {
 
     expect(danmakuItems.value.map(item => item.content)).toEqual(['666'])
     expect(pocketStub.send).toHaveBeenCalledWith('room-9', 'live-9', '666')
+  })
+
+  it('切换聊天室清空保留的气泡，旧房间的发送回执不会补上屏', async () => {
+    const { danmakuItems, pocketRoomId, sendBarrage } = setupPocket(1)
+    await sendBarrage('旧消息')
+    vi.advanceTimersByTime(10_000)
+    expect(danmakuItems.value.map(item => item.content)).toEqual(['旧消息'])
+
+    let finishSending!: (result: { uuid: string, time: number }) => void
+    pocketStub.send.mockImplementationOnce(() => new Promise((resolve) => {
+      finishSending = resolve
+    }))
+    const sending = sendBarrage('待回执')
+    pocketRoomId.value = 'room-10'
+    await nextTick()
+    expect(danmakuItems.value).toHaveLength(0)
+
+    finishSending({ uuid: 'late', time: 0 })
+    await sending
+    vi.advanceTimersByTime(250)
+    expect(danmakuItems.value).toHaveLength(0)
   })
 
   it('他人发的同文消息不会被认领吞掉', async () => {
