@@ -4,6 +4,7 @@
  */
 import type { PocketRoomReplyTarget } from '@preload/ipc-contract'
 import type { IpcMainInvokeEvent } from 'electron'
+import { pocketAccountKey } from '../../common/pocket-accounts'
 import * as pocketAuth from '../pocket48/pocket-auth'
 import {
   handlePocketDanmakuSend,
@@ -20,6 +21,17 @@ import {
 import * as pocketUnread from '../pocket48/pocket-unread'
 import { broadcastIpc } from './send'
 import { handleTraced } from './trace'
+
+function checkFollowAccount(account: string): void {
+  if (account !== pocketAccountKey(pocketAuth.getAuthState()))
+    throw new Error('口袋账号已切换，请重试')
+}
+
+function resetAccountConnections(): void {
+  resetPocketDanmakuSessions()
+  resetRoomQChatSessions()
+  pocketUnread.clearAccountUnread()
+}
 
 export function registerPocketIPC(): void {
   // token 失效清凭证时广播各窗口：渲染层 pocket-auth 镜像同步复位，
@@ -50,12 +62,19 @@ export function registerPocketIPC(): void {
     mobile?: string,
   ) => pocketAuth.loginByToken(token, mobile))
   handleTraced('pocketGetAuthState', () => pocketAuth.getAuthState())
+  handleTraced('pocketGetLinkedAccounts', () => pocketAuth.getLinkedAccounts())
+  handleTraced('pocketSwitchLinkedAccount', async (_event, userId) => {
+    const previous = pocketAuth.getAuthState()
+    const state = await pocketAuth.switchLinkedAccount(userId)
+    if (previous.userId !== state.userId || previous.savedAt !== state.savedAt) {
+      resetAccountConnections()
+      broadcastIpc('pocketAuthChanged', state)
+    }
+    return state
+  })
   handleTraced('pocketLogout', () => {
     // 凭证既然要删，按该凭证建立的聊天室长连接（含进房身份）也一并断掉
-    resetPocketDanmakuSessions()
-    resetRoomQChatSessions()
-    // 未读即刻清空广播，不等下一轮 60s 检测
-    pocketUnread.clearAccountUnread()
+    resetAccountConnections()
     return pocketAuth.logout()
   })
   // IM 凭据（accid + imToken）不设 IPC 通道：渲染层零调用方，token 不应出主进程
@@ -67,12 +86,21 @@ export function registerPocketIPC(): void {
     pocketAuth.getLiveResult(liveId))
   handleTraced('pocketVerifyLogin', () => pocketAuth.verifyLogin())
   handleTraced('pocketCheckIn', () => pocketAuth.checkIn())
-  // 关注列表（账号维度）：拉取 + 桌面端 toggle 双写；失败以 reject 报错，调用方静默降级
-  handleTraced('pocketGetFollowedIds', () => pocketAuth.getFollowedIds())
-  handleTraced('pocketFollowMember', (_event: IpcMainInvokeEvent, userId: number) =>
-    pocketAuth.followMember(userId))
-  handleTraced('pocketUnfollowMember', (_event: IpcMainInvokeEvent, userId: number) =>
-    pocketAuth.unfollowMember(userId))
+  // 账号身份在读取凭证前校验，避免排队的旧 IPC 请求作用到新账号。
+  handleTraced('pocketGetFollowedIds', (_event, account) => {
+    checkFollowAccount(account)
+    return pocketAuth.getFollowedIds()
+  })
+  handleTraced('pocketGetConversations', (_event, lastTime) => pocketAuth.getConversations(lastTime))
+  handleTraced('pocketGetConversationMessages', (_event, targetUserId, lastTime) => pocketAuth.getConversationMessages(targetUserId, lastTime))
+  handleTraced('pocketFollowMember', (_event, userId, account) => {
+    checkFollowAccount(account)
+    return pocketAuth.followMember(userId)
+  })
+  handleTraced('pocketUnfollowMember', (_event, userId, account) => {
+    checkFollowAccount(account)
+    return pocketAuth.unfollowMember(userId)
+  })
   // 成员房间（口袋 App「房间」频道留言流，非直播间弹幕）：频道解析 + 历史消息拉取
   // 渲染层进房必走这里，顺手用实时解析结果校正未读缓存：成员换房后旧频道的未读不会一直挂着
   handleTraced('pocketGetRoomChannel', async (_event: IpcMainInvokeEvent, userId: number) => {

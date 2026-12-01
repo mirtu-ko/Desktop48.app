@@ -14,6 +14,7 @@ import type { FeedbackInput, FeedbackMetaResponse } from '@common/feedback'
 import type { LiveDanmaku } from '@common/live-danmaku'
 import type { MemberFlag, MemberFlagKind } from '@common/member-flags'
 import type { MemberTeamPromotion } from '@common/member-team-promotion'
+import type { PocketAccountList } from '@common/pocket-accounts'
 import type { AllMemberItem, MemberDataContent, OfficialInfoItem, StarAdjunctItem, StarInfoItem } from '../main/data'
 import type { FfmpegProblem, FfmpegSource, FfmpegStatus } from '../main/ffmpeg/ffmpeg-process'
 import type { TaskSnapshot } from '../main/ffmpeg/task-registry'
@@ -37,6 +38,33 @@ export interface NetResponse {
   status: number
   body: string
   headers: Record<string, string>
+}
+
+export interface PocketConversation {
+  id: string
+  targetUserId: string
+  name: string
+  avatar: string
+  preview: string
+  timestamp: number
+  unreadCount: number
+}
+
+export interface PocketDirectMessage {
+  id: string
+  senderId: string
+  senderName: string
+  senderIsClub: boolean
+  text: string
+  image: string
+  audio?: { url: string, duration: number }
+  video?: { url: string, poster?: string }
+  timestamp: number
+}
+
+export interface PocketMessagePage<T> {
+  items: T[]
+  lastTime: number
 }
 
 // 网络诊断结果随契约一起暴露（渲染端设置页诊断列表消费）
@@ -666,6 +694,10 @@ interface StaticIpcInvokeMap {
   pocketLoginByToken: InvokeSpec<[token: string, mobile?: string], PocketAuthState>
   /** 当前登录态（读本地凭证，不做网络校验） */
   pocketGetAuthState: InvokeSpec<[], PocketAuthState>
+  /** 当前登录账号绑定的主号和小号；只返回展示资料 */
+  pocketGetLinkedAccounts: InvokeSpec<[], PocketAccountList>
+  /** 切换至当前账号绑定的身份，并返回新的脱敏登录态 */
+  pocketSwitchLinkedAccount: InvokeSpec<[userId: string], PocketAuthState>
   /** 退出登录：删除本地凭证 */
   pocketLogout: InvokeSpec<[], void>
   /** 取直播的聊天室 id（需登录，无 token 的详情接口拿不到）；未登录返回空串，过期 reject */
@@ -681,11 +713,13 @@ interface StaticIpcInvokeMap {
   /** 每日签到；重复签到 / 网络异常等失败以 reject 报错 */
   pocketCheckIn: InvokeSpec<[], PocketCheckInResult>
   /** 拉取账号关注成员 ID 列表（只给 ID，详情由本地成员树解析）；未登录空数组，过期 reject */
-  pocketGetFollowedIds: InvokeSpec<[], number[]>
+  pocketGetFollowedIds: InvokeSpec<[account: string], number[]>
+  pocketGetConversations: InvokeSpec<[lastTime?: number], PocketMessagePage<PocketConversation>>
+  pocketGetConversationMessages: InvokeSpec<[targetUserId: string, lastTime?: number], PocketMessagePage<PocketDirectMessage>>
   /** 关注成员（桌面端 toggle 双写）；失败 reject，调用方静默降级 */
-  pocketFollowMember: InvokeSpec<[userId: number], void>
+  pocketFollowMember: InvokeSpec<[userId: number, account: string], void>
   /** 取消关注成员（桌面端 toggle 双写）；失败 reject，调用方静默降级 */
-  pocketUnfollowMember: InvokeSpec<[userId: number], void>
+  pocketUnfollowMember: InvokeSpec<[userId: number, account: string], void>
   /** 解析成员的房间频道（口袋 App「房间」留言流用，非直播间弹幕）；未登录返回空频道，过期 reject */
   pocketGetRoomChannel: InvokeSpec<[userId: number], PocketRoomChannel>
   /**
@@ -822,6 +856,7 @@ export type IpcEventMap = {
   openRoomFromTray: [userId: number]
   /** 登录凭证已因 token 失效被清除（对端：pocket-auth.ts），各窗镜像据此复位 */
   pocketAuthExpired: []
+  pocketAuthChanged: [state: PocketAuthState]
   /**
    * 更新状态变化（对端：main/updater/engine.ts）。
    * 状态归主进程所有、每个窗口各存镜像，因此广播给全部窗口（见 main/ipc/send.ts 的 broadcastIpc）。

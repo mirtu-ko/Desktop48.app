@@ -40,9 +40,11 @@ export type {
 // ===== 登录会话 =====
 export {
   checkIn,
+  getLinkedAccounts,
   loginByCode,
   loginByToken,
   sendSms,
+  switchLinkedAccount,
   verifyLogin,
 } from './pocket-auth-session'
 export type {
@@ -62,6 +64,9 @@ export type {
   PocketImCredentials,
   PocketRoomSenderProfile,
 } from './pocket-im'
+
+// ===== 消息盒子 =====
+export { getConversationMessages, getConversations } from './pocket-message-api'
 
 // ===== 房间 =====
 export {

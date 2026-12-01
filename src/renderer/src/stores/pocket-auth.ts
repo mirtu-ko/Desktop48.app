@@ -6,9 +6,12 @@ import type { PocketAuthState, PocketCheckInResult, PocketVerifyResult } from '@
  * 不持有凭证本体——token 只留在主进程，渲染层拿到的永远是脱敏登录态。
  * 登录态一律经 applyAuthState 写入，账号身份变化时顺带作废小房间暗号的解锁态。
  */
+import { pocketAccountKey } from '@common/pocket-accounts'
 import { clearSmallRoomUnlocks } from '@renderer/utils/small-room-unlock'
 import { ElMessage } from 'element-plus'
 import { ref } from 'vue'
+
+export { pocketAccountKey }
 
 const LOGGED_OUT: PocketAuthState = {
   loggedIn: false,
@@ -23,20 +26,14 @@ const LOGGED_OUT: PocketAuthState = {
 /** 登录态快照；启动后由调用方（设置页）refresh 一次 */
 export const pocketAuthState = ref<PocketAuthState>({ ...LOGGED_OUT })
 
-// 主进程清失效凭证时广播（对端 pocket-auth.ts）：各窗镜像复位，两页登录态不分叉。
-// 可选调用兜底单测桩（stub 只提供 pocketGetAuthState / pocketLogout）
-if (typeof window !== 'undefined')
-  window.mainAPI.pocketAuthExpired?.(() => applyAuthState({ ...LOGGED_OUT }))
-
 /** 是否已拉取过一次登录态（避免未初始化时直播页误判未登录） */
 let initialized = false
+let authRevision = 0
 
-/**
- * 账号身份指纹：登录态里没有 userId，用「脱敏手机号 + 昵称 + 凭证保存时刻」当身份。
- * 退出走 LOGGED_OUT（savedAt=0）、换号手机号必变、同账号重登 savedAt 必变，三种都判得出。
- */
-function accountKey(state: PocketAuthState): string {
-  return `${state.mobileMasked}|${state.nickname}|${state.savedAt}`
+// 切换以及凭证失效时同步所有窗口。
+if (typeof window !== 'undefined') {
+  window.mainAPI.pocketAuthExpired?.(() => applyAuthState({ ...LOGGED_OUT }))
+  window.mainAPI.pocketAuthChanged?.(applyAuthState)
 }
 
 /**
@@ -45,16 +42,21 @@ function accountKey(state: PocketAuthState): string {
  * 消息列表接口不带暗号，渲染层这道锁是唯一防线。
  */
 function applyAuthState(next: PocketAuthState): void {
-  if (accountKey(next) !== accountKey(pocketAuthState.value))
+  if (pocketAccountKey(next) !== pocketAccountKey(pocketAuthState.value)) {
+    authRevision++
     clearSmallRoomUnlocks()
+  }
+  initialized = true
   pocketAuthState.value = next
 }
 
 /** 拉取当前登录态（读主进程本地凭证，无网络请求） */
 export async function refreshPocketAuthState(): Promise<PocketAuthState> {
+  const revision = authRevision
   try {
-    applyAuthState(await window.mainAPI.pocketGetAuthState())
-    initialized = true
+    const state = await window.mainAPI.pocketGetAuthState()
+    if (revision === authRevision)
+      applyAuthState(state)
   }
   catch (error) {
     console.error('[pocket-auth] 读取登录态失败:', error)
@@ -96,6 +98,12 @@ export async function logoutPocket(): Promise<void> {
   applyAuthState({ ...LOGGED_OUT })
 }
 
+export async function switchPocketAccount(userId: string): Promise<PocketAuthState> {
+  const state = await window.mainAPI.pocketSwitchLinkedAccount(userId)
+  applyAuthState(state)
+  return state
+}
+
 /**
  * 验证登录是否有效：主进程真实请求 token 校验与 IM 凭据两个需登录接口，
  * 返回资料与 IM 链路可用性；valid=false 时 message 里带原因。
@@ -115,7 +123,7 @@ export function checkInPocket(): Promise<PocketCheckInResult> {
  */
 export function pocketAuthErrorMessage(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error)
-  const ipcMatch = /Error invoking remote method '[^']+': Error: (.*)/s.exec(text)
+  const ipcMatch = /^Error invoking remote method '[^']+': \w*Error: (.*)/s.exec(text)
   const message = (ipcMatch?.[1] ?? text.replace(/^Error:\s*/, '')).trim()
   if (message.includes('今日已领取') || message.includes('今日已签到'))
     return '今日已领取，明天再来'
