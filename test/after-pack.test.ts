@@ -130,9 +130,9 @@ describe('buildWrapperScript（生成内容）', () => {
     expect(script).toContain('exec "$HERE/Desktop48-bin" $EXTRA_ARGS "$@"')
   })
 
-  it('不处理 --no-sandbox：electron-builder 的 AppRun 已按 unshare 探测结果决定', () => {
-    expect(script).not.toContain('no-sandbox')
-    expect(script).not.toContain('APPIMAGE')
+  it('探测不到可用沙箱时追加 --no-sandbox，探测在 exec 之前完成', () => {
+    expect(script).toContain('--no-sandbox')
+    expect(script.indexOf('unshare -Ur true')).toBeLessThan(script.indexOf('exec "$HERE/Desktop48-bin"'))
   })
 
   it('按整词识别 --ozone-platform，不做整串子串匹配', () => {
@@ -151,7 +151,7 @@ describe('包装脚本的实际行为（真跑一遍 sh）', () => {
 
     const cleanEnv: Record<string, string> = {}
     for (const [key, value] of Object.entries(process.env)) {
-      if (value !== undefined && !['APPIMAGE', 'SOMMELIER_VERSION', 'SOMMELIER_VM_IDENTIFIER'].includes(key))
+      if (value !== undefined && !['APPIMAGE', 'SOMMELIER_VERSION', 'SOMMELIER_VM_IDENTIFIER', 'DESKTOP48_TEST_SANDBOX', 'XDG_RUNTIME_DIR'].includes(key))
         cleanEnv[key] = value
     }
 
@@ -177,25 +177,33 @@ exec /usr/bin/readlink "$@"
   }
 
   it('crostini 下注入 --ozone-platform=x11', async () => {
-    expect(await runWrapper(['--foo'], { SOMMELIER_VERSION: '1.0' })).toBe('--ozone-platform=x11 --foo')
-    expect(await runWrapper([], { SOMMELIER_VM_IDENTIFIER: 'borealis' })).toBe('--ozone-platform=x11')
+    expect(await runWrapper(['--foo'], { SOMMELIER_VERSION: '1.0', DESKTOP48_TEST_SANDBOX: 'ok' })).toBe('--ozone-platform=x11 --foo')
+    expect(await runWrapper([], { SOMMELIER_VM_IDENTIFIER: 'borealis', DESKTOP48_TEST_SANDBOX: 'ok' })).toBe('--ozone-platform=x11')
   })
 
   it('普通 Linux 桌面不加任何额外参数', async () => {
-    expect(await runWrapper(['--foo', 'bar'], {})).toBe('--foo bar')
+    expect(await runWrapper(['--foo', 'bar'], { DESKTOP48_TEST_SANDBOX: 'ok' })).toBe('--foo bar')
   })
 
   it('用户自己给了 --ozone-platform 就尊重用户的选择', async () => {
-    expect(await runWrapper(['--ozone-platform=wayland'], { SOMMELIER_VERSION: '1.0' })).toBe('--ozone-platform=wayland')
-    expect(await runWrapper(['--ozone-platform', 'x11'], { SOMMELIER_VERSION: '1.0' })).toBe('--ozone-platform x11')
+    expect(await runWrapper(['--ozone-platform=wayland'], { SOMMELIER_VERSION: '1.0', DESKTOP48_TEST_SANDBOX: 'ok' })).toBe('--ozone-platform=wayland')
+    expect(await runWrapper(['--ozone-platform', 'x11'], { SOMMELIER_VERSION: '1.0', DESKTOP48_TEST_SANDBOX: 'ok' })).toBe('--ozone-platform x11')
   })
 
   it('参数里含 --ozone-platform 子串（文件名）不算给了开关', async () => {
-    expect(await runWrapper(['/tmp/--ozone-platform-notes.txt'], { SOMMELIER_VERSION: '1.0' }))
+    expect(await runWrapper(['/tmp/--ozone-platform-notes.txt'], { SOMMELIER_VERSION: '1.0', DESKTOP48_TEST_SANDBOX: 'ok' }))
       .toBe('--ozone-platform=x11 /tmp/--ozone-platform-notes.txt')
   })
 
-  it('appImage 下不追加 --no-sandbox（交给 AppRun 按 unshare 探测）', async () => {
-    expect(await runWrapper(['--foo'], { APPIMAGE: '/tmp/Desktop48.AppImage' })).toBe('--foo')
+  it('沙箱可用时不追加 --no-sandbox，与 ozone 注入互不干扰', async () => {
+    expect(await runWrapper(['--foo'], { DESKTOP48_TEST_SANDBOX: 'ok' })).toBe('--foo')
+    expect(await runWrapper([], { DESKTOP48_TEST_SANDBOX: 'ok', SOMMELIER_VERSION: '1.0' }))
+      .toBe('--ozone-platform=x11')
+  })
+
+  it('沙箱不可用时追加 --no-sandbox，排在 --ozone-platform 之后、用户参数之前', async () => {
+    expect(await runWrapper(['--foo', 'bar'], { DESKTOP48_TEST_SANDBOX: 'fail' })).toBe('--no-sandbox --foo bar')
+    expect(await runWrapper(['--foo'], { DESKTOP48_TEST_SANDBOX: 'fail', SOMMELIER_VERSION: '1.0' }))
+      .toBe('--no-sandbox --ozone-platform=x11 --foo')
   })
 })
