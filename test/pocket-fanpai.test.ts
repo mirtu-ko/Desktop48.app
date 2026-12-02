@@ -128,10 +128,12 @@ describe('submitFanpaiQuestion 校验顺序', () => {
     await expect(submitFanpaiQuestion({ ...base, content: '钱包挂了也要能提问' })).resolves.toEqual({ totalMoney: 900, cost: 10 })
   })
 
-  it('同成员同内容短时重复提交被拦截', async () => {
+  it('同成员同内容短时重复提交被拦截，切换账号后不受影响', async () => {
     routePost({})
     await submitFanpaiQuestion({ ...base, content: '重复内容' })
     await expect(submitFanpaiQuestion({ ...base, content: '重复内容' })).rejects.toThrow('请勿重复提交')
+    core.getToken.mockReturnValue('other-session')
+    await expect(submitFanpaiQuestion({ ...base, content: '重复内容' })).resolves.toEqual({ totalMoney: 900, cost: 10 })
   })
 
   it('成功时按 Android 字段名提交，并回传 totalMoney', async () => {

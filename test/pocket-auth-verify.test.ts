@@ -353,6 +353,12 @@ describe('pocket-auth 主号和小号切换', () => {
     await expect(switchLinkedAccount('10002')).rejects.toThrow('切换结果不完整')
     expect(env.written).toBeNull()
     expect(getAuthState().userId).toBe('10001')
+
+    env.replies['bigsmall/switch/user'] = {
+      body: { status: 401005, success: false, message: 'token 失效' },
+    }
+    await expect(switchLinkedAccount('10002')).rejects.toThrow('登录已过期')
+    expect(getAuthState().loggedIn).toBe(false)
   })
 })
 

@@ -122,8 +122,8 @@ async function getMoneyTotal(token: string): Promise<number | undefined> {
   }
 }
 
-function acquireDuplicateGuard(memberId: string, content: string): string {
-  const key = `${memberId}\n${content}`
+function acquireDuplicateGuard(token: string, memberId: string, content: string): string {
+  const key = `${token}\n${memberId}\n${content}`
   const now = Date.now()
   for (const [entry, at] of recentSubmissions) {
     if (now - at > DUPLICATE_WINDOW_MS)
@@ -176,7 +176,7 @@ export async function submitFanpaiQuestion(
   if (balance !== undefined && balance < cost)
     throw new Error('鸡腿不足请充值')
 
-  const guardKey = acquireDuplicateGuard(memberId, content)
+  const guardKey = acquireDuplicateGuard(token, memberId, content)
   let result: Awaited<ReturnType<typeof postPocket<Record<string, unknown>>>>
   try {
     result = await postPocket<Record<string, unknown>>(

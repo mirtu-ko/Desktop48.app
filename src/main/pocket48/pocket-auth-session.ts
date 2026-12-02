@@ -255,6 +255,8 @@ export async function switchLinkedAccount(userId: string): Promise<PocketAuthSta
       { toUserId: toApiId(target.userId), token },
       token,
     )
+    if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
+      throwAuthExpired()
     if (!isEnvelopeOk(envelope))
       throw new Error(envelope.message || '切换账号失败')
     const info = pickUserInfo(envelope.content)

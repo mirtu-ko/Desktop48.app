@@ -25,6 +25,7 @@ import MemberDetailCard from '@renderer/components/ui/MemberDetailCard.vue'
 import PreviewImage from '@renderer/components/ui/PreviewImage.vue'
 import { useMemberDetail } from '@renderer/composables/use-member-detail'
 import { setPocketFollow } from '@renderer/composables/use-pocket-follow'
+import { hasUnreadPocketMessages, refreshUnreadPocketMessages } from '@renderer/composables/use-pocket-messages'
 import { usePocketRooms } from '@renderer/composables/use-pocket-rooms'
 import { useUnreadSeenGuard } from '@renderer/composables/use-unread-seen'
 import { useMemberDirectoryStore } from '@renderer/stores/member-directory'
@@ -121,6 +122,18 @@ const route = useRoute()
 const docVisibility = useDocumentVisibility()
 /** 房间页可见性：合并 KeepAlive 激活态与窗口可见性，不可见时暂停左列动效与未读补标 */
 const pageVisible = computed(() => pageActive.value && docVisibility.value === 'visible')
+
+/** 切到房间页或切换账号时按需轻量拉取消息盒子首页，刷新「消息」切换红点 */
+watch([pageActive, loggedIn, () => pocketAccountKey(pocketAuthState.value)], ([active, isLoggedIn], [, , prevAccount]) => {
+  if (!isLoggedIn) {
+    hasUnreadPocketMessages.value = false
+    return
+  }
+  if (prevAccount !== undefined && prevAccount !== pocketAccountKey(pocketAuthState.value))
+    hasUnreadPocketMessages.value = false
+  if (active)
+    void refreshUnreadPocketMessages()
+}, { immediate: true })
 
 /** 精华消息弹层是否打开 */
 const essenceOpen = ref(false)
