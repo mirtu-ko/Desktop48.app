@@ -149,12 +149,9 @@ function defaultReplies() {
           fansNum: 12345,
           likeCount: 678,
           signature: '今天也要元气满满',
+          verification: true,
         },
       },
-    },
-    'im/userinfo': {
-      status: 200,
-      body: { status: 200, success: true, content: { accid: 'acc-1', pwd: 'im-token' } },
     },
     'user/money': {
       status: 200,
@@ -187,8 +184,6 @@ describe('pocket-auth verifyLogin', () => {
     expect(result.nickname).toBe('新昵称')
     expect(result.userId).toBe('10002')
     expect(result.level).toBe('7')
-    expect(result.imOk).toBe(true)
-    expect(result.imAccid).toBe('acc-1')
     expect(result.moneyOk).toBe(true)
     expect(result.moneyPay).toBe(12.5)
     expect(result.moneyFree).toBe(3)
@@ -197,6 +192,7 @@ describe('pocket-auth verifyLogin', () => {
     expect(result.fans).toBe('12345')
     expect(result.likes).toBe('678')
     expect(result.signature).toBe('今天也要元气满满')
+    expect(result.verified).toBe(true)
     expect(result.message).toBe('登录有效')
     // 钱包接口与 48tools 一致：token 同时走请求头与请求体
     const moneyRequest = env.requests.find(r => r.url.includes('user/money'))
@@ -234,14 +230,6 @@ describe('pocket-auth verifyLogin', () => {
     expect(result.valid).toBe(false)
     expect(result.message).toBe('未登录口袋48账号')
     expect(env.requests).toHaveLength(0)
-  })
-
-  it('im 凭据失败时登录态仍有效，仅互动消息链路标记不可用', async () => {
-    env.replies['im/userinfo'] = { status: 200, body: { status: 401005, success: false, message: 'im 挂了' } }
-    const result = await verifyLogin()
-    expect(result.valid).toBe(true)
-    expect(result.imOk).toBe(false)
-    expect(result.message).toContain('互动消息凭据获取失败')
   })
 
   it('钱包接口业务失败时静默降级，不影响登录态判定', async () => {
@@ -353,6 +341,12 @@ describe('pocket-auth 主号和小号切换', () => {
     await expect(switchLinkedAccount('10002')).rejects.toThrow('切换结果不完整')
     expect(env.written).toBeNull()
     expect(getAuthState().userId).toBe('10001')
+
+    env.replies['bigsmall/switch/user'] = {
+      body: { status: 401005, success: false, message: 'token 失效' },
+    }
+    await expect(switchLinkedAccount('10002')).rejects.toThrow('登录已过期')
+    expect(getAuthState().loggedIn).toBe(false)
   })
 })
 
@@ -865,5 +859,84 @@ describe('pocket-auth 凭证载入', () => {
     logout()
     expect(getAuthState().loggedIn).toBe(false)
     expect(tokenLogs()).toHaveLength(0)
+  })
+})
+
+describe('pocket-auth verifyLogin 实名状态', () => {
+  it('未实名账号返回 verified=false', async () => {
+    env.replies['user/info/reload'] = {
+      status: 200,
+      body: {
+        status: 200,
+        success: true,
+        content: { nickname: '新昵称', userId: 10002, verification: false },
+      },
+    }
+    const result = await verifyLogin()
+    expect(result.valid).toBe(true)
+    expect(result.verified).toBe(false)
+  })
+
+  it('服务端下发 1 时也算已实名', async () => {
+    env.replies['user/info/reload'] = {
+      status: 200,
+      body: {
+        status: 200,
+        success: true,
+        content: { nickname: '新昵称', userId: 10002, verification: 1 },
+      },
+    }
+    await expect(verifyLogin()).resolves.toMatchObject({ verified: true })
+  })
+})
+
+describe('pocket-auth verifyLogin 发言闸门', () => {
+  it('commentStatus 99 → 可发言', async () => {
+    env.replies['user/info/reload'] = {
+      status: 200,
+      body: {
+        status: 200,
+        success: true,
+        content: { nickname: '新昵称', userId: 10002, commentStatus: 99, verification: true },
+      },
+    }
+    const result = await verifyLogin()
+    expect(result.speak).toMatchObject({ allowed: true, reason: '', commentStatus: 99 })
+  })
+
+  it('commentStatus 44 + 已实名 → 已禁言', async () => {
+    env.replies['user/info/reload'] = {
+      status: 200,
+      body: {
+        status: 200,
+        success: true,
+        content: { nickname: '新昵称', userId: 10002, commentStatus: 44, verification: true },
+      },
+    }
+    await expect(verifyLogin()).resolves.toMatchObject({ verified: true, speak: { allowed: false, reason: 'muted' } })
+  })
+
+  it('commentStatus 44 + 未实名 → 未实名', async () => {
+    env.replies['user/info/reload'] = {
+      status: 200,
+      body: {
+        status: 200,
+        success: true,
+        content: { nickname: '新昵称', userId: 10002, commentStatus: '44', verification: false },
+      },
+    }
+    await expect(verifyLogin()).resolves.toMatchObject({ speak: { allowed: false, reason: 'realname', commentStatus: 44 } })
+  })
+
+  it('commentStatus 0 → 需先绑手机/完善资料', async () => {
+    env.replies['user/info/reload'] = {
+      status: 200,
+      body: {
+        status: 200,
+        success: true,
+        content: { nickname: '新昵称', userId: 10002, commentStatus: 0 },
+      },
+    }
+    await expect(verifyLogin()).resolves.toMatchObject({ speak: { allowed: false, reason: 'profile' } })
   })
 })

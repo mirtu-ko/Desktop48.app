@@ -82,21 +82,116 @@ type === 1 ? normalCost : type === 3 ? anonymityCost : privateCost
   `substring(0,200)` 并 Toast「不能超过200字」。
 - **按钮可点**：`CreateQuestion.isCanCommit()` 只判内容非空，价格为空也能点。
 
-## 4. 风控 gate
+## 4. 发言风控 gate（含实名认证）
 
-`SNHInnerPermissionRequestor.checkAndRun(ctx, cb, scene)` 按
-`getCommentStatus()` 分派（与发弹幕 / 评论共用）：
+翻牌有**两道**关卡，判据不同，别混为一谈：
 
-| commentStatus | 行为 |
-| --- | --- |
-| 免校验 | 直接放行 |
-| `0` | 请求权限，成功后回调 |
-| `1` | 提示，不放行 |
-| `-1` | 刷新用户信息，不放行 |
-| `44` | 未实名 → 引导实名；已实名 → 「您已被禁言」 |
-| `99` | 青少年模式 → 「青少年模式下不允许使用此功能」 |
+| 关卡 | 时机 | 判据 | 未通过的表现 |
+| --- | --- | --- | --- |
+| 入口拦截（路由） | 点「翻牌」跳转提问页 | `UserInfo.verification` | 弹「该功能仅对实名用户开放 / 请实名认证后使用完整功能」，不跳转 |
+| 提交闸门 | 点「提问」提交 | `commentStatus` | 实名弹窗 / 禁言提示 / 静默拒绝 |
 
-所有失败分支最终调用回调的失败方法（`onDenied()`）；本实现是空方法，所以表现是「点了没反应」。
+入口那条来自 ARouter 路由注册：`/memberflipcard/ask` → 翻牌提问页，挂了三个拦截器，按顺序执行：
+
+1. 登录拦截：未登录先拉登录
+2. 青少年拦截：青少年模式 → Toast「青少年模式下不允许进入该页面」
+3. **实名拦截**：`isVerified()` 为假 → 弹实名弹窗，并以 `-102` 中止跳转
+
+所以「未实名但 `commentStatus == 99`」的账号能评论、能发弹幕，但**进不了翻牌页**——两条判定本来就是分开的。
+
+进页面之后，业务校验全部通过再调用共用的发言闸门（评论、弹幕共用同一个），scene 固定「成员翻牌」：
+
+```
+业务校验通过 → 防重 → 发言闸门 checkAndRun(ctx, cb, "成员翻牌")
+   ├ 通过 → 回调成功分支 → CustomDialog「确认提问」
+   └ 拒绝 → 回调失败分支（翻牌侧是空实现，表现就是「点了没反应」）
+```
+
+### 4.1 判定依据
+
+两个服务端下发的字段（`user/info/reload` 回包里的 `UserInfo`）：
+
+| 字段 | 类型 | 客户端读取 |
+| --- | --- | --- |
+| `commentStatus` | Integer | `j0.getCommentStatus()` |
+| `verification` | Boolean | `j0.isVerified()` |
+
+本地另有一个青少年模式开关。快捷判据 `j0.canComment()`：
+
+```java
+isLogin() && !青少年模式 && commentStatus == 99   // 99 = 正常可发言
+```
+
+### 4.2 分派表
+
+| 前提 | `commentStatus` | 结果 | 用户看到 |
+| --- | --- | --- | --- |
+| `canComment()` 为真 | `99` | 放行 | — |
+| 否 | `99` | 拒绝 | Toast「青少年模式下不允许使用此功能」（走到这里必然青少年模式开着） |
+| 否 | `0` | 拒绝 | 已绑手机 → 实名弹窗；未绑手机 → 「…需要绑定手机哦」+「去绑定」 |
+| 否 | `1` | 拒绝 | 实名弹窗「需要实名哦」 |
+| 否 | `-1` | 拒绝 | 静默刷新用户信息，无提示 |
+| 否 | `44` | 拒绝 | **未实名 → 实名弹窗；已实名 → Toast「您已被禁言」** |
+| 否 | 其它 | 拒绝 | 静默 |
+
+「未实名」不是一个独立开关，而是 `commentStatus` 的一种状态：客户端只在 `44` 这一支用
+`isVerified()` 把「未实名」和「真禁言」区分开。同一条分支在评论输入框里写得更直白
+（`commentStatus == 44` 时禁用输入框，右侧按钮文字二选一）：
+
+```java
+isVerified() ? "您已被禁言" : "未实名用户不允许评论"
+```
+
+### 4.3 实名弹窗与认证流程
+
+布局 `layout_dialog_real_me_tip.xml`：
+
+- 文案：**「该功能仅对实名用户开放\n请实名认证后使用完整功能」**
+- 按钮：`取消`（仅关闭弹窗）/ `去实名`
+
+`去实名` → 路由 `/veriry/name?type=0`（原版拼写就是 `veriry`）→ 腾讯云慧眼人脸核身
+（`WbCloudFaceVerifySdk`），协议页 `https://h5.48.cn/pocket_agreement/realName.html`、
+`face_recognition.html`；失败超过 10 次会提示私信袋王人工处理。
+
+认证成功回调里客户端直接乐观改状态：
+
+```java
+userInfo.setVerification(true);
+userInfo.setCommentStatus(99);   // 立刻变为「可发言」
+Toast("实名验证成功");
+finish();
+```
+
+所以结论是：**评论/弹幕能不能发由服务端下发的 `commentStatus` 决定**，`verification` 在发言闸门里
+只用于 44 分支的文案分叉；但**翻牌入口另有一条只看 `verification` 的路由拦截**（见 §4 开头与 §4.5），
+两者不能互相替代。
+
+### 4.4 桌面端的约束
+
+- 没有慧眼 SDK，无法在应用内完成实名；只能提示「请在口袋48 App 内完成实名认证」。
+- 拒绝分支在 Android 侧是静默的（回调失败方法空实现），桌面端应给出明确提示，
+  不能照抄「点了没反应」。
+
+### 4.5 跨客户端的实测差异
+
+同一台设备、同一个未实名账号，在两个客户端里点同样的功能，表现并不一致：
+
+| 场景（未实名账号） | 口袋48（官方） | 塞纳河48（第三方） | 桌面端 |
+| --- | --- | --- | --- |
+| 发翻牌 | **拦截**：路由拦截器弹「该功能仅对实名用户开放…」，进不了提问页 | 不拦 | **拦截**（同官方，见 §6.1） |
+| 房间消息 | **拦截**（实测） | 不拦 | 不拦 |
+| 直播弹幕 | 未实测（推测同房间消息） | 不拦 | 不拦 |
+| 评论 / 弹幕（发言闸门） | `commentStatus != 99` 时拦 | 不拦 | 按 `commentStatus` 拦 |
+
+差异的根源：**官方的实名限制是客户端实现的**（路由拦截器 + 发言闸门），不是服务端强制的。
+所以第三方客户端只要不写这段代码，未实名账号照样能用——不代表服务端认可，只是没人拦。
+
+桌面端目前的取舍：
+
+- **翻牌拦**：它是付费消费（花鸡腿），官方也拦，误放行会让用户在提交后才吃服务端的亏。
+- **房间消息 / 直播弹幕不拦**：这两条是官方客户端自己加的闸，第三方客户端（塞纳河48）
+  长期如此且服务端不拒；桌面端保持不拦，避免把只想看直播发弹幕的用户挡在门外。
+- 若日后服务端开始在接口层强制实名，这两处会直接收到错误 `message`，无需客户端改动。
 
 ## 5. 两个已知的原版缺陷
 
@@ -110,11 +205,38 @@ type === 1 ? normalCost : type === 3 ? anonymityCost : privateCost
 | 层 | 位置 |
 | --- | --- |
 | 端点 | `src/common/pocket-api-urls.ts`：`FANPAI_COST_URL` / `FANPAI_QUESTION_URL` |
-| 主进程 | `src/main/pocket48/pocket-fanpai-api.ts`：`getFanpaiCosts` / `submitFanpaiQuestion` |
-| IPC | `pocketGetFanpaiCosts` / `pocketSubmitFanpaiQuestion` |
+| 主进程 | `src/main/pocket48/pocket-fanpai-api.ts`：`getFanpaiCosts` / `submitFanpaiQuestion` / `getSpeakPermission` |
+| IPC | `pocketGetFanpaiCosts` / `pocketSubmitFanpaiQuestion` / `pocketGetSpeakPermission` |
 | 渲染层 | `src/renderer/src/components/rooms/FanpaiComposer.vue`（消息页标题栏「发翻牌」） |
 
 规则 1–7 在主进程 `submitFanpaiQuestion` 内按顺序复现（第 7 条用 `user/money` 的
 `moneyTotal` 判定）；规则 8–9 需要 `ReceiveGiftStatus`，桌面端当前没有该接口，
-提交失败时把服务端 `message` 原样透出；规则 10 由主进程的短时去重表兜住；规则 11
-依赖客户端风控状态，桌面端只能依赖服务端返回。
+提交失败时把服务端 `message` 原样透出；规则 10 由主进程的短时去重表兜住。
+
+### 6.1 发言闸门
+
+规则 11 按 §4 落地：`getSpeakPermission()` 读 `user/info/reload` 的 `commentStatus` 与
+`verification`，用纯函数换算成 `PocketSpeakPermission`
+（`allowed` / `reason` / `message` / `commentStatus`），同一 token 缓存 30 秒。
+
+两个纯函数分工，对应 §4 的两道关卡：
+
+- `speakPermission(commentStatus, verified)`：提交闸门（评论/弹幕同款），只看 `commentStatus`，
+  `verification` 仅在 44 分支用来区分「未实名」与「真禁言」。
+- `fanpaiPermission(commentStatus, verified)`：翻牌完整闸门 = **入口实名** + 提交闸门。
+  `verification` 为假直接返回 `realname`（文案与 Android 路由拦截一致：
+  「该功能仅对实名用户开放，请实名认证后使用完整功能」），不再看 `commentStatus`。
+
+`getSpeakPermission()` 与 `submitFanpaiQuestion()` 用的都是 `fanpaiPermission`，
+设置页「发言状态」那一行用的是 `speakPermission`——所以会出现「发言正常、翻牌被实名拦」，
+这与官方 App 的行为一致。
+
+- 调用点：渲染层在**打开弹窗时**就问一次（入口即验，被拦就把整张表单换成原因说明态，
+  不让用户白填）；主进程在余额校验之后、防重之前再兜底一次（填写过程中状态可能变化）。
+- 与 Android 的差异：Android 把防重放在闸门之前，这里反过来，避免一次风控拦截
+  占住 10 秒防重窗口。
+- 桌面端没有慧眼 SDK，`去实名` 无法跳转，文案直接要求回 App 完成认证。
+- 接口失败（超时 / 5xx）时放行，交给服务端兜底——拿不到资料 ≠ 未实名，不能凭一次抖动挡人。
+- 接口成功但 `verification` 缺失按未实名处理：实测未实名账号服务端就是不下发该字段。
+- 闸门只管翻牌。房间消息、直播弹幕**不接这条闸门**——官方客户端拦它们属于客户端自选动作，
+  第三方客户端（塞纳河48）不拦也能正常发，桌面端保持不拦（见 §4.5）。

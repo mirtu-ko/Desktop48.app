@@ -655,6 +655,80 @@ describe('pocket-unread（房间未读检测）', () => {
     mod.stopPocketUnread()
   })
 
+  it('暂无权限访问频道：进入 30 分钟冷却、不计入连续失败作废，到期后自动恢复探测', async () => {
+    let clock = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => clock)
+    const { mod, auth } = await freshModule()
+    stubOnline(auth, lastOf('k1'))
+    auth.getRoomMessages.mockRejectedValue(new Error('暂无权限访问该频道'))
+
+    // 第 1 轮触发探测并进入 30 分钟冷却
+    await runTick(auth, mod)
+    await settle()
+    expect(auth.getRoomMessages).toHaveBeenCalledTimes(1)
+
+    // 冷却期内即使预览键变化也不重复探测
+    clock += 10 * 60 * 1000
+    auth.getRoomLastMessages.mockResolvedValue(lastOf('k2'))
+    await runTick(auth, mod)
+    await settle()
+    clock += 19 * 60 * 1000
+    auth.getRoomLastMessages.mockResolvedValue(lastOf('k3'))
+    await runTick(auth, mod)
+    await settle()
+    expect(auth.getRoomMessages).toHaveBeenCalledTimes(1)
+
+    // 跨过 30 分钟冷却期后自动重试；连续 4 次暂无权限也不会触发大房间作废重解析
+    for (let round = 0; round < 3; round += 1) {
+      clock += 31 * 60 * 1000
+      auth.getRoomLastMessages.mockResolvedValue(lastOf(`k${round + 4}`))
+      await runTick(auth, mod)
+      await settle()
+    }
+    expect(auth.getRoomMessages).toHaveBeenCalledTimes(4)
+    const persisted = JSON.parse(fs.readFileSync(path.join(tmpUserData, 'pocket48-unread.json'), 'utf-8')) as {
+      channels: Record<string, { channelId: string, failCount?: number }>
+    }
+    expect(persisted.channels['1']).toMatchObject({ channelId: 'c1' })
+    expect(persisted.channels['1'].failCount).toBeUndefined()
+
+    // 权限恢复且冷却到期后正常探测并锚定水位
+    clock += 31 * 60 * 1000
+    auth.getRoomMessages.mockResolvedValue(pageOf('m1'))
+    auth.getRoomLastMessages.mockResolvedValue(lastOf('k7'))
+    await runTick(auth, mod)
+    await settle()
+    expect(auth.getRoomMessages).toHaveBeenCalledTimes(5)
+    expect(mod.getState()).toMatchObject({ rooms: {}, total: 0 })
+  })
+
+  it('门禁拒绝探测：同样进入 30 分钟冷却、不计入连续失败，切号清空冷却', async () => {
+    let clock = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => clock)
+    const { mod, auth } = await freshModule()
+    stubOnline(auth, lastOf('k1'))
+    auth.getRoomMessages.mockRejectedValue(gateError('赠送鸡腿后可查看'))
+
+    await runTick(auth, mod)
+    await settle()
+    expect(auth.getRoomMessages).toHaveBeenCalledTimes(1)
+
+    // 冷却期内跳过探测，不作废大房间频道
+    clock += 10 * 60 * 1000
+    auth.getRoomLastMessages.mockResolvedValue(lastOf('k2'))
+    await runTick(auth, mod)
+    await settle()
+    expect(auth.getRoomMessages).toHaveBeenCalledTimes(1)
+    expect(auth.getRoomChannel).toHaveBeenCalledTimes(1)
+
+    // 切号清空账号状态时一并清除冷却，新账号可立即探测
+    mod.clearAccountUnread()
+    auth.getRoomMessages.mockResolvedValue(pageOf('m1'))
+    await runTick(auth, mod)
+    await settle()
+    expect(auth.getRoomMessages).toHaveBeenCalledTimes(2)
+  })
+
   it('实时解析出不同频道（成员换房 / 房间重建）：旧频道未读清掉，改挂新频道', async () => {
     const { mod, auth } = await freshModule()
     stubOnline(auth, lastOf('k1'))

@@ -219,6 +219,36 @@ describe('pocket-chat-message.normalizePocketChatMessage', () => {
     })
   })
 
+  it('富文本通知（BARRAGE_NOTIFY_2023）：剥离 HTML 标签转为系统消息，nick 置空避免重复', () => {
+    const msg = {
+      type: 'custom',
+      custom: JSON.stringify({
+        messageType: 'BARRAGE_NOTIFY_2023',
+        time: 10,
+        text: '<div><span style="color:ffffff; vertical-align:middle;">欢迎</span><span style="color:3b059a;">香香仔⚈₃⚈</span><span style="color:ffffff;">&nbsp;进入直播间</span></div>',
+        user: { userId: 819386, nickName: '香香仔⚈₃⚈', avatar: '/avatar/2026/1118/819386.jpg' },
+      }),
+    }
+    expect(normalizePocketChatMessage(msg)).toEqual({
+      kind: 'system',
+      text: '欢迎香香仔⚈₃⚈ 进入直播间',
+      nick: '',
+      userId: '819386',
+      avatar: '/avatar/2026/1118/819386.jpg',
+    })
+  })
+
+  it('富文本通知剥离标签后为空文本时静默丢弃', () => {
+    const msg = {
+      type: 'custom',
+      custom: JSON.stringify({
+        messageType: 'BARRAGE_NOTIFY_2023',
+        text: '<div><span>&nbsp;</span></div>',
+      }),
+    }
+    expect(normalizePocketChatMessage(msg)).toBeNull()
+  })
+
   it('未知类型带正文时以系统消息兜底：昵称进 nick 字段', () => {
     const msg = {
       type: 'custom',

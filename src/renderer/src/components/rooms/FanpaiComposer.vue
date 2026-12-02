@@ -46,6 +46,8 @@ const visible = computed({
 const costs = shallowRef<PocketFanpaiCost[]>([])
 const loading = ref(false)
 const loadError = ref('')
+/** 发言闸门（实名/禁言/青少年）的拦截文案；非空时整张表单换成说明态 */
+const blocked = ref('')
 const submitting = ref(false)
 let loadSeq = 0
 
@@ -73,6 +75,7 @@ const minimum = computed(() => {
 
 const canSubmit = computed(() =>
   !submitting.value
+  && !blocked.value
   && !!content.value.trim()
   && cost.value > 0
   && !loading.value
@@ -118,6 +121,35 @@ async function loadCosts() {
   }
 }
 
+/**
+ * 打开弹窗即验：先过共用发言闸门（实名 / 禁言 / 青少年模式），被拦就直接展示原因，
+ * 不让用户白填一遍表单。闸门接口本身失败时不拦人（价格表照常读，最终由服务端判定）。
+ */
+async function prepare() {
+  if (!props.memberId)
+    return
+  blocked.value = ''
+  costs.value = []
+  loading.value = true
+  const seq = ++loadSeq
+  try {
+    const permission = await window.mainAPI.pocketGetSpeakPermission()
+    if (seq !== loadSeq || !props.modelValue)
+      return
+    if (!permission.allowed) {
+      blocked.value = permission.message
+      loading.value = false
+      return
+    }
+  }
+  catch {
+    if (seq !== loadSeq || !props.modelValue)
+      return
+    // 闸门查不到（接口挂了 / 字段缺失）就不挡：交给服务端最终判定
+  }
+  await loadCosts()
+}
+
 // 切回答形式 / 公开范围：出价直接改成新档的最低价。
 // Android 每次渲染都会把 etPrice 写成 getCurrentMinCost()，手填过的价格也会被覆盖，
 // 这里保持一致（用户改价后只要不切档就保留自己的数字）。
@@ -130,10 +162,11 @@ watch(() => props.modelValue, (open) => {
   if (!open) {
     loadSeq++
     loading.value = false
+    blocked.value = ''
     resetForm()
     return
   }
-  void loadCosts()
+  void prepare()
 })
 
 function submit() {
@@ -156,6 +189,9 @@ function submit() {
     ElMessage.warning(`低于设定鸡腿数（最低 ${minimum.value}）`)
     return
   }
+
+  // 发言闸门在打开弹窗时已经过了（prepare），这里不再重复问；
+  // 主进程提交时仍会兜底一次，防止闸门状态在填写过程中变化。
 
   const answerLabel = ANSWER_TYPES.find(option => option.value === answerType.value)?.label ?? ''
   const visibilityLabel = VISIBILITIES.find(option => option.value === type.value)?.label ?? ''
@@ -214,7 +250,13 @@ function submit() {
         </div>
 
         <div class="fanpai-body">
-          <div v-if="loading" class="fanpai-state">
+          <div v-if="blocked" class="fanpai-state">
+            <span>{{ blocked }}</span>
+            <el-button size="small" @click="close">
+              知道了
+            </el-button>
+          </div>
+          <div v-else-if="loading" class="fanpai-state">
             <el-icon class="is-loading">
               <Refresh />
             </el-icon>

@@ -131,7 +131,8 @@ const showBackground = computed(() => Boolean(props.background) && !bgFailed.val
 .ring--inner {
   inset: 11px;
   border: 3px solid rgba(255, 255, 255, 0.12);
-  border-bottom-color: var(--brand-primary-light);
+  border-bottom-color: var(--color-lives);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--color-lives) 35%, transparent);
   animation: spin 0.8s linear infinite reverse;
 }
 

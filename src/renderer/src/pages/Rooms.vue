@@ -25,6 +25,7 @@ import MemberDetailCard from '@renderer/components/ui/MemberDetailCard.vue'
 import PreviewImage from '@renderer/components/ui/PreviewImage.vue'
 import { useMemberDetail } from '@renderer/composables/use-member-detail'
 import { setPocketFollow } from '@renderer/composables/use-pocket-follow'
+import { hasUnreadPocketMessages, refreshUnreadPocketMessages } from '@renderer/composables/use-pocket-messages'
 import { usePocketRooms } from '@renderer/composables/use-pocket-rooms'
 import { useUnreadSeenGuard } from '@renderer/composables/use-unread-seen'
 import { useMemberDirectoryStore } from '@renderer/stores/member-directory'
@@ -121,6 +122,18 @@ const route = useRoute()
 const docVisibility = useDocumentVisibility()
 /** 房间页可见性：合并 KeepAlive 激活态与窗口可见性，不可见时暂停左列动效与未读补标 */
 const pageVisible = computed(() => pageActive.value && docVisibility.value === 'visible')
+
+/** 切到房间页或切换账号时按需轻量拉取消息盒子首页，刷新「消息」切换红点 */
+watch([pageActive, loggedIn, () => pocketAccountKey(pocketAuthState.value)], ([active, isLoggedIn], [, , prevAccount]) => {
+  if (!isLoggedIn) {
+    hasUnreadPocketMessages.value = false
+    return
+  }
+  if (prevAccount !== undefined && prevAccount !== pocketAccountKey(pocketAuthState.value))
+    hasUnreadPocketMessages.value = false
+  if (active)
+    void refreshUnreadPocketMessages()
+}, { immediate: true })
 
 /** 精华消息弹层是否打开 */
 const essenceOpen = ref(false)
@@ -602,6 +615,18 @@ watch([selectedUserId, viewMode], () => {
 
 /** 在直播的房间数：列表头部一句话说明 */
 const liveCount = ref(0)
+
+/** 左栏副标题悬浮提示：展示完整统计明细，头部本身保持单行精简 */
+const sideSummaryTooltip = computed(() => {
+  const parts = [`${rooms.value.length} 个房间`]
+  if (liveCount.value)
+    parts.push(`${liveCount.value} 个正在直播`)
+  if (pinnedRoomCount.value)
+    parts.push(`${pinnedRoomCount.value} 个置顶`)
+  if (hiddenRoomCount.value)
+    parts.push(`已隐藏 ${hiddenRoomCount.value} 个未开通 / 已关闭房间`)
+  return parts.join(' · ')
+})
 watch(rooms, (list) => {
   liveCount.value = list.filter(room => room.live).length
   // 参数会在调用前求值，生产环境的 debugLog 是 no-op —— 用 dev 门控把整段构造成本挡掉
@@ -1767,15 +1792,13 @@ watch([chatStatus, chatStatusText], () => {
             <h2 class="chat-shell__side-title">
               关注房间
             </h2>
-            <p class="chat-shell__side-sub">
-              {{ rooms.length }} 个房间<template v-if="liveCount">
-                · {{ liveCount }} 个正在直播
-              </template><template v-if="pinnedRoomCount">
-                · {{ pinnedRoomCount }} 个置顶
-              </template><template v-if="hiddenRoomCount">
-                · 已隐藏 {{ hiddenRoomCount }} 个
-              </template>
-            </p>
+            <el-tooltip :content="sideSummaryTooltip" placement="bottom-start" :show-after="200">
+              <p class="chat-shell__side-sub ellipsis">
+                {{ rooms.length }} 个房间<template v-if="liveCount">
+                  · {{ liveCount }} 直播
+                </template>
+              </p>
+            </el-tooltip>
           </div>
           <el-tooltip content="刷新列表与直播状态" placement="top">
             <el-button
@@ -1817,6 +1840,9 @@ watch([chatStatus, chatStatusText], () => {
             @contextmenu="onRoomContextMenu(room, $event)"
             @close-temp="closeTempRoom"
           />
+          <p v-if="hiddenRoomCount" class="room-list-hidden">
+            已隐藏 {{ hiddenRoomCount }} 个未开通 / 已关闭房间
+          </p>
         </div>
 
         <div v-else-if="!loading" class="side-empty">
@@ -2554,6 +2580,14 @@ watch([chatStatus, chatStatusText], () => {
   box-sizing: border-box;
   min-height: 0;
   padding: 0 8px 12px;
+}
+
+.room-list-hidden {
+  margin: 8px 8px 2px;
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
+  color: var(--el-text-color-placeholder);
 }
 
 /* 条目外层：关闭钮的定位基准（关闭钮不能嵌在 <button> 条目里） */

@@ -10,6 +10,7 @@
  * 对外入口统一是 `./pocket-auth`（barrel），消费方不要直接引用本文件。
  */
 import type { PocketAccountList, PocketLinkedAccount } from '@common/pocket-accounts'
+import type { PocketSpeakPermission } from '@preload/ipc-contract'
 import type { PocketAuthState, PocketSmsResult, PocketUserInfo } from './pocket-auth-core'
 import {
   CHECKIN_URL,
@@ -35,7 +36,7 @@ import {
   throwAuthExpired,
   TOKEN_INVALID_STATUSES,
 } from './pocket-auth-core'
-import { getImCredentials } from './pocket-im'
+import { speakPermission } from './pocket-fanpai-api'
 
 // ===== 登录与退出 =====
 
@@ -45,6 +46,12 @@ const CAPTCHA_STATUS = 2001
 /** 手机号本地校验：中国大陆仍固定 11 位，其他区号放宽到 4-15 位数字 */
 function isValidMobile(mobile: string, area: string): boolean {
   return area === '86' ? /^\d{11}$/.test(mobile) : /^\d{4,15}$/.test(mobile)
+}
+
+/** commentStatus 可能是 number 或数字字符串；缺失/非法返回 undefined（风控里 undefined 与 0 含义不同） */
+function optionalCommentStatus(value: unknown): number | undefined {
+  const number = typeof value === 'string' && /^-?\d+$/.test(value) ? Number(value) : value
+  return typeof number === 'number' && Number.isSafeInteger(number) ? number : undefined
 }
 
 /**
@@ -255,6 +262,8 @@ export async function switchLinkedAccount(userId: string): Promise<PocketAuthSta
       { toUserId: toApiId(target.userId), token },
       token,
     )
+    if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
+      throwAuthExpired()
     if (!isEnvelopeOk(envelope))
       throw new Error(envelope.message || '切换账号失败')
     const info = pickUserInfo(envelope.content)
@@ -276,14 +285,12 @@ export async function switchLinkedAccount(userId: string): Promise<PocketAuthSta
 
 // ===== 登录有效性 =====
 
-/** 登录有效性验证结果：imOk 表示弹幕实际依赖的 IM 凭据链路是否可用 */
+/** 登录有效性验证结果（只汇总展示用资料；IM 凭据由弹幕/房间各自按需获取） */
 export interface PocketVerifyResult {
   valid: boolean
   nickname: string
   userId: string
   level: string
-  imOk: boolean
-  imAccid: string
   /** 鸡腿余额；moneyOk=false 时三个余额无意义（接口失败不影响登录态判定） */
   moneyOk: boolean
   moneyPay: number
@@ -295,6 +302,10 @@ export interface PocketVerifyResult {
   fans: string
   likes: string
   signature: string
+  /** 是否已完成实名认证（user/info/reload 的 verification；发翻牌 / 评论 / 弹幕的发言闸门依赖它） */
+  verified: boolean
+  /** 当前账号能否发言（commentStatus + verification 按 Android 分派表换算，见 docs/android-fanpai-submit-rules.md §4） */
+  speak: PocketSpeakPermission
   message: string
 }
 
@@ -365,8 +376,6 @@ export async function verifyLogin(): Promise<PocketVerifyResult> {
     nickname: '',
     userId: '',
     level: '',
-    imOk: false,
-    imAccid: '',
     moneyOk: false,
     moneyPay: 0,
     moneyFree: 0,
@@ -375,6 +384,8 @@ export async function verifyLogin(): Promise<PocketVerifyResult> {
     fans: '',
     likes: '',
     signature: '',
+    verified: false,
+    speak: speakPermission(undefined, false),
     message: '',
   }
   const token = getToken()
@@ -389,21 +400,24 @@ export async function verifyLogin(): Promise<PocketVerifyResult> {
     return { ...empty, message: envelope.message || 'token 校验失败' }
   const info = pickUserInfo(envelope.content)
   const user = userRecord(envelope.content)
+  // 实名状态：服务端有时下发布尔、有时下发 1/"1"，都当已实名
+  const verified = user.verification === true || user.verification === 1 || user.verification === '1'
+  // 发言闸门结论：commentStatus 决定能不能发言，verification 只用来区分 44 分支的文案
+  const speak = speakPermission(optionalCommentStatus(user.commentStatus), verified)
+  // 诊断：服务端到底下发了哪些字段（排查「未实名却显示正常」时看这行）
+  debug('[pocket-auth] 验证回包字段：', JSON.stringify({
+    commentStatus: speak.commentStatus,
+    verified,
+    allowed: speak.allowed,
+    reason: speak.reason,
+    rawCommentStatus: user.commentStatus,
+    rawVerification: user.verification,
+    userKeys: Object.keys(user).join(','),
+  }))
   const social = pickSocialStats(user)
   const support = pickNonNegativeNumber(user, 'support')
   // 验证通过即用服务端最新资料回写本地（用户可能改过头像/昵称），token 不动
   refreshStoredProfile(info)
-  let imOk = false
-  let imAccid = ''
-  let imMessage = ''
-  try {
-    const im = await getImCredentials()
-    imOk = true
-    imAccid = im.accid
-  }
-  catch (error) {
-    imMessage = error instanceof Error ? error.message : String(error)
-  }
   let moneyOk = false
   let money: ReturnType<typeof pickMoney> = { moneyPay: 0, moneyFree: 0, moneyTotal: 0 }
   try {
@@ -421,15 +435,15 @@ export async function verifyLogin(): Promise<PocketVerifyResult> {
     nickname: info.nickname,
     userId: info.userId,
     level: String(user.level ?? ''),
-    imOk,
-    imAccid,
     moneyOk,
     ...money,
     support: String(support),
     fans: social.fans,
     likes: social.likes,
     signature: social.signature,
-    message: imOk ? '登录有效' : `登录有效，但互动消息凭据获取失败：${imMessage}`,
+    verified,
+    speak,
+    message: '登录有效',
   }
 }
 

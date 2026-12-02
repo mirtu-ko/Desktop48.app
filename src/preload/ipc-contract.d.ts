@@ -98,6 +98,20 @@ export interface PocketFanpaiQuestionResult {
   cost: number
 }
 
+/**
+ * 发言风控结论（Android 共用的发言闸门）。
+ * 判定只看服务端下发的 `commentStatus`，`verification` 只用来区分 44 分支的文案。
+ */
+export interface PocketSpeakPermission {
+  allowed: boolean
+  /** realname 未实名 / muted 已禁言 / teen 青少年模式 / profile 需先绑手机 / unknown 无法判定 */
+  reason: '' | 'realname' | 'muted' | 'teen' | 'profile' | 'unknown'
+  /** 可直接展示的中文提示；allowed 时为空串 */
+  message: string
+  /** 服务端原始 commentStatus（缺失为 -1，便于排查） */
+  commentStatus: number
+}
+
 // 网络诊断结果随契约一起暴露（渲染端设置页诊断列表消费）
 export type { NetDiagnoseItem }
 
@@ -354,14 +368,12 @@ export interface PocketSmsResult {
   message: string
 }
 
-/** 登录有效性验证结果：imOk 表示弹幕实际依赖的 IM 凭据链路是否可用 */
+/** 登录有效性验证结果（只汇总展示用资料；IM 凭据由弹幕/房间各自按需获取） */
 export interface PocketVerifyResult {
   valid: boolean
   nickname: string
   userId: string
   level: string
-  imOk: boolean
-  imAccid: string
   /** 鸡腿余额；moneyOk=false 时三个余额无意义（接口失败不影响登录态判定） */
   moneyOk: boolean
   moneyPay: number
@@ -373,6 +385,10 @@ export interface PocketVerifyResult {
   fans: string
   likes: string
   signature: string
+  /** 是否已完成实名认证（user/info/reload 的 verification）；发翻牌 / 评论 / 弹幕的发言闸门依赖它 */
+  verified: boolean
+  /** 当前账号能否发言：commentStatus + verification 按 Android 分派表换算（reason/message 可直接展示） */
+  speak: PocketSpeakPermission
   message: string
 }
 
@@ -754,6 +770,11 @@ interface StaticIpcInvokeMap {
    * 校验失败以 reject 抛出可直接展示的中文文案。`costs` 可传页面已拉到的价格表，省一次往返。
    */
   pocketSubmitFanpaiQuestion: InvokeSpec<[input: PocketFanpaiQuestionInput, costs?: PocketFanpaiCost[]], PocketFanpaiQuestionResult>
+  /**
+   * 当前账号能否发言（翻牌提交前的共用闸门）：读 user/info/reload 的 commentStatus 与 verification，
+   * 结论按 Android 分派表换算（见 docs/android-fanpai-submit-rules.md §4）。主进程缓存 30 秒。
+   */
+  pocketGetSpeakPermission: InvokeSpec<[fresh?: boolean], PocketSpeakPermission>
   /** 关注成员（桌面端 toggle 双写）；失败 reject，调用方静默降级 */
   pocketFollowMember: InvokeSpec<[userId: number, account: string], void>
   /** 取消关注成员（桌面端 toggle 双写）；失败 reject，调用方静默降级 */

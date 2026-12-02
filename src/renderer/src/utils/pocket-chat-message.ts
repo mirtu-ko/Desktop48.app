@@ -71,6 +71,8 @@ export interface PocketRankUser {
 }
 
 const BARRAGE_PREFIX = 'BARRAGE_'
+/** 富文本进场 / 顶部通知横幅（如 BARRAGE_NOTIFY_2023）：text 为 HTML 片段，不能按普通弹幕原样上屏 */
+const BARRAGE_NOTIFY_PREFIX = 'BARRAGE_NOTIFY'
 const GIFT_PREFIXES = ['PRESENT_', 'GIFT_']
 
 /**
@@ -249,6 +251,20 @@ function extractGift(extension: Record<string, unknown>): { name: string, num: n
   return { name, num }
 }
 
+/** 剥离通知横幅里的 HTML 标签并解码常见实体，避免原始 <div>/<span> 源码上屏 */
+function stripHtmlText(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, '\'')
+    .replace(/&amp;/gi, '&')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 /** 弹幕正文：扩展 text 优先，礼物附言（attachData.text）与 SDK 的 msg.text 兜底 */
 function extractBarrageText(msg: Record<string, unknown>, extension: Record<string, unknown>): string {
   const giftInfo = parseJson(extension.giftInfo) || {}
@@ -334,6 +350,22 @@ function normalizePocketMessage(
       // 昵称放 nick 字段作作者前缀（渲染层按消息类型着色），正文只留动作
       text: `赠送 ${gift.num} × 「${gift.name}」🎁`,
       nick: user.nick || '用户',
+      userId: user.userId,
+      level: user.level || undefined,
+      avatar: user.avatar || undefined,
+    }
+  }
+
+  // 富文本通知横幅（如 BARRAGE_NOTIFY_2023）：以 BARRAGE_ 开头但正文是 HTML 欢迎语，
+  // 剥离标签后按系统消息上屏；nick 置空避免与正文里自带的昵称重复
+  if (messageType.startsWith(BARRAGE_NOTIFY_PREFIX)) {
+    const text = stripHtmlText(extractBarrageText(msg, extension))
+    if (!text)
+      return null
+    return {
+      kind: 'system',
+      text,
+      nick: '',
       userId: user.userId,
       level: user.level || undefined,
       avatar: user.avatar || undefined,

@@ -1,7 +1,7 @@
 import type { PocketConversation, PocketDirectMessage, PocketMessagePage } from '@preload/ipc-contract'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getConversationMessages, getConversations } from '../src/main/pocket48/pocket-message-api'
-import { usePocketMessages } from '../src/renderer/src/composables/use-pocket-messages'
+import { hasUnreadPocketMessages, refreshUnreadPocketMessages, usePocketMessages } from '../src/renderer/src/composables/use-pocket-messages'
 
 const core = vi.hoisted(() => ({
   getToken: vi.fn(),
@@ -11,8 +11,17 @@ const core = vi.hoisted(() => ({
   TOKEN_INVALID_STATUSES: new Set([401003]),
 }))
 
+const rendererAuth = vi.hoisted(() => ({
+  state: { loggedIn: true, userId: '100', savedAt: 1 },
+}))
+
 vi.mock('../src/main/pocket48/pocket-auth-core', () => core)
-vi.mock('@renderer/stores/pocket-auth', () => ({ pocketAuthErrorMessage: (error: Error) => error.message }))
+vi.mock('@renderer/stores/pocket-auth', () => ({
+  pocketAuthErrorMessage: (error: Error) => error.message,
+  pocketAuthState: { get value() { return rendererAuth.state } },
+  pocketAccountKey: (state: { loggedIn: boolean, userId: string, savedAt: number }) =>
+    state.loggedIn ? `${state.userId}:${state.savedAt}` : '',
+}))
 
 const conversation: PocketConversation = {
   id: '100',
@@ -58,10 +67,10 @@ describe('消息页签的只读接口', () => {
       ],
       lastTime: 200,
     } })
-    await expect(getConversations()).resolves.toEqual({ items: [conversation], lastTime: 250 })
+    await expect(getConversations()).resolves.toEqual({ items: [conversation], lastTime: 0 })
     await expect(getConversationMessages('200', 250)).resolves.toEqual({
       items: [message, { id: '501', senderId: '200', senderName: '', senderIsClub: false, text: '', image: '/test.jpg', timestamp: 123400 }],
-      lastTime: 200,
+      lastTime: 0,
     })
     expect(core.postPocket.mock.calls.map(args => args.slice(0, 3))).toEqual([
       ['https://pocketapi.48.cn/message/api/v1/user/message/list', { lastTime: 0, limit: 20 }, 'test-session'],
@@ -76,7 +85,7 @@ describe('消息页签的只读接口', () => {
       core.postPocket.mockImplementationOnce((_url, _params, _token, _headers, reviver) => JSON.parse(body, reviver))
 
     const sessions = await getConversations()
-    expect(sessions.lastTime).toBe(123)
+    expect(sessions.lastTime).toBe(0)
     expect(sessions.items.map(row => [row.id, row.targetUserId])).toEqual([
       ['9007199254740992', '9007199254740993'],
       ['9007199254740993', ''],
@@ -195,6 +204,24 @@ describe('消息页签的只读接口', () => {
     expect(core.throwAuthExpired).not.toHaveBeenCalled()
   })
 
+  it('满页保留分页游标，不足一页时游标归零', async () => {
+    const fullConversations = Array.from({ length: 20 }, (_, i) => ({
+      conversationId: 100 + i,
+      user: { userId: 200 + i, nickname: `成员${i}` },
+    }))
+    const fullMessages = Array.from({ length: 10 }, (_, i) => ({
+      messageId: 500 + i,
+      userId: 200,
+      timestamp: 1000 + i,
+      messageType: 'TEXT',
+      content: { text: `第${i}条` },
+    }))
+    core.postPocket.mockResolvedValueOnce({ status: 200, content: { data: fullConversations, lastTime: 999 } })
+    core.postPocket.mockResolvedValueOnce({ status: 200, content: { data: fullMessages, lastTime: 888 } })
+    await expect(getConversations()).resolves.toMatchObject({ lastTime: 999 })
+    await expect(getConversationMessages('200')).resolves.toMatchObject({ lastTime: 888 })
+  })
+
   it('处理空页、异常格式和当前账号过期', async () => {
     core.postPocket.mockResolvedValueOnce({ status: 200, content: { data: null, lastTime: -1 } })
     await expect(getConversations()).resolves.toEqual({ items: [], lastTime: 0 })
@@ -283,5 +310,32 @@ describe('会话浏览', () => {
     expect(page.mock.calls).toEqual([['200', 0], ['200', 250], ['200', 250]])
     expect(inbox.history.items.value.map(item => item.id)).toEqual(['500', '456'])
     expect(inbox.history.cursor.value).toBe(0)
+  })
+
+  it('轻量探测消息盒子首页未读红点：成功更新状态，失败或切号静默丢弃', async () => {
+    hasUnreadPocketMessages.value = false
+    rendererAuth.state = { loggedIn: true, userId: '100', savedAt: 1 }
+    let resolveNext!: (value: PocketMessagePage<PocketConversation>) => void
+    const fetch = vi.fn()
+      .mockResolvedValueOnce({ items: [conversation], lastTime: 0 })
+      .mockRejectedValueOnce(new Error('网络异常'))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveNext = resolve }))
+    vi.stubGlobal('window', { mainAPI: { pocketGetConversations: fetch } })
+
+    await refreshUnreadPocketMessages()
+    expect(hasUnreadPocketMessages.value).toBe(true)
+
+    await refreshUnreadPocketMessages()
+    expect(hasUnreadPocketMessages.value).toBe(true)
+
+    const inflight = refreshUnreadPocketMessages()
+    rendererAuth.state = { loggedIn: true, userId: '200', savedAt: 2 }
+    resolveNext({ items: [{ ...conversation, unreadCount: 0 }], lastTime: 0 })
+    await inflight
+    expect(hasUnreadPocketMessages.value).toBe(true)
+
+    rendererAuth.state = { loggedIn: false, userId: '', savedAt: 0 }
+    await refreshUnreadPocketMessages()
+    expect(hasUnreadPocketMessages.value).toBe(false)
   })
 })

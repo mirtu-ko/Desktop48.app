@@ -47,7 +47,9 @@ describe('afterPack（产物目录里的真二进制改名为 -bin）', () => {
     expect(await readFile(join(appOutDir, 'Desktop48-bin'), 'utf8')).toBe(FAKE_BINARY)
     const wrapper = join(appOutDir, 'Desktop48')
     expect(await readFile(wrapper, 'utf8')).toContain('# desktop48-launcher-wrapper')
-    expect((await stat(wrapper)).mode & 0o777).toBe(0o755)
+    // Windows 的 stat 不回填 POSIX 可执行位（NTFS 上恒为 0o666），位断言只在 POSIX 平台有意义
+    if (process.platform !== 'win32')
+      expect((await stat(wrapper)).mode & 0o777).toBe(0o755)
   })
 
   it('重复执行是幂等的：不会把包装脚本搬成 -bin 覆盖真二进制', async () => {

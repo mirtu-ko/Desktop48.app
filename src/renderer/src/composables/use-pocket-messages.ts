@@ -1,5 +1,5 @@
 import type { PocketConversation, PocketMessagePage } from '@preload/ipc-contract'
-import { pocketAuthErrorMessage } from '@renderer/stores/pocket-auth'
+import { pocketAccountKey, pocketAuthErrorMessage, pocketAuthState } from '@renderer/stores/pocket-auth'
 import { ref, shallowRef } from 'vue'
 
 /** 会话列表和聊天记录分别分页，切换账号或会话时作废旧请求。 */
@@ -80,6 +80,34 @@ function useMessagePages<T extends { id: string }>(fetchPage: (lastTime: number)
 /** 最近一次拉取到的消息盒子是否存在未读（只读会话无后台轮询，供房间/消息切换条展示红点） */
 export const hasUnreadPocketMessages = ref(false)
 
+let unreadCheckRevision = 0
+let unreadCheckInflight: Promise<void> | undefined
+
+/** 轻量探测消息盒子首页是否有未读：供切到房间页时按需刷新红点，失败静默忽略。 */
+export function refreshUnreadPocketMessages(): Promise<void> {
+  if (!pocketAuthState.value.loggedIn) {
+    unreadCheckRevision++
+    hasUnreadPocketMessages.value = false
+    return Promise.resolve()
+  }
+  if (unreadCheckInflight)
+    return unreadCheckInflight
+  const owner = pocketAccountKey(pocketAuthState.value)
+  const revision = unreadCheckRevision
+  const task = window.mainAPI.pocketGetConversations(0).then((page) => {
+    if (revision !== unreadCheckRevision || pocketAccountKey(pocketAuthState.value) !== owner)
+      return
+    hasUnreadPocketMessages.value = page.items.some(item => item.unreadCount > 0)
+  }).catch(() => {
+    // 红点仅作轻量提示，拉取失败静默降级
+  }).finally(() => {
+    if (unreadCheckInflight === task)
+      unreadCheckInflight = undefined
+  })
+  unreadCheckInflight = task
+  return task
+}
+
 export function usePocketMessages() {
   const selected = shallowRef<PocketConversation | null>(null)
   const conversations = useMessagePages(async (lastTime) => {
@@ -103,6 +131,8 @@ export function usePocketMessages() {
   }
 
   function reset() {
+    unreadCheckRevision++
+    unreadCheckInflight = undefined
     hasUnreadPocketMessages.value = false
     conversations.reset()
     selectConversation(null)
