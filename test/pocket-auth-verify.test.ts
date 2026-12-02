@@ -153,10 +153,6 @@ function defaultReplies() {
         },
       },
     },
-    'im/userinfo': {
-      status: 200,
-      body: { status: 200, success: true, content: { accid: 'acc-1', pwd: 'im-token' } },
-    },
     'user/money': {
       status: 200,
       body: { status: 200, success: true, content: { moneyPay: 12.5, moneyFree: 3, moneyTotal: 15.5 } },
@@ -188,8 +184,6 @@ describe('pocket-auth verifyLogin', () => {
     expect(result.nickname).toBe('新昵称')
     expect(result.userId).toBe('10002')
     expect(result.level).toBe('7')
-    expect(result.imOk).toBe(true)
-    expect(result.imAccid).toBe('acc-1')
     expect(result.moneyOk).toBe(true)
     expect(result.moneyPay).toBe(12.5)
     expect(result.moneyFree).toBe(3)
@@ -236,14 +230,6 @@ describe('pocket-auth verifyLogin', () => {
     expect(result.valid).toBe(false)
     expect(result.message).toBe('未登录口袋48账号')
     expect(env.requests).toHaveLength(0)
-  })
-
-  it('im 凭据失败时登录态仍有效，仅互动消息链路标记不可用', async () => {
-    env.replies['im/userinfo'] = { status: 200, body: { status: 401005, success: false, message: 'im 挂了' } }
-    const result = await verifyLogin()
-    expect(result.valid).toBe(true)
-    expect(result.imOk).toBe(false)
-    expect(result.message).toContain('互动消息凭据获取失败')
   })
 
   it('钱包接口业务失败时静默降级，不影响登录态判定', async () => {

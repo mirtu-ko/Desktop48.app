@@ -76,9 +76,11 @@ const SPEAK_LABELS: Record<string, string> = {
   teen: '青少年模式',
 }
 
-/** 发言状态行的右侧文案：能发就是「正常」，否则用具体原因 */
-function speakLabel(speak: { allowed: boolean, reason: string }): string {
-  return speak.allowed ? '正常' : SPEAK_LABELS[speak.reason] || '不可发言'
+/** 发言状态行的右侧文案：能发就是「正常」，否则用具体原因；状态未知不能冒充正常 */
+function speakLabel(speak: { allowed: boolean, reason: string, commentStatus: number }): string {
+  if (!speak.allowed)
+    return SPEAK_LABELS[speak.reason] || '不可发言'
+  return speak.commentStatus === -1 ? '未知' : '正常'
 }
 
 /** 验证成功时的资料快照：模板据此收窄非空，避免满屏非空断言 */
@@ -90,18 +92,30 @@ const verifiedInfo = computed(() => (verifyResult.value?.valid ? verifyResult.va
  * `verification` 是服务端 UserInfo 上的独立标记，和「能不能发言」不是一回事：
  * 原版 App 的发言闸门只看 commentStatus（99 = 正常放行，此时根本不读 verification），
  * verification 仅用于 44 分支区分「未实名」和「真禁言」。
- * 所以出现「未实名 + 发言正常」是合法状态，此时不能判红——
- * 服务端没打标记，不代表账号被限制。
+ * 实测未实名账号服务端直接不下发该字段，所以拿不到时只能报「未返回」，
+ * 真正的限制以发言闸门（commentStatus）为准。
  */
 const realnameState = computed(() => {
   const info = verifiedInfo.value
   if (!info)
     return { label: '', desc: '', cls: '' }
   if (info.verified)
-    return { label: '已实名', desc: '发翻牌 / 评论 / 弹幕需要', cls: 'is-ok' }
-  if (info.speak.allowed)
-    return { label: '未标记', desc: '服务端未返回实名标记，当前不影响发言', cls: 'is-muted' }
-  return { label: '未实名', desc: '发翻牌 / 评论 / 弹幕需要', cls: 'is-bad' }
+    return { label: '已实名', desc: '发翻牌需要实名认证', cls: 'is-ok' }
+  // 未实名就是硬限制：Android 的 /memberflipcard/ask 路由拦截器直接看 verification，
+  // 未实名连提问页都进不去（弹「该功能仅对实名用户开放」）；评论/弹幕另由 commentStatus 决定
+  return { label: '未实名', desc: '发翻牌需要实名认证', cls: 'is-bad' }
+})
+
+/** 发言状态行：状态未知（服务端没给 commentStatus）时用中性色，不冒充「正常」 */
+const speakState = computed(() => {
+  const speak = verifiedInfo.value?.speak
+  if (!speak)
+    return { label: '', desc: '', cls: '' }
+  if (!speak.allowed)
+    return { label: speakLabel(speak), desc: speak.message, cls: 'is-bad' }
+  if (speak.commentStatus === -1)
+    return { label: '未知', desc: '服务端未返回发言状态，提交时以服务端返回为准', cls: 'is-muted' }
+  return { label: '正常', desc: '房间消息 / 直播弹幕', cls: 'is-ok' }
 })
 
 /** 短信登录手机号输入框：弹窗打开后自动聚焦，省一次点击 */
@@ -481,16 +495,9 @@ function focusSmsMobile() {
         </div>
         <div class="verify-link">
           <span class="verify-link-name">发言状态</span>
-          <span class="verify-link-desc">{{ verifiedInfo!.speak.allowed ? '评论 / 弹幕 / 发翻牌均可使用' : verifiedInfo!.speak.message }}</span>
-          <span class="verify-link-state" :class="verifiedInfo!.speak.allowed ? 'is-ok' : 'is-bad'">
-            {{ speakLabel(verifiedInfo!.speak) }}
-          </span>
-        </div>
-        <div class="verify-link">
-          <span class="verify-link-name">互动消息</span>
-          <span class="verify-link-desc">直播弹幕 / 房间功能 / 签到</span>
-          <span class="verify-link-state" :class="verifiedInfo!.imOk ? 'is-ok' : 'is-bad'">
-            {{ verifiedInfo!.imOk ? '可用' : '不可用' }}
+          <span class="verify-link-desc">{{ speakState.desc }}</span>
+          <span class="verify-link-state" :class="speakState.cls">
+            {{ speakState.label }}
           </span>
         </div>
       </div>
@@ -909,7 +916,7 @@ function focusSmsMobile() {
   }
 }
 
-/* 功能链路：实名、发言状态、互动消息，纵排留出间距 */
+/* 功能链路：实名、发言状态，纵排留出间距 */
 .verify-links {
   display: flex;
   flex-direction: column;

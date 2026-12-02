@@ -162,6 +162,20 @@ export function speakPermission(commentStatus: number | undefined, verified: boo
   return { allowed: true, reason: 'unknown', message: '', commentStatus }
 }
 
+/**
+ * 发翻牌的完整闸门：**入口先过实名**，提交时再过 commentStatus。
+ *
+ * Android 的翻牌入口走 ARouter，`/memberflipcard/ask` 挂了三个拦截器（登录 → 青少年 → 实名），
+ * 实名那个直接看 `UserInfo.verification`：未实名就弹「该功能仅对实名用户开放 / 请实名认证后使用完整功能」
+ * 并中止跳转，压根进不了提问页——这条和 commentStatus 无关。
+ * 进了页面之后，提交前还有一道 commentStatus 闸门（SNHInnerPermissionRequestor）。
+ */
+export function fanpaiPermission(commentStatus: number | undefined, verified: boolean): PocketSpeakPermission {
+  if (!verified)
+    return { allowed: false, reason: 'realname', message: '该功能仅对实名用户开放，请实名认证后使用完整功能', commentStatus: commentStatus ?? -1 }
+  return speakPermission(commentStatus, verified)
+}
+
 let speakCache: { token: string, at: number, value: PocketSpeakPermission } | null = null
 
 /** 测试用：清掉发言闸门缓存（同一 token 的结果缓存 30 秒） */
@@ -192,20 +206,25 @@ export async function getSpeakPermission(options: { fresh?: boolean } = {}): Pro
     const user = isRecord(content.userInfo) ? content.userInfo : isRecord(content.user) ? content.user : content
     const commentStatus = optionalInt(user.commentStatus)
     const verified = user.verification === true || optionalInt(user.verification) === 1
-    const value = speakPermission(commentStatus, verified)
+    const value = fanpaiPermission(commentStatus, verified)
     speakCache = { token, at: Date.now(), value }
     debug('[pocket-auth] 发言闸门：', JSON.stringify({
       commentStatus: value.commentStatus,
       verified,
       allowed: value.allowed,
       reason: value.reason,
+      // 诊断用：服务端到底下发了哪些字段，排查「未实名却显示正常」时先看这行
+      rawCommentStatus: user.commentStatus,
+      rawVerification: user.verification,
+      userKeys: Object.keys(user).join(','),
     }))
     return value
   }
   catch (error) {
     if (error instanceof Error && (error.message.includes('登录已过期') || error.message.includes('登录状态已变更')))
       throw error
-    // 资料接口抖动（超时 / 5xx）不缓存、不挡人，交给服务端兜底
+    // 资料接口抖动（超时 / 5xx）不缓存、不挡人，交给服务端兜底；
+    // 注意这里走 speakPermission 而不是 fanpaiPermission：拿不到资料 ≠ 未实名，不能凭失败拦人
     return speakPermission(undefined, false)
   }
 }

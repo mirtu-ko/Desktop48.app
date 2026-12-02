@@ -368,14 +368,12 @@ export interface PocketSmsResult {
   message: string
 }
 
-/** 登录有效性验证结果：imOk 表示弹幕实际依赖的 IM 凭据链路是否可用 */
+/** 登录有效性验证结果（只汇总展示用资料；IM 凭据由弹幕/房间各自按需获取） */
 export interface PocketVerifyResult {
   valid: boolean
   nickname: string
   userId: string
   level: string
-  imOk: boolean
-  imAccid: string
   /** 鸡腿余额；moneyOk=false 时三个余额无意义（接口失败不影响登录态判定） */
   moneyOk: boolean
   moneyPay: number

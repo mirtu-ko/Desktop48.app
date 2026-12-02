@@ -37,7 +37,6 @@ import {
   TOKEN_INVALID_STATUSES,
 } from './pocket-auth-core'
 import { speakPermission } from './pocket-fanpai-api'
-import { getImCredentials } from './pocket-im'
 
 // ===== 登录与退出 =====
 
@@ -286,14 +285,12 @@ export async function switchLinkedAccount(userId: string): Promise<PocketAuthSta
 
 // ===== 登录有效性 =====
 
-/** 登录有效性验证结果：imOk 表示弹幕实际依赖的 IM 凭据链路是否可用 */
+/** 登录有效性验证结果（只汇总展示用资料；IM 凭据由弹幕/房间各自按需获取） */
 export interface PocketVerifyResult {
   valid: boolean
   nickname: string
   userId: string
   level: string
-  imOk: boolean
-  imAccid: string
   /** 鸡腿余额；moneyOk=false 时三个余额无意义（接口失败不影响登录态判定） */
   moneyOk: boolean
   moneyPay: number
@@ -379,8 +376,6 @@ export async function verifyLogin(): Promise<PocketVerifyResult> {
     nickname: '',
     userId: '',
     level: '',
-    imOk: false,
-    imAccid: '',
     moneyOk: false,
     moneyPay: 0,
     moneyFree: 0,
@@ -409,21 +404,20 @@ export async function verifyLogin(): Promise<PocketVerifyResult> {
   const verified = user.verification === true || user.verification === 1 || user.verification === '1'
   // 发言闸门结论：commentStatus 决定能不能发言，verification 只用来区分 44 分支的文案
   const speak = speakPermission(optionalCommentStatus(user.commentStatus), verified)
+  // 诊断：服务端到底下发了哪些字段（排查「未实名却显示正常」时看这行）
+  debug('[pocket-auth] 验证回包字段：', JSON.stringify({
+    commentStatus: speak.commentStatus,
+    verified,
+    allowed: speak.allowed,
+    reason: speak.reason,
+    rawCommentStatus: user.commentStatus,
+    rawVerification: user.verification,
+    userKeys: Object.keys(user).join(','),
+  }))
   const social = pickSocialStats(user)
   const support = pickNonNegativeNumber(user, 'support')
   // 验证通过即用服务端最新资料回写本地（用户可能改过头像/昵称），token 不动
   refreshStoredProfile(info)
-  let imOk = false
-  let imAccid = ''
-  let imMessage = ''
-  try {
-    const im = await getImCredentials()
-    imOk = true
-    imAccid = im.accid
-  }
-  catch (error) {
-    imMessage = error instanceof Error ? error.message : String(error)
-  }
   let moneyOk = false
   let money: ReturnType<typeof pickMoney> = { moneyPay: 0, moneyFree: 0, moneyTotal: 0 }
   try {
@@ -441,8 +435,6 @@ export async function verifyLogin(): Promise<PocketVerifyResult> {
     nickname: info.nickname,
     userId: info.userId,
     level: String(user.level ?? ''),
-    imOk,
-    imAccid,
     moneyOk,
     ...money,
     support: String(support),
@@ -451,7 +443,7 @@ export async function verifyLogin(): Promise<PocketVerifyResult> {
     signature: social.signature,
     verified,
     speak,
-    message: imOk ? '登录有效' : `登录有效，但互动消息凭据获取失败：${imMessage}`,
+    message: '登录有效',
   }
 }
 

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { clearSpeakCache, getFanpaiCosts, getSpeakPermission, minCostFor, speakPermission, submitFanpaiQuestion } from '../src/main/pocket48/pocket-fanpai-api'
+import { clearSpeakCache, fanpaiPermission, getFanpaiCosts, getSpeakPermission, minCostFor, speakPermission, submitFanpaiQuestion } from '../src/main/pocket48/pocket-fanpai-api'
 
 const core = vi.hoisted(() => ({
   getToken: vi.fn(),
@@ -209,6 +209,24 @@ describe('speakPermission 分派表', () => {
   })
 })
 
+describe('fanpaiPermission（入口实名 + 提交风控）', () => {
+  it('未实名即使 commentStatus 99 也拦：翻牌入口的路由拦截器只看 verification', () => {
+    const result = fanpaiPermission(99, false)
+    expect(result.allowed).toBe(false)
+    expect(result.reason).toBe('realname')
+    expect(result.message).toContain('该功能仅对实名用户开放')
+  })
+
+  it('已实名再按 commentStatus 分派', () => {
+    expect(fanpaiPermission(99, true)).toMatchObject({ allowed: true, commentStatus: 99 })
+    expect(fanpaiPermission(44, true)).toMatchObject({ allowed: false, reason: 'muted' })
+  })
+
+  it('拿不到资料时按未实名拦（宁可提示去实名，也不放进去被服务端拒）', () => {
+    expect(fanpaiPermission(undefined, false)).toMatchObject({ allowed: false, reason: 'realname', commentStatus: -1 })
+  })
+})
+
 describe('getSpeakPermission', () => {
   it('读 user/info/reload 的 commentStatus，并按 token 缓存', async () => {
     routePost({ speak: () => ({ status: 200, success: true, content: { userInfo: { commentStatus: 44, verification: false } } }) })
@@ -238,7 +256,7 @@ describe('submitFanpaiQuestion 发言闸门', () => {
 
   it('未实名时拒绝提交，且文案指回 App', async () => {
     routePost({ speak: () => ({ status: 200, success: true, content: { userInfo: { commentStatus: 44, verification: false } } }) })
-    await expect(submitFanpaiQuestion(base)).rejects.toThrow('请在口袋48 App 内完成实名认证')
+    await expect(submitFanpaiQuestion(base)).rejects.toThrow('该功能仅对实名用户开放')
     expect(callUrls()).not.toContain(QUESTION_URL)
   })
 
