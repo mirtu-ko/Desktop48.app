@@ -93,6 +93,9 @@ export function registerPocketIPC(): void {
   })
   handleTraced('pocketGetConversations', (_event, lastTime) => pocketAuth.getConversations(lastTime))
   handleTraced('pocketGetConversationMessages', (_event, targetUserId, lastTime) => pocketAuth.getConversationMessages(targetUserId, lastTime))
+  // 翻牌（问答）：价格表读取 + 粉丝提问提交。校验在主进程，渲染层只需展示 reject 文案
+  handleTraced('pocketGetFanpaiCosts', (_event, memberId: string) => pocketAuth.getFanpaiCosts(memberId))
+  handleTraced('pocketSubmitFanpaiQuestion', (_event, input, costs) => pocketAuth.submitFanpaiQuestion(input, costs))
   handleTraced('pocketFollowMember', (_event, userId, account) => {
     checkFollowAccount(account)
     return pocketAuth.followMember(userId)

@@ -65,6 +65,26 @@ export const FRIEND_REMOVE_URL = `${ORIGIN}/user/api/v2/friendships/friends/remo
 export const MESSAGE_CONVERSATIONS_URL = `${ORIGIN}/message/api/v1/user/message/list`
 export const MESSAGE_HISTORY_URL = `${ORIGIN}/message/api/v1/user/message/info`
 
+// ===== 翻牌（问答） =====
+//
+// 注意基址：翻牌走独立服务 `/idolanswer/`，不是 user 服务。Android 里这个 Retrofit 实例的
+// baseUrl 就是 `https://pocketapi.48.cn/idolanswer/`，而接口注解里的 path 自带
+// `api/idolanswer/...`，所以完整路径是 /idolanswer/api/idolanswer/...。
+// 实测：`/user/api/v1/idolanswer/...` 一律 404（Spring "No message available"），
+// `/idolanswer/api/idolanswer/...` 返回 200 + {"status":400,"message":"参数异常"}（路由存在）。
+
+/**
+ * 成员翻牌价格表：`{ memberId }` → `content.customs[]`，每项按 answerType(1 文字/2 语音/3 视频)
+ * 给出 baseCost / normalCost(公开) / privateCost(私密) / anonymityCost(匿名)。
+ * 来源：口袋48 7.1.44 翻牌接口包装类的「拉价格表」方法（参数只有 memberId）。
+ */
+export const FANPAI_COST_URL = `${ORIGIN}/idolanswer/api/idolanswer/v2/custom/index`
+/**
+ * 提交翻牌提问：`{ type, answerType, content, cost, memberId }`，回包 `content.totalMoney`。
+ * 来源：口袋48 7.1.44 翻牌接口包装类的「提交提问」方法（成员侧粉丝提问）。
+ */
+export const FANPAI_QUESTION_URL = `${ORIGIN}/idolanswer/api/idolanswer/v1/user/question`
+
 // ===== IM 凭据与成员房间（主进程 pocket-auth 调用） =====
 
 /** 网易云信 IM 凭据（直播聊天室连接用）：需登录 token，额外带 P-Sign-Type 头 */

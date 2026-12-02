@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ComponentInternalInstance, ComponentPublicInstance } from 'vue'
-import { ChatDotRound, Headset, Message, Microphone, Setting, Trophy, User, VideoCamera } from '@element-plus/icons-vue'
+import { ChatDotRound, Headset, Microphone, Setting, Trophy, User, VideoCamera } from '@element-plus/icons-vue'
 import AppDock from '@renderer/components/app/AppDock.vue'
 import AppTitleBar from '@renderer/components/app/AppTitleBar.vue'
 import BackTopButton from '@renderer/components/app/BackTopButton.vue'
@@ -49,8 +49,9 @@ function resolveActiveMenu(path: string): string {
 
 const activeIndex = ref(resolveActiveMenu(route.path))
 
-/** 直播子页路径；从其他 Dock 切回时恢复 */
+/** 直播 / 房间子页路径；从其他 Dock 切回时恢复 */
 let lastLivePath = '/lives'
+let lastRoomPath = '/rooms'
 
 // 底部 Dock 菜单项（语义色引用 app.scss 的 --color-* 变量）。
 // index 就是路由 path（Constants.Menu 的值），同时充当激活态匹配标识；
@@ -72,7 +73,6 @@ window.mainAPI.openRoomFromTray((userId) => {
 const dockItems = computed(() => [
   { index: Constants.Menu.LIVES, label: '直播', icon: VideoCamera, color: 'var(--color-lives)' },
   { index: Constants.Menu.ROOMS, label: '房间', icon: ChatDotRound, color: 'var(--color-rooms)', badge: totalUnread.value || undefined },
-  { index: Constants.Menu.MESSAGES, label: '消息', icon: Message, color: 'var(--color-messages)' },
   { index: Constants.Menu.SHOWS, label: '公演', icon: Microphone, color: 'var(--color-shows)' },
   { index: Constants.Menu.ALBUMS, label: '专辑', icon: Headset, color: 'var(--color-albums)' },
   { index: Constants.Menu.MEMBERS, label: '成员', icon: User, color: 'var(--color-members)' },
@@ -97,8 +97,13 @@ function changeMenu(path: string) {
   if (resolveActiveMenu(route.path) === path)
     return
 
-  // 从其他 Dock 切回直播时恢复上次页签
-  router.push(path === Constants.Menu.LIVES ? lastLivePath : path)
+  // 从其他 Dock 切回直播 / 房间时恢复上次子页签
+  if (path === Constants.Menu.LIVES)
+    router.push(lastLivePath)
+  else if (path === Constants.Menu.ROOMS)
+    router.push(lastRoomPath)
+  else
+    router.push(path)
 }
 
 /**
@@ -119,8 +124,11 @@ watch(
     activeIndex.value = resolveActiveMenu(newPath)
 
     // 只记 path，不携带临时 query
-    if (resolveActiveMenu(newPath) === Constants.Menu.LIVES)
+    const menu = resolveActiveMenu(newPath)
+    if (menu === Constants.Menu.LIVES)
       lastLivePath = newPath
+    else if (menu === Constants.Menu.ROOMS)
+      lastRoomPath = newPath
   },
   { immediate: true },
 )

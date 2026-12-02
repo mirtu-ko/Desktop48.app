@@ -77,9 +77,19 @@ function useMessagePages<T extends { id: string }>(fetchPage: (lastTime: number)
   }
 }
 
+/** 最近一次拉取到的消息盒子是否存在未读（只读会话无后台轮询，供房间/消息切换条展示红点） */
+export const hasUnreadPocketMessages = ref(false)
+
 export function usePocketMessages() {
   const selected = shallowRef<PocketConversation | null>(null)
-  const conversations = useMessagePages(lastTime => window.mainAPI.pocketGetConversations(lastTime))
+  const conversations = useMessagePages(async (lastTime) => {
+    const page = await window.mainAPI.pocketGetConversations(lastTime)
+    if (lastTime === 0)
+      hasUnreadPocketMessages.value = page.items.some(item => item.unreadCount > 0)
+    else if (page.items.some(item => item.unreadCount > 0))
+      hasUnreadPocketMessages.value = true
+    return page
+  })
   const history = useMessagePages((lastTime) => {
     const targetUserId = selected.value?.targetUserId
     if (!targetUserId)
@@ -93,6 +103,7 @@ export function usePocketMessages() {
   }
 
   function reset() {
+    hasUnreadPocketMessages.value = false
     conversations.reset()
     selectConversation(null)
   }

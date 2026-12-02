@@ -25,7 +25,7 @@ const routes: RouteRecordRaw[] = [
     component: Rooms,
   },
   {
-    path: '/messages',
+    path: '/rooms/messages',
     component: Messages,
   },
   {

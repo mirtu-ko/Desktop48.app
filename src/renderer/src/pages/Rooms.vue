@@ -15,6 +15,7 @@ import RoomListItem from '@renderer/components/rooms/RoomListItem.vue'
 import RoomLiveCard from '@renderer/components/rooms/RoomLiveCard.vue'
 import RoomMessageMenu from '@renderer/components/rooms/RoomMessageMenu.vue'
 import RoomProfileCard from '@renderer/components/rooms/RoomProfileCard.vue'
+import RoomsSectionSwitch from '@renderer/components/rooms/RoomsSectionSwitch.vue'
 import RoomVoiceBar from '@renderer/components/rooms/RoomVoiceBar.vue'
 import TeamBadge from '@renderer/components/rooms/TeamBadge.vue'
 import LoginGate from '@renderer/components/ui/LoginGate.vue'
@@ -1737,7 +1738,7 @@ watch([chatStatus, chatStatusText], () => {
 </script>
 
 <template>
-  <div class="page-root rooms-page" :class="{ 'is-paused': !pageVisible }">
+  <div class="page-root chat-shell rooms-page" :class="{ 'is-paused': !pageVisible }">
     <!-- 未登录：居中登录卡片（房间依赖账号关注关系） -->
     <LoginGate
       v-if="!loggedIn && !loading"
@@ -1751,16 +1752,16 @@ watch([chatStatus, chatStatusText], () => {
 
     <template v-else>
       <!-- 左栏：关注成员房间 -->
-      <aside class="rooms-side">
-        <header class="side-head">
-          <span class="side-title-icon icon-tile" :style="{ '--tile-color': 'var(--color-rooms)' }">
+      <aside class="chat-shell__side rooms-side">
+        <header class="chat-shell__side-head">
+          <span class="chat-shell__side-icon icon-tile" :style="{ '--tile-color': 'var(--color-rooms)' }">
             <el-icon :size="18"><ChatDotRound /></el-icon>
           </span>
-          <div class="side-title-text">
-            <h2 class="side-title">
+          <div class="chat-shell__side-text">
+            <h2 class="chat-shell__side-title">
               关注房间
             </h2>
-            <p class="side-sub">
+            <p class="chat-shell__side-sub">
               {{ rooms.length }} 个房间<template v-if="liveCount">
                 · {{ liveCount }} 个正在直播
               </template><template v-if="pinnedRoomCount">
@@ -1784,6 +1785,8 @@ watch([chatStatus, chatStatusText], () => {
             </el-button>
           </el-tooltip>
         </header>
+
+        <RoomsSectionSwitch active="rooms" />
 
         <p v-if="pocketFollowError" class="side-warn">
           口袋关注获取失败，暂时仅显示本地关注
@@ -1836,16 +1839,16 @@ watch([chatStatus, chatStatusText], () => {
       </aside>
 
       <!-- 右栏：房间消息 -->
-      <main class="rooms-main">
+      <main class="chat-shell__main rooms-main">
         <template v-if="selectedRoom">
-          <header class="main-head">
-            <span class="main-avatar">
+          <header class="chat-shell__main-head">
+            <span class="chat-shell__main-avatar">
               <img v-if="selectedRoom.avatar" :src="selectedRoom.avatar" :alt="selectedRoom.nickname" referrerpolicy="no-referrer">
-              <span v-else class="main-avatar-fallback">{{ selectedRoom.nickname.slice(0, 1) }}</span>
+              <span v-else class="chat-shell__main-avatar-fallback">{{ selectedRoom.nickname.slice(0, 1) }}</span>
             </span>
-            <div class="main-head-text">
-              <div class="main-head-name-row">
-                <h3 class="main-head-name ellipsis">
+            <div class="chat-shell__main-text">
+              <div class="chat-shell__main-name-row">
+                <h3 class="chat-shell__main-name ellipsis">
                   {{ selectedRoom.nickname }}
                 </h3>
                 <span
@@ -1861,7 +1864,7 @@ watch([chatStatus, chatStatusText], () => {
                 <span v-if="selectedRoom.temporary" class="room-temp-tag">临时</span>
                 <span v-if="selectedRoom.live" class="main-live-tag">直播中</span>
               </div>
-              <p class="main-head-sub ellipsis">
+              <p class="chat-shell__main-sub ellipsis">
                 {{ selectedRoom.live?.title || '房间留言' }}
               </p>
             </div>
@@ -2500,67 +2503,7 @@ watch([chatStatus, chatStatusText], () => {
   background: var(--el-fill-color-light);
 }
 
-/* 双栏骨架：左栏固定宽度，右栏自适应；整页不滚动，两栏各自滚（给 Dock 留底部空间）。
- * box-sizing 必须显式声明：项目没有全局 border-box 重置，.page-root 的 height:100%
- * 若按 content-box 把上下内边距算到外面，整页会高出视口，滚动被甩给 .app-content */
-.rooms-page {
-  display: flex;
-  box-sizing: border-box;
-  gap: fluid(10px, 14px);
-  /* 本页无左上浮动 tab 栏，顶部内边距不走 --page-pad（那含 64px tab 预留） */
-  padding: fluid(10px, 14px) 14px var(--dock-reserve);
-  overflow: hidden;
-}
-
-/* ===== 左栏：关注房间列表 ===== */
-.rooms-side {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  /* 窗口 ≥1000 时稳定 300；更窄时按 30vw 收，最低 240，把余量让给消息流 */
-  width: clamp(240px, 30vw, 300px);
-  min-height: 0;
-  border-radius: var(--radius-card);
-  background: var(--glass-fill);
-  box-shadow: inset 0 0 0 1px var(--el-border-color-lighter);
-  backdrop-filter: var(--glass-blur);
-}
-
-.side-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: fluid(10px, 14px) 14px fluid(8px, 10px);
-
-  .side-title-icon {
-    width: 34px;
-    height: 34px;
-
-    .el-icon {
-      font-size: 18px;
-    }
-  }
-}
-
-.side-title-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.side-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--el-text-color-primary);
-}
-
-.side-sub {
-  margin: 2px 0 0;
-  font-size: 11px;
-  line-height: 1.4;
-  color: var(--el-text-color-secondary);
-}
+/* 双栏容器、左栏与右栏头部骨架已收敛至 app.scss 的 .chat-shell* */
 
 .side-warn {
   margin: 0 14px 8px;
@@ -2627,31 +2570,6 @@ watch([chatStatus, chatStatusText], () => {
 }
 
 /* ===== 右栏：房间消息 ===== */
-.rooms-main {
-  /* 聊天列的水平内距：头部 / 工具条 / 消息区 / 输入条共用，
-   * 分开写会让头像与气泡左边缘在改档后错开 */
-  --chat-pad-x: #{fluid(13px, 16px)};
-
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  border-radius: var(--radius-card);
-  background: var(--glass-fill);
-  box-shadow: inset 0 0 0 1px var(--el-border-color-lighter);
-  backdrop-filter: var(--glass-blur);
-}
-
-.main-head {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: fluid(8px, 12px);
-  padding: fluid(8px, 14px) var(--chat-pad-x);
-  border-bottom: 1px solid var(--el-border-color-lighter);
-}
 
 /* 头部置顶按钮：右键菜单之外的可发现入口。
  * 未置顶是中性底（提示可操作），置顶后转房间青 + 淡底 + 细描边，与左列图钉标记同一观感。
@@ -2807,47 +2725,6 @@ watch([chatStatus, chatStatusText], () => {
   }
 }
 
-.main-avatar {
-  flex: none;
-  width: fluid(38px, 44px);
-  height: fluid(38px, 44px);
-
-  img {
-    width: 100%;
-    height: 100%;
-    border-radius: 50%;
-    object-fit: cover;
-    background: var(--el-fill-color-light);
-  }
-}
-
-.main-avatar-fallback {
-  @extend %brand-avatar;
-
-  width: 100%;
-  height: 100%;
-  font-size: 17px;
-}
-
-.main-head-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.main-head-name-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.main-head-name {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-
 .main-live-tag {
   @extend %mini-pill;
 
@@ -2855,12 +2732,6 @@ watch([chatStatus, chatStatusText], () => {
   line-height: 17px;
   color: #fff;
   background: var(--color-lives);
-}
-
-.main-head-sub {
-  margin: fluid(2px, 3px) 0 0;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
 }
 
 /* 右区双栏：左聊天流自适应，右侧信息栏固定宽；各自滚动 */
@@ -3041,17 +2912,6 @@ watch([chatStatus, chatStatusText], () => {
 @media (max-width: 960px) {
   .rooms-aside {
     display: none;
-  }
-
-  /* 窄窗才收水平留白；垂直分量归密度档，两条轴各改各的 */
-  .rooms-page,
-  .side-head {
-    padding-inline: 10px;
-  }
-
-  /* 聊天列比设置页 / 列表页更挤：右栏资料卡与相册已收起，左列还要保住条目宽度 */
-  .rooms-main {
-    --chat-pad-x: 12px;
   }
 }
 
