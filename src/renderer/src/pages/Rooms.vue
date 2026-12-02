@@ -602,6 +602,18 @@ watch([selectedUserId, viewMode], () => {
 
 /** 在直播的房间数：列表头部一句话说明 */
 const liveCount = ref(0)
+
+/** 左栏副标题悬浮提示：展示完整统计明细，头部本身保持单行精简 */
+const sideSummaryTooltip = computed(() => {
+  const parts = [`${rooms.value.length} 个房间`]
+  if (liveCount.value)
+    parts.push(`${liveCount.value} 个正在直播`)
+  if (pinnedRoomCount.value)
+    parts.push(`${pinnedRoomCount.value} 个置顶`)
+  if (hiddenRoomCount.value)
+    parts.push(`已隐藏 ${hiddenRoomCount.value} 个未开通 / 已关闭房间`)
+  return parts.join(' · ')
+})
 watch(rooms, (list) => {
   liveCount.value = list.filter(room => room.live).length
   // 参数会在调用前求值，生产环境的 debugLog 是 no-op —— 用 dev 门控把整段构造成本挡掉
@@ -1767,15 +1779,13 @@ watch([chatStatus, chatStatusText], () => {
             <h2 class="chat-shell__side-title">
               关注房间
             </h2>
-            <p class="chat-shell__side-sub">
-              {{ rooms.length }} 个房间<template v-if="liveCount">
-                · {{ liveCount }} 个正在直播
-              </template><template v-if="pinnedRoomCount">
-                · {{ pinnedRoomCount }} 个置顶
-              </template><template v-if="hiddenRoomCount">
-                · 已隐藏 {{ hiddenRoomCount }} 个
-              </template>
-            </p>
+            <el-tooltip :content="sideSummaryTooltip" placement="bottom-start" :show-after="200">
+              <p class="chat-shell__side-sub ellipsis">
+                {{ rooms.length }} 个房间<template v-if="liveCount">
+                  · {{ liveCount }} 直播
+                </template>
+              </p>
+            </el-tooltip>
           </div>
           <el-tooltip content="刷新列表与直播状态" placement="top">
             <el-button
@@ -1817,6 +1827,9 @@ watch([chatStatus, chatStatusText], () => {
             @contextmenu="onRoomContextMenu(room, $event)"
             @close-temp="closeTempRoom"
           />
+          <p v-if="hiddenRoomCount" class="room-list-hidden">
+            已隐藏 {{ hiddenRoomCount }} 个未开通 / 已关闭房间
+          </p>
         </div>
 
         <div v-else-if="!loading" class="side-empty">
@@ -2554,6 +2567,14 @@ watch([chatStatus, chatStatusText], () => {
   box-sizing: border-box;
   min-height: 0;
   padding: 0 8px 12px;
+}
+
+.room-list-hidden {
+  margin: 8px 8px 2px;
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
+  color: var(--el-text-color-placeholder);
 }
 
 /* 条目外层：关闭钮的定位基准（关闭钮不能嵌在 <button> 条目里） */

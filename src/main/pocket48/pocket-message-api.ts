@@ -107,7 +107,11 @@ async function fetchPage(url: string, params: { lastTime: number, limit: number,
   const page = result.content
   if (!isRecord(page) || (page.data !== null && !Array.isArray(page.data)))
     throw new TypeError('消息列表数据格式异常')
-  return { data: Array.isArray(page.data) ? page.data as unknown[] : [], lastTime: natural(page.lastTime) }
+  const data = Array.isArray(page.data) ? page.data as unknown[] : []
+  // 服务端在最后一页（不足 limit 条）时仍可能带回末尾时间戳作为 lastTime；
+  // 条数少于 limit 即已到尾页，游标归 0，避免界面多挂「加载更多」按钮。
+  const lastTime = data.length < params.limit ? 0 : natural(page.lastTime)
+  return { data, lastTime }
 }
 
 export async function getConversations(lastTime = 0) {
