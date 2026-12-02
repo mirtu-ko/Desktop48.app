@@ -81,6 +81,8 @@ const SMALL_DISCOVER_TTL = 30 * 60 * 1000
 const SMALL_DISCOVER_CONCURRENCY = 3
 /** 频道连续探测失败达这个次数即作废重解析：成员换房 / 关房后旧频道会一直失败 */
 const CHANNEL_FAIL_LIMIT = 3
+/** 暂无权限 / 门禁拒绝探测时的冷却时长：频道活着但当前账号进不去，拉长重试避免每轮打接口 */
+const ACCESS_DENIED_COOLDOWN_MS = 30 * 60 * 1000
 /**
  * 有未读却超过这么久没探测过的频道强制补探一次。
  * 触发锚只在预览键变化时推进，频道停更后它就冻住了——未读会永久挂在旧计数上。
@@ -175,6 +177,11 @@ let accountRevision = 0
  * 重启后为空 = 全部视为最久没查，先来先服务。
  */
 const lastProbeAt = new Map<string, number>()
+/**
+ * 暂无权限 / 门禁拒绝的频道冷却截止时刻（仅本进程内）：冷却期内跳过探测，
+ * 到期后自动重试一次；探测成功、取关、清账号或频道失效时清理。
+ */
+const accessDeniedUntil = new Map<string, number>()
 /**
  * 待对齐水位的频道（仅本进程内）：markRead 拉列表对齐失败时挂起，下一轮检测先对齐再计数，
  * 免得刚读过的消息被当成未读复活。挂起期间该频道不计数。
@@ -389,6 +396,7 @@ async function ensureChannels(followedIds: number[]): Promise<{ dirty: boolean, 
         delete data.unreadChannels[channelId]
         delete data.readMarks[channelId]
         lastProbeAt.delete(channelId)
+        accessDeniedUntil.delete(channelId)
         alignPending.delete(channelId)
         markEpoch.delete(channelId)
       }
@@ -765,6 +773,14 @@ function isAccessGate(error: unknown): boolean {
 }
 
 /**
+ * 暂无权限或被门禁拦下：频道本身活着、只是当前账号无权访问，不计入连续失败作废，
+ * 改走冷却重试（见 ACCESS_DENIED_COOLDOWN_MS）。
+ */
+function isPermissionDenied(error: unknown): boolean {
+  return isAccessGate(error) || (error instanceof Error && /暂无权限|无权限|没有权限/.test(error.message))
+}
+
+/**
  * 按 channelId 作废小房间归属（房主更新小房间后旧频道失效）。返回是否命中小房间。
  * 大房间不走这条：它的失效与重解析另属一摊（空占位 + TTL），这里只清小房间。
  */
@@ -898,6 +914,7 @@ async function probeChannels(candidates: ProbeCandidate[]): Promise<boolean> {
       // 探测在途期间发生了 markRead：本轮结果基于旧水位，放弃写回以免已读复活
       if (revision !== accountRevision || (markEpoch.get(channelId) ?? 0) !== epoch)
         return
+      accessDeniedUntil.delete(channelId)
       if (clearChannelFailure(channelId))
         dirty = true
       const list = countableMessages(messages)
@@ -932,11 +949,14 @@ async function probeChannels(candidates: ProbeCandidate[]): Promise<boolean> {
       // 否则每轮都要对着死频道重打一次请求
       if (isChannelGone(error) && dropSmallChannelByChannelId(channelId))
         return
-      // 门禁类拒绝（赠送鸡腿 / 贡献 / 守护…）不是「频道坏了」：频道本身是活的，
-      // 只是本账号进不去，作废重解析也换不来能读的频道。它不该吃掉失败额度，
-      // 否则每轮看起来都像连续失败，大房间会被反复作废
-      if (isAccessGate(error))
+      // 门禁类拒绝（赠送鸡腿 / 贡献 / 守护…）或「暂无权限访问该频道」不是「频道坏了」：
+      // 频道本身是活的，只是本账号进不去，作废重解析也换不来能读的频道。不吃失败额度，
+      // 并进入冷却期，避免每轮重复打接口
+      if (isPermissionDenied(error)) {
+        accessDeniedUntil.set(channelId, Date.now() + ACCESS_DENIED_COOLDOWN_MS)
+        debug('[pocket-unread] 暂无权限访问频道，进入冷却', channelId, error)
         return
+      }
       // 大房间：成员换房 / 关房后旧频道会一直失败，连续失败达上限即作废重解析
       if (noteChannelFailure(channelId))
         dirty = true
@@ -1015,6 +1035,7 @@ export function clearAccountUnread(): void {
   latestPreviews = []
   alignPending.clear()
   lastProbeAt.clear()
+  accessDeniedUntil.clear()
   markEpoch.clear()
   smallDiscoverAt.clear()
   if (hadAccountState)
@@ -1168,6 +1189,18 @@ async function tick(): Promise<void> {
         if (smallChannelIds.has(channelId) && lastProbeAt.has(channelId) && !alignPending.has(channelId))
           pending.delete(channelId)
       }
+    }
+
+    // 暂无权限 / 门禁拒绝的频道在冷却期内跳过探测，到期自动恢复重试
+    const now = Date.now()
+    for (const channelId of [...pending.keys()]) {
+      const until = accessDeniedUntil.get(channelId)
+      if (until === undefined)
+        continue
+      if (until > now)
+        pending.delete(channelId)
+      else
+        accessDeniedUntil.delete(channelId)
     }
 
     const probes = [...pending.values()]
@@ -1424,6 +1457,7 @@ function clearChannelRuntimeState(channelId: string): void {
   delete data.readMarks[channelId]
   delete data.seenKeys[channelId]
   lastProbeAt.delete(channelId)
+  accessDeniedUntil.delete(channelId)
   alignPending.delete(channelId)
   markEpoch.delete(channelId)
 }
