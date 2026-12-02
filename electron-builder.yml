@@ -92,7 +92,7 @@ appImage:
 # 挂载直接失败；此处 maximum→zstd（体积略大），且不再自动追加 --no-sandbox，需回归启动。
 # 1.0.3 是 electron-builder 26.x 枚举上限，升级构建依赖后才可跟进 1.1.0/1.2.1。
 toolsets:
-  appimage: "1.0.3"
+  appimage: 1.0.3
 afterPack: scripts/after-pack.mjs
 npmRebuild: false
 publish:
