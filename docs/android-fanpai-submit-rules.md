@@ -82,21 +82,79 @@ type === 1 ? normalCost : type === 3 ? anonymityCost : privateCost
   `substring(0,200)` 并 Toast「不能超过200字」。
 - **按钮可点**：`CreateQuestion.isCanCommit()` 只判内容非空，价格为空也能点。
 
-## 4. 风控 gate
+## 4. 发言风控 gate（含实名认证）
 
-`SNHInnerPermissionRequestor.checkAndRun(ctx, cb, scene)` 按
-`getCommentStatus()` 分派（与发弹幕 / 评论共用）：
+翻牌在业务校验全部通过后调用一次共用的发言闸门（评论、弹幕共用同一个），scene 固定「成员翻牌」：
 
-| commentStatus | 行为 |
-| --- | --- |
-| 免校验 | 直接放行 |
-| `0` | 请求权限，成功后回调 |
-| `1` | 提示，不放行 |
-| `-1` | 刷新用户信息，不放行 |
-| `44` | 未实名 → 引导实名；已实名 → 「您已被禁言」 |
-| `99` | 青少年模式 → 「青少年模式下不允许使用此功能」 |
+```
+业务校验通过 → 防重 → 发言闸门 checkAndRun(ctx, cb, "成员翻牌")
+   ├ 通过 → 回调成功分支 → CustomDialog「确认提问」
+   └ 拒绝 → 回调失败分支（翻牌侧是空实现，表现就是「点了没反应」）
+```
 
-所有失败分支最终调用回调的失败方法（`onDenied()`）；本实现是空方法，所以表现是「点了没反应」。
+### 4.1 判定依据
+
+两个服务端下发的字段（`user/info/reload` 回包里的 `UserInfo`）：
+
+| 字段 | 类型 | 客户端读取 |
+| --- | --- | --- |
+| `commentStatus` | Integer | `j0.getCommentStatus()` |
+| `verification` | Boolean | `j0.isVerified()` |
+
+本地另有一个青少年模式开关。快捷判据 `j0.canComment()`：
+
+```java
+isLogin() && !青少年模式 && commentStatus == 99   // 99 = 正常可发言
+```
+
+### 4.2 分派表
+
+| 前提 | `commentStatus` | 结果 | 用户看到 |
+| --- | --- | --- | --- |
+| `canComment()` 为真 | `99` | 放行 | — |
+| 否 | `99` | 拒绝 | Toast「青少年模式下不允许使用此功能」（走到这里必然青少年模式开着） |
+| 否 | `0` | 拒绝 | 已绑手机 → 实名弹窗；未绑手机 → 「…需要绑定手机哦」+「去绑定」 |
+| 否 | `1` | 拒绝 | 实名弹窗「需要实名哦」 |
+| 否 | `-1` | 拒绝 | 静默刷新用户信息，无提示 |
+| 否 | `44` | 拒绝 | **未实名 → 实名弹窗；已实名 → Toast「您已被禁言」** |
+| 否 | 其它 | 拒绝 | 静默 |
+
+「未实名」不是一个独立开关，而是 `commentStatus` 的一种状态：客户端只在 `44` 这一支用
+`isVerified()` 把「未实名」和「真禁言」区分开。同一条分支在评论输入框里写得更直白
+（`commentStatus == 44` 时禁用输入框，右侧按钮文字二选一）：
+
+```java
+isVerified() ? "您已被禁言" : "未实名用户不允许评论"
+```
+
+### 4.3 实名弹窗与认证流程
+
+布局 `layout_dialog_real_me_tip.xml`：
+
+- 文案：**「该功能仅对实名用户开放\n请实名认证后使用完整功能」**
+- 按钮：`取消`（仅关闭弹窗）/ `去实名`
+
+`去实名` → 路由 `/veriry/name?type=0`（原版拼写就是 `veriry`）→ 腾讯云慧眼人脸核身
+（`WbCloudFaceVerifySdk`），协议页 `https://h5.48.cn/pocket_agreement/realName.html`、
+`face_recognition.html`；失败超过 10 次会提示私信袋王人工处理。
+
+认证成功回调里客户端直接乐观改状态：
+
+```java
+userInfo.setVerification(true);
+userInfo.setCommentStatus(99);   // 立刻变为「可发言」
+Toast("实名验证成功");
+finish();
+```
+
+所以结论是：**能不能发言由服务端下发的 `commentStatus` 决定，`verification` 只用于 44 分支的
+文案分叉和认证成功后的本地写入。**
+
+### 4.4 桌面端的约束
+
+- 没有慧眼 SDK，无法在应用内完成实名；只能提示「请在口袋48 App 内完成实名认证」。
+- 拒绝分支在 Android 侧是静默的（回调失败方法空实现），桌面端应给出明确提示，
+  不能照抄「点了没反应」。
 
 ## 5. 两个已知的原版缺陷
 
@@ -110,11 +168,24 @@ type === 1 ? normalCost : type === 3 ? anonymityCost : privateCost
 | 层 | 位置 |
 | --- | --- |
 | 端点 | `src/common/pocket-api-urls.ts`：`FANPAI_COST_URL` / `FANPAI_QUESTION_URL` |
-| 主进程 | `src/main/pocket48/pocket-fanpai-api.ts`：`getFanpaiCosts` / `submitFanpaiQuestion` |
-| IPC | `pocketGetFanpaiCosts` / `pocketSubmitFanpaiQuestion` |
+| 主进程 | `src/main/pocket48/pocket-fanpai-api.ts`：`getFanpaiCosts` / `submitFanpaiQuestion` / `getSpeakPermission` |
+| IPC | `pocketGetFanpaiCosts` / `pocketSubmitFanpaiQuestion` / `pocketGetSpeakPermission` |
 | 渲染层 | `src/renderer/src/components/rooms/FanpaiComposer.vue`（消息页标题栏「发翻牌」） |
 
 规则 1–7 在主进程 `submitFanpaiQuestion` 内按顺序复现（第 7 条用 `user/money` 的
 `moneyTotal` 判定）；规则 8–9 需要 `ReceiveGiftStatus`，桌面端当前没有该接口，
-提交失败时把服务端 `message` 原样透出；规则 10 由主进程的短时去重表兜住；规则 11
-依赖客户端风控状态，桌面端只能依赖服务端返回。
+提交失败时把服务端 `message` 原样透出；规则 10 由主进程的短时去重表兜住。
+
+### 6.1 发言闸门
+
+规则 11 按 §4 落地：`getSpeakPermission()` 读 `user/info/reload` 的 `commentStatus` 与
+`verification`，用纯函数 `speakPermission()` 换算成 `PocketSpeakPermission`
+（`allowed` / `reason` / `message` / `commentStatus`），同一 token 缓存 30 秒。
+
+- 调用点：渲染层在**打开弹窗时**就问一次（入口即验，被拦就把整张表单换成原因说明态，
+  不让用户白填）；主进程在余额校验之后、防重之前再兜底一次（填写过程中状态可能变化）。
+- 与 Android 的差异：Android 把防重放在闸门之前，这里反过来，避免一次风控拦截
+  占住 10 秒防重窗口。
+- 桌面端没有慧眼 SDK，`去实名` 无法跳转，文案直接要求回 App 完成认证。
+- 拿不到 `commentStatus`（接口失败/字段缺失）时放行，交给服务端兜底——
+  不因一次资料接口抖动挡住正常用户。

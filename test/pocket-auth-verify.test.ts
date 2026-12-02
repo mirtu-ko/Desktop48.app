@@ -149,6 +149,7 @@ function defaultReplies() {
           fansNum: 12345,
           likeCount: 678,
           signature: '今天也要元气满满',
+          verification: true,
         },
       },
     },
@@ -197,6 +198,7 @@ describe('pocket-auth verifyLogin', () => {
     expect(result.fans).toBe('12345')
     expect(result.likes).toBe('678')
     expect(result.signature).toBe('今天也要元气满满')
+    expect(result.verified).toBe(true)
     expect(result.message).toBe('登录有效')
     // 钱包接口与 48tools 一致：token 同时走请求头与请求体
     const moneyRequest = env.requests.find(r => r.url.includes('user/money'))
@@ -871,5 +873,84 @@ describe('pocket-auth 凭证载入', () => {
     logout()
     expect(getAuthState().loggedIn).toBe(false)
     expect(tokenLogs()).toHaveLength(0)
+  })
+})
+
+describe('pocket-auth verifyLogin 实名状态', () => {
+  it('未实名账号返回 verified=false', async () => {
+    env.replies['user/info/reload'] = {
+      status: 200,
+      body: {
+        status: 200,
+        success: true,
+        content: { nickname: '新昵称', userId: 10002, verification: false },
+      },
+    }
+    const result = await verifyLogin()
+    expect(result.valid).toBe(true)
+    expect(result.verified).toBe(false)
+  })
+
+  it('服务端下发 1 时也算已实名', async () => {
+    env.replies['user/info/reload'] = {
+      status: 200,
+      body: {
+        status: 200,
+        success: true,
+        content: { nickname: '新昵称', userId: 10002, verification: 1 },
+      },
+    }
+    await expect(verifyLogin()).resolves.toMatchObject({ verified: true })
+  })
+})
+
+describe('pocket-auth verifyLogin 发言闸门', () => {
+  it('commentStatus 99 → 可发言', async () => {
+    env.replies['user/info/reload'] = {
+      status: 200,
+      body: {
+        status: 200,
+        success: true,
+        content: { nickname: '新昵称', userId: 10002, commentStatus: 99, verification: true },
+      },
+    }
+    const result = await verifyLogin()
+    expect(result.speak).toMatchObject({ allowed: true, reason: '', commentStatus: 99 })
+  })
+
+  it('commentStatus 44 + 已实名 → 已禁言', async () => {
+    env.replies['user/info/reload'] = {
+      status: 200,
+      body: {
+        status: 200,
+        success: true,
+        content: { nickname: '新昵称', userId: 10002, commentStatus: 44, verification: true },
+      },
+    }
+    await expect(verifyLogin()).resolves.toMatchObject({ verified: true, speak: { allowed: false, reason: 'muted' } })
+  })
+
+  it('commentStatus 44 + 未实名 → 未实名', async () => {
+    env.replies['user/info/reload'] = {
+      status: 200,
+      body: {
+        status: 200,
+        success: true,
+        content: { nickname: '新昵称', userId: 10002, commentStatus: '44', verification: false },
+      },
+    }
+    await expect(verifyLogin()).resolves.toMatchObject({ speak: { allowed: false, reason: 'realname', commentStatus: 44 } })
+  })
+
+  it('commentStatus 0 → 需先绑手机/完善资料', async () => {
+    env.replies['user/info/reload'] = {
+      status: 200,
+      body: {
+        status: 200,
+        success: true,
+        content: { nickname: '新昵称', userId: 10002, commentStatus: 0 },
+      },
+    }
+    await expect(verifyLogin()).resolves.toMatchObject({ speak: { allowed: false, reason: 'profile' } })
   })
 })

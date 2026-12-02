@@ -68,8 +68,41 @@ const {
   reloginFromVerify,
 } = props.account
 
+/** 发言闸门的短标签（长文案走 speak.message） */
+const SPEAK_LABELS: Record<string, string> = {
+  realname: '未实名',
+  muted: '已禁言',
+  profile: '待完善',
+  teen: '青少年模式',
+}
+
+/** 发言状态行的右侧文案：能发就是「正常」，否则用具体原因 */
+function speakLabel(speak: { allowed: boolean, reason: string }): string {
+  return speak.allowed ? '正常' : SPEAK_LABELS[speak.reason] || '不可发言'
+}
+
 /** 验证成功时的资料快照：模板据此收窄非空，避免满屏非空断言 */
 const verifiedInfo = computed(() => (verifyResult.value?.valid ? verifyResult.value : null))
+
+/**
+ * 实名认证行的三态文案。
+ *
+ * `verification` 是服务端 UserInfo 上的独立标记，和「能不能发言」不是一回事：
+ * 原版 App 的发言闸门只看 commentStatus（99 = 正常放行，此时根本不读 verification），
+ * verification 仅用于 44 分支区分「未实名」和「真禁言」。
+ * 所以出现「未实名 + 发言正常」是合法状态，此时不能判红——
+ * 服务端没打标记，不代表账号被限制。
+ */
+const realnameState = computed(() => {
+  const info = verifiedInfo.value
+  if (!info)
+    return { label: '', desc: '', cls: '' }
+  if (info.verified)
+    return { label: '已实名', desc: '发翻牌 / 评论 / 弹幕需要', cls: 'is-ok' }
+  if (info.speak.allowed)
+    return { label: '未标记', desc: '服务端未返回实名标记，当前不影响发言', cls: 'is-muted' }
+  return { label: '未实名', desc: '发翻牌 / 评论 / 弹幕需要', cls: 'is-bad' }
+})
 
 /** 短信登录手机号输入框：弹窗打开后自动聚焦，省一次点击 */
 const smsMobileRef = ref<InputInstance>()
@@ -439,6 +472,20 @@ function focusSmsMobile() {
       </div>
 
       <div class="verify-links">
+        <div class="verify-link">
+          <span class="verify-link-name">实名认证</span>
+          <span class="verify-link-desc">{{ realnameState.desc }}</span>
+          <span class="verify-link-state" :class="realnameState.cls">
+            {{ realnameState.label }}
+          </span>
+        </div>
+        <div class="verify-link">
+          <span class="verify-link-name">发言状态</span>
+          <span class="verify-link-desc">{{ verifiedInfo!.speak.allowed ? '评论 / 弹幕 / 发翻牌均可使用' : verifiedInfo!.speak.message }}</span>
+          <span class="verify-link-state" :class="verifiedInfo!.speak.allowed ? 'is-ok' : 'is-bad'">
+            {{ speakLabel(verifiedInfo!.speak) }}
+          </span>
+        </div>
         <div class="verify-link">
           <span class="verify-link-name">互动消息</span>
           <span class="verify-link-desc">直播弹幕 / 房间功能 / 签到</span>
@@ -862,8 +909,11 @@ function focusSmsMobile() {
   }
 }
 
-/* 功能链路：互动消息是弹幕功能的实际依赖，单独一行给出可用性 */
+/* 功能链路：实名、发言状态、互动消息，纵排留出间距 */
 .verify-links {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   margin-top: 14px;
   padding-top: 12px;
   border-top: 1px dashed var(--el-border-color-lighter);
@@ -894,6 +944,11 @@ function focusSmsMobile() {
 
     &.is-bad {
       color: var(--el-color-danger);
+    }
+
+    /* 「未标记」：服务端没下发实名标记，但发言不受限——中性色，不吓人 */
+    &.is-muted {
+      color: var(--el-text-color-secondary);
     }
   }
 }

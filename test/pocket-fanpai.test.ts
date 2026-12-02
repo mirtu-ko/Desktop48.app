@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { getFanpaiCosts, minCostFor, submitFanpaiQuestion } from '../src/main/pocket48/pocket-fanpai-api'
+import { clearSpeakCache, getFanpaiCosts, getSpeakPermission, minCostFor, speakPermission, submitFanpaiQuestion } from '../src/main/pocket48/pocket-fanpai-api'
 
 const core = vi.hoisted(() => ({
   getToken: vi.fn(),
@@ -16,6 +16,7 @@ vi.mock('../src/main/pocket48/pocket-auth-core', () => core)
 const COST_URL = 'https://pocketapi.48.cn/idolanswer/api/idolanswer/v2/custom/index'
 const QUESTION_URL = 'https://pocketapi.48.cn/idolanswer/api/idolanswer/v1/user/question'
 const MONEY_URL = 'https://pocketapi.48.cn/user/api/v1/user/money'
+const PROFILE_URL = 'https://pocketapi.48.cn/user/api/v1/user/info/reload'
 
 const priceRow = {
   answerType: 1,
@@ -26,10 +27,11 @@ const priceRow = {
   status: 1,
 }
 
-/** 按 URL 路由的 postPocket 桩：价格表 / 钱包 / 提问各回各的 */
+/** 按 URL 路由的 postPocket 桩：价格表 / 钱包 / 发言闸门 / 提问各回各的 */
 function routePost(handlers: {
   costs?: (body: Record<string, unknown>) => unknown
   money?: () => unknown
+  speak?: () => unknown
   question?: (body: Record<string, unknown>) => unknown
 }) {
   core.postPocket.mockImplementation(async (url: string, body: Record<string, unknown>) => {
@@ -37,6 +39,9 @@ function routePost(handlers: {
       return handlers.costs?.(body) ?? { status: 200, success: true, content: { customs: [priceRow] } }
     if (url === MONEY_URL)
       return handlers.money?.() ?? { status: 200, success: true, content: { moneyTotal: 1000 } }
+    // 默认闸门放行：commentStatus 99 = 正常可发言
+    if (url === PROFILE_URL)
+      return handlers.speak?.() ?? { status: 200, success: true, content: { userInfo: { commentStatus: 99, verification: true } } }
     if (url === QUESTION_URL)
       return handlers.question?.(body) ?? { status: 200, success: true, content: { totalMoney: 900 } }
     throw new Error(`未预期的请求：${url}`)
@@ -49,6 +54,8 @@ function callUrls() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // 发言闸门按 token 缓存 30 秒，跨用例必须清掉，否则上一个用例的结论会漏过来
+  clearSpeakCache()
   core.getToken.mockReturnValue('test-session')
 })
 
@@ -165,5 +172,102 @@ describe('submitFanpaiQuestion 校验顺序', () => {
     routePost({})
     await submitFanpaiQuestion({ ...base, content: '带价格表' }, [priceRow])
     expect(callUrls()).not.toContain(COST_URL)
+  })
+})
+
+describe('speakPermission 分派表', () => {
+  it('99 = 正常可发言', () => {
+    expect(speakPermission(99, false)).toMatchObject({ allowed: true, reason: '', commentStatus: 99 })
+  })
+
+  it('44 未实名 → 实名提示', () => {
+    const result = speakPermission(44, false)
+    expect(result.allowed).toBe(false)
+    expect(result.reason).toBe('realname')
+    expect(result.message).toContain('实名认证')
+  })
+
+  it('44 已实名 → 禁言提示（verification 只用来分叉文案）', () => {
+    const result = speakPermission(44, true)
+    expect(result.allowed).toBe(false)
+    expect(result.reason).toBe('muted')
+    expect(result.message).toContain('禁言')
+  })
+
+  it('1 → 实名提示；0 → 先绑手机再实名', () => {
+    expect(speakPermission(1, false)).toMatchObject({ allowed: false, reason: 'realname' })
+    expect(speakPermission(0, false)).toMatchObject({ allowed: false, reason: 'profile' })
+  })
+
+  it('拿不到 commentStatus 时放行，交给服务端兜底', () => {
+    expect(speakPermission(undefined, false)).toMatchObject({ allowed: true, reason: 'unknown', commentStatus: -1 })
+  })
+
+  it('-1 等未知状态同样放行（Android 侧是静默拒绝 + 刷新资料）', () => {
+    expect(speakPermission(-1, false)).toMatchObject({ allowed: true, reason: 'unknown' })
+    expect(speakPermission(7, false)).toMatchObject({ allowed: true })
+  })
+})
+
+describe('getSpeakPermission', () => {
+  it('读 user/info/reload 的 commentStatus，并按 token 缓存', async () => {
+    routePost({ speak: () => ({ status: 200, success: true, content: { userInfo: { commentStatus: 44, verification: false } } }) })
+    await expect(getSpeakPermission()).resolves.toMatchObject({ allowed: false, reason: 'realname', commentStatus: 44 })
+    await expect(getSpeakPermission()).resolves.toMatchObject({ allowed: false, reason: 'realname' })
+    expect(callUrls().filter(url => url === PROFILE_URL)).toHaveLength(1)
+    expect(core.postPocket).toHaveBeenCalledWith(PROFILE_URL, { from: 'appstart' }, 'test-session')
+  })
+
+  it('fresh=true 绕过缓存重新拉一次', async () => {
+    let status = 44
+    routePost({ speak: () => ({ status: 200, success: true, content: { userInfo: { commentStatus: status, verification: true } } }) })
+    await expect(getSpeakPermission()).resolves.toMatchObject({ allowed: false, reason: 'muted' })
+    status = 99
+    await expect(getSpeakPermission({ fresh: true })).resolves.toMatchObject({ allowed: true })
+    expect(callUrls().filter(url => url === PROFILE_URL)).toHaveLength(2)
+  })
+
+  it('兼容 content.user 字段与字符串型 commentStatus', async () => {
+    routePost({ speak: () => ({ status: 200, success: true, content: { user: { commentStatus: '44', verification: 1 } } }) })
+    await expect(getSpeakPermission()).resolves.toMatchObject({ allowed: false, reason: 'muted', commentStatus: 44 })
+  })
+})
+
+describe('submitFanpaiQuestion 发言闸门', () => {
+  const base = { memberId: '123', content: '实名了吗', answerType: 1, type: 1, cost: 10 }
+
+  it('未实名时拒绝提交，且文案指回 App', async () => {
+    routePost({ speak: () => ({ status: 200, success: true, content: { userInfo: { commentStatus: 44, verification: false } } }) })
+    await expect(submitFanpaiQuestion(base)).rejects.toThrow('请在口袋48 App 内完成实名认证')
+    expect(callUrls()).not.toContain(QUESTION_URL)
+  })
+
+  it('已实名的禁言账号给出禁言文案', async () => {
+    routePost({ speak: () => ({ status: 200, success: true, content: { userInfo: { commentStatus: 44, verification: true } } }) })
+    await expect(submitFanpaiQuestion(base)).rejects.toThrow('您已被禁言')
+  })
+
+  it('闸门拦截不占用防重窗口：连点两次都报实名，而不是「请勿重复提交」', async () => {
+    routePost({ speak: () => ({ status: 200, success: true, content: { userInfo: { commentStatus: 1, verification: false } } }) })
+    await expect(submitFanpaiQuestion(base)).rejects.toThrow('实名认证')
+    await expect(submitFanpaiQuestion(base)).rejects.toThrow('实名认证')
+  })
+
+  it('commentStatus 99 时正常提交', async () => {
+    routePost({})
+    await expect(submitFanpaiQuestion(base)).resolves.toEqual({ totalMoney: 900, cost: 10 })
+  })
+
+  it('资料接口抖动（5xx / 网络异常）时降级放行且不缓存，token 失效仍上抛', async () => {
+    routePost({ speak: () => ({ status: 500, success: false, message: 'boom' }) })
+    await expect(submitFanpaiQuestion({ ...base, content: '接口抖动放行' })).resolves.toEqual({ totalMoney: 900, cost: 10 })
+
+    // 失败未进缓存，恢复后立刻能拿到真实闸门状态
+    routePost({ speak: () => ({ status: 200, success: true, content: { userInfo: { commentStatus: 44, verification: false } } }) })
+    await expect(getSpeakPermission()).resolves.toMatchObject({ allowed: false, reason: 'realname' })
+
+    clearSpeakCache()
+    routePost({ speak: () => ({ status: 401003, success: false }) })
+    await expect(getSpeakPermission()).rejects.toThrow('登录已过期')
   })
 })

@@ -10,6 +10,7 @@
  * 对外入口统一是 `./pocket-auth`（barrel），消费方不要直接引用本文件。
  */
 import type { PocketAccountList, PocketLinkedAccount } from '@common/pocket-accounts'
+import type { PocketSpeakPermission } from '@preload/ipc-contract'
 import type { PocketAuthState, PocketSmsResult, PocketUserInfo } from './pocket-auth-core'
 import {
   CHECKIN_URL,
@@ -35,6 +36,7 @@ import {
   throwAuthExpired,
   TOKEN_INVALID_STATUSES,
 } from './pocket-auth-core'
+import { speakPermission } from './pocket-fanpai-api'
 import { getImCredentials } from './pocket-im'
 
 // ===== 登录与退出 =====
@@ -45,6 +47,12 @@ const CAPTCHA_STATUS = 2001
 /** 手机号本地校验：中国大陆仍固定 11 位，其他区号放宽到 4-15 位数字 */
 function isValidMobile(mobile: string, area: string): boolean {
   return area === '86' ? /^\d{11}$/.test(mobile) : /^\d{4,15}$/.test(mobile)
+}
+
+/** commentStatus 可能是 number 或数字字符串；缺失/非法返回 undefined（风控里 undefined 与 0 含义不同） */
+function optionalCommentStatus(value: unknown): number | undefined {
+  const number = typeof value === 'string' && /^-?\d+$/.test(value) ? Number(value) : value
+  return typeof number === 'number' && Number.isSafeInteger(number) ? number : undefined
 }
 
 /**
@@ -297,6 +305,10 @@ export interface PocketVerifyResult {
   fans: string
   likes: string
   signature: string
+  /** 是否已完成实名认证（user/info/reload 的 verification；发翻牌 / 评论 / 弹幕的发言闸门依赖它） */
+  verified: boolean
+  /** 当前账号能否发言（commentStatus + verification 按 Android 分派表换算，见 docs/android-fanpai-submit-rules.md §4） */
+  speak: PocketSpeakPermission
   message: string
 }
 
@@ -377,6 +389,8 @@ export async function verifyLogin(): Promise<PocketVerifyResult> {
     fans: '',
     likes: '',
     signature: '',
+    verified: false,
+    speak: speakPermission(undefined, false),
     message: '',
   }
   const token = getToken()
@@ -391,6 +405,10 @@ export async function verifyLogin(): Promise<PocketVerifyResult> {
     return { ...empty, message: envelope.message || 'token 校验失败' }
   const info = pickUserInfo(envelope.content)
   const user = userRecord(envelope.content)
+  // 实名状态：服务端有时下发布尔、有时下发 1/"1"，都当已实名
+  const verified = user.verification === true || user.verification === 1 || user.verification === '1'
+  // 发言闸门结论：commentStatus 决定能不能发言，verification 只用来区分 44 分支的文案
+  const speak = speakPermission(optionalCommentStatus(user.commentStatus), verified)
   const social = pickSocialStats(user)
   const support = pickNonNegativeNumber(user, 'support')
   // 验证通过即用服务端最新资料回写本地（用户可能改过头像/昵称），token 不动
@@ -431,6 +449,8 @@ export async function verifyLogin(): Promise<PocketVerifyResult> {
     fans: social.fans,
     likes: social.likes,
     signature: social.signature,
+    verified,
+    speak,
     message: imOk ? '登录有效' : `登录有效，但互动消息凭据获取失败：${imMessage}`,
   }
 }

@@ -200,6 +200,7 @@ const api = {
   pocketGetFanpaiCosts: (memberId: string) => invokeIpc('pocketGetFanpaiCosts', memberId),
   pocketSubmitFanpaiQuestion: (input: PocketFanpaiQuestionInput, costs?: PocketFanpaiCost[]) =>
     invokeIpc('pocketSubmitFanpaiQuestion', input, costs),
+  pocketGetSpeakPermission: (fresh?: boolean) => invokeIpc('pocketGetSpeakPermission', fresh),
   pocketFollowMember: (userId: number, account: string) => invokeIpc('pocketFollowMember', userId, account),
   pocketUnfollowMember: (userId: number, account: string) => invokeIpc('pocketUnfollowMember', userId, account),
   pocketGetRoomChannel: (userId: number) => invokeIpc('pocketGetRoomChannel', userId),
