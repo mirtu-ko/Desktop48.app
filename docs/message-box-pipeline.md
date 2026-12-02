@@ -138,6 +138,7 @@ const typedVideo = type === 'VIDEO' || (flipAnswer && answerType === FLIP_ANSWER
 | 能力                                   | 现状                                                              |
 | -------------------------------------- | ----------------------------------------------------------------- |
 | 发送私信                               | **未实现**，本页纯只读；主进程只有弹幕 / QChat 的 `sendMessage`    |
+| 发翻牌提问                             | **已实现**，见 [android-fanpai-submit-rules.md](./android-fanpai-submit-rules.md)；私信发送仍未做 |
 | 小号绑定 / 解绑（`bigsmall/add`、`bigsmall/remove`） | 未实现，只支持在已绑定账号间切换（见 [§7](#7-账号上下文与切号隔离)） |
 | 通知 / 评论页签                         | 未实现，只做私信会话列表                                          |
 | 未读接入 Dock 角标 / 托盘              | 不做，`noreadNum` 仅在会话行展示                                  |

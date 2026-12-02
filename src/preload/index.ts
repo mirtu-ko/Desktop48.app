@@ -1,6 +1,6 @@
 import type { AppConfig, ConfigKey, FloatTopmost } from '@common/app-config'
 import type { FeedbackInput } from '@common/feedback'
-import type { DanmakuBatch, FfmpegDownloadProgress, FloatPlayerKind, FloatPlayerPayload, IpcEventArgs, IpcEventChannel, IpcInvokeArgs, IpcInvokeChannel, IpcInvokeReturn, mainAPI, MemberDataContent, MemberFlagKind, MemberTeamPromotion, NetRequestOptions, PocketAuthState, PocketDanmakuBatch, PocketRoomBatch, PocketRoomReplyTarget, PocketUnreadBatch, RoomAlbumDownloadProgress, RoomAlbumDownloadSource, TaskSnapshot, UpdaterState } from './ipc-contract'
+import type { DanmakuBatch, FfmpegDownloadProgress, FloatPlayerKind, FloatPlayerPayload, IpcEventArgs, IpcEventChannel, IpcInvokeArgs, IpcInvokeChannel, IpcInvokeReturn, mainAPI, MemberDataContent, MemberFlagKind, MemberTeamPromotion, NetRequestOptions, PocketAuthState, PocketDanmakuBatch, PocketFanpaiCost, PocketFanpaiQuestionInput, PocketRoomBatch, PocketRoomReplyTarget, PocketUnreadBatch, RoomAlbumDownloadProgress, RoomAlbumDownloadSource, TaskSnapshot, UpdaterState } from './ipc-contract'
 import { contextBridge, ipcRenderer } from 'electron'
 
 /**
@@ -197,6 +197,9 @@ const api = {
   pocketGetFollowedIds: (account: string) => invokeIpc('pocketGetFollowedIds', account),
   pocketGetConversations: (lastTime?: number) => invokeIpc('pocketGetConversations', lastTime),
   pocketGetConversationMessages: (targetUserId: string, lastTime?: number) => invokeIpc('pocketGetConversationMessages', targetUserId, lastTime),
+  pocketGetFanpaiCosts: (memberId: string) => invokeIpc('pocketGetFanpaiCosts', memberId),
+  pocketSubmitFanpaiQuestion: (input: PocketFanpaiQuestionInput, costs?: PocketFanpaiCost[]) =>
+    invokeIpc('pocketSubmitFanpaiQuestion', input, costs),
   pocketFollowMember: (userId: number, account: string) => invokeIpc('pocketFollowMember', userId, account),
   pocketUnfollowMember: (userId: number, account: string) => invokeIpc('pocketUnfollowMember', userId, account),
   pocketGetRoomChannel: (userId: number) => invokeIpc('pocketGetRoomChannel', userId),

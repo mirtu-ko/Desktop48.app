@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { PocketConversation, PocketDirectMessage } from '@preload/ipc-contract'
-import { ChatDotRound, Message, Microphone, Refresh, VideoCamera } from '@element-plus/icons-vue'
+import { ChatDotRound, Message, Microphone, Promotion, Refresh, VideoCamera } from '@element-plus/icons-vue'
+import FanpaiComposer from '@renderer/components/rooms/FanpaiComposer.vue'
 import RoomsSectionSwitch from '@renderer/components/rooms/RoomsSectionSwitch.vue'
 import RoomVoiceBar from '@renderer/components/rooms/RoomVoiceBar.vue'
 import LoginGate from '@renderer/components/ui/LoginGate.vue'
@@ -17,6 +18,8 @@ const { selected, conversations, history, selectConversation, reset } = usePocke
 const { openSettings } = useSettingsNav()
 const ready = ref(pocketAuthState.value.loggedIn)
 const active = ref(false)
+/** 发翻牌弹窗：只在选中会话有 targetUserId（成员/官方号）时可开 */
+const composerOpen = ref(false)
 
 /** 登录引导卡片的功能提要（与房间页共用 LoginGate，只换文案与主题色） */
 const gatePoints = [
@@ -55,6 +58,7 @@ onDeactivated(() => {
 onBeforeUnmount(reset)
 
 watch(() => pocketAccountKey(pocketAuthState.value), () => {
+  composerOpen.value = false
   reset()
   sidebarList.value?.scrollTo(0, 0)
   historyList.value?.scrollTo(0, 0)
@@ -94,6 +98,7 @@ function openConversation(conversation: PocketConversation) {
     selected.value = conversation
     return
   }
+  composerOpen.value = false
   selectConversation(conversation)
   if (conversation.targetUserId)
     void loadHistory(history.load)
@@ -106,6 +111,13 @@ function conversationTime(timestamp: number) {
 
 function isOutgoing(message: PocketDirectMessage) {
   return !message.senderIsClub && !!message.senderId && message.senderId === pocketAuthState.value.userId
+}
+
+/** 提问成功后刷新当前会话（新翻牌提问会作为一条 FLIPCARD_QUESTION 出现） */
+function onFanpaiSent() {
+  if (selected.value?.targetUserId)
+    void loadHistory(history.load)
+  void conversations.load()
 }
 </script>
 
@@ -206,9 +218,14 @@ function isOutgoing(message: PocketDirectMessage) {
                 </h2>
               </div>
               <p class="chat-shell__main-sub ellipsis">
-                私信消息
+                成员消息
               </p>
             </div>
+            <el-button
+              v-if="selected.targetUserId" size="small" :icon="Promotion" @click="composerOpen = true"
+            >
+              发翻牌
+            </el-button>
             <el-button
               v-if="selected.targetUserId" circle size="small" :icon="Refresh" :loading="historyLoading"
               aria-label="刷新聊天记录" title="刷新聊天记录" @click="loadHistory(history.load)"
@@ -271,6 +288,14 @@ function isOutgoing(message: PocketDirectMessage) {
           </el-icon>
           <span>{{ sessions.length ? '从左侧选择会话' : '聊天记录' }}</span>
         </div>
+
+        <FanpaiComposer
+          v-if="selected?.targetUserId"
+          v-model="composerOpen"
+          :member-id="selected.targetUserId"
+          :member-name="selected.name"
+          @sent="onFanpaiSent"
+        />
       </main>
     </template>
   </div>

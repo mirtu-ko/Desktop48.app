@@ -958,6 +958,30 @@ body,
   width: min(92vw, 660px);
 }
 
+/* 发翻牌弹窗：单栏表单，比成员 / 专辑卡窄一档。高度随内容——表单比列表短，
+ * 用基准定高会在按钮条下方留一大块空；矮屏时由 max-height 封顶、正文自己滚。
+ * 同理重置 __body 的 height:100% / overflow:hidden（基准为定高列表卡写的）。 */
+.detail-card-dialog.fanpai-dialog.el-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(92vw, 480px);
+  height: auto;
+  max-height: 86vh;
+
+  .el-dialog__body {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+    overflow-y: auto;
+  }
+}
+
+/* 紧凑密度下基准把定高放到 90vh，这里同样跟着放宽上限（保持随内容） */
+:root[data-density='compact'] .detail-card-dialog.fanpai-dialog.el-dialog {
+  height: auto;
+  max-height: 90vh;
+}
+
 /* ===== 预备生升格弹窗（房间资料卡） =====
  * 弹窗根节点是 el-dialog 的 Teleport 内容，组件 scoped 样式够不到，
  * 所以外壳（底色 / 圆角 / EP 内部盒的 padding / 蒙版）写在这里；插槽内容仍在组件内。 */

@@ -67,6 +67,37 @@ export interface PocketMessagePage<T> {
   lastTime: number
 }
 
+/** 翻牌价格表条目：一个回答形式一档，按公开范围取不同价格（字段同 Android FanpaiCustom） */
+export interface PocketFanpaiCost {
+  /** 1 文字 / 2 语音 / 3 视频 */
+  answerType: number
+  baseCost: number
+  /** 公开 */
+  normalCost: number
+  /** 私密 */
+  privateCost: number
+  /** 匿名 */
+  anonymityCost: number
+  status: number
+}
+
+export interface PocketFanpaiQuestionInput {
+  memberId: string
+  content: string
+  /** 1 文字 / 2 语音 / 3 视频 */
+  answerType: number
+  /** 1 公开 / 2 私密 / 3 匿名 */
+  type: number
+  /** 本次出价（鸡腿） */
+  cost: number
+}
+
+export interface PocketFanpaiQuestionResult {
+  /** 提问后的鸡腿余额（服务端回包 totalMoney；缺失为 0） */
+  totalMoney: number
+  cost: number
+}
+
 // 网络诊断结果随契约一起暴露（渲染端设置页诊断列表消费）
 export type { NetDiagnoseItem }
 
@@ -716,6 +747,13 @@ interface StaticIpcInvokeMap {
   pocketGetFollowedIds: InvokeSpec<[account: string], number[]>
   pocketGetConversations: InvokeSpec<[lastTime?: number], PocketMessagePage<PocketConversation>>
   pocketGetConversationMessages: InvokeSpec<[targetUserId: string, lastTime?: number], PocketMessagePage<PocketDirectMessage>>
+  /** 拉取成员翻牌价格表（未开放返回空数组）；未登录 / 过期 reject */
+  pocketGetFanpaiCosts: InvokeSpec<[memberId: string], PocketFanpaiCost[]>
+  /**
+   * 提交翻牌提问：主进程按 Android 顺序校验（空内容 / 鸡腿为 0 / 未开放 / 低于最低价 / 余额不足 / 防重），
+   * 校验失败以 reject 抛出可直接展示的中文文案。`costs` 可传页面已拉到的价格表，省一次往返。
+   */
+  pocketSubmitFanpaiQuestion: InvokeSpec<[input: PocketFanpaiQuestionInput, costs?: PocketFanpaiCost[]], PocketFanpaiQuestionResult>
   /** 关注成员（桌面端 toggle 双写）；失败 reject，调用方静默降级 */
   pocketFollowMember: InvokeSpec<[userId: number, account: string], void>
   /** 取消关注成员（桌面端 toggle 双写）；失败 reject，调用方静默降级 */

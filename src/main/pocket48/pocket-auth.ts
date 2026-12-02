@@ -52,6 +52,9 @@ export type {
   PocketVerifyResult,
 } from './pocket-auth-session'
 
+// ===== 翻牌（问答） =====
+export { getFanpaiCosts, minCostFor, submitFanpaiQuestion } from './pocket-fanpai-api'
+
 // ===== 网易云信 IM =====
 export {
   deleteRoomMessage,
