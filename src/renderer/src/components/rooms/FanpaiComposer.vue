@@ -9,7 +9,7 @@ import type { PocketFanpaiCost } from '@preload/ipc-contract'
 import { Close, Refresh } from '@element-plus/icons-vue'
 import { pocketAuthErrorMessage } from '@renderer/stores/pocket-auth'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -41,7 +41,9 @@ const visible = computed({
   set: (value: boolean) => emit('update:modelValue', value),
 })
 
-const costs = ref<PocketFanpaiCost[]>([])
+// shallowRef：价格表只整体替换、从不改单项，同时避免元素被包成响应式代理——
+// IPC 是结构化克隆边界，Proxy 进去会报 "An object could not be cloned"。
+const costs = shallowRef<PocketFanpaiCost[]>([])
 const loading = ref(false)
 const loadError = ref('')
 const submitting = ref(false)
@@ -176,7 +178,7 @@ function submit() {
         answerType: answerType.value,
         type: type.value,
         cost: cost.value,
-      }, costs.value)
+      }, costs.value.map(item => ({ ...item })))
       ElMessage.success('提问成功')
       emit('sent')
       visible.value = false
