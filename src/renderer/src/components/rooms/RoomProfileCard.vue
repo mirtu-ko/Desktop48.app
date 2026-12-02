@@ -2,7 +2,7 @@
 import type { LiveListItem } from '@renderer/services/api-types'
 import type { MemberDetail } from '@renderer/utils/member-merge'
 import { isTraineeTeam } from '@common/member-team-promotion'
-import { Star, StarFilled } from '@element-plus/icons-vue'
+import { Promotion, Star, StarFilled } from '@element-plus/icons-vue'
 import RoomPromotionDialog from '@renderer/components/rooms/RoomPromotionDialog.vue'
 import TeamBadge from '@renderer/components/rooms/TeamBadge.vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
@@ -37,8 +37,8 @@ const props = defineProps<{
   pocketUnavailable?: boolean
 }>()
 
-/** 关注开关与详情入口：状态与数据编排留在房间页，卡片只负责展示与触发 */
-const emit = defineEmits<{ togglePocketFollow: [], toggleLocalFollow: [], openDetail: [] }>()
+/** 关注开关、详情与翻牌入口：状态与数据编排留在房间页，卡片只负责展示与触发 */
+const emit = defineEmits<{ togglePocketFollow: [], toggleLocalFollow: [], openDetail: [], openFanpai: [] }>()
 
 /**
  * 层级而不是并列：口袋关注是主操作，本机名单只作为状态呈现；
@@ -303,6 +303,20 @@ function enterLive() {
         </template>
       </p>
     </div>
+
+    <!-- 发翻牌入口：官方号无翻牌业务，且仅口袋账号已关注的成员展示 -->
+    <button
+      v-if="!official && pocketFollowed"
+      type="button"
+      class="profile-fanpai-btn"
+      :title="`向 ${nickname} 发翻牌提问`"
+      @click="emit('openFanpai')"
+    >
+      <el-icon :size="14">
+        <Promotion />
+      </el-icon>
+      <span>发翻牌</span>
+    </button>
   </section>
 
   <!-- 直播状态：独立模块，与资料卡平级（间距由右栏 gap 提供） -->
@@ -649,6 +663,38 @@ function enterLive() {
     cursor: default;
   }
 }
+
+/* 发翻牌入口：落在关注区下方，淡樱桃粉底色与消息页主题色呼应，不抢上方主关注按钮权重 */
+.profile-fanpai-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: 12px;
+  padding: 7px 12px;
+  border: none;
+  border-radius: var(--radius-sm);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--color-messages);
+  background: color-mix(in srgb, var(--color-messages) 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-messages) 24%, transparent);
+  cursor: pointer;
+  transition:
+    color 0.16s ease,
+    background-color 0.16s ease,
+    box-shadow 0.16s ease;
+
+  &:hover {
+    color: #fff;
+    background: linear-gradient(135deg, color-mix(in srgb, var(--color-messages) 74%, #fff), var(--color-messages));
+    box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--color-messages) 55%, transparent);
+  }
+}
+
 /* 直播状态卡：可点进入直播；cover 统一 16:9 弱化占位 */
 .profile-live {
   display: flex;

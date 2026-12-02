@@ -7,6 +7,7 @@ import type { PocketRoomCopyKey, PocketRoomMessageView } from '@renderer/utils/p
 import type { Component, ComponentPublicInstance } from 'vue'
 import { pocketAccountKey } from '@common/pocket-accounts'
 import { ArrowRight, Calendar, ChatDotRound, Check, Delete, DocumentCopy, Lock, Microphone, Picture, Refresh, StarFilled, VideoCamera } from '@element-plus/icons-vue'
+import FanpaiComposer from '@renderer/components/rooms/FanpaiComposer.vue'
 import RoomAlbum from '@renderer/components/rooms/RoomAlbum.vue'
 import RoomComposer from '@renderer/components/rooms/RoomComposer.vue'
 import RoomDateDialog from '@renderer/components/rooms/RoomDateDialog.vue'
@@ -125,6 +126,8 @@ const pageVisible = computed(() => pageActive.value && docVisibility.value === '
 const essenceOpen = ref(false)
 /** 按日期查看弹层是否打开 */
 const dateOpen = ref(false)
+/** 发翻牌弹窗是否打开 */
+const fanpaiOpen = ref(false)
 
 /** 打开按日期查看：入口只有头部一处，埋点放在这里 */
 function openDateDialog() {
@@ -879,6 +882,7 @@ function closeTempRoom() {
 }
 
 watch(selectedUserId, () => {
+  fanpaiOpen.value = false
   atBottom.value = true
   newCount.value = 0
   // 重置滚动基线：切房清空旧内容时浏览器钳制 scrollTop，会触发一次「向上」的
@@ -1177,8 +1181,10 @@ const draft = computed({
 })
 
 watch(loggedIn, (isLoggedIn) => {
-  if (!isLoggedIn)
+  if (!isLoggedIn) {
     roomDrafts.value = {}
+    fanpaiOpen.value = false
+  }
 })
 
 /** 输入条挂载条件：切房期间不随加载态卸载，避免底部跳动 */
@@ -2369,10 +2375,19 @@ watch([chatStatus, chatStatusText], () => {
                 @toggle-pocket-follow="togglePocketFollow"
                 @toggle-local-follow="toggleLocalFollow"
                 @open-detail="openMemberDetail(selectedRoom.userId, 'room')"
+                @open-fanpai="fanpaiOpen = true"
               />
               <RoomAlbum :messages="messages" :owner-name="selectedRoom?.nickname ?? ''" />
             </aside>
           </div>
+
+          <!-- 发翻牌提问弹窗：与消息页共用 FanpaiComposer -->
+          <FanpaiComposer
+            v-if="!selectedRoomOfficial && selectedPocketFollowed"
+            v-model="fanpaiOpen"
+            :member-id="String(selectedRoom.userId)"
+            :member-name="selectedRoom.nickname"
+          />
 
           <!-- 精华消息弹层：完整列表（数据与翻页在 use-pocket-rooms，展示收在组件内） -->
           <RoomEssenceDialog
