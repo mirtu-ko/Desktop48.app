@@ -33,9 +33,9 @@ describe('app.scss 语义主题色', () => {
   const matches = [...source.matchAll(/--color-([a-z]+):\s*(#[0-9a-f]{6})\b/gi)]
   const themeColors = new Map(matches.map(match => [match[1].toLowerCase(), match[2]]))
 
-  it('覆盖每个 Menu 页面与非菜单语义色（downloads / follow），且键不重复', () => {
-    // downloads 已不是菜单页（入口是右下角常驻件），但仍需一份语义色给入口与任务中心卡片
-    const expectedKeys = [...Object.keys(Constants.Menu).map(key => key.toLowerCase()), 'downloads', 'follow'].sort()
+  it('覆盖每个 Menu 页面与非菜单语义色（downloads / follow / messages），且键不重复', () => {
+    // downloads（右下角常驻件）与 messages（房间子页）已不是独立 Dock 菜单，但仍各自保留语义色
+    const expectedKeys = [...Object.keys(Constants.Menu).map(key => key.toLowerCase()), 'downloads', 'follow', 'messages'].sort()
     expect(themeColors.size).toBe(matches.length)
     expect([...themeColors.keys()].sort()).toEqual(expectedKeys)
   })

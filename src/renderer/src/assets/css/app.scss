@@ -1907,3 +1907,153 @@ body,
     margin-top: 10px;
   }
 }
+
+/* ===== 双栏聊天页骨架（Rooms.vue / Messages.vue 共用） =====
+ * 两个子页共用同一套外层双栏、玻璃面板、左栏头部与右栏头部尺寸，
+ * 切页时左栏宽度、图标磁贴、分栏线与右栏头部底边逐像素对齐。
+ * 页面只通过 --shell-accent（默认 --color-rooms）注入各自的主题色。 */
+.chat-shell {
+  --shell-accent: var(--color-rooms);
+
+  display: flex;
+  box-sizing: border-box;
+  gap: fluid(10px, 14px);
+  /* 无左上浮动 tab 栏，顶部内边距不走 --page-pad（那含 64px tab 预留） */
+  padding: fluid(10px, 14px) 14px var(--dock-reserve);
+  overflow: hidden;
+}
+
+.chat-shell__side,
+.chat-shell__main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  background: var(--glass-fill);
+  box-shadow: inset 0 0 0 1px var(--el-border-color-lighter);
+  backdrop-filter: var(--glass-blur);
+}
+
+.chat-shell__side {
+  flex: none;
+  /* 窗口 ≥1000 时稳定 300；更窄时按 30vw 收，最低 240，把余量让给聊天流 */
+  width: clamp(240px, 30vw, 300px);
+}
+
+.chat-shell__side-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: fluid(10px, 14px) 14px fluid(8px, 10px);
+}
+
+.chat-shell__side-icon {
+  width: 34px;
+  height: 34px;
+
+  .el-icon {
+    font-size: 18px;
+  }
+}
+
+.chat-shell__side-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-shell__side-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--el-text-color-primary);
+}
+
+.chat-shell__side-sub {
+  margin: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--el-text-color-secondary);
+}
+
+.chat-shell__main {
+  /* 聊天列的水平内距：头部 / 工具条 / 消息区 / 输入条共用，避免左边缘错开 */
+  --chat-pad-x: #{fluid(13px, 16px)};
+
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-shell__main-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: fluid(8px, 12px);
+  padding: fluid(8px, 14px) var(--chat-pad-x);
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.chat-shell__main-avatar {
+  flex: none;
+  width: fluid(38px, 44px);
+  height: fluid(38px, 44px);
+
+  img {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    object-fit: cover;
+    background: var(--el-fill-color-light);
+  }
+}
+
+.chat-shell__main-avatar-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  font-size: 17px;
+  font-weight: 600;
+  color: #fff;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--shell-accent) 72%, #fff), var(--shell-accent));
+}
+
+.chat-shell__main-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-shell__main-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chat-shell__main-name {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.chat-shell__main-sub {
+  margin: fluid(2px, 3px) 0 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+@media (max-width: 960px) {
+  .chat-shell,
+  .chat-shell__side-head {
+    padding-inline: 10px;
+  }
+
+  .chat-shell__main {
+    --chat-pad-x: 12px;
+  }
+}

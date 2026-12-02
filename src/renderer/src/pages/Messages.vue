@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { PocketConversation, PocketDirectMessage } from '@preload/ipc-contract'
 import { ChatDotRound, Message, Microphone, Refresh, VideoCamera } from '@element-plus/icons-vue'
+import RoomsSectionSwitch from '@renderer/components/rooms/RoomsSectionSwitch.vue'
 import RoomVoiceBar from '@renderer/components/rooms/RoomVoiceBar.vue'
 import LoginGate from '@renderer/components/ui/LoginGate.vue'
 import MessageVideo from '@renderer/components/ui/MessageVideo.vue'
@@ -109,7 +110,7 @@ function isOutgoing(message: PocketDirectMessage) {
 </script>
 
 <template>
-  <div class="page-root messages-page">
+  <div class="page-root chat-shell messages-page">
     <div v-if="!ready" class="message-gate" role="status">
       <el-icon class="is-loading" :size="22">
         <Refresh />
@@ -127,14 +128,14 @@ function isOutgoing(message: PocketDirectMessage) {
     />
 
     <template v-else>
-      <aside class="message-panel conversation-sidebar" aria-labelledby="conversation-heading">
-        <header class="side-head">
-          <span class="icon-tile heading-icon"><el-icon :size="18"><Message /></el-icon></span>
-          <div class="side-title-text">
-            <h1 id="conversation-heading" class="side-title">
+      <aside class="chat-shell__side conversation-sidebar" aria-labelledby="conversation-heading">
+        <header class="chat-shell__side-head">
+          <span class="chat-shell__side-icon icon-tile"><el-icon :size="18"><Message /></el-icon></span>
+          <div class="chat-shell__side-text">
+            <h1 id="conversation-heading" class="chat-shell__side-title">
               消息
             </h1>
-            <p class="side-sub">
+            <p class="chat-shell__side-sub">
               {{ sessions.length }} 个会话
             </p>
           </div>
@@ -143,6 +144,8 @@ function isOutgoing(message: PocketDirectMessage) {
             aria-label="刷新会话列表" title="刷新会话列表" @click="conversations.load()"
           />
         </header>
+
+        <RoomsSectionSwitch active="messages" />
 
         <div ref="sidebarList" class="conversation-list detail-scroll" :aria-busy="sessionsLoading">
           <button
@@ -189,15 +192,23 @@ function isOutgoing(message: PocketDirectMessage) {
         </div>
       </aside>
 
-      <main class="message-panel conversation-main" aria-label="聊天记录">
+      <main class="chat-shell__main conversation-main" aria-label="聊天记录">
         <template v-if="selected">
-          <header class="message-header chat-header">
-            <el-avatar :size="34" :src="Tools.sourceUrl(selected.avatar)" aria-hidden="true">
-              {{ Array.from(selected.name)[0] }}
-            </el-avatar>
-            <h2 class="ellipsis">
-              {{ selected.name }}
-            </h2>
+          <header class="chat-shell__main-head">
+            <span class="chat-shell__main-avatar" aria-hidden="true">
+              <img v-if="selected.avatar" :src="Tools.sourceUrl(selected.avatar)" :alt="selected.name" referrerpolicy="no-referrer">
+              <span v-else class="chat-shell__main-avatar-fallback">{{ Array.from(selected.name)[0] }}</span>
+            </span>
+            <div class="chat-shell__main-text">
+              <div class="chat-shell__main-name-row">
+                <h2 class="chat-shell__main-name ellipsis">
+                  {{ selected.name }}
+                </h2>
+              </div>
+              <p class="chat-shell__main-sub ellipsis">
+                私信消息
+              </p>
+            </div>
             <el-button
               v-if="selected.targetUserId" circle size="small" :icon="Refresh" :loading="historyLoading"
               aria-label="刷新聊天记录" title="刷新聊天记录" @click="loadHistory(history.load)"
@@ -269,96 +280,9 @@ function isOutgoing(message: PocketDirectMessage) {
 @use '../assets/css/fluid' as *;
 
 .messages-page {
+  --shell-accent: var(--color-messages);
   --tile-color: var(--color-messages);
   --voice-color: var(--color-messages);
-  --message-pad: #{fluid(12px, 16px)};
-
-  display: flex;
-  box-sizing: border-box;
-  gap: fluid(10px, 14px);
-  padding: fluid(10px, 14px) 14px var(--dock-reserve);
-  overflow: hidden;
-}
-
-.message-panel {
-  min-height: 0;
-  border-radius: var(--radius-card);
-  background: var(--glass-fill);
-  box-shadow: inset 0 0 0 1px var(--el-border-color-lighter);
-  backdrop-filter: var(--glass-blur);
-}
-
-.conversation-sidebar,
-.conversation-main {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.conversation-sidebar {
-  flex: none;
-  /* 与房间页左栏同宽，切页时分栏线不跳动 */
-  width: clamp(240px, 30vw, 300px);
-}
-
-.conversation-main {
-  flex: 1;
-}
-
-/* 与房间页 .side-head 同结构与内边距，切页时左上角图标与标题位置逐像素对齐 */
-.side-head {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 10px;
-  padding: fluid(10px, 14px) 14px fluid(8px, 10px);
-}
-
-.side-title-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.side-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--el-text-color-primary);
-}
-
-.side-sub {
-  margin: 2px 0 0;
-  font-size: 11px;
-  line-height: 1.4;
-  color: var(--el-text-color-secondary);
-}
-
-.message-header {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: fluid(8px, 10px);
-  padding: fluid(8px, 10px) var(--message-pad);
-
-  h2 {
-    flex: 1;
-    min-width: 0;
-    margin: 0;
-    color: var(--el-text-color-primary);
-    font-size: 15px;
-    font-weight: 600;
-  }
-}
-
-.chat-header {
-  border-bottom: 1px solid var(--el-border-color-lighter);
-}
-
-.heading-icon {
-  width: 34px;
-  height: 34px;
 }
 
 .conversation-list,
@@ -440,7 +364,7 @@ time {
 .chat-history {
   display: flex;
   flex-direction: column;
-  padding: fluid(8px, 12px) var(--message-pad);
+  padding: fluid(8px, 12px) var(--chat-pad-x);
 }
 
 .message-list {
@@ -529,13 +453,6 @@ time {
 }
 .message-placeholder {
   flex-direction: column;
-}
-
-@media (max-width: 960px) {
-  .messages-page,
-  .side-head {
-    padding-inline: 10px;
-  }
 }
 
 @media (max-width: 620px) {
