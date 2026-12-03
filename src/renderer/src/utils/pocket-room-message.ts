@@ -124,6 +124,7 @@ const PLACEHOLDER_TEXTS = new Set([
   '[投票]',
   '[禁言通知]',
   '[房间聊天已关闭]',
+  '[未识别的表情]',
   '[新消息]',
 ])
 
@@ -211,25 +212,47 @@ function mediaUrl(raw: unknown, host: 'source' | 'mp4'): string {
 }
 
 /**
+ * 富文本内嵌对象占位符（U+FFFC, OBJECT REPLACEMENT CHARACTER）。
+ * 官方端把内联表情 / 图片 / @ 当作富文本对象塞进输入框，发到服务端只剩这一个字符：
+ * 对象数据不在 bodys 里（2026-12-03 吉雅楠房间实测，bodys 原文就是 "\uFFFC" 本体）。
+ * 它在气泡里不可见，留着只会得到空气泡，故统一剔除；正文被剔空时退回 [未识别的表情]。
+ */
+const OBJECT_REPLACEMENT_CHAR = '\uFFFC'
+
+/** 有没有内嵌对象占位符（决定普通文本被剔空后要不要兜底文案） */
+function hasObjectPlaceholder(msg: Record<string, unknown>): boolean {
+  return typeof msg.bodys === 'string' && msg.bodys.includes(OBJECT_REPLACEMENT_CHAR)
+}
+
+/**
  * bodys 兜底正文：能解析成 JSON 的优先取 text 字段（'{}' 这类空壳不当正文）；
  * 对 TEXT 消息，若用户发送的内容本身恰好是一段不含 text/messageType 的非空 JSON 文本
  * （如 `{"a": 1}` 或 `[1, 2]`），保留原文而非渲染为空白气泡。
+ * U+FFFC 内嵌对象占位符一律剔除（见 OBJECT_REPLACEMENT_CHAR 注释）。
  */
 function bodyText(msg: Record<string, unknown>, body: Record<string, unknown> | null, preserveJsonLiteral = false): string {
-  if (!body)
-    return replacePocketEmoji(typeof msg.bodys === 'string' ? msg.bodys.trim() : '')
-  const extracted = jsonText(body, 'text')
-  if (extracted)
-    return replacePocketEmoji(extracted)
-  if (
-    preserveJsonLiteral
-    && typeof msg.bodys === 'string'
-    && !('messageType' in body)
-    && (Array.isArray(body) || Object.keys(body).length > 0)
-  ) {
-    return replacePocketEmoji(msg.bodys.trim())
+  let raw = ''
+  if (!body) {
+    raw = typeof msg.bodys === 'string' ? msg.bodys.trim() : ''
   }
-  return ''
+  else {
+    const extracted = jsonText(body, 'text')
+    if (extracted) {
+      raw = extracted
+    }
+    else if (
+      preserveJsonLiteral
+      && typeof msg.bodys === 'string'
+      && !('messageType' in body)
+      && (Array.isArray(body) || Object.keys(body).length > 0)
+    ) {
+      raw = msg.bodys.trim()
+    }
+  }
+  const filled = replacePocketEmoji(raw)
+  return filled.includes(OBJECT_REPLACEMENT_CHAR)
+    ? filled.split(OBJECT_REPLACEMENT_CHAR).join('').trim()
+    : filled
 }
 
 /**
@@ -283,8 +306,11 @@ function flipAnswerText(info: Record<string, unknown>): string {
  */
 function messageText(msgType: string, msg: Record<string, unknown>, body: Record<string, unknown> | null): string {
   switch (msgType) {
-    case 'TEXT':
-      return bodyText(msg, body, true)
+    case 'TEXT': {
+      const text = bodyText(msg, body, true)
+      // 正文只剩内嵌对象占位符：对象数据没随报文下发，如实标成「未识别的表情」，避免空气泡
+      return text || (hasObjectPlaceholder(msg) ? '[未识别的表情]' : text)
+    }
     case 'IMAGE':
     case 'EXPRESSIMAGE':
       return '[图片消息]'
@@ -333,7 +359,7 @@ function messageText(msgType: string, msg: Record<string, unknown>, body: Record
       return '[房间聊天已关闭]'
     default:
       // 未识别类型不丢：extMsgType 动态消息（POST_INFO 等）与兜底文本
-      return bodyText(msg, body) || '[新消息]'
+      return bodyText(msg, body) || (hasObjectPlaceholder(msg) ? '[未识别的表情]' : '[新消息]')
   }
 }
 

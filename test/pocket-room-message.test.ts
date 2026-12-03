@@ -43,6 +43,19 @@ describe('pocket-room-message / 文本与多媒体', () => {
     expect(view.text).toBe('JSON 正文')
   })
 
+  it('text 正文只含内嵌对象占位符（U+FFFC）时剔空并兜底 [未识别的表情]，不渲染空气泡', () => {
+    const view = normalizePocketRoomMessage(roomMessage('TEXT', { bodys: '\uFFFC' }))!
+    expect(view.kind).toBe('text')
+    expect(view.text).toBe('[未识别的表情]')
+    expect(isPlaceholderText(view.text)).toBe(true)
+    expect(pocketRoomCopyTargets(view)).toEqual([])
+  })
+
+  it('text 正文夹杂内嵌对象占位符：只剔除占位符，保留其余文字', () => {
+    expect(normalizePocketRoomMessage(roomMessage('TEXT', { bodys: '看这个\uFFFC' }))!.text).toBe('看这个')
+    expect(normalizePocketRoomMessage(roomMessage('TEXT', { bodys: { text: '\uFFFC好的' } }))!.text).toBe('好的')
+  })
+
   it('image/expressimage/audio/video 占位文案', () => {
     expect(normalizePocketRoomMessage(roomMessage('IMAGE'))!.text).toBe('[图片消息]')
     expect(normalizePocketRoomMessage(roomMessage('IMAGE'))!.kind).toBe('image')
@@ -481,6 +494,11 @@ describe('pocket-room-message / 左列最新消息预览', () => {
     expect(normalizePocketRoomPreview(undefined)).toBe('')
     expect(normalizePocketRoomPreview('')).toBe('')
     expect(normalizePocketRoomPreview('{}')).toBe('[新消息]')
+  })
+
+  it('预览：正文是内嵌对象占位符（U+FFFC）时兜底 [未识别的表情]', () => {
+    expect(normalizePocketRoomPreview('\uFFFC')).toBe('[未识别的表情]')
+    expect(normalizePocketRoomPreview(JSON.stringify({ messageType: 'TEXT', text: '\uFFFC' }))).toBe('[未识别的表情]')
   })
 })
 
