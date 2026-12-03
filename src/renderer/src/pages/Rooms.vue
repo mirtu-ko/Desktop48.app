@@ -3,7 +3,7 @@
 // 数据与连接编排见 composables/use-pocket-rooms.ts（本页只做展示与交互）。
 
 import type { PocketRoom } from '@renderer/composables/use-pocket-rooms'
-import type { PocketRoomCopyKey, PocketRoomMessageView } from '@renderer/utils/pocket-room-message'
+import type { PocketRoomCopyKey, PocketRoomMessageKind, PocketRoomMessageView } from '@renderer/utils/pocket-room-message'
 import type { Component, ComponentPublicInstance } from 'vue'
 import { pocketAccountKey } from '@common/pocket-accounts'
 import { ArrowRight, Calendar, ChatDotRound, Check, Delete, DocumentCopy, Lock, Microphone, Picture, Refresh, StarFilled, VideoCamera } from '@element-plus/icons-vue'
@@ -1761,6 +1761,14 @@ const dividerMap = computed(() => {
 /** 同人连续消息聚合阈值：2 分钟内连发隐藏重复头像与昵称行，保持聊天流清爽 */
 const COMPACT_GAP_MS = 2 * 60 * 1000
 
+/**
+ * 可参与聚合的消息类别：只有普通内容消息（文字 / 图片 / 语音 / 视频）。
+ * 回复 / 翻牌自带引用块，礼物 / 投票 / 直播是事件卡片——这些消息的收发两侧都开新组：
+ * 回复若并入上一条，引用块会挂在上一条的昵称行下，读起来像上一条在引用；
+ * 卡片若被聚合则丢失发送者身份，且卡片本身自带视觉层级，不需要靠聚合省空间。
+ */
+const COMPACT_KINDS = new Set<PocketRoomMessageKind>(['text', 'image', 'audio', 'video'])
+
 const compactSet = computed(() => {
   const set = new Set<number>()
   const list = messages.value
@@ -1770,7 +1778,10 @@ const compactSet = computed(() => {
       continue
     const curr = list[index]
     const prev = list[index - 1]
-    if (!curr || !prev || curr.kind === 'system' || prev.kind === 'system')
+    if (!curr || !prev)
+      continue
+    // 边界消息两侧都开新组：system（沿用原规则）与不可聚合类别
+    if (!COMPACT_KINDS.has(curr.kind) || !COMPACT_KINDS.has(prev.kind))
       continue
     if (curr.isMember !== prev.isMember)
       continue
