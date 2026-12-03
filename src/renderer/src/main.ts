@@ -2,7 +2,6 @@ import { FLOAT_WINDOW_HASH_PATH } from '@common/float-window'
 import { createApp } from 'vue'
 import { createRouter, createWebHashHistory } from 'vue-router'
 import App from './App.vue'
-import FloatWindowApp from './components/floats/FloatWindowApp.vue'
 import { installSettingsRouter } from './composables/use-settings-nav'
 import { installElement } from './plugins/element-plus'
 import routes from './routes'
@@ -20,21 +19,31 @@ import './assets/css/app.scss'
 // 主窗口与独立播放窗共用本入口，两处都装。
 installDensitySignal()
 
+// 播放窗正体走动态 import：FloatWindowApp → LivePlayer/PlaybackPlayer → mpegts.js / hls.js，
+// 两条库合计 1.2 MB 级。静态引入时主窗口为了画一个房间列表也要解析它们（曾实测入口 chunk 3.2 MB）。
+// 现在主窗口的入口链上不再有播放器代码，播放窗只在命中 hash 时才下载那两个 vendor chunk。
+async function bootstrapFloatWindow(): Promise<void> {
+  // 播放窗也要安装任务系统：任务列表是主进程注册表的镜像（不跨进程共享），
+  // 不装就既看不到别处发起的录制 / 下载（播放器按钮状态错），
+  // 也不会把本窗发起的任务同步给主窗口的下载页。
+  // silent：播放窗只静默镜像，完成提示留给发起窗口弹，避免两个窗口各弹一次。
+  installTasks({ silent: true })
+  const { default: FloatWindowApp } = await import('./components/floats/FloatWindowApp.vue')
+  const floatApp = createApp(FloatWindowApp)
+  installElement(floatApp)
+  floatApp.mount('#app')
+  trackPage(FLOAT_WINDOW_HASH_PATH)
+}
+
 // 独立播放窗与主窗口复用同一份 index.html，靠 hash 分流：命中 FLOAT_WINDOW_HASH_PATH 即播放窗。
 // 该常量与主进程拼 loadFile hash 时用的是同一个（src/common/float-window.ts），
 // 避免两侧各写一份 '/float' 字面量而悄悄漂移。
 // 播放窗刻意不挂 App.vue、不装 router，因此不会触发 Initialize 的 ffmpeg 初始化门、
 // useMemberSync、useTasksStore 等主界面副作用，打开即播。
 if (window.location.hash.slice(1).startsWith(FLOAT_WINDOW_HASH_PATH)) {
-  // 播放窗也要安装任务系统：任务列表是主进程注册表的镜像（不跨进程共享），
-  // 不装就既看不到别处发起的录制 / 下载（播放器按钮状态错），
-  // 也不会把本窗发起的任务同步给主窗口的下载页。
-  // silent：播放窗只静默镜像，完成提示留给发起窗口弹，避免两个窗口各弹一次。
-  installTasks({ silent: true })
-  const floatApp = createApp(FloatWindowApp)
-  installElement(floatApp)
-  floatApp.mount('#app')
-  trackPage(FLOAT_WINDOW_HASH_PATH)
+  void bootstrapFloatWindow().catch((error: unknown) => {
+    console.error('[main] 独立播放窗启动失败:', error)
+  })
 }
 else {
   const app = createApp(App)

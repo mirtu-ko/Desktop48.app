@@ -356,6 +356,8 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   // 进入退出流程：解除 close→hide 拦截并销毁托盘
   isQuitting = true
+  // 成员名单 / 升格是防抖落盘的：退出前必须冲刷，否则窗口期（300 ms）内的改动会丢
+  database.flush()
   closeSplashWindow()
   destroyTray()
   // 应用退出前统一清理独立播放窗 / 直播会话 / 转流进程 / 弹幕长连接

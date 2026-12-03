@@ -67,6 +67,7 @@ const {
   selectedRoom,
   selectedUserId,
   messages,
+  messageTrimAllowed,
   messageScope,
   viewMode,
   smallChannel,
@@ -686,6 +687,10 @@ watch(chatStatus, (status) => {
 // 全被拦住，进房就停在了半空。onListScroll 只在 scrollTop 相对上次变小时退钉。
 const listRef = ref<HTMLElement | null>(null)
 const atBottom = ref(true)
+/** 消息窗口裁剪跟贴底状态联动：上翻浏览历史时裁掉头部会把视口拽跳，回底后下次追加再裁 */
+watch(atBottom, (value) => {
+  messageTrimAllowed.value = value
+}, { immediate: true })
 /** 上次滚动位置：-1 = 尚未建立基线（切房重置），用于识别用户上滚 */
 let lastSeenScrollTop = -1
 /** 翻历史中：抑制 length 监听的回底，改由 onLoadMore 显式保持视口 */
@@ -1463,9 +1468,21 @@ const menuItems = computed<RoomMenuItem[]>(() => {
 })
 
 /** hover 复制按钮的文案；空串 = 这条没有可复制内容，按钮不渲染（如系统通知、投票） */
+/**
+ * 每行的复制提示文案：模板里要读 3 次（v-if / title / aria-label），
+ * 而 pocketRoomCopyTargets 每次都会新建一个数组，逐次调用在 800 行列表上就是 2400 次分配。
+ * 消息对象归一化后不再修改（删除 / 合并都是整数组替换），所以按对象身份做 WeakMap 缓存恒不过期，
+ * 也不需要失效逻辑（对象被换掉即自动回收）。
+ */
+const copyHintCache = new WeakMap<PocketRoomMessageView, string>()
 function copyHint(message: PocketRoomMessageView): string {
+  const cached = copyHintCache.get(message)
+  if (cached !== undefined)
+    return cached
   const first = pocketRoomCopyTargets(message)[0]
-  return first ? COPY_ITEMS[first.key].label : ''
+  const label = first ? COPY_ITEMS[first.key].label : ''
+  copyHintCache.set(message, label)
+  return label
 }
 
 /** 复制并如实反馈：剪贴板被拒时静默会让人以为按钮坏了 */
@@ -1608,8 +1625,20 @@ function videoBoxStyle(message: PocketRoomMessageView) {
 }
 
 /** 消息时刻（HH:mm:ss） */
+const timeTextCache = new Map<number, string>()
 function messageTime(msgTime: number) {
-  return msgTime ? dayjs(msgTime).format('HH:mm:ss') : ''
+  if (!msgTime)
+    return ''
+  // 列表每次追加都会重渲染全部行，同一条消息的格式化结果没必要重算（dayjs 解析 + 格式化都带分配）
+  const hit = timeTextCache.get(msgTime)
+  if (hit !== undefined)
+    return hit
+  const text = dayjs(msgTime).format('HH:mm:ss')
+  // 逐条消息的 msgTime 近乎唯一，缓存只用于“重渲染同一批行”，不必无界保留
+  if (timeTextCache.size > 2_000)
+    timeTextCache.clear()
+  timeTextCache.set(msgTime, text)
+  return text
 }
 
 /**

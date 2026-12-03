@@ -1,6 +1,6 @@
 import type { FloatTopmost } from '@common/app-config'
 import type { WindowSize } from '@common/float-window'
-import type { FloatPlayerKind, FloatPlayerPayload } from '@preload/ipc-contract'
+import type { FloatPlayerKind, FloatPlayerPayload, FloatWindowOpenResult } from '@preload/ipc-contract'
 /**
  * 独立播放窗口（直播 / 回放）的生命周期管理：
  * 按 `kind:liveId` 去重，窗口引用与载荷在此集中持有，渲染端经 floatPlayerGetPayload 回取。
@@ -9,7 +9,7 @@ import type { FloatPlayerKind, FloatPlayerPayload } from '@preload/ipc-contract'
 import type { WebContents } from 'electron'
 import { fileURLToPath } from 'node:url'
 import { isFloatTopmost } from '@common/app-config'
-import { computeInitialWindowSize, decideAutoFit, FLOAT_MIN_HEIGHT, FLOAT_MIN_WIDTH, FLOAT_WINDOW_HASH_PATH, initialFloatTopmost, resolveFloatTopmost, resolveFloatWindowPosition, resolveInitialFloatAspect } from '@common/float-window'
+import { computeInitialWindowSize, decideAutoFit, FLOAT_MIN_HEIGHT, FLOAT_MIN_WIDTH, FLOAT_WINDOW_HASH_PATH, initialFloatTopmost, MAX_FLOAT_WINDOWS, resolveFloatTopmost, resolveFloatWindowPosition, resolveInitialFloatAspect } from '@common/float-window'
 import { is } from '@electron-toolkit/utils'
 import { BrowserWindow, screen, shell } from 'electron'
 import iconWin from '../../../resources/icon-win.ico?asset'
@@ -66,6 +66,16 @@ function findByWindow(win: BrowserWindow): FloatWindowRecord | undefined {
   return undefined
 }
 
+/** 存活窗口数：records 里的已销毁窗口要等 closed 回调才移除，计数不能直接用它 */
+function aliveWindowCount(): number {
+  let count = 0
+  for (const record of records.values()) {
+    if (!record.win.isDestroyed())
+      count += 1
+  }
+  return count
+}
+
 /** 当前全局置顶偏好（新窗的初值）；旧库 / 手改配置里的未知取值按「仅播放时」处理 */
 function topmostPreference(): FloatTopmost {
   const value = ConfigStore.instance().getConfig('floatTopmost')
@@ -119,8 +129,12 @@ function loadFloatWindow(win: BrowserWindow, kind: FloatPlayerKind, liveId: stri
   }
 }
 
-/** 打开独立播放窗；同一 kind:liveId 已存在时直接聚焦复用 */
-export function openFloatWindow(kind: FloatPlayerKind, payload: FloatPlayerPayload, mainWindow: BrowserWindow | null): void {
+/**
+ * 打开独立播放窗；同一 kind:liveId 已存在时直接聚焦复用。
+ * 同时打开的窗口数受 MAX_FLOAT_WINDOWS 限制：每个窗背后是一条转流 + 一条弹幕长连接，
+ * 而转流进程不在 ffmpeg 任务池里，没有天然闸门。
+ */
+export function openFloatWindow(kind: FloatPlayerKind, payload: FloatPlayerPayload, mainWindow: BrowserWindow | null): FloatWindowOpenResult {
   const key = keyOf(kind, payload.liveId)
   const existing = records.get(key)
   if (existing && !existing.win.isDestroyed()) {
@@ -128,14 +142,20 @@ export function openFloatWindow(kind: FloatPlayerKind, payload: FloatPlayerPaylo
       existing.win.restore()
     existing.win.show()
     existing.win.focus()
-    return
+    return { ok: true, focused: true }
+  }
+
+  const alive = aliveWindowCount()
+  if (alive >= MAX_FLOAT_WINDOWS) {
+    log(`[float-window] 拒绝开窗 ${key}：已达上限 ${MAX_FLOAT_WINDOWS}`)
+    return { ok: false, reason: 'limit', limit: MAX_FLOAT_WINDOWS }
   }
 
   // 公演（source==='open'）恒为横屏，直接以 16:9 建窗避免首帧到达后跳变；
   // 个人直播/回放与电台（liveType===2，永不上报 aspect）默认 9:16 兜底
   const workArea = resolveAnchorDisplay(mainWindow).workArea
   const { w: width, h: height } = computeInitialWindowSize(resolveInitialFloatAspect(payload.source), workArea)
-  const { x, y } = resolveFloatWindowPosition(workArea, { w: width, h: height }, records.size)
+  const { x, y } = resolveFloatWindowPosition(workArea, { w: width, h: height }, alive)
   // 建窗即按全局偏好定态：不支持置顶的平台（Linux）始终为 false；其余按偏好置顶，避免打开瞬间被主窗口盖住
   const preference = topmostPreference()
   const initialTopmost = isTopmostSupported() && initialFloatTopmost(preference)
@@ -216,6 +236,7 @@ export function openFloatWindow(kind: FloatPlayerKind, payload: FloatPlayerPaylo
 
   loadFloatWindow(win, kind, payload.liveId)
   log('[float-window] 已创建独立播放窗:', key)
+  return { ok: true }
 }
 
 /** 渲染端回取载荷（IPC 握手）；窗口 reload 后仍可用（按 key 查表） */

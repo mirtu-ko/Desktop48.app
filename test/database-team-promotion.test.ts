@@ -28,6 +28,9 @@ describe('database 预备生本地升格', () => {
     const instance = new Database(dbPath)
     instance.init()
     instance.setMemberTeamPromotion(promotion, owner)
+    // 名单 / 升格的落盘是防抖的（300 ms）：落盘契约是「flush() 后持久化」，
+    // 真实退出流程由 app.ts 的 before-quit 调用 database.flush()
+    instance.flush()
 
     const restarted = new Database(dbPath)
     restarted.init()
@@ -62,6 +65,7 @@ describe('database 预备生本地升格', () => {
     instance.init()
     const forged = { ...promotion, ownerId: 'hacked', groupId: 10, groupName: 'SNH48' }
     instance.setMemberTeamPromotion(forged, owner)
+    instance.flush()
 
     expect(JSON.parse(readFileSync(dbPath, 'utf8')).memberTeamPromotions).toEqual([stored])
   })
@@ -73,6 +77,7 @@ describe('database 预备生本地升格', () => {
     instance.setMemberTeamPromotion(promotion, '20002')
     instance.removeMemberTeamPromotion(owner, 10001)
     instance.removeMemberTeamPromotion(owner, 99999)
+    instance.flush()
 
     expect(instance.getMemberTeamPromotions(owner)).toEqual([])
     expect(instance.getMemberTeamPromotions('20002')).toEqual([promotion])

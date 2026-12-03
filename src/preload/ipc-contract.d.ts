@@ -283,6 +283,20 @@ export interface FloatPlayerPayload {
   bilibiliRoomId?: number
 }
 
+/**
+ * 打开独立播放窗的结果。窗口已有（同 kind:liveId）时 ok=true 且 focused=true；
+ * 达到总数上限时 ok=false，渲染层据此提示而不是默默什么都不发生。
+ */
+export interface FloatWindowOpenResult {
+  ok: boolean
+  /** 命中去重表，本次只是聚焦已有窗口 */
+  focused?: boolean
+  /** 失败原因：仅 'limit'（同时打开的窗口数已达上限） */
+  reason?: 'limit'
+  /** 上限值，供提示文案使用 */
+  limit?: number
+}
+
 // ===== 应用更新 =====
 
 /** 更新流程所处的阶段；`available` 专指「只能手动获取」（macOS / 免安装版）。 */
@@ -696,7 +710,7 @@ interface StaticIpcInvokeMap {
   /** 返回 false 表示握手失败（房间号取不到 / WBI 被拒 / 网络异常），渲染层据此提示一次 */
   danmakuStart: InvokeSpec<[roomId: number], boolean>
   danmakuStop: InvokeSpec<[roomId: number], void>
-  openFloatWindow: InvokeSpec<[kind: FloatPlayerKind, payload: FloatPlayerPayload], void>
+  openFloatWindow: InvokeSpec<[kind: FloatPlayerKind, payload: FloatPlayerPayload], FloatWindowOpenResult>
   floatPlayerGetPayload: InvokeSpec<[kind: FloatPlayerKind, liveId: string], FloatPlayerPayload | null>
   floatWindowFitAspect: InvokeSpec<[aspect: number], void>
   floatWindowSetPlaying: InvokeSpec<[playing: boolean], void>

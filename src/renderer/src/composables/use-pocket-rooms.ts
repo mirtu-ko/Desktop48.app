@@ -55,7 +55,7 @@ import { parseRoomListSnapshot, ROOM_LIST_SNAPSHOT_KEY, serializeRoomListSnapsho
 import { isRoomClosed } from '@renderer/utils/room-status'
 import { isSmallRoomUnlocked, markSmallRoomUnlocked } from '@renderer/utils/small-room-unlock'
 import { useIntervalFn } from '@vueuse/core'
-import { computed, getCurrentInstance, onActivated, onDeactivated, onScopeDispose, ref, watch } from 'vue'
+import { computed, getCurrentInstance, onActivated, onDeactivated, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
 /** 左侧房间条目 */
 export interface PocketRoom {
@@ -108,6 +108,14 @@ const SEND_COOLDOWN_MS = 1500
 
 /** 上翻连续零新增多少次才认定到头：单次零新增可能是边界/重发同页的假信号 */
 const HISTORY_MISS_LIMIT = 2
+
+/**
+ * 消息流保留上限（条）。轮询每 5 s 就会追加，不封顶时一个挂机一下午的房间会积累上千条：
+ * 分隔线 / 紧凑聚合 / 图片索引这些 computed 都是 O(n) 全量重算，DOM 也是全量 diff。
+ * 800 条按每分钟 10 条算足够回看一个多小时，更早的走「加载更早」重新拉。
+ * 只裁新增方向的头部，不碰上翻（prepend）——那是用户主动往下挖，裁了会把他挖的丢掉。
+ */
+const MESSAGE_WINDOW_SIZE = 800
 
 /** 右侧消息范围：member = 只看房主发言（homeowner 接口），all = 全部用户发言（all 接口） */
 export type PocketRoomMessageScope = 'member' | 'all'
@@ -173,7 +181,11 @@ export function usePocketRooms() {
   const temporaryRoom = ref<PocketRoom | null>(null)
 
   const selectedUserId = ref<number | null>(null)
-  const messages = ref<PocketRoomMessageView[]>([])
+  /**
+   * 消息流用 shallowRef：单条消息对象归一化后不再被修改（删除/合并都是整数组替换），
+   * 深度代理只会让模板里每个字段读取都过一层 Proxy，并把整个数组变成全量依赖。
+   */
+  const messages = shallowRef<PocketRoomMessageView[]>([])
   const chatStatus = ref<PocketRoomChatStatus>('idle')
   const chatStatusText = ref('')
   /** 更早历史是否已到头（加载更多按钮的禁用态） */
@@ -305,6 +317,16 @@ export function usePocketRooms() {
   const replyTarget = ref<PocketRoomReplyTarget | null>(null)
   /** 已加载消息的去重键集合：轮增量与翻历史共用，防重复插入 */
   let messageKeys = new Set<string>()
+  /**
+   * 被自己删除的消息 id：只用于「不再放回屏上」（服务端传播延迟内轮询回包还会带上）。
+   * 不能继续依赖 messageKeys——窗口裁剪会撤掉被裁消息的去重键，那样删掉的消息会被拉回来。
+   */
+  const deletedMessageIds = new Set<string>()
+  /**
+   * 窗口裁剪闸门：只在贴底跟播时裁。上翻浏览历史时裁掉头部会让视口整体上跳，
+   * 由页面按滚动位置实时设置（见 Rooms.vue 的 atBottom 联动）。
+   */
+  const messageTrimAllowed = ref(true)
   /** 更早历史游标；0 = 下次上翻改用最早持有消息作探测游标（非「没有更多」） */
   let historyCursor = 0
   /** 上翻连续零新增计数，达 HISTORY_MISS_LIMIT 判到头；任何切房/换口径/有新增都归零 */
@@ -989,6 +1011,20 @@ export function usePocketRooms() {
   }
 
   /**
+   * 裁剪消息窗口（只在贴底跟播时生效）：多余的最旧条目连同去重键一起移除。
+   * 去重键必须同步撤除：否则上翻历史拉回的整页都被当成「已见过」，
+   * 零新增会被 HISTORY_MISS_LIMIT 误判成「更早的消息已到头」。
+   */
+  function trimMessageWindow(list: PocketRoomMessageView[]): PocketRoomMessageView[] {
+    if (!messageTrimAllowed.value || list.length <= MESSAGE_WINDOW_SIZE)
+      return list
+    const kept = list.slice(list.length - MESSAGE_WINDOW_SIZE)
+    for (let index = 0; index < list.length - MESSAGE_WINDOW_SIZE; index += 1)
+      messageKeys.delete(list[index]!.id)
+    return kept
+  }
+
+  /**
    * 把归一后的消息并入消息流。
    * mode=replace：首屏（接口倒序返回，翻转成时间升序）；
    * mode=prepend：翻更早历史（保持升序插到头部）；
@@ -996,7 +1032,7 @@ export function usePocketRooms() {
    * 返回新并入条数（0 = 全是已见过的重复），供上翻判到头用。
    */
   function mergeMessages(incoming: PocketRoomMessageView[], mode: 'replace' | 'prepend' | 'append'): number {
-    const fresh = incoming.filter(item => !messageKeys.has(item.id))
+    const fresh = incoming.filter(item => !messageKeys.has(item.id) && !deletedMessageIds.has(item.id))
     for (const item of fresh)
       messageKeys.add(item.id)
     if (mode === 'replace') {
@@ -1012,7 +1048,7 @@ export function usePocketRooms() {
       messages.value = [...fresh.sort((a, b) => a.msgTime - b.msgTime), ...messages.value]
     }
     else {
-      messages.value = [...messages.value, ...fresh.sort((a, b) => a.msgTime - b.msgTime)]
+      messages.value = trimMessageWindow([...messages.value, ...fresh.sort((a, b) => a.msgTime - b.msgTime)])
       // 选中房间的左列预览同步到最新一条（批量预览接口有延迟，本地即时补）；
       // 小房间视图的新消息不写大房间预览
       if (viewMode.value === 'room') {
@@ -1221,6 +1257,9 @@ export function usePocketRooms() {
       return { ok: false, message: error instanceof Error ? error.message : String(error) }
     }
     messages.value = messages.value.filter(item => item.id !== message.id)
+    // 去重键让位给 deletedMessageIds：窗口裁剪会回收旧键，删除态不能跟着丢
+    messageKeys.delete(message.id)
+    deletedMessageIds.add(message.id)
     return { ok: true }
   }
 
@@ -2118,6 +2157,7 @@ export function usePocketRooms() {
     selectedRoom,
     temporaryRoom,
     messages,
+    messageTrimAllowed,
     messageScope,
     viewMode,
     smallChannel,

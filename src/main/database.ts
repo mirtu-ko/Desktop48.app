@@ -108,6 +108,14 @@ class Database {
 
   private storage: SafeJSONFileSync<DatabaseShape>
   private readonly dbPath: string
+  /**
+   * 名单 / 升格的小改动走落盘防抖：一次写盘 = 备份 copyFile + 全量 stringify + fsync + rename，
+   * 库里带几百条成员记录时单次约 3 MB 级同步 I/O。批量关注（几十个点击 / 账号同步合并）逐次写
+   * 会把主进程卡住；合并到一个窗口内只写最后一次即可（内存里的 this.db 始终是最新的，读不延迟）。
+   * 300 ms 足够吃掉连续点击，又远小于用户能感知的崩溃丢失窗口。
+   */
+  private flushTimer: NodeJS.Timeout | null = null
+  private dirty = false
 
   constructor(dbPath?: string) {
     this.dbPath = dbPath ?? join(app.getPath('userData'), 'database.json')
@@ -286,7 +294,7 @@ class Database {
   public setMemberFlags(kind: MemberFlagKind, ids: Array<number | string>) {
     assertMemberFlagKind(kind)
     this.db[memberFlagKey(kind)] = ids
-    this.storage.write(this.db)
+    this.queueWrite()
   }
 
   public addMemberFlag(kind: MemberFlagKind, userId: number) {
@@ -295,7 +303,7 @@ class Database {
     const changed = addMemberFlagId(this.db[key], userId)
     if (changed) {
       this.db[key] = changed
-      this.storage.write(this.db)
+      this.queueWrite()
     }
   }
 
@@ -306,7 +314,7 @@ class Database {
     const changed = addMemberFlagIds(this.db[key], userIds)
     if (changed) {
       this.db[key] = changed
-      this.storage.write(this.db)
+      this.queueWrite()
     }
   }
 
@@ -314,7 +322,7 @@ class Database {
     assertMemberFlagKind(kind)
     const key = memberFlagKey(kind)
     this.db[key] = removeMemberFlagId(this.db[key], userId)
-    this.storage.write(this.db)
+    this.queueWrite()
   }
 
   /** 读取当前账号的升格：只回该账号、且不带 ownerId（渲染层不接触账号身份） */
@@ -340,7 +348,7 @@ class Database {
       .filter(item => !(item.ownerId === owner && Number(item.userId) === record.userId))
     next.push(record)
     this.db.memberTeamPromotions = next
-    this.storage.write(this.db)
+    this.queueWrite()
   }
 
   /** 取消升格：只删当前账号的记录，不影响其他账号；记录不存在时不写盘 */
@@ -356,6 +364,32 @@ class Database {
     if (next.length === current.length)
       return
     this.db.memberTeamPromotions = next
+    this.queueWrite()
+  }
+
+  /**
+   * 把这次改动排进防抖窗口：已有待写任务就不重置计时（避免持续点击把落盘无限推迟）。
+   * unref：纯后台任务不该把事件循环钉住（退出流程另由 flush() 强制落盘）。
+   */
+  private queueWrite(): void {
+    this.dirty = true
+    if (this.flushTimer)
+      return
+    this.flushTimer = setTimeout(() => {
+      this.flush()
+    }, 300)
+    this.flushTimer.unref?.()
+  }
+
+  /** 立即落盘待写改动。退出流程必须在 before-quit 里调用，否则窗口期内的名单改动会丢 */
+  public flush(): void {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer)
+      this.flushTimer = null
+    }
+    if (!this.dirty)
+      return
+    this.dirty = false
     this.storage.write(this.db)
   }
 

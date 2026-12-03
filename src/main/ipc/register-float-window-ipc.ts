@@ -12,9 +12,8 @@ import { handleTraced } from './trace'
 
 export function registerFloatWindowIPC(): void {
   // 打开 / 聚焦独立播放窗：以主窗口所在显示器为锚点摆放
-  handleTraced('openFloatWindow', (_event, kind: FloatPlayerKind, payload: FloatPlayerPayload) => {
-    openFloatWindow(kind, payload, activeWindow())
-  })
+  handleTraced('openFloatWindow', (_event, kind: FloatPlayerKind, payload: FloatPlayerPayload) =>
+    openFloatWindow(kind, payload, activeWindow()))
   // 播放窗渲染进程回取全量载荷（hash 只带短 key）
   handleTraced('floatPlayerGetPayload', (_event, kind: FloatPlayerKind, liveId: string) =>
     getFloatWindowPayload(kind, liveId))

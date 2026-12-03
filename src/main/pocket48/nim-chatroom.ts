@@ -28,7 +28,7 @@ import type { NimSession, SessionFactory, SessionOptions, TcpAddress } from './n
 import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import { POCKET_DANMAKU_MAX_LENGTH } from '@common/live-danmaku'
-import { debug } from '../logger'
+import { debug, isVerboseEnabled } from '../logger'
 import { pocketDeviceId } from './client-profile'
 import { decodeProperties, encodeProperties, makePacket, text } from './nim-common'
 import { CommonlinkSession, LBS_TIMEOUT_MS, parseTcpAddress, RECONNECT_MAX_DELAY_MS } from './nim-session'
@@ -385,8 +385,10 @@ export class NimChatroomClient {
       + ` nick=${message.fromNick || '∅'} attach=${message.attach.slice(0, 100) || '∅'}`
       + ` custom=${message.custom.slice(0, 160) || '∅'}`,
     )
-    // 用户信息字段摸底：完整打印扩展里的 user 对象（含头像/等级/徽章等候选展示字段）
-    if (message.custom) {
+    // 用户信息字段摸底：完整打印扩展里的 user 对象（含头像/等级/徽章等候选展示字段）。
+    // 日志参数在调用点就被求值（debug 内部才判 verbose），所以这一步的 JSON 往返
+    // 必须先判 verbose 否则每条自定义消息都会白解析 + 白序列化一次。
+    if (message.custom && isVerboseEnabled()) {
       try {
         const extension = JSON.parse(message.custom) as { user?: unknown, messageType?: string, liveUpdateInfo?: { topList?: unknown[] } }
         debug(`[nim-chatroom] 消息 ${extension.messageType || '?'} 的 user 对象:`, JSON.stringify(extension.user ?? null))

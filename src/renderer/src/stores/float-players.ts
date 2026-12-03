@@ -10,6 +10,7 @@
 import type { FloatPlayerKind, FloatPlayerPayload } from '@preload/ipc-contract'
 import { useLiveGuard } from '@renderer/composables/use-live-guard'
 import EventBus from '@renderer/services/event-bus'
+import { ElMessage } from 'element-plus'
 
 export function useFloatPlayersStore() {
   const { checkLiveReady } = useLiveGuard()
@@ -32,7 +33,11 @@ export function useFloatPlayersStore() {
   }
 
   function openPlayer(kind: FloatPlayerKind, payload: FloatPlayerPayload) {
-    void window.mainAPI.openFloatWindow(kind, payload).catch((error: unknown) => {
+    void window.mainAPI.openFloatWindow(kind, payload).then((result) => {
+      // 已达窗数上限：主进程不开窗，这里必须出声，否则点下去只会什么都不发生
+      if (!result.ok && result.reason === 'limit')
+        ElMessage.warning(`同时最多打开 ${result.limit ?? 6} 个独立播放窗，请先关闭一些`)
+    }).catch((error: unknown) => {
       console.error('[float-players] 打开独立播放窗失败:', error)
     })
   }

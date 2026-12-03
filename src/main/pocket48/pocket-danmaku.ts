@@ -24,7 +24,15 @@ interface PocketDanmakuSession {
   client: NimChatroomClient
   /** 订阅窗口 → destroyed 兜底钩子（显式退订时须同步摘除，避免监听累积） */
   subscribers: Map<WebContents, () => void>
+  /** 待发消息（攒批下发，见 queueMessage） */
+  pending: PocketRawChatMessage[]
+  flushTimer: ReturnType<typeof setTimeout> | null
 }
+
+/** 攒批下发间隔：与 B 站弹幕一致（bilibili/danmaku-session.ts:41），逐条 IPC 在热门房间会打爆渲染层 */
+const BATCH_INTERVAL_MS = 150
+/** 待发队列上限：渲染层异常慢时丢最旧的，B 站弹幕过期即无意义 */
+const MAX_PENDING_MESSAGES = 200
 
 const sessions = new Map<string, PocketDanmakuSession>()
 
@@ -35,10 +43,29 @@ function pushStatus(session: PocketDanmakuSession, status: PocketDanmakuStatus, 
   }
 }
 
-function pushMessage(session: PocketDanmakuSession, message: PocketRawChatMessage): void {
+/**
+ * 消息入队并安排一次下发：同一 150 ms 窗口内到的一批消息合成一个 IPC 事件。
+ * 渲染层侧契约不变（`kind: 'messages'` + `items` 数组，pocket-chatroom.ts 本就按数组遍历）。
+ */
+function queueMessage(session: PocketDanmakuSession, message: PocketRawChatMessage): void {
+  session.pending.push(message)
+  if (session.pending.length > MAX_PENDING_MESSAGES) {
+    const dropped = session.pending.length - MAX_PENDING_MESSAGES
+    session.pending.splice(0, dropped)
+    debug(`[pocket-danmaku] 聊天室 ${session.chatroomId} 待发队列溢出，丢弃最旧 ${dropped} 条`)
+  }
+  if (!session.flushTimer)
+    session.flushTimer = setTimeout(flushMessages, BATCH_INTERVAL_MS, session)
+}
+
+function flushMessages(session: PocketDanmakuSession): void {
+  session.flushTimer = null
+  if (session.pending.length === 0)
+    return
+  const items = session.pending.splice(0, session.pending.length)
   for (const subscriber of session.subscribers.keys()) {
     if (!subscriber.isDestroyed())
-      sendIpc(subscriber, 'pocketDanmakuBatch', { chatroomId: session.chatroomId, kind: 'messages', items: [message] })
+      sendIpc(subscriber, 'pocketDanmakuBatch', { chatroomId: session.chatroomId, kind: 'messages', items })
   }
 }
 
@@ -62,6 +89,12 @@ function subscribe(session: PocketDanmakuSession, sender: WebContents): void {
 }
 
 function disposeSession(session: PocketDanmakuSession): void {
+  // 停会话时把待发消息一并丢掉：窗口即将关闭 / 连接已作废，迟到的弹幕没有接收方
+  if (session.flushTimer) {
+    clearTimeout(session.flushTimer)
+    session.flushTimer = null
+  }
+  session.pending.length = 0
   for (const [subscriber, hook] of session.subscribers) {
     if (!subscriber.isDestroyed())
       subscriber.removeListener('destroyed', hook)
@@ -111,6 +144,8 @@ export async function handlePocketDanmakuStart(chatroomId: string, liveId: strin
     liveId: String(liveId || ''),
     client: null as unknown as NimChatroomClient,
     subscribers: new Map(),
+    pending: [],
+    flushTimer: null,
   }
   sessions.set(roomKey, session)
   subscribe(session, sender)
@@ -128,7 +163,7 @@ export async function handlePocketDanmakuStart(chatroomId: string, liveId: strin
     },
     onReconnecting: attempt => pushStatus(session, 'reconnecting', `第 ${attempt} 次重连`),
     onDisconnected: () => pushStatus(session, 'reconnecting'),
-    onMessage: message => pushMessage(session, message),
+    onMessage: message => queueMessage(session, message),
     onError: err => debug(`[pocket-danmaku] 聊天室 ${roomKey} 异常: ${err.message}`),
   })
   session.client = client
