@@ -1,8 +1,9 @@
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Database } from '../src/main/database'
+import { SafeJSONFileSync } from '../src/main/safe-json-file-sync'
 
 /**
  * 名单 / 升格的落盘是防抖的（见 database.ts 的 queueWrite）：
@@ -57,5 +58,29 @@ describe('database 名单落盘防抖', () => {
     const before = readFileSync(dbPath, 'utf8')
     instance.flush()
     expect(readFileSync(dbPath, 'utf8')).toBe(before)
+  })
+
+  it('写盘失败不吞改动：dirty 保留，下一次 flush 重试', () => {
+    const dbPath = tempDatabaseFile()
+    const instance = new Database(dbPath)
+    instance.init()
+    const afterInit = readFileSync(dbPath, 'utf8')
+    // Windows 上文件被杀软 / 同步盘占用时 rename 会 EBUSY / EPERM，write 会 rethrow
+    const writeSpy = vi.spyOn(SafeJSONFileSync.prototype, 'write')
+    writeSpy.mockImplementationOnce(() => {
+      throw new Error('EBUSY: resource busy or locked, rename')
+    })
+
+    instance.addMemberFlag('followed', 10001)
+    expect(() => instance.flush()).toThrow('EBUSY')
+    // 文件还是 init 那一刻的内容，但内存里的改动没丢
+    expect(readFileSync(dbPath, 'utf8')).toBe(afterInit)
+    expect(instance.getMemberFlagIds('followed')).toEqual([10001])
+
+    // 下一次 flush（退出前必调）走真实写盘，改动落盘
+    instance.flush()
+    expect(readFileSync(dbPath, 'utf8')).not.toBe(afterInit)
+    expect(JSON.parse(readFileSync(dbPath, 'utf8'))).toMatchObject({ followedMemberIds: [10001] })
+    writeSpy.mockRestore()
   })
 })

@@ -199,8 +199,13 @@ onErrorCaptured((error, instance, info) => {
       <div v-else class="app-layout">
         <div class="app-content">
           <router-view v-slot="{ Component }">
-            <!-- key 只在页面渲染失败时递增，用来重建 keep-alive（清掉坏掉的缓存实例），平时恒为 0 -->
-            <KeepAlive :key="pageLayerKey">
+            <!-- key 只在页面渲染失败时递增，用来重建 keep-alive（清掉坏掉的缓存实例），平时恒为 0。
+                 max：LRU 上限，默认不设上限会把 9 个页面全留在内存里（房间页光消息 DOM 就有上千行）。
+                 取 5：房间页的 usePocketRooms 是页面级状态，被淘汰后重进要重拉一页消息，
+                 所以留得比“最近两页”宽一些，真正吃内存的重页（房间/直播/回放）仍在缓存里。
+                 用 max 而不是 include 白名单：include 按组件名匹配，script setup 页面靠文件名推导，
+                 名字一改就静默全不缓存，回归不可见 -->
+            <KeepAlive :key="pageLayerKey" :max="5">
               <component :is="Component" />
             </KeepAlive>
           </router-view>

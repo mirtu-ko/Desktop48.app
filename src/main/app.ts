@@ -356,8 +356,14 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   // 进入退出流程：解除 close→hide 拦截并销毁托盘
   isQuitting = true
-  // 成员名单 / 升格是防抖落盘的：退出前必须冲刷，否则窗口期（300 ms）内的改动会丢
-  database.flush()
+  // 成员名单 / 升格是防抖落盘的：退出前必须冲刷，否则窗口期（300 ms）内的改动会丢。
+  // 写失败（文件被占用等）也不能把退出流程炸掉：主进程未捕获异常会弹错误框并中断退出，此时已无处重试
+  try {
+    database.flush()
+  }
+  catch (error) {
+    log('[app.ts] 退出前落盘失败:', error)
+  }
   closeSplashWindow()
   destroyTray()
   // 应用退出前统一清理独立播放窗 / 直播会话 / 转流进程 / 弹幕长连接

@@ -1021,6 +1021,13 @@ export function usePocketRooms() {
     const kept = list.slice(list.length - MESSAGE_WINDOW_SIZE)
     for (let index = 0; index < list.length - MESSAGE_WINDOW_SIZE; index += 1)
       messageKeys.delete(list[index]!.id)
+    // 游标一并归零：historyCursor 只在首屏 / 上翻时推进，裁头后它仍指向首屏之前，
+    // 下次「加载更早」会拉回比首屏还老的一页，被裁掉的那段永远接不上。
+    // 归零后 fetchRoomPage 改用 earliestHeldMsgTime() 锚定到当前持有的最早一条；
+    // 「已到头」也要清掉：被裁的那段相对当前窗口就是更早的历史，得允许重新拉。
+    historyCursor = 0
+    historyMissStreak = 0
+    historyExhausted.value = false
     return kept
   }
 

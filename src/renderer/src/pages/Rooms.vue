@@ -723,9 +723,38 @@ useUnreadSeenGuard({
   markRead: (userId, target) => void markRoomRead(userId, target),
 })
 
+/** 待处理的滚动回调：一帧只算一次（滚动事件在触控板/滚轮下可达 100+ Hz） */
+let scrollRaf = 0
+
+/**
+ * 滚动入口：按帧合并。判定逻辑每次都要读 scrollTop / scrollHeight / clientHeight 三个布局属性，
+ * 逐个事件同步读等于每帧多次强制 reflow；合并后取到的仍是本帧最后的滚动位置，判定口径不变。
+ */
 function onListScroll() {
+  if (scrollRaf !== 0)
+    return
+  scrollRaf = requestAnimationFrame(() => {
+    scrollRaf = 0
+    evaluateListScroll()
+  })
+}
+
+/**
+ * 丢掉未处理的滚动回调。keep-alive 切走时 Vue 先把子树搬进离线容器再跑 onDeactivated，
+ * 此时 listRef 已脱离文档，scrollHeight / clientHeight / scrollTop 全是 0——
+ * 补算会把 atBottom 强置为 true 并误触发 onLoadMore，所以这里只取消、不补算。
+ */
+function flushPendingScroll() {
+  if (scrollRaf === 0)
+    return
+  cancelAnimationFrame(scrollRaf)
+  scrollRaf = 0
+}
+
+function evaluateListScroll() {
   const el = listRef.value
-  if (!el)
+  // 离线 DOM（keep-alive 停用中）的布局属性全是 0，按它判定必然出错，直接跳过
+  if (!el || !el.isConnected)
     return
   const prevSeen = lastSeenScrollTop
   const wasAtBottom = atBottom.value
@@ -922,7 +951,12 @@ watch(selectedUserId, () => {
   resetCardState()
 })
 
-watch(() => messages.value.length, async (len, oldLen) => {
+// 监听数组引用而不是 length：消息窗口饱和后会一直钉在 MESSAGE_WINDOW_SIZE 条，每次 append 都是
+// 800 → 800，按 length 监听会被 Vue 判为「没变」整段跳过——贴底不再滚、长文不再折叠、未读不再标已读。
+// messages 是 shallowRef，增删都是整数组替换，引用变化就是内容变化的充分信号；同长度换内容（换口径）也该重测。
+watch(messages, async (list, prev) => {
+  const len = list.length
+  const oldLen = prev?.length
   // 内容增删都会改变折行与「是否超长」，统一在这条监听里重新测量长文
   // （含翻历史 prepend 的旧消息——它们同样可能触发折叠）
   void nextTick(measureLongText)
@@ -1588,7 +1622,10 @@ function onRoomContextMenu(room: PocketRoom, event: MouseEvent) {
 }
 
 // 页面切走（keep-alive 只停用不销毁）：右键菜单挂在 body 上，不关会盖住别的页面
-onDeactivated(resetCardState)
+onDeactivated(() => {
+  flushPendingScroll()
+  resetCardState()
+})
 
 /**
  * 折叠 / 到达高亮 / 右键菜单的整块复位：换房与页面切走共用。

@@ -138,9 +138,10 @@ class Database {
       mkdirSync(dirname(this.dbPath), { recursive: true })
     }
     const raw = this.storage.read()
-    // 改动前先留一份快照：this.db 与 raw 是同一对象引用（下方就地规范化），
-    // 写回前比对快照才能判断内容是否真的变了
-    const beforeInit = JSON.stringify(raw)
+    // 落盘判定只跟踪「本次真的动过的字段」，不再把整个库序列化两次做前后比对：
+    // 成员库有几百条记录，整库 JSON.stringify 一次 1.6 MB，启动时同做两次纯属白烧 CPU 与临时内存。
+    // 下面的规范化动作就是全部可能的改动点，逐条记 dirty 与字符串比对等价，还更省。
+    let needsWrite = raw === null
     this.db = raw ?? structuredClone(data)
     this.membersDB = this.db.starInfo
 
@@ -148,27 +149,47 @@ class Database {
     if (this.db.blockedMemberIds === undefined && this.db.hiddenMemberIds !== undefined) {
       this.db.blockedMemberIds = this.db.hiddenMemberIds
       delete this.db.hiddenMemberIds
+      needsWrite = true
     }
 
     // 名单字段兜成数组：旧库可能存了非数组值。放在 init 里一次性规范化，
     // 读路径（memberFlagIds）才可能是纯读——它在旧库上被调用时会同步 fsync 全量数据，阻塞主进程。
-    this.db.blockedMemberIds = normalizeFlagIds(this.db.blockedMemberIds)
-    this.db.followedMemberIds = normalizeFlagIds(this.db.followedMemberIds)
+    // normalizeFlagIds 对已是数组的值原样返回（不改内容），所以「不是数组」就是唯一需要写回的情况
+    if (!Array.isArray(this.db.blockedMemberIds)) {
+      this.db.blockedMemberIds = normalizeFlagIds(this.db.blockedMemberIds)
+      needsWrite = true
+    }
+    if (!Array.isArray(this.db.followedMemberIds)) {
+      this.db.followedMemberIds = normalizeFlagIds(this.db.followedMemberIds)
+      needsWrite = true
+    }
     // 本地升格记录：缺字段保持缺失（新库首次设置时才落盘），存在时清掉脏记录并去重
-    if (this.db.memberTeamPromotions !== undefined)
-      this.db.memberTeamPromotions = normalizeMemberTeamPromotions(this.db.memberTeamPromotions)
+    if (this.db.memberTeamPromotions !== undefined) {
+      const normalized = normalizeMemberTeamPromotions(this.db.memberTeamPromotions)
+      // 升格记录是个位数到几十条的小数组，序列化它比对不值一提；
+      // 本版本写回后键序已统一，不会出现「每启动都判脏」的抖动
+      if (JSON.stringify(normalized) !== JSON.stringify(this.db.memberTeamPromotions))
+        needsWrite = true
+      this.db.memberTeamPromotions = normalized
+    }
 
     // memberTree 是内存派生数据，清理旧库中的持久化副本
-    delete this.db.memberTree
+    if (Object.hasOwn(this.db, 'memberTree')) {
+      delete this.db.memberTree
+      needsWrite = true
+    }
 
     // 清理已废弃的存储字段：allmembersSimple 是 allmembers 的字段子集，已停止拉取与落库
-    delete this.db.allmembersSimple
+    if (Object.hasOwn(this.db, 'allmembersSimple')) {
+      delete this.db.allmembersSimple
+      needsWrite = true
+    }
 
     // 建树（纯内存派生，不写回原始数据）
     this.rebuildMemberTree()
 
     // 只在内容真的变了才落盘：成员库有数百条记录，每次启动无条件 fsync 会拖慢启动
-    if (JSON.stringify(this.db) !== beforeInit)
+    if (needsWrite)
       this.storage.write(this.db)
     log('[database.ts]数据库路径', this.dbPath)
   }
@@ -376,7 +397,14 @@ class Database {
     if (this.flushTimer)
       return
     this.flushTimer = setTimeout(() => {
-      this.flush()
+      // 定时器里抛出的异常没人接，会直接变成 uncaughtException；记日志并保留 dirty，
+      // 下次改动或退出前的 flush 还会重试
+      try {
+        this.flush()
+      }
+      catch (error) {
+        log('[database.ts] 防抖落盘失败，等待下次重试:', error)
+      }
     }, 300)
     this.flushTimer.unref?.()
   }
@@ -389,8 +417,10 @@ class Database {
     }
     if (!this.dirty)
       return
-    this.dirty = false
+    // 先写盘再清脏标记：write 会 rethrow（Windows 上 rename 可能 EBUSY/EPERM），
+    // 先清的话失败一次改动就静默丢了，退出前的 flush 也不会再试
     this.storage.write(this.db)
+    this.dirty = false
   }
 
   public hasMembers() {
