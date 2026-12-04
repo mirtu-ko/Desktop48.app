@@ -18,10 +18,7 @@ function barrage(text: string) {
   return { type: 'text', text, messageType: 'BARRAGE_TEXT', fromNick: '用户' }
 }
 
-/**
- * 假的 mainAPI：起停调用与订阅关系留痕；start 暂不回包，
- * 用来控制「起会话在途」窗口（真实链路里凭据获取是异步的）。
- */
+/** 假的 mainAPI：起停与订阅留痕；start 暂不回包，卡住「起会话在途」窗口（真实链路里凭据获取是异步的） */
 function createMainApi() {
   const handlers = new Set<BatchHandler>()
   const started: string[] = []
@@ -34,7 +31,6 @@ function createMainApi() {
     handlerCount: () => handlers.size,
     /** 回包最早一个在途 start */
     resolveStart: (ok: boolean) => pending.shift()?.(ok),
-    /** 模拟主进程推送一批消息 / 一条状态 */
     emit: (batch: PocketBatch) => {
       for (const handler of [...handlers])
         handler(batch)
@@ -80,7 +76,6 @@ describe('pocket-chatroom / 会话在册管理', () => {
     const api = setup()
 
     const first = connectPocketChatroom({ chatroomId: '100', liveId: '1', onMessage: () => {} })
-    // 第二个 connect 时第一个的 start 还没回包（在途）：应直接复用
     const second = connectPocketChatroom({ chatroomId: '100', liveId: '1', onMessage: () => {} })
     api.resolveStart(true)
 
@@ -150,7 +145,6 @@ describe('pocket-chatroom / 会话在册管理', () => {
     expect(api.started).toEqual(['210', '210'])
     expect(api.handlerCount()).toBe(1)
 
-    // 新会话正常收消息
     const onMessage = vi.fn()
     const s3 = connectPocketChatroom({ chatroomId: '210', liveId: '1', onMessage })
     api.emit({ chatroomId: '210', kind: 'messages', items: [barrage('新生')] })
@@ -179,7 +173,6 @@ describe('pocket-chatroom / 会话在册管理', () => {
 
     connectPocketChatroom({ chatroomId: '400', liveId: '1', onMessage: () => {} })
     disconnectPocketChatroom('400')
-    // 同房间新一代会话顶替在册记录
     connectPocketChatroom({ chatroomId: '400', liveId: '1', onMessage: () => {} })
 
     // 旧会话的 start 先回包：没有在册身份了，再补 stop 会杀死新会话，必须跳过

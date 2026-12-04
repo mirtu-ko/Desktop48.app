@@ -1,13 +1,6 @@
 /**
- * preload IPC 契约的单一来源：
- * - `IpcInvokeMap` 同时约束 preload 的通用 `invokeIpc()` 与主进程的通用 `handleTraced()`
- * - `IpcEventMap` 约束渲染层事件订阅；新增/改名通道漏改会直接 typecheck 报错
- * - 文件末尾通过 `declare global` 暴露给渲染进程的 `window.mainAPI`
- * - 分组顺序与 `index.ts` 中的实现保持一致，便于按域对照阅读
- *
- * 返回值类型以主进程各 handler 的真实返回为准：
- * 成员数据见 main/data.ts，任务快照见 main/ffmpeg/task-registry.ts，
- * 成员树见 main/domain/member-tree.ts（buildMemberTree）。
+ * preload IPC 契约的单一来源：IpcInvokeMap 约束 invokeIpc() 与主进程 handleTraced()，IpcEventMap 约束渲染层订阅，
+ * 漏改任一侧都会 typecheck 报错；返回值以主进程真实 handler 为准（成员树 main/domain/member-tree.ts）。
  */
 import type { AppConfig, ConfigKey, FloatTopmost } from '@common/app-config'
 import type { FeedbackInput, FeedbackMetaResponse } from '@common/feedback'
@@ -29,10 +22,8 @@ export interface NetRequestOptions {
 }
 
 /**
- * 网络请求回包：状态码与响应头必须原样回到渲染层。
- *
- * 主进程不能把非 2xx 统一抛成 Error——跨 IPC 的 reject 只保留 message，
- * 状态码会丢，渲染层就无法区分「429 该停」与「502 该重试」。
+ * 网络请求回包：状态码与响应头原样回渲染层。非 2xx 不能抛 Error——跨 IPC 的 reject
+ * 只保留 message，状态码会丢，渲染层就分不清「429 该停」与「502 该重试」。
  */
 export interface NetResponse {
   status: number
@@ -67,7 +58,7 @@ export interface PocketMessagePage<T> {
   lastTime: number
 }
 
-/** 翻牌价格表条目：一个回答形式一档，按公开范围取不同价格（字段同 Android FanpaiCustom） */
+/** 翻牌价格表条目：一个回答形式一档，按公开范围取价 */
 export interface PocketFanpaiCost {
   /** 1 文字 / 2 语音 / 3 视频 */
   answerType: number
@@ -99,8 +90,8 @@ export interface PocketFanpaiQuestionResult {
 }
 
 /**
- * 发言风控结论（Android 共用的发言闸门）。
- * 判定只看服务端下发的 `commentStatus`，`verification` 只用来区分 44 分支的文案。
+ * 发言风控结论（Android 共用的发言闸门）：`commentStatus` 决定能否发言，`verification`
+ * 只在 44 分支区分「已禁言 / 未实名」；翻牌入口另在 `fanpaiPermission` 先要求实名。
  */
 export interface PocketSpeakPermission {
   allowed: boolean
@@ -112,32 +103,24 @@ export interface PocketSpeakPermission {
   commentStatus: number
 }
 
-// 网络诊断结果随契约一起暴露（渲染端设置页诊断列表消费）
 export type { NetDiagnoseItem }
 
 // ===== 成员与屏蔽名单 =====
 
-// 类型随契约一起暴露（preload/index.ts 实现侧与渲染端合并函数引用）
 export type { AllMemberItem, MemberDataContent, OfficialInfoItem, StarAdjunctItem }
 
-// 类型随契约一起暴露（preload/index.ts 实现侧与渲染端引用）
 export type { MemberFlag, MemberFlagKind }
 // 预备生的本地升格：ownerId 只留在主进程，跨进程只传升格内容
 export type { MemberTeamPromotion }
 export type MemberInfo = StarInfoItem & { teamColor: string }
 
-/**
- * getMemberTree 返回的成员树载荷（团体 → 队伍 → 成员叶子）。
- * 叶子节点是 starInfo 全量字段的 spread，字段由渲染端按需声明
- * （如 Members.vue 的 MemberDetail），故保留任意字段索引。
- */
+/** getMemberTree 载荷（团体 → 队伍 → 成员叶子）；叶子是 starInfo 全量 spread，渲染端按需声明，故保留索引签名 */
 export interface MemberTreeLeafNode {
   label: string
   value: string
   [key: string]: any
 }
 
-/** 队伍节点 */
 export interface MemberTreeTeamPayload {
   teamName: string
   label: string
@@ -158,28 +141,18 @@ export interface MemberTreeGroupPayload {
   children: MemberTreeTeamPayload[]
 }
 
-/**
- * getAllMembers 返回：h5.48.cn 落库的 allmembers 成员名单 + 兼职成员档案 + 官方账号
- * （见 main/data.ts 对应类型）。
- */
+/** getAllMembers 返回：h5.48.cn 落库的 allmembers 名单 + 兼职成员档案 + 官方账号（见 main/data.ts） */
 export interface AllMembersPayload {
   allmembers: AllMemberItem[]
   /** starAdjunctInfo 兼职成员档案（status===1 为有效兼任，渲染端据此归入兼任队伍） */
   adjuncts?: StarAdjunctItem[]
-  /**
-   * officialInfo 官方账号（袋王 / 各团官方号）：字段与成员记录同构但不是成员，
-   * 不在 starInfo 里。房间左列按 userId 反查官方频道（用户可能关注官方号）时用它取名与头像。
-   */
+  /** officialInfo 官方账号（袋王 / 各团官方号）：字段同成员但不在 starInfo；房间左列按 userId 反查官方频道 */
   officials?: OfficialInfoItem[]
 }
 
 // ===== FFmpeg 下载 =====
 
-/**
- * ffmpegDownloadProgress 事件载荷（对端：main/ffmpeg/ffmpeg-download.ts）。
- * 定义在契约文件而非主进程模块：避免 web 类型程序经此引用拉入主进程文件
- * （主进程的 process 用法与 env.d.ts 的渲染层轻量 process 声明冲突）
- */
+/** ffmpegDownloadProgress 事件载荷（对端：main/ffmpeg/ffmpeg-download.ts）；定义在契约文件而非主进程模块，避免 process 声明冲突 */
 export interface FfmpegDownloadProgress {
   /** 已接收（gzip 压缩）字节数 */
   received: number
@@ -220,7 +193,7 @@ export interface RoomAlbumDownloadResult {
 
 // ===== 存储与缓存 =====
 
-/** userData 占用明细（字节）；仅 cacheBytes 可清，口径在 main/cache-storage.ts，渲染层不自己扫目录 */
+/** userData 占用明细（字节）；仅 cacheBytes 可清，口径在 main/cache-storage.ts */
 export interface StorageUsage {
   /** Chromium 浏览器缓存，可一键清理 */
   cacheBytes: number
@@ -260,13 +233,12 @@ export type FloatPlayerKind = 'live' | 'playback'
 
 /**
  * 独立播放窗载荷：渲染端组装（stores/float-players.ts），主进程窗口管理器持有，
- * 播放窗渲染进程再经 floatPlayerGetPayload 回取。必须可结构化克隆。
+ * 播放窗经 floatPlayerGetPayload 回取。必须可结构化克隆。
  */
 export interface FloatPlayerPayload {
   liveId: string
   /** 主播名称：有值时标题栏展示为 nickname + title */
   nickname?: string
-  /** 播放器头部标题 */
   title: string
   startTime: number
   /** 1=视频直播 2=电台 */
@@ -283,10 +255,7 @@ export interface FloatPlayerPayload {
   bilibiliRoomId?: number
 }
 
-/**
- * 打开独立播放窗的结果。窗口已有（同 kind:liveId）时 ok=true 且 focused=true；
- * 达到总数上限时 ok=false，渲染层据此提示而不是默默什么都不发生。
- */
+/** 打开独立播放窗的结果：已有同 kind:liveId 窗口时 ok=true 且 focused=true；达上限 ok=false，渲染层据此提示 */
 export interface FloatWindowOpenResult {
   ok: boolean
   /** 命中去重表，本次只是聚焦已有窗口 */
@@ -319,7 +288,6 @@ export interface UpdaterProgress {
   total: number
 }
 
-/** 检查到的新版本。 */
 export interface UpdateCandidate {
   version: string
   /** 更新说明原文（可能含 markdown，渲染端自行裁剪） */
@@ -328,22 +296,12 @@ export interface UpdateCandidate {
   delivery: 'in-app' | 'manual'
   /** 手动下载地址：manual 态的落地页，也是 in-app 下载失败时的逃生门 */
   url?: string
-  /** 版本号来源（排查用） */
   source: 'mirror' | 'github'
 }
 
-/**
- * 自动更新状态（对端：main/updater/）。
- *
- * 不是可辨识联合：各阶段共享「当前版本 / 检查时间 / 候选版本 / 进度」，
- * 拆成按 phase 分支的对象会让渲染端到处写类型守卫。`phase` 决定界面呈现。
- *
- * 定义在契约文件而非主进程模块：避免 web 类型程序经此引用拉入主进程文件
- * （与 FfmpegDownloadProgress 同理）。主进程侧的对应类型见 main/updater/types.ts，两者结构必须一致。
- */
+/** 自动更新状态（对端：main/updater/）：不是可辨识联合，按 phase 拆会让渲染端到处写类型守卫；故与 FfmpegDownloadProgress 同理置于契约文件（同名类型见 main/updater/types.ts） */
 export interface UpdaterState {
   phase: UpdaterPhase
-  /** 当前运行版本 */
   currentVersion: string
   /** 最近一次检查完成的时刻；null 表示本次会话还没查过 */
   checkedAt: number | null
@@ -364,7 +322,7 @@ export interface PocketAuthState {
   loggedIn: boolean
   nickname: string
   avatar: string
-  /** 口袋 userId（登录时落盘）；房间页据此判定「自己发的消息」（删除入口只对自己的展示） */
+  /** 口袋 userId（登录时落盘）；房间页据此判定「自己发的消息」（只有自己的可删） */
   userId: string
   /** 脱敏手机号（139****1234）；空串表示未记住 */
   mobileMasked: string
@@ -399,14 +357,14 @@ export interface PocketVerifyResult {
   fans: string
   likes: string
   signature: string
-  /** 是否已完成实名认证（user/info/reload 的 verification）；发翻牌 / 评论 / 弹幕的发言闸门依赖它 */
+  /** 是否已实名（user/info/reload 的 verification）；发言闸门依赖它 */
   verified: boolean
-  /** 当前账号能否发言：commentStatus + verification 按 Android 分派表换算（reason/message 可直接展示） */
+  /** 当前账号能否发言：commentStatus + verification 换算（reason/message 可直接展示） */
   speak: PocketSpeakPermission
   message: string
 }
 
-/** 每日签到奖励（POST /user/api/v1/checkin） */
+/** 领取每日签到奖励（POST /user/api/v1/checkin） */
 export interface PocketCheckInResult {
   addExp: number
   addMoney: number
@@ -420,26 +378,22 @@ export interface PocketRoomChannel {
   channelId: string
 }
 
-/**
- * 房间发言权限（room/info 的 userFunction，服务端按当前账号算好）。
- * sendText=false 即该房间禁止发言（房主房间级禁言或个人禁言），渲染层据此禁用输入框。
- */
+/** 房间发言权限（room/info 的 userFunction，服务端算好）；sendText=false = 禁发言（房间级或个人禁言） */
 export interface PocketRoomPermission {
   sendText: boolean
   /** 房间级发言冷却（秒）：禁言房间实测 30，常规房间 10 */
   cdTime: number
   /** 房间身份："0" = 普通成员 */
   roomRole: string
-  /** 是否已关注该房间所属成员 */
   followFlag: boolean
   /**
-   * 该频道是否有房间留言板；null = 回包没给这个字段。
-   * 房间关闭后 jump 会退到直播频道（hasMsgBoard=0、消息恒空），据此区分「关闭」与「没人说话」
+   * 该频道是否有房间留言板；null = 回包没给。房间关闭后 jump 退到直播频道（hasMsgBoard=0、消息恒空），
+   * 据此区分「关闭」与「没人说话」
    */
   hasMsgBoard: boolean | null
 }
 
-/** team server 下的频道（seine 频道详情）：channelId + 服务端给的频道名 */
+/** team server 下的频道：channelId + 服务端频道名 */
 export interface PocketServerChannel {
   channelId: string
   channelName: string
@@ -451,10 +405,7 @@ export interface PocketRoomQuestion {
   question: string
 }
 
-/**
- * 小房间门禁种类（主进程 classifyChannelGate 定性）：question 可作答，
- * chicken-leg / contribution 不可作答，unknown 是其余业务拒绝。
- */
+/** 小房间门禁种类（classifyChannelGate）：question 可作答，其余（含 unknown）不可作答 */
 export type PocketRoomGateKind = 'question' | 'chicken-leg' | 'contribution' | 'unknown'
 
 /** 小房间门禁（room/info 失败回包的定性结果）；null = 无门禁 */
@@ -469,14 +420,9 @@ export interface PocketRoomGate {
 /** 暗号提交结果（主进程对端：pocket-auth.checkRoomAnswer） */
 export interface PocketRoomAnswerResult {
   ok: boolean
-  /** ok 时：master = 万能密码客户端直通，server = 服务端校验通过 */
+  /** ok 时：通过来源（服务端校验 / 本地通道） */
   via?: 'master' | 'server'
-  /**
-   * !ok 时：wrong = 服务端明确判错（含未取到题面），unverified = 校验接口不可达。
-   * 校验走 `im/api/v1/team/channel/question/answer/verify`（实测见
-   * pocket-auth.checkRoomAnswer）；两种情况渲染层一律视为未通过（不放行），
-   * 由 message 说明原因。
-   */
+  /** !ok 时：wrong = 服务端判错（含未取到题面），unverified = 接口不可达；均不放行，原因见 message */
   reason?: 'wrong' | 'unverified'
   message?: string
 }
@@ -509,10 +455,9 @@ export interface PocketRoomLastMessage {
 
 // ===== 房间消息发送（QChat 圈组长连接） =====
 
-// 对端：main/pocket48/pocket-room-qchat.ts（会话与发送）、nim-qchat.ts（协议解码）。
-// 与直播间弹幕（pocketDanmaku*）是两套体系：房间留言走云信圈组，弹幕走云信聊天室。
+// 对端：main/pocket48/pocket-room-qchat.ts + nim-qchat.ts；房间留言走云信圈组，与直播间弹幕是两套体系。
 
-/** QChat 传输层房间消息（主进程 nim-qchat.ts 解码出的形状；业务归一在渲染层 utils/pocket-room-message.ts） */
+/** QChat 传输层房间消息（nim-qchat.ts 解码；业务归一在渲染层 utils/pocket-room-message.ts） */
 export interface PocketRoomQChatMessage {
   serverId: string
   channelId: string
@@ -550,11 +495,7 @@ export interface PocketRoomQChatEnterResult {
   message?: string
 }
 
-/**
- * 发送结果：服务端 ACK 的消息 ID 与时刻（time 为协议原值，秒/毫秒未归一），
- * 以及一条**发送回显**（ACK 只回 ID 与时刻，正文与资料由发送入参补全）——
- * 渲染层按 24/11 同一形状归一插入，与推送回显、HTTP 回包按 msgIdClient 三源去重。
- */
+/** 发送结果：ACK 的 msgIdServer / time（秒/毫秒未归一）与回显；渲染层与推送、HTTP 回包按 msgIdClient 三源去重 */
 export interface PocketRoomSendResult {
   msgIdClient: string
   msgIdServer: string
@@ -565,14 +506,14 @@ export interface PocketRoomSendResult {
 /** 口袋48聊天室原始消息（主进程协议客户端解码出的传输层形状；业务归一在渲染层 utils/pocket-chat-message.ts） */
 export interface PocketRawChatMessage {
   uuid: string
-  /** 传输层类型：0=文本，其余为自定义消息 */
+  /** 传输层类型：text=文本，custom=自定义消息 */
   type: 'text' | 'custom'
   msgType: number
-  /** 附件 / 正文（文本消息即正文） */
+  /** 附件；文本消息即正文 */
   attach: string
-  /** 业务扩展 JSON 字符串（messageType / user / giftInfo 等都在里面） */
+  /** 业务扩展 JSON 字符串（messageType / user / giftInfo 等） */
   custom: string
-  /** 正文（文本消息取 attach，自定义消息取扩展文本属性） */
+  /** 归一正文：文本取 attach，自定义取扩展文本属性 */
   text: string
   fromNick: string
   fromAvatar: string
@@ -603,12 +544,11 @@ export interface PocketDanmakuBatch {
 
 // ===== 房间未读 =====
 
-// 对端：main/pocket48/pocket-unread.ts。检测与未读状态归主进程（唯一真相），
-// 渲染层 stores/pocket-unread.ts 只做镜像，变化经 pocketUnreadBatch 全量广播。
+// 对端：main/pocket48/pocket-unread.ts；未读状态归主进程（唯一真相），渲染层 stores/pocket-unread.ts 只做镜像。
 
 /** 单个房间的未读快照（userId 为键；count>0 的房间才会出现） */
 export interface PocketUnreadRoomState {
-  /** 未读条数（大房间 + 小房间合计；单频道按消息列表一页封顶 → 角标显示 50+） */
+  /** 未读条数（大房间 + 小房间合计；单频道一页封顶 → 角标显示 50+） */
   count: number
   /** 大房间频道的未读贡献（频道切换 tab 的点点） */
   bigCount: number
@@ -617,10 +557,7 @@ export interface PocketUnreadRoomState {
   /** 最新一条未读消息时刻（ms） */
   latestTime: number
 }
-/**
- * 单个频道的已读水位（「读到哪一条」）。
- * 渲染层按 msgIdServer 定位分割线，找不到退回 msgTime 比较；不要拿列表里的 id 回写水位。
- */
+/** 单频道已读水位；渲染层按 msgIdServer 定位分割线，找不到退回 msgTime，且不要拿列表里的 id 回写 */
 export interface PocketRoomReadMark {
   msgTime: number
   msgIdServer: string
@@ -630,12 +567,9 @@ export interface PocketUnreadBatch {
   rooms: Record<string, PocketUnreadRoomState>
   /** 全部房间未读总数（Dock tab / 任务栏角标用） */
   total: number
-  /** 已判定「房间关闭中」的旧留言频道；渲染层据此标记左列并恢复按日期查看 */
+  /** 已判定「房间关闭中」的旧留言频道；渲染层据此标记左列 */
   closedChannels: PocketRoomChannel[]
-  /**
-   * 检测轮最近一次 lastMsgList（各频道最新一条消息，含关闭房间的存档频道）：
-   * 房间页左列预览镜像用，替代页面自有的 60s 预览轮询。可选 = 旧快照回落为空。
-   */
+  /** 检测轮最近一次 lastMsgList（含关闭房间存档频道）：房间页左列预览镜像，替代页面 60s 轮询；可选 = 旧快照为空 */
   previews?: PocketRoomLastMessage[]
 }
 
@@ -646,25 +580,17 @@ interface InvokeSpec<Args extends readonly unknown[], Return> {
   return: Return
 }
 
-/**
- * 通用任务通道前缀；具体通道由
- * `${prefix}Start|List|Remove|Started|Progress|End|Error` 组成。
- */
+/** 通用任务通道前缀；通道由 `${prefix}Start|List|Remove|Started|Progress|End|Error` 组成 */
 export type TaskChannelPrefix = 'downloadTask' | 'recordTask'
 
-// 类型随契约一起暴露：preload 的事件订阅签名与渲染端 stores/tasks.ts 都要用它
+// TaskSnapshot：preload 事件签名与渲染端 stores/tasks.ts 共用
 export type { TaskSnapshot }
-// FFmpeg 环境状态与原因枚举随契约暴露：渲染层的启动门禁/设置页/下载前校验共用同一判定结果
+// FFmpeg 状态与原因枚举：启动门禁 / 设置页 / 下载前校验共用同一判定结果
 export type { FfmpegProblem, FfmpegSource, FfmpegStatus }
 
 interface StaticIpcInvokeMap {
   netRequest: InvokeSpec<[options: NetRequestOptions], NetResponse>
-  /**
-   * 白名单内的图片转成 data URL。生日贺卡的分享图要把远程头像画进 canvas，
-   * 直接画跨域 <img> 会污染画布导致 toDataURL 抛错，故由主进程取二进制再回传；
-   * 与 netRequest 共用出口闸门，重定向每一跳都重新过白名单
-   * （对端：main/ipc/register-system-ipc.ts）。
-   */
+  /** 白名单内的图片转 data URL：跨域 <img> 画进 canvas 会污染画布，故由主进程取二进制；与 netRequest 共用出口闸门，重定向每跳都重过白名单 */
   imageDataUrl: InvokeSpec<[url: string], string>
   /** 网络诊断：对核心服务域名逐一发轻量 GET，返回状态码/耗时/失败原因（对端：main/net/net-diagnose.ts） */
   netDiagnose: InvokeSpec<[], NetDiagnoseItem[]>
@@ -692,13 +618,11 @@ interface StaticIpcInvokeMap {
   openPath: InvokeSpec<[filePath: string], void>
   selectDirectory: InvokeSpec<[], string | null>
   pathJoin: InvokeSpec<[...paths: string[]], string>
-  /** PNG data URL 写入系统剪贴板（对端：main/ipc/register-system-ipc.ts） */
   copyImageToClipboard: InvokeSpec<[dataUrl: string], void>
   /** 打开无父窗口的保存对话框写入 PNG，返回保存路径；用户取消返回 null（模态对话框会让 frameless 窗白屏） */
   saveImageFile: InvokeSpec<[dataUrl: string, suggestedName: string], string | null>
   /** 打开一次目录选择器，随后把相册图片逐张写入所选目录（对端：main/pocket48/room-album-download.ts） */
   roomAlbumDownload: InvokeSpec<[sources: RoomAlbumDownloadSource[], filterSmall: boolean], RoomAlbumDownloadResult>
-  /** 磁盘占用明细（对端：main/cache-storage.ts） */
   getStorageUsage: InvokeSpec<[], StorageUsage>
   /** 清理浏览器缓存；不动 localStorage / IndexedDB / Cookies 与登录凭证 */
   clearCache: InvokeSpec<[], ClearCacheResult>
@@ -725,16 +649,13 @@ interface StaticIpcInvokeMap {
   windowToggleMaximize: InvokeSpec<[], void>
   windowClose: InvokeSpec<[], void>
   windowIsMaximized: InvokeSpec<[], boolean>
-  /**
-   * 本平台的窗口管理器是否采信置顶请求。ChromeOS 的 Linux 容器（Crostini）返回 false，
-   * 渲染端据此把图钉与设置项降级为说明态（对端：main/window/topmost-support.ts）。
-   */
+  /** 本平台窗口管理器是否采信置顶；ChromeOS 的 Crostini 返回 false，渲染端据此降级图钉与设置项 */
   windowTopmostSupported: InvokeSpec<[], boolean>
   preventSleep: InvokeSpec<[], number>
   allowSleep: InvokeSpec<[id: number], void>
-  /** 当前应用版本号（如 "0.1.9"），设置页展示用 */
+  /** 当前应用版本号（如 "0.1.9"） */
   getAppVersion: InvokeSpec<[], string>
-  /** 取当前更新状态（渲染端首次使用时回取一次快照；后续变化走 updaterState 事件） */
+  /** 取当前更新状态（首次使用时回取一次快照；后续走 updaterState 事件） */
   updaterGetState: InvokeSpec<[], UpdaterState>
   /** 手动检查更新；返回检查后的状态（失败已折进状态，调用方无需 try/catch） */
   updaterCheck: InvokeSpec<[], UpdaterState>
@@ -757,53 +678,40 @@ interface StaticIpcInvokeMap {
   pocketGetAuthState: InvokeSpec<[], PocketAuthState>
   /** 当前登录账号绑定的主号和小号；只返回展示资料 */
   pocketGetLinkedAccounts: InvokeSpec<[], PocketAccountList>
-  /** 切换至当前账号绑定的身份，并返回新的脱敏登录态 */
   pocketSwitchLinkedAccount: InvokeSpec<[userId: string], PocketAuthState>
-  /** 退出登录：删除本地凭证 */
   pocketLogout: InvokeSpec<[], void>
   /** 取直播的聊天室 id（需登录，无 token 的详情接口拿不到）；未登录返回空串，过期 reject */
   pocketGetChatroomId: InvokeSpec<[liveId: string], string>
-  /**
-   * 拉直播结束复盘（live/result，需登录）：总观看 / 本场时长 / 礼物流水 / 榜单前三，
-   * 原样回传上游 content（字段是字符串数字，宽松解析归渲染层 live-result.ts）；
-   * 未登录 / 接口失败 reject，调用方降级简版结束卡
-   */
+  /** 拉直播结束复盘（live/result，需登录）：原样回传 content（字段多为字符串数字，宽松解析归渲染层 live-result.ts）；失败 reject，调用方降级简版结束卡 */
   pocketGetLiveResult: InvokeSpec<[liveId: string], Record<string, unknown>>
   /** 验证登录有效性：真实请求 token 校验与 IM 凭据两个需登录接口 */
   pocketVerifyLogin: InvokeSpec<[], PocketVerifyResult>
   /** 每日签到；重复签到 / 网络异常等失败以 reject 报错 */
   pocketCheckIn: InvokeSpec<[], PocketCheckInResult>
-  /** 拉取账号关注成员 ID 列表（只给 ID，详情由本地成员树解析）；未登录空数组，过期 reject */
+  /** 拉取账号关注成员 ID 列表；未登录空数组，过期 reject */
   pocketGetFollowedIds: InvokeSpec<[account: string], number[]>
   pocketGetConversations: InvokeSpec<[lastTime?: number], PocketMessagePage<PocketConversation>>
   pocketGetConversationMessages: InvokeSpec<[targetUserId: string, lastTime?: number], PocketMessagePage<PocketDirectMessage>>
   /** 拉取成员翻牌价格表（未开放返回空数组）；未登录 / 过期 reject */
   pocketGetFanpaiCosts: InvokeSpec<[memberId: string], PocketFanpaiCost[]>
   /**
-   * 提交翻牌提问：主进程按 Android 顺序校验（空内容 / 鸡腿为 0 / 未开放 / 低于最低价 / 余额不足 / 防重），
-   * 校验失败以 reject 抛出可直接展示的中文文案。`costs` 可传页面已拉到的价格表，省一次往返。
+   * 提交翻牌提问：主进程按 Android 顺序校验（空内容 / 鸡腿为 0 / 未开放 / 低于最低价 / 余额不足 / 发言闸门 / 防重），
+   * 失败 reject 并带可直接展示的中文文案；`costs` 可传页面已拉到的价格表，省一次往返。
    */
   pocketSubmitFanpaiQuestion: InvokeSpec<[input: PocketFanpaiQuestionInput, costs?: PocketFanpaiCost[]], PocketFanpaiQuestionResult>
   /**
    * 当前账号能否发言（翻牌提交前的共用闸门）：读 user/info/reload 的 commentStatus 与 verification，
-   * 结论按 Android 分派表换算（见 docs/android-fanpai-submit-rules.md §4）。主进程缓存 30 秒。
+   * 按 Android 分派表换算（见 docs/android-fanpai-submit-rules.md §4）；主进程缓存 30 秒。
    */
   pocketGetSpeakPermission: InvokeSpec<[fresh?: boolean], PocketSpeakPermission>
   /** 关注成员（桌面端 toggle 双写）；失败 reject，调用方静默降级 */
   pocketFollowMember: InvokeSpec<[userId: number, account: string], void>
-  /** 取消关注成员（桌面端 toggle 双写）；失败 reject，调用方静默降级 */
   pocketUnfollowMember: InvokeSpec<[userId: number, account: string], void>
-  /** 解析成员的房间频道（口袋 App「房间」留言流用，非直播间弹幕）；未登录返回空频道，过期 reject */
+  /** 解析成员的房间频道（房间留言流用，非直播间弹幕）；未登录返回空频道，过期 reject */
   pocketGetRoomChannel: InvokeSpec<[userId: number], PocketRoomChannel>
-  /**
-   * 批量解析成员房间频道（房间页首灌）：命中主进程持久化缓存直接回，缺失才打 server/jump。
-   * 全部待解析成员失败才 reject；token 失效原样 reject。不做取关清理。
-   */
+  /** 批量解析成员房间频道（房间页首灌）：命中持久化缓存直接回；待解析全部失败且名单内无有效频道才 reject。不做取关清理 */
   pocketGetRoomChannels: InvokeSpec<[userIds: number[]], Array<{ userId: number, channel: PocketRoomChannel }>>
-  /**
-   * 拉取当前账号在房间的发言权限（room/info 的 userFunction）：sendText=false = 禁止发言。
-   * 未登录返回 null；小房间暗号未通过（status 2001）等失败 reject，调用方按「未知」处理。
-   */
+  /** 房间发言权限：未登录返回 null；暗号未通过（2001）等失败 reject，调用方按「未知」处理 */
   pocketGetRoomPermissions: InvokeSpec<[channelId: string], PocketRoomPermission | null>
   /** 拉取房间频道消息（msgTime 倒序最新在前；nextTime 为更早历史游标，轮询传 0 拉最新） */
   pocketGetRoomMessages: InvokeSpec<[channelId: string, serverId: string, nextTime?: number, scope?: 'member' | 'all'], PocketRoomMessages>
@@ -811,16 +719,13 @@ interface StaticIpcInvokeMap {
   pocketGetRoomEssenceMessages: InvokeSpec<[channelId: string, serverId: string, nextTime?: number], PocketRoomMessages>
   /** 批量拉取各 server 频道的最后一条消息（左侧列表预览） */
   pocketGetRoomLastMessages: InvokeSpec<[serverIds: string[]], PocketRoomLastMessage[]>
-  /** 拉取 team server 下全部频道的 id 与名称（房间页 tab 显示真实频道名；失败返回空数组） */
+  /** 拉取 team server 下全部频道的 id 与名称（房间页 tab 显示真实频道名）；未登录/缺参返回空数组，接口失败 reject */
   pocketGetServerChannels: InvokeSpec<[serverId: string], PocketServerChannel[]>
   /** 起口袋聊天室弹幕会话并登记订阅；false = 未登录/凭据失效/参数无效 */
   pocketDanmakuStart: InvokeSpec<[chatroomId: string, liveId: string], boolean>
   /** 退订聊天室弹幕；最后一个订阅者离开时主进程断开连接 */
   pocketDanmakuStop: InvokeSpec<[chatroomId: string], void>
-  /**
-   * 在已建立的聊天室会话上发送弹幕（云信聊天室 13/6，自定义消息 + BARRAGE_NORMAL）。
-   * 会话不存在 / 未连接 / 内容为空或超长均 reject，不隐式建连。
-   */
+  /** 在已建立的聊天室会话上发送弹幕（云信聊天室 13/6，自定义消息）；未建连 / 内容为空或超长均 reject，不隐式建连 */
   pocketDanmakuSend: InvokeSpec<[chatroomId: string, liveId: string, text: string], PocketDanmakuSendResult>
   /** 房间未读全量快照（启动时回取一次；后续变化走 pocketUnreadBatch 事件） */
   pocketUnreadState: InvokeSpec<[], PocketUnreadBatch>
@@ -830,33 +735,16 @@ interface StaticIpcInvokeMap {
   pocketRefreshSmallChannel: InvokeSpec<[userId: number, force?: boolean], PocketRoomChannel | null>
   /** 拉取小房间的暗号问题；null = 无门禁（room/info 未被拦），其余错误 reject */
   pocketGetRoomQuestion: InvokeSpec<[channelId: string], PocketRoomQuestion | null>
-  /**
-   * 拉取小房间门禁（含非暗号门禁：赠送 / 贡献 / 守护）；null = 无门禁。
-   * 与 pocketGetRoomQuestion 是同一个 room/info，区别只在失败时返回定性结果而不是抛错。
-   */
+  /** 小房间门禁（含赠送/贡献/守护）；null = 无门禁；与 pocketGetRoomQuestion 同一接口，失败返回定性结果 */
   pocketGetRoomGate: InvokeSpec<[channelId: string], PocketRoomGate | null>
-  /**
-   * 提交小房间暗号：走服务端校验端点，success 才算通过（via=server）；
-   * 万能密码为开发者自用通道（via=master，不发起请求）；接口不可达时 reason=unverified。
-   */
+  /** 提交小房间暗号：ok 即解锁，失败 reason=wrong（服务端判错）/ unverified（接口不可达） */
   pocketCheckRoomAnswer: InvokeSpec<[channelId: string, questionId: string, answer: string], PocketRoomAnswerResult>
-  /**
-   * 标记房间已读：返回**清零前**的已读水位（分割线锚点；频道未解析或未锚定时为 null），
-   * 随后清零目标频道并广播，另一路未读保留，水位推到当下。
-   * 不要在调用方拆成「先取水位、再清零」两次调用
-   */
+  /** 标记房间已读：返回**清零前**水位（未解析/未锚定为 null），再清零目标频道并广播；不要拆成两次调用 */
   pocketMarkRead: InvokeSpec<[userId: number, target?: 'room' | 'small'], PocketRoomReadMark | null>
-  /**
-   * 进入房间频道的 QChat 连接（订阅实时消息）。渲染层进房时调用，离房走 Leave；
-   * 同一账号多频道复用一条连接，最后一个订阅者离开即断开。
-   */
+  /** 进入房间频道的 QChat 连接（订阅实时消息）；同一账号多频道复用一条连接，最后一个订阅者离开即断开 */
   pocketRoomQChatEnter: InvokeSpec<[serverId: string, channelId: string], PocketRoomQChatEnterResult>
-  /** 离开房间频道：退订并（无剩余订阅时）断开连接 */
   pocketRoomQChatLeave: InvokeSpec<[serverId: string, channelId: string], void>
-  /**
-   * 在房间频道发言（QChat 24/10）。reply 非空时为回复某条消息（custom 类型）；
-   * 服务端 ACK 带回 msgIdServer 与时刻。未连接 / 冷却中 / 目标频道未订阅均 reject。
-   */
+  /** 在房间频道发言（QChat 24/10）；reply 非空为回复某条消息。未连接 / 冷却中 / 目标频道未订阅均 reject */
   pocketSendRoomMessage: InvokeSpec<[serverId: string, channelId: string, text: string, reply?: PocketRoomReplyTarget], PocketRoomSendResult>
   /** 删除自己发的房间消息（HTTP im/api/v1/team/msg/delete；服务端按 accId 校验） */
   pocketDeleteRoomMessage: InvokeSpec<[channelId: string, msgIdClient: string, msgTime: number], void>

@@ -1,8 +1,6 @@
 /**
- * 媒体播放器键盘快捷键：按键→动作的映射与防误触规则（输入框过滤 / 原生控件交还 / 长按去抖）单源维护。
- *
- * 播放窗是独立 BrowserWindow，按键只到 OS 激活的那个窗口，故宿主一律挂 window 监听：
- * 不依赖焦点或 hover，全屏时浏览器把焦点限制在全屏元素内也不会失效。
+ * 媒体播放器键盘快捷键：按键→动作映射与防误触规则（输入框过滤 / 原生控件交还 / 长按去抖）单源维护。
+ * 播放窗是独立 BrowserWindow，按键只到 OS 激活的那个窗口，故一律挂 window 监听：不依赖焦点或 hover。
  */
 
 import { useEventListener } from '@vueuse/core'
@@ -14,7 +12,7 @@ export interface MediaShortcutActions {
   rotateLeft: () => void
   rotateRight: () => void
   resetRotation: () => void
-  /** ←：快退（宿主可提供以顺带展示屏幕提示；未传时回退直接改 mediaElement.currentTime） */
+  /** ←：快退（未传时回退直接改 mediaElement.currentTime） */
   seekBackward: () => void
   /** →：快进 */
   seekForward: () => void
@@ -25,10 +23,9 @@ export interface MediaShortcutActions {
 }
 
 /**
- * 按键分派（纯逻辑）：识别并执行快捷键动作。
- * 返回 true 表示已消费（调用方应 preventDefault），false 表示不认识/不应处理。
- * 各宿主按需传 actions（partial）：不传对应动作的键不响应。
- * 音量走宿主动作而非直接写 mediaElement.volume —— 解除静音、同步滑块都只有宿主知道。
+ * 按键分派（纯逻辑）：返回 true 表示已消费（调用方应 preventDefault）。
+ * 各宿主按需传 actions：不传对应动作的键不响应。音量走宿主动作而非直接写 mediaElement.volume——
+ * 解除静音、同步滑块都只有宿主知道。
  */
 export function dispatchMediaShortcut(
   event: KeyboardEvent,
@@ -48,7 +45,6 @@ export function dispatchMediaShortcut(
     return false
 
   switch (event.key) {
-    // 空格/播放键与迷你条统一走宿主的 togglePlay
     case ' ':
       if (actions.togglePlay)
         actions.togglePlay()
@@ -120,7 +116,6 @@ export function dispatchMediaShortcut(
   return true
 }
 
-/** 窗口级快捷键：OS 激活哪个播放窗，keydown 就只到哪个 window */
 export function useMediaShortcuts(options: {
   /** 当前媒体元素：←/→ seek 直接操作它（音量走 actions） */
   getMedia: () => HTMLMediaElement | null

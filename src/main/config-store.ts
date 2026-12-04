@@ -1,18 +1,14 @@
 /**
  * 应用配置的唯一存储：userData/app-config.json。
  *
- * 与成员库（database.json，见 main/database.ts）分开的原因：
- * - 写频率与生命周期不同：配置每次改设置就写，成员数据只在同步时写；
- * - 体积差三个数量级：配置约 200 B，成员库 1 MB+。混在一个文件里，改一次设置
- *   就要重写整库并 fsync（备份 copy + write + fsync + rename），主进程同步阻塞；
- * - 职责单一：Database 只管成员域，配置读写可脱离 Electron 直接测。
+ * 与成员库（database.json）分开：改一次设置就写盘，混在一个文件里得重写整库并 fsync
+ * （备份 copy + write + fsync + rename），主进程同步阻塞；职责也各自单一。
  *
- * 迁移：旧版本把配置存在 database.json 的 `config` 字段里。init() 在 app-config.json
- * 缺失时接受调用方传入的 legacy（Database.takeLegacyConfig()），逐键校验后写新文件；
- * 调用方写完再 Database.dropLegacyConfig() 清掉旧字段。
+ * 迁移：旧版本把配置存在 database.json 的 `config` 字段，init() 在新文件缺失时接受
+ * 调用方传入的 legacy（Database.takeLegacyConfig()），逐键校验后写新文件，调用方
+ * 再 Database.dropLegacyConfig() 清旧字段。
  *
- * 模块导入无副作用：单例懒创建（首次 instance() 时构造），init() 由 app.ts 显式调用。
- * configPath 支持注入，便于脱离 Electron 做测试。
+ * 导入无副作用：单例懒创建，init() 由 app.ts 显式调用；configPath 可注入便于测试。
  */
 import type { AppConfig, ConfigKey } from '@common/app-config'
 import { existsSync, mkdirSync } from 'node:fs'
@@ -40,11 +36,10 @@ class ConfigStore {
   }
 
   /**
-   * 读取配置并补齐默认值；只在文件缺失或内容有变化时落盘（启动不做无谓 fsync）。
-   *
-   * @param runtimeDefaults 平台相关的默认值（如系统下载目录）。不能放进共享 CONFIG_DEFAULTS：
+   * 读取配置并补齐默认值；只在文件缺失或内容变化时落盘（启动不做无谓 fsync）。
+   * @param runtimeDefaults 平台相关默认值（如系统下载目录）：不能进共享 CONFIG_DEFAULTS，
    *   纯 Node 测试无法提供 app.getPath。
-   * @param legacy 旧 database.json 里的配置。仅当 app-config.json 不存在时作为初值；
+   * @param legacy 旧 database.json 的配置，仅当 app-config.json 不存在时作初值；
    *   已有新文件时完全忽略，避免旧值覆盖用户升级后的修改。
    */
   public init(runtimeDefaults: Partial<AppConfig> = {}, legacy?: unknown): void {
@@ -52,8 +47,7 @@ class ConfigStore {
       mkdirSync(dirname(this.configPath), { recursive: true })
 
     const stored = this.storage.read()
-    // 装配期用宽类型承接动态键：联合键无法让 TS 证明「键-值」配对，
-    // 取值已在下面逐键校验，装配完再一次性收窄回 AppConfig
+    // 装配期用宽类型承接动态键（联合键无法让 TS 证明「键-值」配对），逐键校验后再收窄回 AppConfig
     const config: Record<ConfigKey, string> = { ...CONFIG_DEFAULTS }
     for (const [key, value] of Object.entries(runtimeDefaults)) {
       if (isConfigKey(key) && typeof value === 'string' && value)
@@ -78,19 +72,16 @@ class ConfigStore {
   }
 
   /**
-   * 读取配置：纯读操作，不写盘。init() 已补齐未设置的键，故恒返回生效值。
-   * 末尾回退只作防御（空串同样算未设置）。
+   * 读取配置：纯读，不写盘。init() 已补齐未设置的键，故恒返回生效值。
    */
   public getConfig<K extends ConfigKey>(key: K): AppConfig[K] {
     assertConfigKey(key)
-    // 可选链是防御而非必需：init() 由 app.ts 在注册 IPC 之前调用，
-    // 但「读配置」不该因为漏调 init 而抛 TypeError 而不是回落默认值
+    // 可选链是防御：漏调 init 时也该回落默认值，而不是抛 TypeError
     return this.config?.[key] || CONFIG_DEFAULTS[key]
   }
 
   /**
-   * 写入配置：运行时校验 + 收窄一次（IPC 传来的裸字符串由 parseConfigValue 兜住），
-   * 校验通过后才落盘，避免脏值进库。
+   * 写入配置：parseConfigValue 校验并收窄（IPC 只传裸字符串），通过后才落盘。
    */
   public setConfig<K extends ConfigKey>(key: K, value: AppConfig[K]) {
     const normalized = parseConfigValue(key, value)

@@ -1,8 +1,6 @@
 /**
- * 更新策略的纯函数：何时静默装、何时提示、何时忘掉记录。
- *
- * 这些判断错了的代价是「用户装不上新版本」或「每次开机都重试安装」，
- * 所以每条规则单独钉住。
+ * 更新策略纯函数：何时静默装、何时提示、何时忘掉记录。判断错了就是「装不上新版本」
+ * 或「每次开机都重试安装」，故每条规则单独钉住。
  */
 import type { UpdaterMemory, UpdaterState } from '../src/main/updater/types'
 import { describe, expect, it } from 'vitest'

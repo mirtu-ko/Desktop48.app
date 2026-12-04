@@ -4,29 +4,25 @@ import type { MenuItemConstructorOptions, NativeImage } from 'electron'
 import { app, Menu, nativeImage, Tray } from 'electron'
 import { log } from './logger'
 
-/** 菜单里直接列出的房间数上限，其余收进「更多」子菜单 */
+/** 菜单里直接列出的房间数上限，其余收进「更多」 */
 const MAX_ROOM_ITEMS = 4
 
-/** 托盘实例（模块级持有防 GC 回收）；不支持托盘的平台恒为 null，各处据此 no-op */
+/** 托盘实例（模块级持有防 GC）；不支持托盘的平台恒为 null */
 let tray: Tray | null = null
 /** 托盘菜单；macOS 未 setContextMenu，由左键 click 主动弹出 */
 let contextMenu: Menu | null = null
 /** 图标路径集合；未安装时 null */
 let iconPaths: TrayIconPaths | null = null
-/** 当前图片路径，用于跳过重复 setImage（未读状态变化时才真的换图） */
+/** 当前图片路径，用于跳过重复 setImage */
 let currentPath: string | null = null
-/** 未读房间明细（已按最新消息时间倒序），菜单与角标共用 */
+/** 未读房间明细（按最新消息倒序），菜单与角标共用 */
 let unreadRooms: TrayUnreadRoom[] = []
 /** 已加载图片缓存，同一路径只读盘一次 */
 const imageCache = new Map<string, NativeImage>()
-/** 菜单点击回调；菜单随未读重建，回调留在此处供模板引用 */
+/** 菜单点击回调；菜单随未读重建，模板只引用这里 */
 let handlers: TrayHandlers | null = null
 
-/**
- * 图标两张，macOS 都是纯黑 + alpha 的模板图：系统只取 alpha，按菜单栏自身的明暗反色，
- * 全屏变暗、自动模式、亮壁纸等场景都能跟上，无需主进程判断主题。
- * 两图画布与字形位置一致，切图时只有右上角圆点出现/消失。
- */
+/** 图标两张，macOS 都是纯黑 + alpha 模板图，系统按菜单栏明暗反色；两图画布与字形位置一致。 */
 export interface TrayIconPaths {
   /** 无未读：只有「48」 */
   icon: string
@@ -34,33 +30,33 @@ export interface TrayIconPaths {
   unread?: string
 }
 
-/** 菜单里的一个未读房间；名称由未读服务从本地成员名录解析 */
+/** 未读房间；名称由未读服务从本地成员名录解析 */
 export interface TrayUnreadRoom {
   userId: number
   name: string
   count: number
-  /** 最新一条未读消息时刻（ms），用于排序 */
+  /** 最新未读消息时刻（ms），用于排序 */
   latestTime: number
 }
 
 export interface TrayHandlers {
-  /** 显示 / 聚焦主窗口（点托盘图标或菜单「显示主窗口」时调用） */
+  /** 显示 / 聚焦主窗口（点托盘图标或菜单项时调用） */
   showWindow: () => void
   /** 点未读房间：显示主窗口并打开该房间 */
   openRoom: (userId: number) => void
 }
 
-/** 托盘是否已创建（供 app.ts 的 window-all-closed 判断是否保持常驻） */
+/** 托盘是否已创建（app.ts 的 window-all-closed 据此判断是否常驻） */
 export function isTrayActive(): boolean {
   return tray !== null
 }
 
-/** 托盘只在 Windows（系统托盘）与 macOS（菜单栏）存在，其余平台不创建 */
+/** 托盘只在 Windows 与 macOS 存在 */
 function isTrayPlatform(): boolean {
   return process.platform === 'win32' || process.platform === 'darwin'
 }
 
-/** 读取图标；macOS 标为 template，Retina 的 `@2x` 由 createFromPath 按同目录同名自动挂载 */
+/** 读取图标；macOS 标为 template，Retina 的 `@2x` 由 createFromPath 自动挂载 */
 function loadImage(path: string, template: boolean): NativeImage {
   const cached = imageCache.get(path)
   if (cached)
@@ -72,7 +68,7 @@ function loadImage(path: string, template: boolean): NativeImage {
   return image
 }
 
-/** 按未读选定图标；路径未变则不动，避免无谓重绘 */
+/** 按未读选定图标；路径未变则不动 */
 function applyIcon(): void {
   if (!tray || !iconPaths)
     return
@@ -83,7 +79,6 @@ function applyIcon(): void {
   tray.setImage(loadImage(path, process.platform === 'darwin'))
 }
 
-/** 单个房间菜单项：显示名 + 未读条数，点击交给 app.ts 唤回并定位房间 */
 function roomItem(room: TrayUnreadRoom): MenuItemConstructorOptions {
   return {
     label: `${room.name}（${room.count}）`,
@@ -91,11 +86,7 @@ function roomItem(room: TrayUnreadRoom): MenuItemConstructorOptions {
   }
 }
 
-/**
- * 托盘菜单：显示主窗口 / 未读房间列表 / 退出。
- * 未读超过 4 个时顶层列前 4 个，第 5 个起收进「更多」子菜单，
- * macOS 悬停即展开，Windows 点击展开。
- */
+/** 托盘菜单：显示主窗口 / 未读房间列表 / 退出；未读超上限时余下收进「更多」（macOS 悬停展开，Windows 点击展开）。 */
 function buildMenu(): Menu {
   const template: MenuItemConstructorOptions[] = [
     { label: '显示主窗口', click: () => handlers?.showWindow() },
@@ -129,8 +120,8 @@ function refreshMenu(): void {
 }
 
 /**
- * 创建托盘；不支持托盘的平台或已存在则为 no-op。
- * 图标路径由调用方以 `?asset` 传入：本模块需被纯 Node 单测静态加载，不能自行引用 `?asset`
+ * 创建托盘；不支持托盘的平台或已存在则 no-op；图标路径由调用方以 `?asset` 传入
+ * （本模块需被纯 Node 单测静态加载）。
  */
 export function installTray(paths: TrayIconPaths, nextHandlers: TrayHandlers): void {
   if (!isTrayPlatform() || tray)
@@ -143,7 +134,7 @@ export function installTray(paths: TrayIconPaths, nextHandlers: TrayHandlers): v
   tray.setToolTip('Desktop48')
 
   if (process.platform === 'darwin') {
-    // 不 setContextMenu：设置后左右键都会被系统接管弹菜单，右键就分不出来了。
+    // 不 setContextMenu：设置后左右键都被系统接管弹菜单，右键就分不出来了
     // 双击会拆成两次左键，禁掉后双击仍是两次弹菜单
     tray.setIgnoreDoubleClickEvents(true)
     tray.on('click', () => {
@@ -175,7 +166,7 @@ export function destroyTray(): void {
   log('[tray] 系统托盘已销毁')
 }
 
-/** 更新未读：角标、tooltip 与房间菜单一同刷新；房间明细由未读服务按最新消息时间排好序 */
+/** 更新未读：角标、tooltip 与菜单一同刷新；房间明细由未读服务按最新消息排好序 */
 export function setTrayUnread(rooms: TrayUnreadRoom[]): void {
   if (!tray)
     return

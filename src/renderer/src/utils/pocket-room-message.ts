@@ -1,16 +1,13 @@
 /**
- * 口袋48房间频道消息归一化（HTTP 拉取的 CustomMessageV2 → 展示模型）。
+ * 口袋48房间频道消息归一化（HTTP 拉取 / QChat 推送 → 展示模型）。
  *
- * 与 pocket-chat-message.ts（直播间弹幕）是两套体系：
- * - 弹幕消息来自 NIM 直播聊天室长连接，字段是 fromNick/user/giftInfo 等；
- * - 房间消息来自 im/team/message/list/homeowner，正文 bodys 多为 JSON 字符串，
- *   发送者资料在 extInfo.user（userId/nickName/avatar/level/roleId）。
- * - 房间消息也有实时来源：QChat 长连接推送（24/11），见 normalizePocketRoomQChatMessage
- *   ——同样改写成这里的原始形状，共用同一套归一规则。
+ * 与 pocket-chat-message.ts（直播间弹幕，NIM 聊天室）是两套体系：房间消息正文 bodys
+ * 多为 JSON 字符串，发送者资料在 extInfo.user；QChat 实时推送（24/11）先改写成同一
+ * 原始形状，再共用本文件的归一规则。
  *
- * 归一规则对齐参考实现 yaya_msg 的消息解析：msgType 分发 + bodys JSON 兜底，
- * 未识别类型不丢（兜底 [新消息]），DELETE 类通知无展示价值直接过滤。
- * 用户原文里的表情占位符（[爱心] 等）统一在这里换成 emoji，见 data/pocket-emojis.ts。
+ * 关键约束：msgType 分发 + bodys JSON 兜底；未识别类型不丢（兜底 [新消息]）；
+ * DELETE 通知无展示价值直接过滤；用户原文的表情占位符统一在此换成 emoji
+ * （见 data/pocket-emojis.ts）。
  */
 
 import type { PocketRoomQChatMessage } from '@preload/ipc-contract'
@@ -32,11 +29,9 @@ export type PocketRoomMessageKind
     | 'system'
 
 /**
- * 引用信息：消息流渲染引用块（被回复者昵称 + 被引用内容摘要）。
- * 字段来自 bodys 的 replyInfo / giftReplyInfo（协议结构见参考实现
- * yaya_msg 的 buildReplyOptions：replyName/replyText/replyMessageId/text）。
- * 翻牌的被翻提问（info.question）也归到这里：翻牌不是回复消息、被回复内容
- * 也不在 replyInfo 里，但「谁提问 + 问什么」正是这里要表达的，由 UI 单独渲染成问答卡。
+ * 引用信息：消息流渲染引用块（被回复者昵称 + 被引用内容摘要），取自 bodys 的
+ * replyInfo / giftReplyInfo。翻牌的被翻提问（info.question）也归到这里：被回复内容
+ * 不在 replyInfo 里，但「谁提问 + 问什么」正是这里要表达的，由 UI 单独渲染成问答卡。
  */
 export interface PocketRoomQuote {
   /** 被引用者昵称；翻牌协议不给提问者昵称，固定「提问」 */
@@ -68,22 +63,20 @@ export interface PocketRoomMessageView {
   /** 引用信息（回复类取自 replyInfo/giftReplyInfo，翻牌取自 info.question）；null = 无被引用内容 */
   quote: PocketRoomQuote | null
 
-  /** 图片直链（IMAGE/EXPRESSIMAGE）；空串 = 非图片或取不到 URL */
+  /** 图片直链（IMAGE/EXPRESSIMAGE） */
   imageUrl: string
-  /** 图片原始宽度；0 = 未返回（无法预留占位，加载时仍会轻微抖动） */
+  /** 图片原始宽高；0 = 未返回（无法预留占位，加载时仍会轻微抖动） */
   imageWidth: number
-  /** 图片原始高度；0 = 未返回 */
   imageHeight: number
-  /** 音频直链（AUDIO / 语音回复 / 语音翻牌）；空串 = 无 */
+  /** 音频直链（AUDIO / 语音回复 / 语音翻牌） */
   audioUrl: string
-  /** 视频直链（VIDEO / 视频翻牌）；空串 = 无 */
+  /** 视频直链（VIDEO / 视频翻牌） */
   videoUrl: string
 
-  /** 视频封面；空串 = 无 */
+  /** 视频封面 */
   videoPoster: string
-  /** 视频原始宽度（bodys 的 w/width）；0 = 未提供（渲染层回退 16:9 占位） */
+  /** 视频原始宽高（bodys 的 w/width）；0 = 未提供（渲染层回退 16:9 占位） */
   videoWidth: number
-  /** 视频原始高度；0 = 未提供 */
   videoHeight: number
 
   /** 直播分享目标 liveId（LIVEPUSH/OPEN_LIVE/SHARE_LIVE 系）；空串 = 非分享或未解析到，卡片不可点 */
@@ -92,7 +85,7 @@ export interface PocketRoomMessageView {
   liveType: number
   /** 直播分享的直播形态：1=录屏（liveType=1 时），0 = 普通直播/未返回 */
   liveMode: number
-  /** 直播分享的开播时间（毫秒）；0 = 未返回 */
+  /** 直播分享的开播时间：服务端 ctime/stime 原值（下游按毫秒消费）；0 = 未返回 */
   liveStartTime: number
   /** 分享卡封面直链；空串 = 未解析到（卡片回退类型图标） */
   liveCover: string
@@ -197,10 +190,7 @@ function firstStr(source: Record<string, unknown> | null | undefined, keys: stri
   return ''
 }
 
-/**
- * 媒体相对路径 → 直链。口袋媒体按类型挂两个 CDN：
- * 图片/封面挂 source.48.cn，音视频挂 mp4.48.cn；完整 URL 原样返回。
- */
+/** 媒体相对路径 → 直链：图片/封面挂 source.48.cn，音视频挂 mp4.48.cn；完整 URL 原样返回。 */
 function mediaUrl(raw: unknown, host: 'source' | 'mp4'): string {
   const path = str(raw)
   if (!path)
@@ -212,23 +202,21 @@ function mediaUrl(raw: unknown, host: 'source' | 'mp4'): string {
 }
 
 /**
- * 富文本内嵌对象占位符（U+FFFC, OBJECT REPLACEMENT CHARACTER）。
- * 官方端把内联表情 / 图片 / @ 当作富文本对象塞进输入框，发到服务端只剩这一个字符：
- * 对象数据不在 bodys 里（2026-12-03 吉雅楠房间实测，bodys 原文就是 "\uFFFC" 本体）。
+ * 富文本内嵌对象占位符（U+FFFC, OBJECT REPLACEMENT CHARACTER）：官方端把内联表情 /
+ * 图片 / @ 当作富文本对象塞进输入框，发到服务端只剩这一个字符，对象数据不随 bodys 下发。
  * 它在气泡里不可见，留着只会得到空气泡，故统一剔除；正文被剔空时退回 [未识别的表情]。
  */
 const OBJECT_REPLACEMENT_CHAR = '\uFFFC'
 
-/** 有没有内嵌对象占位符（决定普通文本被剔空后要不要兜底文案） */
+/** 有没有内嵌对象占位符（决定文本被剔空后要不要兜底文案） */
 function hasObjectPlaceholder(msg: Record<string, unknown>): boolean {
   return typeof msg.bodys === 'string' && msg.bodys.includes(OBJECT_REPLACEMENT_CHAR)
 }
 
 /**
- * bodys 兜底正文：能解析成 JSON 的优先取 text 字段（'{}' 这类空壳不当正文）；
- * 对 TEXT 消息，若用户发送的内容本身恰好是一段不含 text/messageType 的非空 JSON 文本
- * （如 `{"a": 1}` 或 `[1, 2]`），保留原文而非渲染为空白气泡。
- * U+FFFC 内嵌对象占位符一律剔除（见 OBJECT_REPLACEMENT_CHAR 注释）。
+ * bodys 兜底正文：能解析成 JSON 的优先取 text 字段（'{}' 这类空壳不当正文）。
+ * preserveJsonLiteral 时，用户原文是不含 messageType、解析结果为数组或非空对象的 JSON 文本
+ * （如 `{"a": 1}` 或 `[1, 2]`）则保留原文，避免渲染成空白气泡。U+FFFC 一律剔除。
  */
 function bodyText(msg: Record<string, unknown>, body: Record<string, unknown> | null, preserveJsonLiteral = false): string {
   let raw = ''
@@ -255,10 +243,7 @@ function bodyText(msg: Record<string, unknown>, body: Record<string, unknown> | 
     : filled
 }
 
-/**
- * 礼物摘要：[礼物] 名 / [礼物] 名 xN；取不到礼物名返回空串（由调用方兜底）。
- * 礼物消息正文与被礼物消息的引用摘要共用，避免两处各写一份格式。
- */
+/** 礼物摘要：[礼物] 名 / [礼物] 名 xN；取不到礼物名返回空串。正文与引用摘要共用。 */
 function giftSummary(gift: Record<string, unknown> | null): string {
   if (!gift)
     return ''
@@ -269,18 +254,14 @@ function giftSummary(gift: Record<string, unknown> | null): string {
   return giftNum > 1 ? `[礼物] ${giftName} x${giftNum}` : `[礼物] ${giftName}`
 }
 
-/**
- * 回复类消息自己的正文：replyInfo.text 优先（协议侧 buildReplyOptions 的 text
- * 即回复语）， bodys 为裸文本时兜底。空串 = 无正文（调用方给占位文案）。
- */
+/** 回复类消息自己的正文：replyInfo.text 优先，bodys 裸文本兜底；空串 = 无正文。 */
 function replyOwnText(info: Record<string, unknown>, msg: Record<string, unknown>, body: Record<string, unknown> | null): string {
   return replacePocketEmoji(jsonText(info, 'text')) || bodyText(msg, body)
 }
 
 /**
- * 翻牌 info 解析：文本 / 语音 / 视频翻牌各有一套键，且协议里 flipCard 与 filpCard
- * 两种拼写并存（实测语音 / 视频翻牌同时带多套同构键）。正文、媒体直链、被翻提问
- * 三处共用这一处口径。
+ * 翻牌 info 解析：文本 / 语音 / 视频翻牌各有一套键，协议里 flipCard 与 filpCard
+ * 两种拼写并存（实测同时带多套同构键）。正文、媒体直链、被翻提问共用这一处口径。
  */
 function flipCardInfo(body: Record<string, unknown> | null): Record<string, unknown> {
   return parseJson(body?.flipCardAudioInfo) || parseJson(body?.flipCardVideoInfo)
@@ -291,7 +272,7 @@ function flipCardInfo(body: Record<string, unknown> | null): Record<string, unkn
 
 /**
  * 翻牌答案正文：answer 是纯文本才算正文——语音 / 视频翻牌的 answer 是带 url 的 JSON 串，
- * 内容在语音条 / 视频里，不进正文。空串 = 无正文（调用方给占位文案）。
+ * 内容在语音条 / 视频里。空串 = 无正文。
  */
 function flipAnswerText(info: Record<string, unknown>): string {
   const answer = firstStr(info, ['answer'])
@@ -299,16 +280,13 @@ function flipAnswerText(info: Record<string, unknown>): string {
 }
 
 /**
- * msgType + bodys JSON → 展示文案。
- * 房间消息流（normalizePocketRoomMessage）与左侧列表最新消息预览
- * （normalizePocketRoomPreview）共用同一套类型语义，两边不重复维护。
- * msg.bodys 仅作纯文本兜底；预览场景把 msgContent 原样塞进 bodys 即可复用。
+ * msgType + bodys JSON → 展示文案。消息流与左侧列表预览共用同一套类型语义；
+ * 预览场景把 msgContent 原样塞进 bodys 即可复用。
  */
 function messageText(msgType: string, msg: Record<string, unknown>, body: Record<string, unknown> | null): string {
   switch (msgType) {
     case 'TEXT': {
       const text = bodyText(msg, body, true)
-      // 正文只剩内嵌对象占位符：对象数据没随报文下发，如实标成「未识别的表情」，避免空气泡
       return text || (hasObjectPlaceholder(msg) ? '[未识别的表情]' : text)
     }
     case 'IMAGE':
@@ -365,11 +343,8 @@ function messageText(msgType: string, msg: Record<string, unknown>, body: Record
 
 /**
  * 解析引用（回复）信息：bodys 的 replyInfo / giftReplyInfo → PocketRoomQuote。
- * 只认 replyName / replyText / giftInfo 三个字段——一个都没有（接口演进或
- * 结构变动）时返回 null，不渲染空的引用块。
- *
- * 被引用内容优先 replyText（原消息文本）；原消息是礼物时 replyText 为空，
- * 用 giftInfo 生成礼物摘要（isGift 供 UI 区分样式）。
+ * 只认 replyName / replyText / giftInfo——一个都没有（接口演进）时返回 null，不渲染空引用块。
+ * 被引用内容优先 replyText；原消息是礼物时 replyText 为空，用 giftInfo 生成摘要。
  */
 function parseReplyQuote(body: Record<string, unknown> | null): PocketRoomQuote | null {
   const info = parseJson(body?.replyInfo) || parseJson(body?.giftReplyInfo)
@@ -389,10 +364,8 @@ function parseReplyQuote(body: Record<string, unknown> | null): PocketRoomQuote 
 }
 
 /**
- * 解析翻牌的被翻提问：info.question → PocketRoomQuote。
- * 翻牌是「成员回答提问」而非回复某条消息，被回复内容不在 replyInfo 里，而在各自的
- * flipCard*Info.question；提问者昵称协议不给，昵称位固定「提问」。
- * 无 question（接口演进或结构变动）返回 null，不渲染空的问答卡。
+ * 解析翻牌的被翻提问：flipCard*Info.question → PocketRoomQuote。
+ * 提问者昵称协议不给，昵称位固定「提问」；无 question 返回 null，不渲染空的问答卡。
  */
 function parseFlipQuote(body: Record<string, unknown> | null): PocketRoomQuote | null {
   const question = replacePocketEmoji(jsonText(flipCardInfo(body), 'question'))
@@ -401,7 +374,7 @@ function parseFlipQuote(body: Record<string, unknown> | null): PocketRoomQuote |
 
 /**
  * 归一化单条房间消息。
- * 返回 null = 无需展示（DELETE 删除通知等非发言类系统消息）。
+ * 返回 null = DELETE 删除通知。
  */
 export function normalizePocketRoomMessage(raw: unknown): PocketRoomMessageView | null {
   const msg = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
@@ -433,7 +406,7 @@ export function normalizePocketRoomMessage(raw: unknown): PocketRoomMessageView 
   else if (kind === 'flip')
     quote = parseFlipQuote(body)
 
-  // 媒体直链：bodys JSON 的 url 系字段（字段名对齐参考实现 yaya_msg 的解析）
+  // 媒体直链：bodys JSON 的 url 系字段
 
   let imageUrl = ''
   let imageWidth = 0
@@ -453,8 +426,7 @@ export function normalizePocketRoomMessage(raw: unknown): PocketRoomMessageView 
   else if (msgType === 'EXPRESSIMAGE') {
     const expressInfo = parseJson(body?.expressImgInfo)
     imageUrl = mediaUrl(firstStr(expressInfo, ['emotionRemote']) || firstStr(body, ['url']), 'source')
-    // 尺寸与 IMAGE 同款宽容匹配（expressImgInfo / bodys 两个位置都看）：
-    // 表情是最典型的小图，宽高缺失会让相册「过滤小图」无从判定
+    // 尺寸与 IMAGE 同款宽容匹配（两个位置都看）：表情是最典型的小图，宽高缺失会让相册「过滤小图」无从判定
     imageWidth = num(expressInfo?.width) || num(expressInfo?.imgWidth) || num(expressInfo?.w)
       || num(body?.width) || num(body?.imgWidth) || num(body?.w)
     imageHeight = num(expressInfo?.height) || num(expressInfo?.imgHeight) || num(expressInfo?.h)
@@ -483,11 +455,10 @@ export function normalizePocketRoomMessage(raw: unknown): PocketRoomMessageView 
       videoUrl = mediaUrl(firstStr(answer, ['url']), 'mp4')
   }
 
-  // 直播分享目标：各字段从分享正文取。字段名对齐参考实现 yaya_msg 的解析——
-  // LIVEPUSH 封面在 livePushInfo.liveCover，SHARE_LIVE 封面在 shareInfo.sharePic（相对路径挂 source.48.cn）；
-  // SHARE_LIVE 的 liveId 不一定有独立字段，藏在 jumpPath（…id=12345…）里需正则提取。
-  // 回放标记仍是宽容匹配（review 数值/显式标记/PLAYBACK 类 msgType）——口袋真实分享不带该标记，
-  // 在播与否由房间页按当前直播列表判定（见 use-pocket-rooms 的 isSharedLiveOnAir）。
+  // 直播分享目标：LIVEPUSH 封面在 livePushInfo.liveCover，SHARE_LIVE 封面在 shareInfo.sharePic
+  // （相对路径挂 source.48.cn）；SHARE_LIVE 的 liveId 可能只藏在 jumpPath（…id=12345…）里。
+  // 回放标记是宽容匹配——口袋真实分享不带该标记，在播与否由房间页按直播列表判定
+  // （见 use-pocket-rooms 的 isSharedLiveOnAir）。
   let liveId = ''
   let liveType = 0
   let liveMode = 0
@@ -540,25 +511,19 @@ export function normalizePocketRoomMessage(raw: unknown): PocketRoomMessageView 
   }
 }
 
-/** QChat 线路类型 → 媒体类 msgType（参考实现的 type 1/2/3，正文在 attachment） */
+/** QChat 线路类型 → 媒体类 msgType（type 1/2/3，正文在 attachment） */
 const QCHAT_WIRE_MEDIA_TYPES: Record<number, string> = { 1: 'IMAGE', 2: 'AUDIO', 3: 'VIDEO' }
 
 /**
  * 归一化 QChat 长连接推送消息（24/11）→ 展示模型。
  *
- * 做法与参考实现一致：把传输层消息**改写成 HTTP 拉取那条链路的原始形状**
- * （msgType + bodys + extInfo + 各 ID 字段），再走 normalizePocketRoomMessage——
- * 两套来源共用同一份类型分发与媒体解析，不为实时推送另养一套规则。
- * 映射口径（对齐参考实现的实时归一化）：
- * - 线路类型 0 = 文本，body 即正文；
- * - 线路类型 1/2/3 = 图片/语音/视频，正文在 attachment；
- * - 线路类型 100 = 自定义，msgType 取 attachment.messageType（REPLY / GIFTREPLY /
- *   FLIPCARD / LIVEPUSH…），正文整体在 attachment——与 HTTP 侧 bodys 同构。
+ * 把传输层消息**改写成 HTTP 拉取那条链路的原始形状**（msgType + bodys + extInfo +
+ * 各 ID 字段），再走 normalizePocketRoomMessage，两套来源共用一份类型分发与媒体解析。
+ * 线路类型：0 = 文本（body 即正文）；1/2/3 = 图片/语音/视频（正文在 attachment）；
+ * 100 = 自定义，msgType 取 attachment.messageType，正文整体在 attachment，与 HTTP 侧同构。
  *
- * time 是协议原值（**秒**，参考实现同款判据）：小于 1e12 视为秒、乘 1000 归一成毫秒，
- * 与 HTTP 侧 msgTime 同一量纲（排序、日期分隔线、时刻展示都按毫秒）。
- * id 键取 msgIdClient，与发送 ACK 回显、HTTP 回包同一键空间——三源按 messageKeys 去重，
- * 自己发的消息不管经哪条链路回来都只显示一次。
+ * time 是协议原值（**秒**）：小于 1e12 视为秒、乘 1000 归一成毫秒（排序/日期/时刻都按毫秒）。
+ * id 键取 msgIdClient，与发送 ACK 回显、HTTP 回包同一键空间——三源按 messageKeys 去重。
  */
 export function normalizePocketRoomQChatMessage(raw: PocketRoomQChatMessage): PocketRoomMessageView | null {
   const attachment = parseJson(raw.attachment)
@@ -625,12 +590,9 @@ function messageKind(msgType: string): PocketRoomMessageKind {
 
 /**
  * 左侧房间列表的最新消息预览：lastMsgList.msgContent → 一行文案。
- * msgContent 与房间消息 bodys 同构（messageType + 类型字段），复用同一套分发；
- * 空内容（无消息）返回空串，由 UI 决定占位。
- * 回复类消息带一句「回复 昵称」前缀：左列一行放不下引用块，前缀是最省的等价物；
- * 回复无自己的正文（空回复）时退回被引用内容，避免预览只剩占位文案。
- * 翻牌同理，「[提问 xxx]」前缀带上被翻提问，后面接答案正文；答案无正文
- * （语音 / 视频翻牌）时前缀就是全部信息——这正是消息流引用块存在的理由。
+ * msgContent 与房间消息 bodys 同构，复用同一套分发；空内容返回空串，由 UI 决定占位。
+ * 回复类带「回复 昵称」前缀（左列放不下引用块），无自己正文时退回被引用内容；
+ * 翻牌同理，「[提问 xxx]」前缀带被翻提问，后面接答案正文。
  */
 export function normalizePocketRoomPreview(rawContent: unknown): string {
   if (rawContent == null)

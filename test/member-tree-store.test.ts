@@ -3,12 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 /**
  * stores/member-tree：成员树单例缓存的失效语义。
  *
- * 这条链路出的 bug 是「新增成员选不到」：成员同步完成后，被 keep-alive 缓存的回放页
- * 仍停在旧快照上。所以要盯住三件事：
- * - 并发读只发一次请求（成员页与回放页相继挂载）；
- * - 数据变更（members-updated）后作废重拉，且**紧接着的读方拿到的是新树**，不是失效前的旧值；
- * - 失败不留坏缓存，下一次读仍可重试。
- *
+ * 出过的 bug 是「新增成员选不到」：成员同步完成后，被 keep-alive 缓存的回放页仍停在旧快照上，
+ * 关键是数据变更后**紧接着的读方拿到的是新树**，不是失效前的旧值。
  * store 状态在模块作用域，每个用例都 resetModules 后重新 import，拿到干净的单例。
  */
 

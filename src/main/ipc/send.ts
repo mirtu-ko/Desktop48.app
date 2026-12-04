@@ -13,12 +13,9 @@ export function sendIpc<Channel extends IpcEventChannel>(
 }
 
 /**
- * 向所有窗口广播事件。
- *
- * 用于「状态由主进程统一持有、每个窗口各存一份镜像」的场景（如下载 / 录制任务：
- * 注册表在 main/ffmpeg/task-registry.ts，渲染端镜像在 stores/tasks.ts）。
- * 这类事件只回给发起方是不够的 —— 在独立播放窗发起的任务，
- * 主窗口的下载页就永远收不到它的状态变化。
+ * 向所有窗口广播。用于「状态由主进程统一持有、每窗口各存一份镜像」的场景（任务注册表
+ * ↔ 渲染端 stores/tasks.ts）：只回发起方的话，独立播放窗发起的任务，
+ * 主窗口的下载页永远收不到状态变化。
  */
 export function broadcastIpc<Channel extends IpcEventChannel>(
   channel: Channel,

@@ -84,7 +84,6 @@ function onVisibilityChange(value: boolean) {
     @update:model-value="onVisibilityChange"
   >
     <div v-if="album" :key="album.sid" class="detail-card">
-      <!-- 左栏：专辑自身的身份与全部操作入口（骨架的布局见全局 .detail-side*） -->
       <div class="detail-side">
         <div class="side-bg" :style="{ backgroundImage: `url(${album.image})` }" />
         <div class="side-scrim" />
@@ -150,7 +149,6 @@ function onVisibilityChange(value: boolean) {
         </div>
       </div>
 
-      <!-- 右栏：曲目列表，独立滚动（左栏不跟着一起滚走） -->
       <div class="detail-pane">
         <div class="detail-pane-head">
           <span class="detail-pane-title">曲目</span>
@@ -172,7 +170,6 @@ function onVisibilityChange(value: boolean) {
             @click="onTrackClick(album, song)"
           >
             <span class="track-index">
-              <!-- 当前播放：均衡器跳动 -->
               <span
                 v-if="isCurrentTrack(album, song)"
                 class="eq"
@@ -218,7 +215,6 @@ function onVisibilityChange(value: boolean) {
 
 /* ===== 左栏：封面 / 黑胶 / 元信息 / 操作 ===== */
 
-/* 封面模糊放大的氛围底 */
 .side-bg {
   position: absolute;
   inset: -40px;
@@ -244,7 +240,7 @@ function onVisibilityChange(value: boolean) {
 /* 封面尺寸跟着卡片高度走（卡片高 min(86vh, 660px)）：矮窗口时自己缩回，左栏不撑出滚动条。
  * 250px 是封面之外要占的高度；右端留 16px 给黑胶探出，否则被 .detail-side 的 overflow:hidden 切平。
  * 内容列用 space-evenly 而非「贴顶 + 按钮钉底」：定高 660px 装 ~570px 内容，
- * 钉底会把差额全堆成标题区与按钮之间的一块空白（这是全局 .detail-side-inner 的默认值） */
+ * 钉底会把差额全堆成标题区与按钮之间的一块空白 */
 .hero-cover {
   position: relative;
   flex: none;
@@ -252,7 +248,7 @@ function onVisibilityChange(value: boolean) {
   aspect-ratio: 1;
 }
 
-/* 黑胶：藏在封面右侧探出一截（纹理见全局 .vinyl）。探出量用 px，按比例放大会出界 */
+/* 黑胶：探出量用 px，按比例放大会出界（纹理见全局 .vinyl） */
 .vinyl {
   top: 6.5%;
   right: -20px;
@@ -260,7 +256,6 @@ function onVisibilityChange(value: boolean) {
   height: 86%;
 }
 
-/* 唱片中心盘标：用封面图充当 */
 .vinyl-label {
   width: 40%;
   height: 40%;
@@ -278,12 +273,11 @@ function onVisibilityChange(value: boolean) {
   background: var(--el-fill-color-light);
 }
 
-/* 卡面封面比列表卡片大，兜底图标跟着放大（.cover-fallback 基础样式在全局） */
+/* 兜底图标基础样式见全局 .cover-fallback */
 .cover-fallback .el-icon {
   font-size: 44px;
 }
 
-/* 长标题最多两行（字号等基础样式见全局 .detail-side-title） */
 .detail-side-title {
   max-width: 100%;
   margin: 2px 0 0;
@@ -350,7 +344,7 @@ function onVisibilityChange(value: boolean) {
   }
 }
 
-/* ===== 右栏：曲目列表（容器与标题头骨架见全局 .detail-pane*） ===== */
+/* ===== 右栏：曲目列表（骨架见全局 .detail-pane*） ===== */
 .tracks-hint {
   margin-left: auto;
   font-size: 11px;
@@ -392,7 +386,6 @@ function onVisibilityChange(value: boolean) {
     }
   }
 
-  /* 无音源 / 加载失效：置灰不可点 */
   &.is-broken {
     opacity: 0.45;
     cursor: not-allowed;
@@ -403,7 +396,6 @@ function onVisibilityChange(value: boolean) {
   }
 }
 
-/* 单曲加入队列按钮：悬浮行时出现 */
 .track-add {
   flex: none;
   display: inline-flex;
@@ -432,8 +424,6 @@ function onVisibilityChange(value: boolean) {
   }
 }
 
-/* 均衡器动效 .eq 见全局 app.scss */
-
 .track-index {
   flex: none;
   width: 24px;
@@ -459,13 +449,13 @@ function onVisibilityChange(value: boolean) {
   font-variant-numeric: tabular-nums;
 }
 
-/* 关闭钮浮在浅色曲目栏上，改用深色图标（几何与悬停态见全局 .detail-close） */
+/* 关闭钮浮在浅色曲目栏上，改用深色图标（几何见全局 .detail-close） */
 .detail-close {
   --detail-close-bg: color-mix(in srgb, var(--el-text-color-primary) 8%, transparent);
   --detail-close-ink: var(--el-text-color-secondary);
 }
 
-/* 系统「减少动态效果」下关掉装饰性动画（入场三条规则见全局 .detail-* 的对应媒体查询） */
+/* 系统「减少动态效果」下关掉装饰性动画（入场规则见全局 .detail-*） */
 @media (prefers-reduced-motion: reduce) {
   .vinyl-label,
   .cover-src {

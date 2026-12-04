@@ -1,7 +1,6 @@
 <script setup lang="ts">
-// 全屏预览工具条：在 Element Plus 默认那排（缩放 / 原始尺寸 / 旋转）末尾追加「下载」。
-// 必须整排自己画：EP 的默认按钮是 `#toolbar` 插槽的 fallback，一旦提供插槽就全量替换。
-// 尺寸、配色、分隔线由 .el-image-viewer__actions__inner 的宿主样式提供，这里不重复定义。
+// 全屏预览工具条：EP 默认那排（缩放 / 原始尺寸 / 旋转）末尾追加「下载」。
+// 必须整排自己画（提供 #toolbar 插槽就会全量替换 fallback）；尺寸/配色/分隔线由宿主样式提供。
 import type { ImageNameMeta } from '@renderer/utils/image-download'
 import { Download, RefreshLeft, RefreshRight, ScaleToOriginal, ZoomIn, ZoomOut } from '@element-plus/icons-vue'
 import { debugLog } from '@renderer/utils/debug'
@@ -11,7 +10,7 @@ import { ElMessage } from 'element-plus'
 import { ref } from 'vue'
 
 const props = defineProps<{
-  /** viewer 的动作入口（zoomIn/zoomOut/clockwise/anticlockwise），插槽原样透传 */
+  /** viewer 的动作入口（zoomIn/zoomOut/clockwise/anticlockwise） */
   actions: (action: string) => void
   /** 切换「适应窗口 / 原始尺寸」 */
   reset: () => void
@@ -19,8 +18,8 @@ const props = defineProps<{
   urls: string[]
   activeIndex: number
   /**
-   * 与 urls 同序的命名元数据（昵称 / 消息时间）：有值时按可读名落盘，
-   * 缺失项沿用 URL 原名。必须同序，viewer 左右切换后按 activeIndex 取当前张。
+   * 与 urls 同序的命名元数据（昵称 / 消息时间），缺失项沿用 URL 原名；
+   * 必须同序，按 activeIndex 取当前张。
    */
   nameMetas?: Array<ImageNameMeta | undefined>
   /** 来源，仅用于埋点区分入口 */

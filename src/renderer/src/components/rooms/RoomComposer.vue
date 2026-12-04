@@ -4,10 +4,9 @@ import { Close, Lock } from '@element-plus/icons-vue'
 import { ref } from 'vue'
 
 /**
- * 房间输入条：回复摘要 + 输入框 + 发送按钮。
- *
- * 只负责「长什么样」与把交互抛出去：草稿、连接状态、冷却、禁言判断、发送编排
- * 全部留在页面（use-pocket-rooms）。这里唯一的本地状态是输入框实例，供页面调用 focus()。
+ * 房间输入条：回复摘要 + 输入框 + 发送按钮。只负责「长什么样」与把交互抛出去——
+ * 草稿、连接状态、冷却、禁言判断、发送编排全部留在页面（use-pocket-rooms）；
+ * 本地状态只有输入框实例，供页面调用 focus()。
  */
 defineProps<{
   /** 引用摘要；null 表示不在回复态 */
@@ -113,16 +112,14 @@ defineExpose({ focus })
 <style scoped lang="scss">
 @use '../../assets/css/fluid' as *;
 
-/* 发言输入条：房间就绪后常驻消息区底部（与 .main-foot 互斥出现：后者只在加载/错误态）。
- * 禁用态不置灰整条——占位文案即连接状态（正在连接 / 重连中 / 未连接原因），
- * 用户要能看到「为什么发不了」，而不是面对一个灰掉的输入框猜原因 */
+/* 发言输入条：房间就绪后常驻消息区底部（与 .main-foot 互斥）。
+ * 禁用态不置灰整条——占位文案即连接状态，用户要能看到「为什么发不了」 */
 .chat-composer {
   flex: none;
   padding: fluid(8px, 10px) var(--chat-pad-x) calc(fluid(8px, 10px) + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--el-border-color-lighter);
 }
 
-/* 回复态摘要：被回复者昵称 + 内容一行省略，取消钮靠右 */
 .composer-reply {
   display: flex;
   align-items: center;
@@ -170,7 +167,6 @@ defineExpose({ focus })
   }
 }
 
-/* 阻断态与输入框合并：锁定标记常驻在输入框内，警告色只落在这一处 */
 .composer-input.is-blocked :deep(.el-input__wrapper) {
   background: var(--el-color-warning-light-9);
   box-shadow: 0 0 0 1px var(--el-color-warning-light-5) inset;

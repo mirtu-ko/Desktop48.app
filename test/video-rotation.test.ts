@@ -4,12 +4,9 @@ import { nextTick, ref } from 'vue'
 import { FLOAT_PLAYER_VOLUME_KEY, useVideoRotation } from '../src/renderer/src/composables/use-video-rotation'
 
 /**
- * useVideoRotation 的旋转 / 比例上报 / 画面矩形。
- *
- * 原 video-rotation-pip.test.ts 随 PiP 功能一并删除，这里补回不依赖 PiP 的那部分覆盖。
- * 重点两块：
- * - `renderAngle` 的最短路径（0° 左转必须走 -90°，而不是绕 +270° 一大圈）
- * - 旋转 90° 后上报**交换过**的宽高比（独立播放窗据此把窗口变成竖的）
+ * useVideoRotation 的旋转 / 比例上报 / 画面矩形。原 video-rotation-pip.test.ts 随 PiP 删除，
+ * 这里补回不依赖 PiP 的部分：`renderAngle` 走最短路径（0° 左转是 -90°，不绕 +270°）；
+ * 旋转 90° 后上报**交换过**的宽高比（独立播放窗据此把窗口变成竖的）。
  */
 
 interface FakeVideo {
@@ -48,7 +45,7 @@ function makeVideo(width = 1920, height = 1080): FakeVideo {
 }
 
 function makeBox(width = 1000, height = 500) {
-  // 需要 addEventListener：useFullscreen(videoBoxRef) 会把 fullscreenchange 挂到该元素上
+  // useFullscreen 会把 fullscreenchange 挂到该元素，故需 addEventListener
   return {
     clientWidth: width,
     clientHeight: height,
@@ -83,7 +80,7 @@ beforeEach(() => {
     unobserve() {}
     disconnect() {}
   })
-  // composable 里有 onMounted / onUnmounted，脱离组件实例调用必然告警，与用例无关
+  // onMounted / onUnmounted 要有组件实例，脱离实例调用必然告警
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })

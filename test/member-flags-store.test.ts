@@ -20,10 +20,11 @@ interface SetupOptions {
   loggedIn: boolean
   /** 主进程 getMemberFlags 的初始解析结果（本地成员树里查得到的人） */
   flags?: FlagEntry[]
-  /** 初始屏蔽名单（kind='blocked'）：验证屏蔽优先与「屏遮不改关注」的起点 */
+  /** 初始屏蔽名单（kind='blocked'）：验证屏蔽优先与「屏蔽不改关注」的起点 */
   blockedFlags?: FlagEntry[]
-  /** true = 服务端关注写入抛错（双写失败降级场景） */
+  /** 账号侧（口袋）已关注的 userId：pocketGetFollowedIds 的返回值 */
   pocketIds?: number[]
+  /** true = 服务端关注写入抛错（双写失败降级场景） */
   followWriteFails?: boolean
 }
 
@@ -36,8 +37,7 @@ async function setup({ loggedIn, flags: initialFlags = [], blockedFlags: initial
     pocketFollow: [] as number[],
     pocketUnfollow: [] as number[],
   }
-  // 假主进程：addMemberFlag 落库后 getMemberFlags 能读到（真实链路由 Database 保证）；
-  // 两类名单各存一份，getMemberFlags 按 kind 分派
+  // 假主进程：addMemberFlag 落库后 getMemberFlags 能读到（真实链路由 Database 保证）；两类名单按 kind 分派
   let flags: FlagEntry[] = [...initialFlags]
   let blocked: FlagEntry[] = [...initialBlocked]
   const entryOf = (userId: number) => ({ userId, realName: `用户${userId}`, teamColor: '' })
@@ -235,7 +235,6 @@ describe('toggleFollowMember 按当前账号操作', () => {
       loggedIn: true,
       flags: [{ userId: 10001, realName: '甲', teamColor: '' }],
     })
-    // 先造成「已屏蔽」状态，再关注应解除屏蔽
     await actions.toggleBlockMember(makeMember({ userId: 10001, realName: '甲' }))
     expect(calls.addMemberFlag).toContainEqual(['blocked', 10001])
     await actions.toggleFollowMember(makeMember({ userId: 10001, realName: '甲' }))

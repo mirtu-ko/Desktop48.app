@@ -1,17 +1,13 @@
-/**
- * 更新链路的错误处理：分类、中文化、重试。
- * electron-updater 的报错形态很杂（statusCode / code / 纯网络错误），这里只回答两件事：
- * 重试有意吗、该给用户看什么中文。
- */
+/** 更新链路的错误处理：分类、中文化、重试。报错形态很杂（statusCode / code / 纯网络错误），这里只回答两件事：重试有意吗、给用户看什么中文。 */
 import { log } from '../logger'
 
-/** 单次检查最多尝试次数（不含镜像失败后切 GitHub 的那次）。 */
+/** 单次检查最多尝试次数（不含镜像失败后切 GitHub 那次） */
 export const CHECK_MAX_ATTEMPTS = 3
 
-/** 指数退避基数：800ms、2400ms。 */
+/** 退避基数：800ms、2400ms */
 export const RETRY_BACKOFF_BASE_MS = 800
 
-/** electron-updater / Node 错误里我们关心的字段。 */
+/** 错误里我们关心的字段 */
 interface CodedError {
   code?: unknown
   statusCode?: unknown
@@ -27,9 +23,7 @@ function errorMessage(error: unknown): string {
   return typeof message === 'string' ? message : ''
 }
 
-/**
- * 确定性失败：包不存在、版本号非法、清单格式不对。立刻放弃，否则只会把十几秒耗在重试上。
- */
+/** 确定性失败（包不存在 / 版本号非法 / 清单格式不对）：立刻放弃，重试只会白耗十几秒 */
 const NON_RETRYABLE_CODES = [
   'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND',
   'ERR_UPDATER_LATEST_VERSION_NOT_FOUND',
@@ -48,7 +42,6 @@ const TRANSIENT_CODES = [
 
 const TRANSIENT_MESSAGE = /timed out|timeout|socket hang up|network|ECONN|ENOTFOUND|EAI_AGAIN/i
 
-/** 这次失败还值得再试一次吗。 */
 export function isRetryableError(error: unknown): boolean {
   const { code, statusCode } = asCodedError(error)
 
@@ -68,9 +61,7 @@ export function isRetryableError(error: unknown): boolean {
   return TRANSIENT_MESSAGE.test(errorMessage(error))
 }
 
-/**
- * 把错误翻成一句用户能懂的话。`fallback` 区分检查与下载（共用错误源，主语不同）。
- */
+/** 把错误翻成一句用户能懂的话，fallback 区分检查与下载（共用错误源，主语不同） */
 export function humanizeError(error: unknown, fallback = '检查更新失败'): string {
   const { code, statusCode } = asCodedError(error)
   const message = errorMessage(error)
@@ -95,7 +86,7 @@ export function humanizeError(error: unknown, fallback = '检查更新失败'): 
   return message || fallback
 }
 
-/** 退避等待；外部中止时立刻退出，不干等计时器。 */
+/** 退避等待；外部中止时立刻退出 */
 export function delay(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted)
     return Promise.reject(new Error('操作已取消'))
@@ -113,9 +104,7 @@ export function delay(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
-/**
- * 带指数退避的重试；只试瞬时错误，确定性失败或已取消立刻抛。
- */
+/** 带指数退避的重试；只试瞬时错误，确定性失败或已取消立刻抛。 */
 export async function withRetry<T>(
   task: () => Promise<T>,
   options: { attempts?: number, label?: string, signal?: AbortSignal } = {},
@@ -140,7 +129,7 @@ export async function withRetry<T>(
   }
 }
 
-/** 给 Promise 套超时，防止网络半死时 UI 永久停在「检查中」。 */
+/** 给 Promise 套超时，防止网络半死时 UI 停在「检查中」 */
 export function withTimeout<T>(task: Promise<T>, ms: number, message = '更新检查超时'): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(message)), ms)

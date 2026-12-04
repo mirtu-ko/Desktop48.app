@@ -1,8 +1,6 @@
 /**
  * 开放公演卡片的共用判定与点击选路：公演页（Shows.vue）与直播页空态的公演预告（Lives.vue）共用。
- *
- * - 纯函数（isShowLive / showLockedHint / isTodayShow）不依赖组件上下文，可在 computed / 模板里直接调用；
- * - useShowActions 负责「点了之后做什么」：进行中开直播窗，其余弹提示说明原因，历史公演开回放窗。
+ * 纯函数（isShowLive / showLockedHint / isTodayShow）不依赖组件上下文；useShowActions 负责点击后的选路。
  */
 import type { OpenLive } from '@renderer/services/api-types'
 import useFloatPlayersStore from '@renderer/stores/float-players'
@@ -113,7 +111,6 @@ export function useShowActions() {
       title: show.subTitle || show.title,
       startTime: Number.parseInt(show.stime),
       source: 'open',
-      // 公演没有主播头像，用封面作窗口头像（与录播窗口一致）
       avatar: show.coverPath,
       cover: show.coverPath,
       liveType: 1,

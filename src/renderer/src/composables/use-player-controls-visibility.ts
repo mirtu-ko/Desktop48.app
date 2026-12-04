@@ -5,21 +5,17 @@ export interface PlayerControlsVisibilityOptions {
   /** 当前是否处于容器全屏：全屏且控件隐去时同步隐藏鼠标指针 */
   isFullscreen: Ref<boolean> | ComputedRef<boolean>
   /**
-   * 必须保持控件常驻的条件（如暂停中、输入条展开、「全部弹幕」面板展开等）。
-   * 返回 true 时立即显现并取消倒计时；变为 false 时重新开始空闲倒计时。
+   * 必须保持控件常驻的条件（暂停中、输入条展开、「全部弹幕」面板展开等）：
+   * true 时立即显现并取消倒计时；变为 false 时重新开始空闲倒计时。
    */
   keepVisible: () => boolean
-  /** 指针静止多久后自动淡出（默认 2800ms） */
+  /** 指针静止多久后淡出（默认 2800ms） */
   idleMs?: number
-  /** 指针离开播放器区域多久后淡出（默认 400ms，避免划过边缘时闪烁） */
+  /** 指针离开播放器多久后淡出（默认 400ms，避免划边缘闪烁） */
   leaveMs?: number
 }
 
-/**
- * 播放器浮层控件（底部迷你条 / 右上角操作钮）的无操作自动隐藏状态机。
- * 鼠标移动或交互时立即显现，静止超过 idleMs 后平滑淡出；悬停在控件上或
- * keepVisible 为 true 时锁住不淡出。
- */
+/** 播放器浮层控件（底部迷你条 / 右上角操作钮）的自动隐藏状态机：交互即显现，静止超 idleMs 淡出，悬停或 keepVisible 时锁住 */
 export function usePlayerControlsVisibility(options: PlayerControlsVisibilityOptions) {
   const idleMs = options.idleMs ?? 2800
   const leaveMs = options.leaveMs ?? 400
@@ -51,7 +47,6 @@ export function usePlayerControlsVisibility(options: PlayerControlsVisibilityOpt
     }, delay)
   }
 
-  /** 用户移动鼠标或操作播放器时唤醒控件并重置空闲倒计时 */
   function reveal() {
     controlsVisible.value = true
     scheduleHide(idleMs)

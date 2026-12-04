@@ -1,24 +1,14 @@
 /**
- * 网易云信圈组（QChat）TCP 协议客户端：成员房间消息的收发（参考实现 yaya_msg 同款）。
+ * 网易云信圈组（QChat）TCP 客户端：成员房间消息的收发。
  *
- * 与聊天室（nim-chatroom.ts，直播弹幕）是同源不同族的两套协议：帧 / 属性表 / RC4 /
- * RSA 握手共用 nim-common.ts，但服务号体系不同，且 **QChat 需要两条 TCP**：
- * 1. NIM 会话：LBS `conf.jsp` 取地址 → 握手（包内带 2/2 NIM 登录包）→ NIM 登录
- *    → 在其上发 24/1 索取 QChat 接入地址；
- * 2. QChat 会话：以拿到的地址另建连接 → 握手（包内带 24/2 QChat 登录包）→ QChat 登录
- *    → 订阅频道（25/9 访客优先，被拒 403/404 退 24/15 正式成员）→ 收发消息。
+ * 与聊天室同源不同族，且需要**两条 TCP**：
+ * 1. NIM 会话（2/2 登录）：LBS `conf.jsp` 取地址 → 在其上发 24/1 索取 QChat 接入地址；
+ * 2. QChat 会话（24/2 登录）：用该地址另建连接 → 订阅频道（访客 25/9 优先，
+ *    被拒 403/404 退正式成员 24/15）→ 收发 24/10 / 24/11。
+ * 任一条断开即整体重连（QChat 地址需重新索取）。
  *
- * 协议要点：
- * - 发送消息 24/10；实时推送 24/11（属性表消息体，字段见 normalizeQChatMessage）；
- * - 请求/响应靠 serial + 服务号/指令号匹配（serial 从 2 起，32767 回绕），单请求 12s 超时；
- * - 心跳 1/2（15s，两条连接各自发）；任一条异常断开即整体重连（QChat 地址需重新索取）。
- *
- * 登录身份（SDK 版本 + 包名）取 client-profile.ts 的 `nimIdentity()`（塞纳河48 APK），
- * 与聊天室、HTTP 同源——参考实现的 QChat 文件报的是旧版 seine SDK，本项目口径以 client-profile 为准。
- *
- * 终端类型（属性 3）恒为 AOS：两个官方 App 都是 Android 客户端，忠实模拟即报 AOS。
- *
- * 会话骨架（握手 → 登录 → 请求/响应 + 心跳）见 nim-session.ts，本文件只保留 QChat 协议族。
+ * 身份取自 client-profile.ts 的 `nimIdentity()`，终端类型（属性 3）恒为 AOS。
+ * 会话骨架见 nim-session.ts，帧 / 属性表 / RC4 原语见 nim-common.ts。
  */
 import type { NimClientIdentity } from './client-profile'
 
@@ -48,12 +38,12 @@ const CMD_QCHAT_ADDRESS = 1
 const CMD_QCHAT_LOGIN = 2
 const CMD_QCHAT_SEND = 10
 const CMD_QCHAT_MESSAGE = 11
-/** 访客订阅走 25/9，正式成员订阅走 24/15（同一指令号 9/15，服务号不同） */
+/** 访客订阅 25/9，正式成员订阅 24/15（服务号与指令号都不同） */
 const SERVICE_QCHAT_VISITOR = 25
 const CMD_SUBSCRIBE_VISITOR = 9
 const CMD_SUBSCRIBE_MEMBER = 15
 
-/** 单连接订阅频道数上限（参考实现同值） */
+/** 单连接订阅频道数上限 */
 const CHANNEL_SUBSCRIBE_LIMIT = 100
 
 // ===== 传输层形状 =====
@@ -122,8 +112,6 @@ export function sdkHumanVersion(sdkVersion: number): string {
 
 /**
  * NIM 登录包（2/2）：属性 3=终端类型、6=SDK 版本、25=包名即「以哪个客户端身份登录」。
- *
- * 终端类型恒为 1（AOS）：两个官方 App 都是 Android 客户端，忠实模拟即报 AOS。
  */
 export function buildNimLoginPacket(input: {
   appKey: string
@@ -174,7 +162,7 @@ export function buildQChatLoginPacket(input: {
 
 /**
  * 发送消息属性表：1/2=房间、3=发送者、9=类型（0 文本 / 100 自定义）、10=正文、
- * 11=附件、12=ext、13=客户端消息 ID；20/100-105 为开关位（恒开，镜像参考实现）。
+ * 11=附件、12=ext、13=客户端消息 ID；3=发送者，20/100-105 为开关位（恒开）。
  */
 export function buildQChatMessageProperties(input: QChatSendInput, fromAccount: string): Record<number, string | number> {
   const properties: Record<number, string | number> = {
@@ -253,8 +241,8 @@ export function normalizeQChatMessage(body: Buffer): QChatRawMessage {
 
 /**
  * 订阅回包里的失败频道：嵌套属性表清单中找属性 2 = channelId 的条目。
- * 回包结构未公开，外层属性表包清单 / 直接是清单两种形态都试；解不出视为无失败，
- * 由后续收发流程暴露问题（访客被拒时还有正式成员订阅兜底）。
+ * 回包结构未公开，外层属性表包清单 / 直接是清单两种形态都试；解不出视为无失败
+ * （访客被拒时还有正式成员订阅兜底）。
  */
 export function readSubscribeFailures(body: Buffer): string[] {
   const failed: string[] = []
@@ -602,7 +590,7 @@ function isSubscribeRejected(error: unknown): boolean {
 /** 云信不可恢复的认证类致命错误码（302 凭证失效、403 禁止访问、422 账号封禁） */
 export const FATAL_AUTH_CODES = new Set([302, 403, 422])
 
-/** 判定是否为凭证失效或不可恢复的账号认证错误（重试无意义，必须立即停止重连） */
+/** 凭证失效 / 不可恢复的认证错误：重试无意义，必须立即停止重连 */
 export function isFatalAuthError(error: unknown): boolean {
   if (!error)
     return false

@@ -18,9 +18,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, getCurrentInstance, onBeforeUnmount, onScopeDispose, reactive, ref, watch } from 'vue'
 
 /**
- * 口袋48账号卡：登录态展示、登录弹窗（短信 / Token 两条链路）、退出、
- * 登录有效性校验、签到触发。
- *
+ * 口袋48账号卡：登录态展示、登录弹窗（短信 / Token 两条链路）、退出、登录有效性校验。
  * 登录与凭证存储在主进程（stores/pocket-auth.ts 接线）；这里只管表单与流程编排。
  * 签到按钮的防连点与文案在 use-pocket-checkin.ts。
  */
@@ -59,7 +57,6 @@ export function usePocketAccount(onLoginSuccess?: () => void) {
   /** 服务端返回的头像多为相对路径，归一成完整 URL 供展示 */
   const avatarUrl = computed(() => Tools.sourceUrl(pocketAuthState.value.avatar))
 
-  /** 行标题：已登录且有昵称时用昵称，否则退回「口袋48账号」 */
   const rowTitle = computed(() => {
     const s = pocketAuthState.value
     return s.loggedIn && s.nickname ? s.nickname : '口袋48账号'
@@ -133,9 +130,8 @@ export function usePocketAccount(onLoginSuccess?: () => void) {
     loggingIn: false,
     countdown: 0,
     /**
-     * 验证码发出后锁定区号：服务端按 (区号+手机号) 存码，发码后切换区号会导致
-     * 登录双键失配（报「验证码错误」且烧按号计的 5 次预算）。手机号不锁——
-     * 改手机号即换服务端计数器，用户重发即可，无失配风险。
+     * 验证码发出后锁定区号：服务端按 (区号+手机号) 存码，发码后切区号会让登录双键失配
+     * （报「验证码错误」且烧按号计的 5 次预算）。手机号不锁——改号即换服务端计数器。
      */
     areaLocked: false,
     /** 反爬问答题：发送命中 2001 时置位，用户作答后随下一次发送提交 */
@@ -149,8 +145,7 @@ export function usePocketAccount(onLoginSuccess?: () => void) {
   })
 
   /**
-   * 反爬问答题待作答：不允许重发（不带答案必然再回同一道题）。
-   * 前提是有选项——题目解析失败时 options 为空，用户无从作答，不能因此禁用按钮。
+   * 反爬问答题待作答：不允许重发（不带答案必然再回同一道题），但题目解析失败时 options 为空，不能因此禁用按钮。
    */
   const captchaPending = computed(() =>
     !!smsForm.captcha && smsForm.captcha.options.length > 0 && !smsForm.captcha.answer,
@@ -163,7 +158,6 @@ export function usePocketAccount(onLoginSuccess?: () => void) {
     return smsForm.area === '86' ? /^\d{11}$/.test(mobile) : /^\d{4,15}$/.test(mobile)
   })
 
-  /** 验证码登录按钮可用性 */
   const smsLoginable = computed(() => smsSendable.value && smsForm.code.trim().length > 0)
   /** token 登录按钮可用性 */
   const tokenLoginable = computed(() => tokenForm.token.trim().length > 0)
@@ -254,7 +248,7 @@ export function usePocketAccount(onLoginSuccess?: () => void) {
   }
 
   // 弹窗关闭即停表（倒计时期间关窗是常态）；组件销毁 / 副作用域结束时兜底清理。
-  // 用 effectScope 而非裸 onBeforeUnmount：本 composable 要在单测的裸调用下也不报错
+  // 用 getCurrentInstance 守卫而非裸调用：本 composable 要在单测的裸调用下也不报错
   watch(loginDialogVisible, visible => visible || clearCountdown())
   if (getCurrentInstance()) {
     onBeforeUnmount(clearCountdown)
@@ -302,7 +296,6 @@ export function usePocketAccount(onLoginSuccess?: () => void) {
     }))
     try {
       const state = await loginByPastedToken(tokenForm.token, tokenForm.mobile)
-      // Umami 事件：口袋登录成功率（不带任何账号信息）
       trackEvent('pocket:login', { method: 'token', result: 'ok' })
       await afterLogin(state)
     }
@@ -364,9 +357,8 @@ export function usePocketAccount(onLoginSuccess?: () => void) {
   })
 
   /**
-   * 真实请求需登录的接口（token 校验 + IM 凭据 + 口袋钱包）验证登录态：
-   * 有效时展示从服务端取回的资料与余额（本地存的只是上次登录的快照），
-   * 失效时在结果弹窗里给出重新登录入口。
+   * 真实请求需登录的接口（token 校验 + IM 凭据 + 口袋钱包）验证登录态：有效时展示服务端资料与余额
+   * （本地存的只是上次登录的快照），失效时给出重登入口。
    */
   async function verifyLogin() {
     if (verifying.value)
@@ -398,7 +390,6 @@ export function usePocketAccount(onLoginSuccess?: () => void) {
   }
 
   return {
-    // 展示
     avatarUrl,
     rowTitle,
     accountDialogVisible,
@@ -409,7 +400,6 @@ export function usePocketAccount(onLoginSuccess?: () => void) {
     openAccountDialog,
     loadAccounts,
     selectLinkedAccount,
-    // 登录弹窗
     loginDialogVisible,
     loginTab,
     areaOptions: AREA_OPTIONS,
@@ -424,7 +414,6 @@ export function usePocketAccount(onLoginSuccess?: () => void) {
     submitSmsLogin,
     submitTokenLogin,
     confirmLogout,
-    // 验证
     verifying,
     verifyDialogVisible,
     verifyResult,

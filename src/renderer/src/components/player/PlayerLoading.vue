@@ -75,7 +75,7 @@ const showBackground = computed(() => Boolean(props.background) && !bgFailed.val
   background: rgba(0, 0, 0, 0.9);
 }
 
-/* 封面图铺底：保留清晰氛围，同时叠加中心轻暗角护字 */
+/* 封面图铺底：opacity 0.45 保留画面氛围，文案另有 text-shadow 护字 */
 .loading-bg {
   position: absolute;
   inset: 0;
@@ -86,6 +86,7 @@ const showBackground = computed(() => Boolean(props.background) && !bgFailed.val
   z-index: 0;
 }
 
+/* 中心轻暗角：模板当前未渲染 .loading-scrim，护字靠上面的 opacity 与文案 text-shadow */
 .loading-scrim {
   position: absolute;
   inset: 0;

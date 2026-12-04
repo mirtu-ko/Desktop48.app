@@ -2,7 +2,6 @@
  * 公演团体 → B 站官方直播间号（主进程与渲染层共用）。
  * 房间号人工确认后写死；个人直播无对应房间。
  */
-/** 五个团体的 B 站官方直播间号 */
 export const GROUP_ROOMS: Record<string, number> = {
   SNH48: 63727,
   BEJ48: 383045,

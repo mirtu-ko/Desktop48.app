@@ -1,10 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
- * 渲染层 netRequest 的出口闸门（main/net/net-rate-limit.ts）。
- *
- * 白名单管「能打谁」，这里管「打多快」。闸门全在模块级状态里，
- * 每个用例重新 import 一份，避免令牌/队列跨用例累积。
+ * 渲染层 netRequest 的出口闸门：白名单管「能打谁」，这里管「打多快」。
+ * 闸门状态全在模块级，每个用例 resetModules 后重新 import，避免令牌/队列跨用例累积。
  */
 async function loadModule() {
   vi.resetModules()
@@ -80,7 +78,7 @@ describe('net-rate-limit / 在途与令牌', () => {
     const held: Array<() => void> = []
     for (let i = 0; i < 4; i++)
       held.push(await acquireNetSlot('a.test'))
-    // 24 个排队位填满后再来一个：直接拒绝，让调用方尽早失败
+    // 排队位满了就直接拒绝，让调用方尽早失败，而不是继续堆
     const queued = Array.from({ length: 24 }, () => acquireNetSlot('a.test'))
     await expect(acquireNetSlot('a.test')).rejects.toThrow('排队已满')
 
@@ -98,7 +96,6 @@ describe('net-rate-limit / 在途与令牌', () => {
     for (let i = 0; i < 4; i++)
       held.push(await acquireNetSlot('a.test'))
 
-    // a.test 在途已满，但 b.test 是独立桶
     await expect(acquireNetSlot('b.test')).resolves.toBeTypeOf('function')
     held.forEach(release => release())
   })

@@ -1,4 +1,4 @@
-/** 屏蔽与关注都是「按成员维护的布尔标记」，共用同一套读写与 IPC 语义。 */
+/** 屏蔽与关注都是「按成员维护的名单」（落盘为 blockedMemberIds / followedMemberIds），共用同一套读写与 IPC 语义。 */
 export type MemberFlagKind = 'blocked' | 'followed'
 
 /** 主进程返回给渲染层的名单条目。 */

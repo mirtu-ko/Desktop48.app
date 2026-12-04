@@ -1,6 +1,4 @@
-/**
- * 更新模块入口：环境判定 + 单例 + 启动编排。状态机在 engine.ts，平台差异在 backend.ts。
- */
+/** 更新入口：环境判定 + 单例 + 启动编排；状态机在 engine.ts，平台差异在 backend.ts。 */
 import type { UpdaterState } from './types'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
@@ -11,10 +9,10 @@ import { UpdaterEngine } from './engine'
 import { startupCheckDelay } from './policy'
 import { DOWNLOAD_PAGE_URL } from './sources'
 
-/** dev 默认不检查更新：源码版本号常落后于线上，检查只会天天提示。 */
+/** dev 默认不检查更新：源码版本号常落后线上，只会天天提示 */
 const DEV_UPDATE_CHECK_ENV = 'DESKTOP48_DEV_UPDATE_CHECK'
 
-/** 判定顺序即能力由强到弱：dev 跳过 → mac 只能手动 → 免安装版也不支持。 */
+/** 判定顺序即能力由强到弱：dev 跳过 → mac 只能手动 → 免安装版不支持 */
 export type UpdaterSupport
   = | { ok: true, mode: 'in-app' | 'manual' }
     | { ok: false, reason: string, url?: string }
@@ -29,12 +27,11 @@ export function resolveUpdaterSupport(): UpdaterSupport {
   if (process.platform === 'darwin' || devFlag)
     return { ok: true, mode: 'manual' }
 
-  // Linux 仅 AppImage 支持 electron-updater 应用内更新（依赖 APPIMAGE 环境变量）；
-  // .deb 等系统包走手动更新（查版本号并引导至下载页/直链），否则下载安装会直接报错
+  // Linux 仅 AppImage 支持应用内更新（依赖 APPIMAGE 环境变量）；.deb 等系统包走手动更新，否则下载安装会直接报错
   if (process.platform === 'linux' && !process.env.APPIMAGE)
     return { ok: true, mode: 'manual' }
 
-  // 免安装版没有 app-update.yml，electron-updater 会在 checkForUpdates 时直接抛错
+  // 免安装版没有 app-update.yml，checkForUpdates 直接抛错
   if (!existsSync(path.join(process.resourcesPath, 'app-update.yml')))
     return { ok: false, reason: '当前为免安装版，不支持自动更新（请使用安装包版本）', url: DOWNLOAD_PAGE_URL }
 
@@ -43,7 +40,7 @@ export function resolveUpdaterSupport(): UpdaterSupport {
 
 let engine: UpdaterEngine | null = null
 
-/** 重复调用无副作用；必须在 app ready 之后（要读 userData 路径）。 */
+/** 重复调用无副作用；须在 app ready 之后（要读 userData 路径） */
 export function initUpdater(): void {
   if (engine)
     return
@@ -67,9 +64,7 @@ function currentEngine(): UpdaterEngine | null {
   return engine
 }
 
-/**
- * 启动后的那一次静默检查（唯一一次）。延迟 + 抖动：先让窗口画出来，也别让开机一批人同时打镜像。
- */
+/** 启动后那一次静默检查（唯一一次）：延迟 + 抖动，先让窗口画出来，也别让开机一批人同时打镜像 */
 export function scheduleStartupCheck(): void {
   const delay = startupCheckDelay()
   const timer = setTimeout(() => {
@@ -88,7 +83,7 @@ export function getUpdaterState(): UpdaterState {
   const instance = currentEngine()
   if (instance)
     return instance.getState()
-  // 理论上 IPC 不会这么早被调用，给一个自洽的空态
+  // IPC 不会这么早被调用，给一个自洽的空态
   return {
     phase: 'idle',
     currentVersion: app.getVersion(),
@@ -106,7 +101,6 @@ export function checkForUpdates(options: { silent?: boolean } = {}): Promise<Upd
   return instance ? instance.check(options) : Promise.resolve(getUpdaterState())
 }
 
-/** 自动下载失败后的「重试」。 */
 export function downloadUpdate(): Promise<UpdaterState> {
   const instance = currentEngine()
   return instance ? instance.download() : Promise.resolve(getUpdaterState())

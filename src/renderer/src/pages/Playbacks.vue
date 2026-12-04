@@ -30,12 +30,11 @@ const route = useRoute()
 // 独立播放窗：回放播放挂载点与直播共用同一套
 const { openPlayback } = useFloatPlayersStore()
 
-// 成员树（筛选器选项来源）走全局单例 store：与成员页共用同一份，
-// 同步完成 / 增删成员后由 store 统一作废重拉，本页无需订阅事件
+// 成员树（筛选器选项来源）走全局单例 store：与成员页共用，增删/同步后由 store 统一作废重拉，本页无需订阅事件
 const { memberTree, loadTree } = useMemberTreeStore()
 
-// 关注名单：与成员页 / 直播 tab 共用同一份（模块级单例），回放卡片据此打关注标识。
-// 回放是历史归档、且列表常带成员筛选，故只做标识不重排（重排会打乱时间倒序与筛选语义）
+// 关注名单：与成员页 / 直播 tab 共用同一份（模块级单例）。回放是历史归档、列表常带成员筛选，
+// 故只打关注标识不重排——重排会打乱时间倒序与筛选语义
 const { refreshFollowedMembers, isFollowed } = useActiveFollows()
 
 // 快速筛选条的头像条目：昵称 / 头像 / 队色由关注名单经成员名录反查得到
@@ -73,7 +72,6 @@ const activeQuickUserId = computed(() => {
   return path.length === 3 ? String(path[2]) : null
 })
 
-// 列表滚动容器：绑给模板，并交给 usePagedLiveList 做回顶与触底判定
 const playbackScrollRef = ref<any>(null)
 
 // 分页状态与触底加载：见 composables/use-paged-live-list.ts（直播/回放共用）
@@ -145,7 +143,6 @@ function onLivesRefresh() {
     refreshFromTop()
 }
 
-// 初始化
 onMounted(async () => {
   // 双击 Dock 后由可见页刷新
   EventBus.on('lives-refresh', onLivesRefresh)
@@ -291,7 +288,6 @@ onUnmounted(() => {
   EventBus.off('lives-refresh', onLivesRefresh)
 })
 
-// 筛选内容变化（选中或清空）时自动触发查询，无需手动点刷新
 watch(selectedFilter, () => {
   refreshFromTop()
 })
@@ -385,8 +381,7 @@ watch(selectedFilter, () => {
 <style scoped lang="scss">
 @use '../assets/css/fluid' as *;
 
-/* 页首工具行：三条浮层并排一行，高度与原先各自浮动时一致。
- * 容器本身不接收点击（中间空白处留给内容），只有胶囊可点 */
+/* 页首工具行：三条浮层并排一行；容器本身不接收点击（中间空白处留给内容），只有胶囊可点 */
 .page-toolbar {
   position: absolute;
   top: var(--float-top);

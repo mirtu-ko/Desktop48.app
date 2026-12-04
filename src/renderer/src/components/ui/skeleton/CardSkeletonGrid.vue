@@ -2,18 +2,15 @@
 import { computed } from 'vue'
 import BaseSkeleton from './BaseSkeleton.vue'
 
-/**
- * 通用卡片网格骨架：模拟「媒体区 + 文案行」的卡片结构。
- * 网格参数与真实列表接近时，加载完成后的布局位移最小。
- */
+// 通用卡片网格骨架：参数与真实列表接近时，加载完成的布局位移最小。
 const props = withDefaults(defineProps<{
   count?: number
-  /** 单卡最小宽度，传给 CSS grid 的 minmax；缺省跟随全局 --card-min，与真实网格同档 */
+  /** 单卡最小宽度（grid minmax）；缺省跟随全局 --card-min */
   minItemWidth?: string
   gap?: string
   /** 媒体区宽高比；直播/回放 1，公演 16 / 9，成员 1 */
   aspectRatio?: string
-  /** 媒体区圆角；成员页的圆形头像传 50%，其余页面保持直角 */
+  /** 媒体区圆角（成员页圆形头像传 50%） */
   mediaRadius?: string
   /** 文案行宽度（百分比），空数组可只显示媒体区 */
   lineWidths?: number[]

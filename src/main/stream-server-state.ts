@@ -30,7 +30,7 @@ export function resetStreamServerState(): void {
   serverUnavailableReason = null
 }
 
-/** 本地流媒体服务是否可用；启动失败或端口耗尽时抛出用户可读的错误（经 IPC 回传渲染层弹窗） */
+/** 服务是否可用；不可用时抛用户可读错误（经 IPC 回传渲染层弹窗） */
 export function assertLocalServerAvailable(): void {
   if (serverUnavailableReason)
     throw new Error(serverUnavailableReason)

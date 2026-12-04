@@ -3,7 +3,7 @@ import { loadLiveResult, normalizeLiveResult } from '../src/renderer/src/service
 
 vi.mock('@renderer/utils/debug', () => ({ debugLog: vi.fn() }))
 
-/** 实测报文（2026-10-24，token 请求）：数字字段全是字符串，头像为服务端相对路径 */
+/** 实测报文（2026-10-24）：数字字段字符串/数值混杂，头像为相对路径 */
 function rawResult(extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     liveId: '1320895340900847616',

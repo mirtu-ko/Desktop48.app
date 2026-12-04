@@ -1,19 +1,19 @@
 import type { UpdateCandidate } from './types'
 /**
- * 手动更新源：只查版本号，下载交给浏览器/系统（mac 未签名、免安装版无 app-update.yml）。
- * 镜像 latest.json 优先，失败回落 GitHub（API → Release 页面）；下载一律送官网。
+ * 手动源：只查版本号，下载交给浏览器/系统（mac 未签名、免安装版无 app-update.yml）；镜像
+ * latest.json 优先，失败回落 GitHub（API → 页面），下载一律送官网。
  */
 import { app } from 'electron'
 import { log } from '../logger'
 import { withRetry } from './errors'
 
-/** 镜像站：安装包与 latest*.yml 同源，由发布脚本一并上传。 */
+/** 镜像站：安装包与 latest*.yml 同源 */
 export const MIRROR_BASE = 'https://dl.v2ing.com'
 
-/** 发布脚本写的版本清单（版本号、更新说明、各平台文件名），主页也在读它。 */
+/** 发布脚本写的版本清单，主页也读它 */
 export const MIRROR_MANIFEST_URL = `${MIRROR_BASE}/latest.json`
 
-/** 官网下载页：镜像缺当前架构包时的兜底，也是 GitHub 来源的唯一落地页。 */
+/** 官网下载页：镜像缺包时的兜底，也是 GitHub 来源的落地页 */
 export const DOWNLOAD_PAGE_URL = 'https://48.v2ing.com/'
 
 /**
@@ -23,7 +23,6 @@ export const GITHUB_OWNER = 'mirtu-ko'
 export const GITHUB_REPO = 'Desktop48.app'
 const GITHUB_RELEASE_PAGE_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`
 
-/** GitHub latest Release API；可带上更新说明原文。 */
 const GITHUB_LATEST_RELEASE_URL = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`
 
 /** 手动检查是用户点着按钮在等，不能久挂。 */
@@ -43,7 +42,6 @@ interface GithubLatestRelease {
   body?: unknown
 }
 
-/** 带 HTTP 状态码的错误，重试判断要看它。 */
 function httpError(message: string, status: number): Error {
   const error = new Error(message) as Error & { statusCode?: number }
   error.statusCode = status
@@ -66,8 +64,8 @@ export function readVersion(raw: unknown, source: string): string {
 }
 
 /**
- * 挑当前平台与架构的安装包直链：mac 挑 dmg，linux 挑对应架构的 AppImage / deb，
- * 找不到或其余平台一律退回官网下载页。
+ * 挑当前平台架构的直链：mac 选 dmg，linux 选对应架构的 AppImage / deb；找不到或其余平台
+ * 退回官网下载页。
  */
 export function pickMirrorDownloadUrl(files: unknown): string {
   if (!Array.isArray(files))
@@ -107,7 +105,6 @@ function requestSignal(timeoutMs: number, signal?: AbortSignal): AbortSignal {
   return signal ? AbortSignal.any([signal, timeout]) : timeout
 }
 
-/** 一次请求拿到版本号、更新说明和当前架构的安装包地址。 */
 async function fetchReleaseFromMirror(
   timeoutMs = MANUAL_CHECK_TIMEOUT_MS,
   signal?: AbortSignal,
@@ -128,7 +125,7 @@ async function fetchReleaseFromMirror(
   }
 }
 
-/** GitHub Release API：有限流，403/429 时上层会降级到页面解析。 */
+/** GitHub Release API 有限流，403/429 时降级到页面解析 */
 async function fetchLatestReleaseFromApi(signal?: AbortSignal): Promise<GithubLatestRelease> {
   const response = await fetch(GITHUB_LATEST_RELEASE_URL, {
     headers: {
@@ -142,7 +139,7 @@ async function fetchLatestReleaseFromApi(signal?: AbortSignal): Promise<GithubLa
   return await response.json() as GithubLatestRelease
 }
 
-/** Release 页面兜底：跟重定向走，从最终地址末段取 tag（不解析 HTML）。 */
+/** 页面兜底：跟重定向走，从最终地址末段取 tag（不解析 HTML） */
 async function fetchLatestReleaseFromPage(signal?: AbortSignal): Promise<GithubLatestRelease> {
   const response = await fetch(GITHUB_RELEASE_PAGE_URL, {
     redirect: 'follow',
@@ -158,7 +155,7 @@ async function fetchLatestReleaseFromPage(signal?: AbortSignal): Promise<GithubL
   return { tag_name: decodeURIComponent(tag) }
 }
 
-/** GitHub 来源：API 优先（有更新说明），限流时退到页面只拿版本号。 */
+/** GitHub 来源：API 优先（有更新说明），限流时退到页面只拿版本号 */
 async function fetchReleaseFromGithub(signal?: AbortSignal): Promise<Omit<UpdateCandidate, 'delivery'>> {
   let release: GithubLatestRelease
   try {
@@ -183,8 +180,8 @@ async function fetchReleaseFromGithub(signal?: AbortSignal): Promise<Omit<Update
 }
 
 /**
- * 补取更新说明：latest.yml 里没有 releaseNotes（打包未带 `release-notes.md`），
- * 借镜像 latest.json 把 Windows 的文案补齐，版本号必须一致，失败就当没有。
+ * 补更新说明：latest.yml 通常没有 releaseNotes（打包未带 `release-notes.md`），借镜像
+ * latest.json 补齐 Windows 文案；版本一致才用。
  */
 export async function fetchMirrorReleaseNotes(version: string, signal?: AbortSignal): Promise<string> {
   try {
@@ -198,7 +195,7 @@ export async function fetchMirrorReleaseNotes(version: string, signal?: AbortSig
   }
 }
 
-/** 查最新版本（镜像 → GitHub，带退避重试）；只负责拿版本号，新旧由 engine 判。 */
+/** 查最新版本（镜像 → GitHub，带退避）；新旧由 engine 判 */
 export async function fetchLatestManualRelease(signal?: AbortSignal): Promise<Omit<UpdateCandidate, 'delivery'>> {
   return withRetry(async () => {
     try {

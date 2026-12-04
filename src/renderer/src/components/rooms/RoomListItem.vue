@@ -8,10 +8,8 @@ import TeamBadge from '@renderer/components/rooms/TeamBadge.vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 
 /**
- * 左列条目：房间本体 + 页面已派生好的展示字段。
- *
- * 未读计数、房间关闭态、提示语都依赖页面与各 store 的联动，放在组件里会把它变成
- * 「小号页面」；这里只接收算好的结果，组件本身不读任何 store。
+ * 左列条目：房间本体 + 页面已派生好的展示字段。未读计数、关闭态、提示语都依赖页面与各
+ * store 的联动，放进组件会把它变成「小号页面」，所以组件本身不读任何 store。
  */
 export interface RoomListEntry extends PocketRoom {
   pinned: boolean
@@ -59,13 +57,13 @@ const emit = defineEmits<{
         <span v-else class="room-avatar-fallback">{{ room.nickname.slice(0, 1) }}</span>
         <!-- 开播状态：头像外沿呼吸光环（见 .room-live-badge），不占头像角落 -->
         <span v-if="room.live" class="room-live-badge" aria-label="直播中" />
-        <!-- 开播状态：头像下沿白色跃动光柱（见 .room-eq），压在玫红晕染上 -->
+        <!-- 开播状态：头像下沿白色跃动光柱，压在玫红晕染上 -->
         <span v-if="room.live" class="room-eq" aria-hidden="true">
           <i />
           <i />
           <i />
         </span>
-        <!-- 未读数字角标（主进程未读检测 → stores/pocket-unread 镜像）：右上角保持未读红点；开播呼吸光环只绕头像外周，不抢这个角 -->
+        <!-- 未读角标（主进程未读检测 → stores/pocket-unread 镜像）：开播光环只绕头像外周，不抢这个角 -->
         <span
           v-if="room.unreadText"
           class="unread-badge room-unread"
@@ -95,7 +93,7 @@ const emit = defineEmits<{
 
         <span v-if="room.preview" class="room-preview ellipsis">{{ room.preview }}</span>
       </span>
-      <!-- 右缘：队伍徽标（官方号显示「官方」），三处共用 TeamBadge -->
+      <!-- 右缘：队伍徽标（官方号显示「官方」） -->
       <span
         v-if="room.displayTeam.teamName || room.official"
         class="room-side-tags"
@@ -417,8 +415,7 @@ const emit = defineEmits<{
   }
 }
 
-/* 页面不可见（窗口最小化 / 被遮挡）时暂停整页直播特效：
- * animation-play-state 在合成器线程生效，主线程零成本，恢复可见后无缝续播 */
+/* 页面不可见（窗口最小化 / 被遮挡）时暂停整页直播特效的规则在 pages/Rooms.vue，不在本组件 */
 
 .room-unread {
   position: absolute;
@@ -461,7 +458,7 @@ const emit = defineEmits<{
   color: var(--color-rooms);
 }
 
-/* 本机收藏标记与其他房间状态标签保持同一尺寸。 */
+/* 本机收藏标记：与其他房间状态标签同规格 */
 .room-local-tag {
   @extend %soft-tag;
 
@@ -483,8 +480,7 @@ const emit = defineEmits<{
   --tag-color: var(--el-text-color-secondary);
 }
 
-/* 条目右缘：队伍徽标列。
- * 固定列宽，各行徽标横向对齐；队名过长时截断，不挤掉昵称与预览 */
+/* 条目右缘：队伍徽标列。固定列宽，各行横向对齐；队名过长时截断，不挤掉昵称与预览 */
 .room-side-tags {
   display: flex;
   flex: none;

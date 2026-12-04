@@ -15,7 +15,7 @@ import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
 import { computed, ref, watch } from 'vue'
 
-/** 左栏房间条目（PocketRoom 的最小子集；live 为该成员当前在播直播） */
+/** 房间资料卡入参（PocketRoom 的最小子集；live 为该成员当前在播直播） */
 const props = defineProps<{
   userId: number
   nickname: string
@@ -40,10 +40,6 @@ const props = defineProps<{
 /** 关注开关、详情与翻牌入口：状态与数据编排留在房间页，卡片只负责展示与触发 */
 const emit = defineEmits<{ togglePocketFollow: [], toggleLocalFollow: [], openDetail: [], openFanpai: [] }>()
 
-/**
- * 层级而不是并列：口袋关注是主操作，本机名单只作为状态呈现；
- * 「仅在本机关注 / 移出本机」这类次级操作放在状态行里，按状态决定是否出现。
- */
 /** 任一请求在途：两个入口互斥，避免并发改出来回跳的状态 */
 const followBusy = computed(() => props.pocketFollowBusy === true || props.localFollowBusy === true)
 const pocketDisabled = computed(() => props.pocketUnavailable === true || props.localFollowBusy === true)
@@ -82,7 +78,7 @@ watch(
 
 const cardAvatar = computed(() => member.value?.avatar || props.avatar)
 
-/** 展示队伍用房间页同一份服务端原值派生，不再用名录反查另起一套口径 */
+/** 展示队伍用房间页同一份服务端原值派生，不用名录口径另起一套 */
 const { promotionOf, displayTeamOf, clearPromotion } = useMemberTeamPromotionStore()
 const shownTeam = computed(() => displayTeamOf(props.userId, props.teamName, props.teamColor))
 const promotion = computed(() => promotionOf(props.userId))
@@ -470,7 +466,7 @@ function enterLive() {
   }
 }
 
-/* 升格入口：去高光/紫雾光晕，与微博按钮同尺 22px 淡底圆钮；已设态收为中性细描边，正式升格态用语义绿 */
+/* 升格入口：与微博按钮同尺 22px 淡底圆钮；已设态收为中性细描边，正式升格态用语义绿 */
 .promote-btn {
   flex: none;
   display: grid;
@@ -560,7 +556,6 @@ function enterLive() {
   }
 }
 
-/* 关注区：一枚主开关 + 一行状态说明。本机不是第二个开关，只在状态行里出现 */
 .profile-follow {
   display: flex;
   flex-direction: column;
@@ -626,7 +621,7 @@ function enterLive() {
   }
 }
 
-/* 状态说明：一句随状态变化的话，承担原本那段长解释的全部工作 */
+/* 状态说明：一句随状态变化的话 */
 .follow-note {
   margin: 0;
   font-size: 11px;

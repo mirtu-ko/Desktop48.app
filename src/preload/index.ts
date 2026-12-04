@@ -3,10 +3,7 @@ import type { FeedbackInput } from '@common/feedback'
 import type { DanmakuBatch, FfmpegDownloadProgress, FloatPlayerKind, FloatPlayerPayload, IpcEventArgs, IpcEventChannel, IpcInvokeArgs, IpcInvokeChannel, IpcInvokeReturn, mainAPI, MemberDataContent, MemberFlagKind, MemberTeamPromotion, NetRequestOptions, PocketAuthState, PocketDanmakuBatch, PocketFanpaiCost, PocketFanpaiQuestionInput, PocketRoomBatch, PocketRoomReplyTarget, PocketUnreadBatch, RoomAlbumDownloadProgress, RoomAlbumDownloadSource, TaskSnapshot, UpdaterState } from './ipc-contract'
 import { contextBridge, ipcRenderer } from 'electron'
 
-/**
- * 类型化 invoke：通道、参数与返回值全部由 ipc-contract 的 IpcInvokeMap 约束。
- * 通道名拼错、参数数量/类型不符或返回类型漂移都会在 typecheck 阶段失败。
- */
+/** 类型化 invoke：通道与参数/返回值由 IpcInvokeMap 约束 */
 function invokeIpc<Channel extends IpcInvokeChannel>(
   channel: Channel,
   ...args: IpcInvokeArgs<Channel>
@@ -14,7 +11,7 @@ function invokeIpc<Channel extends IpcInvokeChannel>(
   return ipcRenderer.invoke(channel, ...args)
 }
 
-/** 类型化事件订阅；返回取消订阅函数，通道与回调参数由 IpcEventMap 约束。 */
+/** 类型化事件订阅，返回取消函数 */
 function onIpc<Channel extends IpcEventChannel>(
   channel: Channel,
   callback: (...args: IpcEventArgs<Channel>) => void,
@@ -24,18 +21,12 @@ function onIpc<Channel extends IpcEventChannel>(
   return () => ipcRenderer.removeListener(channel, listener)
 }
 /**
- * 渲染进程的自定义 API —— 这里是**进程边界**。
- *
- * 渲染层写 `window.mainAPI.foo(x)`，实际发生的是：
- *   参数结构化克隆 → IPC 通道 → 主进程 ipcMain.handle('foo') → 返回值克隆回来
- * 因此参数和返回值都必须可序列化（不能传函数、DOM 节点、类实例）。
- *
- * 分组顺序与 ipc-contract.d.ts 保持一致，便于按域对照阅读。
- * satisfies mainAPI：实现与契约在编译期强制一致，新增/改名通道漏改任何一侧都会 typecheck 报错。
+ * 渲染进程 API —— **进程边界**：参数与返回值必须可序列化（结构化克隆）；分组顺序同 ipc-contract.d.ts，
+ * `satisfies mainAPI` 在编译期强制实现与契约一致。
  */
 const api = {
   // ===== 网络请求 =====
-  // 对端：main/ipc/register-system-ipc.ts，走 Electron net 模块 + 域名白名单
+  // 对端：main/ipc/register-system-ipc.ts（Electron net + 域名白名单）
   netRequest: (options: NetRequestOptions) => invokeIpc('netRequest', options),
   imageDataUrl: (url: string) => invokeIpc('imageDataUrl', url),
   netDiagnose: () => invokeIpc('netDiagnose'),
@@ -59,14 +50,13 @@ const api = {
   removeMemberTeamPromotion: (userId: number) => invokeIpc('removeMemberTeamPromotion', userId),
 
   // ===== 应用配置 =====
-  // 对端：main/ipc/register-config-ipc.ts（配置独立存 userData/app-config.json）
-  // getConfig 的线上返回值是 string（InvokeSpec 只能表达一种线格式），
-  // 键值关联的收窄在契约层完成：此处断言为 AppConfig[K]，渲染层拿到的即是该键的精确类型。
+  // 对端：main/ipc/register-config-ipc.ts（配置存 userData/app-config.json）
+  // 线上返回 string；键值关联在此断言
   getConfig: <K extends ConfigKey>(key: K) => invokeIpc('getConfig', key) as Promise<AppConfig[K]>,
   setConfig: <K extends ConfigKey>(key: K, value: AppConfig[K]) => invokeIpc('setConfig', key, value),
 
   // ===== 文件系统与目录 =====
-  // 对端：main/ipc/register-system-ipc.ts
+  // 对端：main/ipc/register-system-ipc.ts（相册下载在 main/pocket48/room-album-download.ts）
   openPath: (filePath: string) => invokeIpc('openPath', filePath),
   selectDirectory: () => invokeIpc('selectDirectory'),
   pathJoin: (...paths: string[]) => invokeIpc('pathJoin', ...paths),
@@ -78,35 +68,33 @@ const api = {
     onIpc('roomAlbumDownloadProgress', callback),
 
   // ===== 存储与缓存 =====
-  // 对端：main/cache-storage.ts（渲染层只展示与触发）
+  // 对端：main/cache-storage.ts
   getStorageUsage: () => invokeIpc('getStorageUsage'),
   clearCache: () => invokeIpc('clearCache'),
 
   // ===== FFmpeg 环境 =====
-  // 对端：main/ipc/register-system-ipc.ts（判定口径在 main/ffmpeg/ffmpeg-process.ts 的 inspectFfmpegDir）
+  // 对端：main/ipc/register-system-ipc.ts（判定口径见 main/ffmpeg/ffmpeg-process.ts）
   getFfmpegStatus: (dir?: string) => invokeIpc('getFfmpegStatus', dir),
-  // 对端：main/ffmpeg/ffmpeg-download.ts，下载进度经 ffmpegDownloadProgress 回推
+  // 对端：main/ffmpeg/ffmpeg-download.ts（进度走 ffmpegDownloadProgress）
   downloadFfmpeg: () => invokeIpc('downloadFfmpeg'),
   onFfmpegDownloadProgress: (callback: (_progress: FfmpegDownloadProgress) => void) =>
     onIpc('ffmpegDownloadProgress', callback),
 
   // ===== 直播播放 =====
-  // 对端：main/ipc/register-stream-ipc.ts；业务实现在 main/stream.ts
+  // 对端：main/ipc/register-stream-ipc.ts（业务在 stream.ts）
   createLiveStream: (rtmpUrl: string, liveId: string) => invokeIpc('createLiveStream', rtmpUrl, liveId),
   stopLiveStream: (liveId: string) => invokeIpc('stopLiveStream', liveId),
 
   // ===== B 站直播弹幕 =====
-  // 对端：main/ipc/register-danmaku-ipc.ts；连接与订阅状态在 main/bilibili/danmaku-session.ts
+  // 对端：main/ipc/register-danmaku-ipc.ts（连接在 danmaku-session.ts）
   danmakuStart: (roomId: number) => invokeIpc('danmakuStart', roomId),
   danmakuStop: (roomId: number) => invokeIpc('danmakuStop', roomId),
-  // danmakuBatch 由 IpcEventMap 自动派生，此处必须实现以满足 satisfies mainAPI
   danmakuBatch: (callback: (_batch: DanmakuBatch) => void) =>
     onIpc('danmakuBatch', callback),
 
   // ===== 下载任务 =====
-  // 对端：main/ipc/register-task-ipc.ts，通用任务机制在 main/ffmpeg/register-ffmpeg-task.ts
+  // 对端：main/ipc/register-task-ipc.ts（通用机制在 register-ffmpeg-task.ts）
   downloadTaskStart: (url: string, filename: string, liveId: string) => invokeIpc('downloadTaskStart', url, filename, liveId),
-  // 任务已在主进程登记（广播给全部窗口）：其它窗口据此把它补进自己的任务列表
   downloadTaskStarted: (callback: (_snapshot: TaskSnapshot) => void) =>
     onIpc('downloadTaskStarted', callback),
   downloadTaskProgress: (callback: (_liveId: string, _time: string) => void) =>

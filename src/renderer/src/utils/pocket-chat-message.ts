@@ -1,18 +1,15 @@
 /**
  * 口袋48直播聊天室消息归一化（纯函数，node 环境可单测）。
  *
- * 聊天室消息经网易云信到达，字段是「多层 JSON 套字符串」：
- * 类型标识在 attach/custom 承载的业务扩展里（messageType），发送者资料在扩展的 user 字段里，
- * 且不同消息类型的扩展结构不一致 —— 参考社区实现（yk1z/yaya_msg 的解析规则）用 TS 重写，
- * 逐字段兜底后归一成四类：弹幕 / 礼物 / 系统 / 榜单。
- * 榜单（LIVEUPDATE）不进气泡层，由调用方路由到独立的榜单面板；同报文携带的实时在线人数
- * 与累计礼物流水经 liveOnline / liveAllMoney 透传，供播放器在线人数与榜单面板消费。
+ * 消息经网易云信到达，字段是「多层 JSON 套字符串」：类型标识（messageType）在 attach/custom
+ * 承载的业务扩展里，发送者资料在扩展的 user 字段里，且各类型的扩展结构不一致，需逐字段兜底。
+ * 归一成四类：弹幕 / 礼物 / 系统 / 榜单；榜单（LIVEUPDATE）不进气泡层，由调用方路由到榜单面板，
+ * 同报文的实时在线人数与累计礼物流水经 liveOnline / liveAllMoney 透传。
  *
- * 归一失败（无法识别类型且无文本）返回 null，调用方直接丢弃。
- * 下播（CLOSELIVE）与换流信号（INFORM_PULL_STREAM）同样不进气泡层，由宿主执行关播 / 重建。
+ * 归一失败（无法识别类型且无文本）返回 null，调用方丢弃；下播（CLOSELIVE）与换流信号
+ * （INFORM_PULL_STREAM）同样不进气泡层，由宿主执行关播 / 重建。
  */
 
-/** 归一后的聊天室消息 */
 export interface PocketChatMessage {
   kind: 'barrage' | 'gift' | 'system' | 'rank'
   /** 云信消息 ID（聊天室帧属性 1）；发送回执认领自发回推时按它精确比对 */
@@ -21,7 +18,6 @@ export interface PocketChatMessage {
   text: string
   /** 发送者昵称；系统消息为空串 */
   nick: string
-  /** 发送者 userId（可空） */
   userId: string
   /** 发送者等级（扩展 user.level）；服务端未给或为 0 时不携带 */
   level?: number
@@ -43,10 +39,8 @@ export interface PocketChatMessage {
 
 /**
  * 禁言/拉黑/踢出通知（DISABLE_SPEAK，对应官方 DisableNotify）。
- * 官方有两条通道（analysis_live_message_types.md §3.6）：
- * 消息版（云信聊天室，即本链路）只对 KITOUT 有动作——targetId==本人时提示+关播；
- * 通知版（CustomNotify）才对 MUTE/BLACK 有动作——提示+重取详情，但我们未订阅该通道。
- * 故消息版照单全收：服务端若双通道下发，禁言/拉黑同样生效（无害冗余）。
+ * 官方有两条通道：消息版（本链路）只对 KITOUT 有动作，通知版（CustomNotify）才对 MUTE/BLACK
+ * 有动作，但我们未订阅该通道 —— 故消息版照单全收，服务端若双通道下发，禁言/拉黑同样生效（无害冗余）。
  * 门控放宿主：管理员操作需与房主 userId 比对，踢出需与本人 userId 比对
  */
 export interface PocketDisableNotice {
@@ -76,9 +70,9 @@ const BARRAGE_NOTIFY_PREFIX = 'BARRAGE_NOTIFY'
 const GIFT_PREFIXES = ['PRESENT_', 'GIFT_']
 
 /**
- * 连麦/PK 消息类型（官方 z7/a 门禁集合 + 类型表，共 14 类）：由 cohost 模块消费，
- * 官方明确不进聊天列表。我们不做连麦 UI，除 INFORM_PULL_STREAM（换流信号，
- * 宿主拿它拉详情重建）外全部静默丢弃，避免兜底分支把它们刷成系统气泡
+ * 连麦/PK 消息类型（官方 z7/a 门禁集合 + 类型表，共 14 类）：官方明确不进聊天列表，
+ * 除 INFORM_PULL_STREAM（换流信号，宿主拿它拉详情重建）外全部静默丢弃，
+ * 避免兜底分支把它们刷成系统气泡
  */
 const COHOST_SILENT_TYPES = new Set([
   'MICROPHONE_CONNECTION_AGREE_V2',
@@ -97,9 +91,8 @@ const COHOST_SILENT_TYPES = new Set([
 ])
 
 /**
- * 解析 DISABLE_SPEAK 的禁言/拉黑/踢出通知：opType / operatorType / operatorId / targetId。
- * 字段与 messageType 同源平铺在 custom JSON（官方 AppIMMessage 同名字段）。
- * opType 缺失保守按禁言；targetId 缺失为空串，由宿主按本人兜底
+ * 解析 DISABLE_SPEAK 通知：opType / operatorType / operatorId / targetId 平铺在 custom JSON
+ * （官方 AppIMMessage 同名字段）。opType 缺失保守按禁言；targetId 缺失为空串，由宿主按本人兜底
  */
 function extractDisableNotice(extension: Record<string, unknown>): PocketDisableNotice {
   const rawOp = toFiniteCount(extension.opType ?? extension.op_type)
@@ -130,14 +123,13 @@ export function extractRankUsers(extension: Record<string, unknown>): PocketRank
       continue
     const user = (entry as Record<string, unknown>).user
     const profile = parseJson(user) || (user && typeof user === 'object' ? user as Record<string, unknown> : null) || {}
-    // userId 等 ID 字段服务端时而是数字，str() 只收字符串会丢值，必须宽松转换
     const userId = strLoose(profile.userId) || strLoose((entry as Record<string, unknown>).userId)
     const userName = strLoose(profile.userName) || strLoose(profile.nickName) || strLoose(profile.nickname)
-    // 头像字段候选：榜单条目实测为 userAvatar（2026-10-14 报文），其余为历史兜底
+    // 头像候选：实测 userAvatar（2026-10-14 报文），其余为历史兜底
     const avatar = str(profile.userAvatar) || str(profile.avatar) || str(profile.headerUrl)
       || str(profile.uImg) || str(profile.userImg) || str(profile.imgUrl)
       || str(profile.headImg) || str(profile.avatarUrl)
-    // level 在条目的 user 里，money 在条目顶层（2026-10 报文：{"user":{...,"level":13},"money":20}）
+    // level 在 user 里、money 在条目顶层（2026-10 报文）
     const level = Number(profile.level ?? 0) || 0
     const money = Number((entry as Record<string, unknown>).money ?? 0) || 0
     if (userName || userId)
@@ -172,7 +164,7 @@ function parseJson(value: unknown): Record<string, unknown> | null {
 }
 
 /**
- * 合并解析消息的业务扩展字段：SDK 不同消息类型把扩展放在不同属性
+ * 合并解析业务扩展字段：SDK 不同消息类型把扩展放在不同属性
  * （attach / custom / remoteExtension / msg_attach_ …），逐候选合并、再展开一层嵌套。
  */
 export function parseMessageExtension(msg: Record<string, unknown>): Record<string, unknown> {
@@ -204,9 +196,7 @@ function str(value: unknown): string {
 }
 
 /**
- * 宽松取字符串：数字等标量也转字符串。
- * 服务端 ID 类字段（userId 等）在 JSON 里时而是数字时而是字符串，
- * str() 只收字符串会把数字丢成空串，ID 字段一律走这里。
+ * 宽松取字符串：数字等标量也转字符串。ID 类字段时而是数字，str() 只收字符串会丢值。
  */
 function strLoose(value: unknown): string {
   if (value === null || value === undefined)
@@ -219,9 +209,8 @@ function strLoose(value: unknown): string {
 }
 
 /**
- * 提取发送者资料：扩展的 user 字段优先，SDK 自带的 fromNick 兜底。
- * 口袋的消息用户字段是 userName（如进场/LIVEUPDATE），弹幕扩展是 nickName，逐级兜底；
- * level 为用户等级（官方 App 发消息时自带），取不到为 0；avatar 为头像相对/完整路径
+ * 提取发送者资料：扩展 user 优先，SDK 的 fromNick 兜底；昵称字段 userName（进场/LIVEUPDATE）
+ * 与 nickName（弹幕）逐级兜底，level / avatar 取不到为 0 / 空。
  */
 function extractUser(msg: Record<string, unknown>, extension: Record<string, unknown>): { nick: string, userId: string, level: number, avatar: string } {
   const user = parseJson(extension.user) || (extension.user as Record<string, unknown> | null) || {}
@@ -237,7 +226,6 @@ function extractUser(msg: Record<string, unknown>, extension: Record<string, unk
   }
 }
 
-/** 礼物信息（名称与数量），逐字段兜底 */
 function extractGift(extension: Record<string, unknown>): { name: string, num: number } {
   const giftInfo = parseJson(extension.giftInfo) || parseJson(extension.presentInfo)
     || parseJson(extension.present) || parseJson(extension.gift) || {}
@@ -275,8 +263,7 @@ function extractBarrageText(msg: Record<string, unknown>, extension: Record<stri
 
 /**
  * 归一一条聊天室消息。
- * @param msg SDK 消息对象（未知形状，按字段探测）
- * @param liveId 直播 ID：扩展带 sourceId/liveId 时用于过滤跨直播间串扰；缺省不校验
+ * liveId 有值时用它过滤跨直播间串扰：扩展带 sourceId/liveId 且与 liveId 不等时丢弃。
  */
 function normalizePocketMessage(
   msg: Record<string, unknown>,
@@ -287,15 +274,13 @@ function normalizePocketMessage(
   const extension = parseMessageExtension(msg)
   const messageType = (str(extension.messageType) || str(extension.msgType) || str(extension.type))
     .toUpperCase()
-
   // 跨直播间串扰过滤：两侧都带 id 且不相等时丢弃（任一侧缺省视为同房间）
   const expected = liveId ? String(liveId) : ''
   const sourceId = str(extension.sourceId) || str(extension.liveId)
   if (expected && sourceId && sourceId !== expected)
     return null
 
-  // 连麦/PK 换流信号：官方直接换流地址；我们的推流地址主体不变、token 变，
-  // 故只当「拉详情换 token」的触发器，报文里的 pullStream 字段不采信
+  // 换流信号：我们只拿它当「拉详情换 token」的触发器，报文里的 pullStream 字段不采信
   if (messageType === 'INFORM_PULL_STREAM')
     return { kind: 'system', text: '', nick: '', userId: '', liveRestream: true }
 
@@ -306,16 +291,16 @@ function normalizePocketMessage(
   if (messageType === 'CLOSELIVE')
     return { kind: 'system', text: '直播已结束', nick: '', userId: '', liveEnd: true }
 
-  // 被禁言/拉黑/踢出：官方消息版只对踢出有动作，禁言/拉黑在通知版；两条通道的行为
-  // 都由 disableSpeak 标记上抛给宿主门控后执行，消息本身不进气泡层
+  // 禁言/拉黑/踢出：消息版只对踢出有动作，禁言/拉黑在通知版；两条通道都由 disableSpeak
+  // 标记上抛给宿主门控，消息本身不进气泡层
   if (messageType === 'DISABLE_SPEAK') {
     const notice = extractDisableNotice(extension)
     const text = notice.op === 2 ? '你已被拉黑' : notice.op === 3 ? '你已经被踢出直播间' : '你已被禁言'
     return { kind: 'system', text, nick: '', userId: '', disableSpeak: notice }
   }
 
-  // 互动榜单变化：不进气泡层（高频），由宿主路由到右上角榜单面板。
-  // online / allMoney 与 topList 同报文但可独立变化：无榜单但有实时字段时仍要下发
+  // 互动榜单：不进气泡层（高频），由宿主路由到榜单面板；online / allMoney 与 topList 同报文
+  // 但可独立变化，无榜单但有实时字段时仍要下发
   if (messageType === 'LIVEUPDATE') {
     const rankUsers = extractRankUsers(extension)
     const stats = extractLiveUpdateStats(extension)
@@ -324,8 +309,7 @@ function normalizePocketMessage(
     return { kind: 'rank', text: '', nick: '', userId: '', rankUsers, liveOnline: stats.online, liveAllMoney: stats.allMoney }
   }
 
-  // 进场提示：liveIntoPromptDescribe 即描述语（如「进入了房间」），用户在扩展 user 字段。
-  // 昵称放 nick 字段（渲染层作作者前缀样式），正文只留动作描述
+  // 进场提示：liveIntoPromptDescribe 即描述语，昵称放 nick 作作者前缀，正文只留动作
   const intoDescribe = str(extension.liveIntoPromptDescribe)
   if (intoDescribe) {
     const intoUser = extractUser(msg, extension)
@@ -347,7 +331,6 @@ function normalizePocketMessage(
     const gift = extractGift(extension)
     return {
       kind: 'gift',
-      // 昵称放 nick 字段作作者前缀（渲染层按消息类型着色），正文只留动作
       text: `赠送 ${gift.num} × 「${gift.name}」🎁`,
       nick: user.nick || '用户',
       userId: user.userId,
@@ -356,8 +339,8 @@ function normalizePocketMessage(
     }
   }
 
-  // 富文本通知横幅（如 BARRAGE_NOTIFY_2023）：以 BARRAGE_ 开头但正文是 HTML 欢迎语，
-  // 剥离标签后按系统消息上屏；nick 置空避免与正文里自带的昵称重复
+  // 富文本横幅（如 BARRAGE_NOTIFY_2023）：BARRAGE_ 开头但正文是 HTML，剥标签后按系统消息上屏；
+  // nick 置空避免与正文里自带的昵称重复
   if (messageType.startsWith(BARRAGE_NOTIFY_PREFIX)) {
     const text = stripHtmlText(extractBarrageText(msg, extension))
     if (!text)
@@ -380,8 +363,7 @@ function normalizePocketMessage(
     return { kind: 'barrage', text, nick: user.nick, userId: user.userId, level: user.level || undefined, avatar: user.avatar || undefined }
   }
 
-  // 未知类型的兜底（尽量参考显示）：带正文的以系统气泡上屏（用户接受噪音），
-  // 昵称放 nick 字段作作者前缀，与进场消息同款式；完全无文本则无处可显，只能丢弃
+  // 未知类型兜底：带正文的以系统气泡上屏（用户接受噪音），完全无文本只能丢弃
   const fallbackText = extractBarrageText(msg, extension)
   if (!fallbackText)
     return null
@@ -396,9 +378,7 @@ function normalizePocketMessage(
 }
 
 /**
- * 归一入口：补上消息 ID（`uuid`）。
- * 各分支只关心业务字段、与 ID 无关，故统一在这里贴一次；
- * 发送端认领自己那条回推时要靠它（见 isSelfEcho）。
+ * 归一入口：补上消息 ID（`uuid`，发送端认领自己那条回推时要靠它，见 isSelfEcho）。
  */
 export function normalizePocketChatMessage(
   msg: Record<string, unknown>,
@@ -421,13 +401,12 @@ export interface SelfEchoClaim {
 }
 
 /**
- * 判断一条到达的聊天室消息是不是「自己刚发的那条」的回推。
+ * 判断到达的消息是否「自己刚发的那条」的回推。
  *
- * 只比正文会误吞别人的消息：直播间里「666」「哈哈哈哈」撞车极常见，
- * 撞上就会把对方那条静默丢弃、并把气泡记在自己名下。
- * 因此按强度依次比对：
+ * 只比正文会误吞别人的消息（「666」「哈哈哈哈」撞车极常见，撞上就把对方那条静默丢弃、
+ * 气泡记在自己名下），故按强度依次比对：
  * 1. 消息 ID 相同（服务端回推沿用发送时的 ID）—— 唯一确定，正文被改写也认；
- * 2. ID 对不上时退回「正文相同 **且** 双方 userId 都有值并相等」—— 确认是同一账号再认领；
+ * 2. ID 对不上时退回「正文相同 **且** 双方 userId 都有值并相等」；
  * 3. 其余（缺 ID 或缺 userId）一律不认领：宁可自己那条回显两次，也不吞别人的消息。
  */
 export function isSelfEcho(

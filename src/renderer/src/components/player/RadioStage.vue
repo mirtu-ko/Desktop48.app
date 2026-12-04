@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
  * 电台舞台：轮播封面铺满 + 隐藏 audio 媒体源，LivePlayer / PlaybackPlayer 共用。
- * audio 元素本体经 `audio` 事件回传（挂载时元素、卸载时 null），
- * 由父级挂 mpegts / hls 播放会话；播控交互统一走 MiniControls。
+ * audio 元素本体经 `audio` 事件回传（挂载时元素、卸载时 null），由父级挂 mpegts / hls 播放会话；
+ * 播控交互统一走 MiniControls。
  */
 withDefaults(defineProps<{
   /** 轮播图 URL 列表 */
@@ -23,7 +23,7 @@ const emit = defineEmits<{
   volumechange: [event: Event]
 }>()
 
-// 模板函数 ref：挂载回传元素、卸载回传 null，父级无需持有组件实例
+// 函数 ref：挂载/卸载由 Vue 自己调回调，父级无需持有组件实例
 function setAudioRef(el: unknown) {
   emit('audio', el instanceof HTMLAudioElement ? el : null)
 }
@@ -44,7 +44,6 @@ function setAudioRef(el: unknown) {
         </el-carousel-item>
       </el-carousel>
     </div>
-    <!-- 音频仅作媒体源，不渲染原生控件（播控走 MiniControls） -->
     <audio
       :ref="setAudioRef"
       class="audio-player"
@@ -79,7 +78,7 @@ function setAudioRef(el: unknown) {
   height: 100%;
 }
 
-/* 封面铺满：object-fit: cover 裁边填充 */
+/* 轮播项摆满容器（不自行裁切）：图由全局 .media-fill 的 object-fit: cover 裁边填充 */
 :deep(.el-carousel__item) {
   display: flex;
   flex-direction: column;

@@ -1,13 +1,13 @@
 /**
- * 口袋48直播聊天室弹幕会话（主进程持有 TCP 长连接，协议见 nim-chatroom.ts）。
+ * 口袋48直播弹幕会话（主进程持有 TCP 长连接，协议见 nim-chatroom.ts）。
  *
  * 与 B 站弹幕（bilibili/danmaku-session.ts）同一套「会话 + 订阅者」模式：
- * 同一聊天室多个窗口共用一条连接，渲染层按 chatroomId 过滤事件批次。
- * 凭据（accid + imToken）与常量 appKey 由主进程内部取用，渲染层接触不到。
+ * 同房间多窗口共用一条连接，渲染层按 chatroomId 过滤。
+ * 凭据（accid + imToken）与 appKey 只留主进程，渲染层接触不到。
  *
- * 进房身份恒为塞纳河48 客户端（`nimIdentity()`，与 HTTP 同源）：会话建立时取一次并写入
- * 客户端，此后该连接不再变。登录态变更（登出 / 换号）时由 `resetPocketDanmakuSessions`
- * 断开旧会话，避免已删 token 的连接残留。
+ * 进房身份恒为塞纳河48 客户端（`nimIdentity()`，与 HTTP 同源），建会话时取一次。
+ * 登录态变更（登出 / 换号）时由 `resetPocketDanmakuSessions` 断开旧会话，
+ * 避免已删 token 的连接残留。
  */
 import type { PocketDanmakuStatus, PocketRawChatMessage } from '@preload/ipc-contract'
 import type { WebContents } from 'electron'
@@ -22,16 +22,16 @@ interface PocketDanmakuSession {
   chatroomId: string
   liveId: string
   client: NimChatroomClient
-  /** 订阅窗口 → destroyed 兜底钩子（显式退订时须同步摘除，避免监听累积） */
+  /** 订阅窗口 → destroyed 兜底钩子（显式退订须同步摘除，避免监听累积） */
   subscribers: Map<WebContents, () => void>
   /** 待发消息（攒批下发，见 queueMessage） */
   pending: PocketRawChatMessage[]
   flushTimer: ReturnType<typeof setTimeout> | null
 }
 
-/** 攒批下发间隔：与 B 站弹幕一致（bilibili/danmaku-session.ts:41），逐条 IPC 在热门房间会打爆渲染层 */
+/** 攒批下发间隔（同 bilibili/danmaku-session.ts），逐条 IPC 在热门房间会打爆渲染层 */
 const BATCH_INTERVAL_MS = 150
-/** 待发队列上限：渲染层异常慢时丢最旧的，B 站弹幕过期即无意义 */
+/** 待发队列上限：渲染层异常慢时丢最旧的（弹幕过期即无意义） */
 const MAX_PENDING_MESSAGES = 200
 
 const sessions = new Map<string, PocketDanmakuSession>()
@@ -44,8 +44,8 @@ function pushStatus(session: PocketDanmakuSession, status: PocketDanmakuStatus, 
 }
 
 /**
- * 消息入队并安排一次下发：同一 150 ms 窗口内到的一批消息合成一个 IPC 事件。
- * 渲染层侧契约不变（`kind: 'messages'` + `items` 数组，pocket-chatroom.ts 本就按数组遍历）。
+ * 消息入队并安排一次下发：同一 150 ms 窗口内的消息合成一个 IPC 事件。
+ * 渲染层契约不变（`kind: 'messages'` + `items` 数组）。
  */
 function queueMessage(session: PocketDanmakuSession, message: PocketRawChatMessage): void {
   session.pending.push(message)
@@ -84,12 +84,12 @@ function subscribe(session: PocketDanmakuSession, sender: WebContents): void {
     return
   const hook = () => handlePocketDanmakuStop(session.chatroomId, sender)
   session.subscribers.set(sender, hook)
-  // 播放窗关闭走 destroy()，不触发渲染层退订：随 webContents 销毁兜底清理
+  // 播放窗关闭走 destroy()，不触发退订：随 webContents 销毁兜底清理
   sender.once('destroyed', hook)
 }
 
 function disposeSession(session: PocketDanmakuSession): void {
-  // 停会话时把待发消息一并丢掉：窗口即将关闭 / 连接已作废，迟到的弹幕没有接收方
+  // 待发消息一并丢掉：窗口即将关闭 / 连接已作废，迟到的弹幕没有接收方
   if (session.flushTimer) {
     clearTimeout(session.flushTimer)
     session.flushTimer = null
@@ -104,7 +104,7 @@ function disposeSession(session: PocketDanmakuSession): void {
 }
 
 /**
- * 起一个聊天室会话并登记订阅者。会话已存在时只追加订阅。
+ * 起一个聊天室会话并登记订阅者；已存在时只追加订阅。
  * 返回 false 表示无法起会话（未登录 / 凭据失效 / 参数无效），渲染层据此报终态。
  */
 export async function handlePocketDanmakuStart(chatroomId: string, liveId: string, sender: WebContents): Promise<boolean> {
@@ -130,9 +130,8 @@ export async function handlePocketDanmakuStart(chatroomId: string, liveId: strin
   // 等待凭据期间窗口可能已被关闭
   if (sender.isDestroyed())
     return false
-  // 等待凭据期间同一聊天室可能已被并发 start 建好会话（两个窗口同时打开同一直播）：
-  // 直接订阅已有会话。不拦这一下的话两条连接都会建起来，后写的覆盖前一条，
-  // 前一条会话永驻泄漏（没人再能引用它来停）
+  // 等凭据期间可能已有并发 start 建好会话（两个窗口同时打开同一直播）：直接订阅。
+  // 否则两条连接都建起来，前一条泄漏（没人能再引用它去停）
   const racing = sessions.get(roomKey)
   if (racing) {
     subscribe(racing, sender)
@@ -155,7 +154,6 @@ export async function handlePocketDanmakuStart(chatroomId: string, liveId: strin
     account: credentials.accid,
     token: credentials.token,
     roomId: roomKey,
-    // 云信身份与 HTTP 请求同源（塞纳河48 APK），建会话时取一次
     nim: nimIdentity(),
     onConnected: () => {
       debug(`[pocket-danmaku] 聊天室 ${roomKey} 已进入`)
@@ -175,18 +173,16 @@ export async function handlePocketDanmakuStart(chatroomId: string, liveId: strin
     pushStatus(session, 'disconnected', err.message)
     if (sessions.get(roomKey) === session)
       sessions.delete(roomKey)
-    // 失败会话同样要走完整清理：摘掉订阅者的 destroyed 监听再销毁 client，
-    // 否则同窗口重试会重复挂 hook，且旧 hook 在窗口销毁时会按 chatroomId 命中新会话
+    // 失败会话也要走完整清理：摘掉 destroyed 监听再销毁 client，否则同窗口重试会重复挂 hook，
+    // 旧 hook 还会按 chatroomId 命中新会话
     disposeSession(session)
   })
   return true
 }
 
 /**
- * 拼发送弹幕用的发送者特征：账号资料（user/info/reload 快照，含等级 / 徽章）
- * + 客户端事实（fromApp / 版本 / 机型，与 HTTP 头同源）。
- * 放在发送时取而非建会话时取：资料接口是 HTTP，不能拖慢进房；
- * `getRoomSenderProfile` 自己会缓存，连续发送不会重复请求。
+ * 拼发送者特征：账号资料（user/info/reload 快照）+ 客户端事实（fromApp / 版本 / 机型，与 HTTP 头同源）。
+ * 放在发送时取而非建会话时：资料接口是 HTTP，不能拖慢进房；`getRoomSenderProfile` 自带缓存。
  */
 async function buildChatroomSender(): Promise<ChatroomSender> {
   const info = POCKET_CLIENT.appInfo(pocketDeviceId())
@@ -228,7 +224,7 @@ export async function handlePocketDanmakuSend(chatroomId: string, liveId: string
 
 /** 退订某聊天室；最后一个订阅者离开时断开连接 */
 export function handlePocketDanmakuStop(chatroomId: string, sender: WebContents): void {
-  // 键归一与 handlePocketDanmakuStart 一致：不 trim 会键不对称，永远退订不掉
+  // 键归一与 start 一致：不 trim 会键不对称，永远退订不掉
   const roomKey = String(chatroomId || '').trim()
   const session = sessions.get(roomKey)
   if (!session || !detachSubscriber(session, sender))
@@ -241,10 +237,9 @@ export function handlePocketDanmakuStop(chatroomId: string, sender: WebContents)
 }
 
 /**
- * 登录态变更（登出 / 换号）时断开全部会话并告知订阅者：旧连接用的是已作废的 token，
- * 继续挂着只会收到「已过期」，不该沿用。渲染层收到 disconnected 后重开浮窗即会以新凭证重新参会。
- * 与 `cleanupPocketDanmakuSessions` 的分工：那个用于应用退出——窗口即将销毁，
- * 既不该也没必要再发 IPC。
+ * 登录态变更时断开全部会话并告知订阅者：旧连接用的是作废 token，继续挂着只会收到「已过期」；
+ * 渲染层收到 disconnected 重开浮窗即会以新凭证重连。与 `cleanupPocketDanmakuSessions` 的分工：
+ * 后者用于应用退出，窗口即将销毁，不再发 IPC。
  */
 export function resetPocketDanmakuSessions(): void {
   for (const session of sessions.values()) {
@@ -254,7 +249,7 @@ export function resetPocketDanmakuSessions(): void {
   sessions.clear()
 }
 
-/** 应用退出前清理全部会话；由 app.ts 的 before-quit 显式调用 */
+/** 应用退出前清理全部会话；由 app.ts 的 before-quit 调用 */
 export function cleanupPocketDanmakuSessions(): void {
   for (const session of sessions.values())
     disposeSession(session)

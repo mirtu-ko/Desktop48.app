@@ -31,11 +31,7 @@ import { wireWindowStateEvents } from './window/window-events'
 /** Chromium 磁盘缓存硬上限（淘汰口径见 cache-storage.ts）；必须在 app ready 前设置 */
 app.commandLine.appendSwitch('disk-cache-size', String(DISK_CACHE_LIMIT_BYTES))
 
-/**
- * 下载目录的系统默认值。Electron 的标准路径按当前平台解析：
- * Windows 常见为 `C:\Users\<user>\Downloads`，macOS/Linux 也使用各自的用户下载目录。
- * getPath 在个别早期环境可能不可用时返回空串，仍由启动前的环境校验兜底。
- */
+/** 下载目录的系统默认值（按平台解析）；getPath 个别环境会返回空串，由启动前环境校验兜底 */
 function defaultDownloadDirectory(): string {
   try {
     return app.getPath('downloads')
@@ -50,8 +46,7 @@ function defaultDownloadDirectory(): string {
 // 配置（app-config.json）与成员库（database.json）分开存放：改设置不再重写整库。
 const database = Database.instance()
 database.init()
-// 升级迁移：旧版本把配置存在 database.json 的 config 字段里，先写新文件，成功后再清旧字段。
-// ConfigStore.init 在 app-config.json 已存在时忽略 legacy，重复启动不会用旧值覆盖新值。
+// 升级迁移：先写新文件成功后再清旧字段；app-config.json 已存在时 ConfigStore 忽略 legacy，重复启动不会用旧值覆盖新值。
 ConfigStore.instance().init({ downloadDirectory: defaultDownloadDirectory() }, database.takeLegacyConfig())
 database.dropLegacyConfig()
 registerAllIPC()
@@ -64,10 +59,7 @@ log('[app.ts] Electron 版本:', process.versions.electron)
 log('[app.ts] Node.js 版本:', process.versions.node)
 log('[app.ts] Chromium 版本:', process.versions.chrome)
 
-/**
- * 开发环境渲染页自身的 origin（ELECTRON_RENDERER_URL）；生产环境为空串。
- * 进程内不变，模块加载时算一次。
- */
+/** 开发环境渲染页自身的 origin（ELECTRON_RENDERER_URL），生产环境为空串；进程内不变，模块加载时算一次 */
 const devRendererOrigin = (() => {
   const url = process.env.ELECTRON_RENDERER_URL
   if (!is.dev || !url)
@@ -98,8 +90,8 @@ let mainWindow: BrowserWindow | null = null
 let isQuitting = false
 
 /**
- * 是否把主窗口「关闭」转为隐藏到托盘：Windows 由 trayOnClose 开关决定；
- * macOS 菜单栏常驻，关窗即隐藏（与系统里点关闭不退出应用的习惯一致）；其余平台不拦截。
+ * 是否把主窗口「关闭」转为隐藏到托盘：Windows 由 trayOnClose 开关决定，
+ * macOS 菜单栏常驻关窗即隐藏，其余平台不拦截。
  */
 function shouldHideToTray(): boolean {
   if (isQuitting)
@@ -128,9 +120,7 @@ function showMainWindow(): BrowserWindow | null {
   return win
 }
 
-/**
- * 托盘点未读房间：先唤回主窗口，再让渲染层切到房间页定位该成员。
- */
+/** 托盘点未读房间：先唤回主窗口，再让渲染层切到房间页定位该成员 */
 function openRoomFromTray(userId: number): void {
   const win = showMainWindow()
   if (!win)
@@ -153,8 +143,7 @@ function openRoomFromTray(userId: number): void {
 }
 
 /**
- * 窗口图标按平台取不同图稿：Windows 用与安装包 exe 同一份多尺寸 ico（满幅、16~256 各档齐全），
- * macOS / Linux 用带留白的方形图稿（Dock 侧自带留白，满幅图稿会顶格）。
+ * 窗口图标按平台取不同图稿：Windows 用与安装包 exe 同源的多尺寸 ico（满幅、16~256 齐全），macOS / Linux 用带留白的图稿。
  * resources/icon.png 是 macOS 图稿，直接给 Windows 用会让任务栏图标整体缩小约 19%。
  */
 const appIcon = process.platform === 'win32' ? iconWin : icon
@@ -164,7 +153,6 @@ function createWindow(): void {
   const { workArea } = screen.getPrimaryDisplay()
   const bounds = computeWindowBounds(workArea)
   const { x, y } = centerWindow(workArea, bounds)
-  // 创建浏览器窗口。
   const win = new BrowserWindow({
     width: bounds.width,
     height: bounds.height,
@@ -183,16 +171,15 @@ function createWindow(): void {
   })
   mainWindow = win
 
-  // 托盘 / 菜单栏常驻：关闭主窗口时隐藏（不销毁），退出流程中照常关闭。
-  // 只隐藏窗口，不切换程序坞显隐（TransformProcessType 会强制重排菜单栏）
+  // 托盘 / 菜单栏常驻：关闭主窗口时隐藏（不销毁），退出流程中照常关闭；只隐藏，不切程序坞显隐
+  // （TransformProcessType 会强制重排菜单栏）
   win.on('close', (event) => {
     if (shouldHideToTray()) {
       event.preventDefault()
       win.hide()
     }
   })
-  // 首帧只处理一次：dev 下 HMR full-reload 等场景可能再次派发 ready-to-show，
-  // 不能把已隐藏到托盘的窗口拉回，也不能把已不透明的窗口重播一遍透明淡入
+  // 首帧只处理一次：dev 下 HMR full-reload 等场景会再次派发 ready-to-show，不能把已隐藏的窗口拉回
   let shownOnce = false
   win.on('ready-to-show', () => {
     if (shownOnce)
@@ -202,8 +189,7 @@ function createWindow(): void {
     fadeInWindow(win)
     fadeOutSplashWindow()
   })
-  // 加载失败兜底：ready-to-show 永不到来，启动画面不能悬停在屏幕上（splash-window 内部另有超时安全网）。
-  // 只认主帧失败：子资源加载失败不应收起画面
+  // 加载失败兜底：ready-to-show 永不到来，启动画面不能悬停（splash-window 另有超时安全网）；只认主帧失败
   win.webContents.on('did-fail-load', (_event, _errorCode, errorDescription, _validatedURL, isMainFrame) => {
     if (!isMainFrame)
       return
@@ -217,27 +203,24 @@ function createWindow(): void {
     // 主窗口关闭即关闭所有独立播放窗，否则它们会让 window-all-closed 不触发、应用无法退出
     closeAllFloatWindows()
     // 播放窗被 destroy() 关闭，渲染端的 stopLiveStream 不会执行（destroy 不触发 unload），
-    // 转流进程靠 http-server 的连接关闭回收，但 streamSessions 里的条目会留下。
-    // macOS 关主窗口不退出应用 → before-quit 不触发 → 必须在这里清，否则条目一直残留。
-    // 幂等：Windows / Linux 上随后 before-quit 再清一次无害。
+    // 转流进程由 http-server 回收但条目会留下；macOS 关主窗口不退出 → before-quit 不触发，必须在这里清（幂等）。
     cleanupStreamSessions()
   })
   wireWindowStateEvents(win)
 
-  // 外链一律转系统浏览器：openExternal 会把 URL 交给操作系统的默认处理器，
-  // 因此必须限定协议——否则渲染层构造 file:// / smb:// 之类即可触发本地动作。
+  // 外链一律转系统浏览器：openExternal 会把 URL 交给系统的默认处理器，因此必须限定协议——
+  // 否则渲染层构造 file:// / smb:// 之类即可触发本地动作。
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url))
       void shell.openExternal(url)
     return { action: 'deny' }
   })
 
-  // setWindowOpenHandler 只管 window.open / target=_blank；同一窗口内的导航走 will-navigate。
-  // 应用内没有需要跟随的页面，任何外部导航都视为「离开应用」，拦下并转系统浏览器。
+  // setWindowOpenHandler 只管 window.open / target=_blank，同一窗口内的导航走 will-navigate；
+  // 应用内没有需要跟随的页面，任何外部导航都视为「离开应用」。
   win.webContents.on('will-navigate', (event, url) => {
-    // 开发环境页面自身就是 http://localhost:5173：整页刷新（HMR full-reload、⌘R）
-    // 同样触发本事件，拦下来会把应用自己的路由丢给系统浏览器——那里没有 preload，
-    // 只会得到一个空白页。同源导航必须放行，它不是「离开应用」。
+    // 开发环境页面自身就是 http://localhost:5173：整页刷新（HMR full-reload、⌘R）也触发本事件，
+    // 拦下来会把应用自己的路由丢给系统浏览器（那里没有 preload，只会得到空白页），同源导航必须放行。
     if (isRendererOrigin(url))
       return
     event.preventDefault()
@@ -245,8 +228,7 @@ function createWindow(): void {
       void shell.openExternal(url)
   })
 
-  // 基于 electron-vite CLI 的渲染进程热重载 (HMR)。
-  // 开发环境加载远程 URL，生产环境加载本地 HTML 文件。
+  // 开发环境加载远程 URL（electron-vite HMR），生产环境加载本地 HTML
   if (is.dev && process.env.ELECTRON_RENDERER_URL) {
     win.loadURL(process.env.ELECTRON_RENDERER_URL)
   }
@@ -267,15 +249,14 @@ function refitMainWindowToDisplay(): void {
     win.setBounds(next)
 }
 
-// 取当前可用主窗口；窗口已销毁时返回 null。
-// 导出供 ipc/register-float-window-ipc.ts 接线播放窗相关通道（窗口引用本身不跨模块共享）
+// 取当前可用主窗口（已销毁时返回 null）；导出供 ipc/register-float-window-ipc.ts 接线播放窗相关通道
 export function activeWindow(): BrowserWindow | null {
   if (mainWindow && !mainWindow.isDestroyed())
     return mainWindow
   return null
 }
 
-// 当运行第二个实例时，显示并聚焦已有主窗口（单实例锁在 index.ts 中已获取）
+// 运行第二个实例时显示并聚焦已有主窗口（单实例锁在 index.ts 中已获取）
 app.on('second-instance', () => {
   showMainWindow()
 })
@@ -284,8 +265,8 @@ app.whenReady().then(async () => {
   // 启动动画先行：覆盖凭证载入等异步阶段，主窗口就绪后由 ready-to-show 收尾
   showSplashWindow()
 
-  // 更新模块先就位：上次可能已经把包下好，本次启动就地静默装掉，用户看到的是「启动稍慢，直接是新版本」。
-  // 装成功时安装器接管进程，不再建窗口/托盘/轮询——否则会先闪一帧旧界面
+  // 更新模块先就位：上次可能已把包下好，本次启动就地静默装掉；装成功时安装器接管进程，
+  // 不再建窗口/托盘/轮询——否则会先闪一帧旧界面
   initUpdater()
   if (await startPendingInstall()) {
     closeSplashWindow()
@@ -295,7 +276,6 @@ app.whenReady().then(async () => {
   // 异步加密器在 ready 之后才初始化：先载入凭证，再开窗口与轮询，避免首个请求被判未登录
   await ensureAuthLoaded()
 
-  // 为 Windows 设置应用用户模型 ID。
   electronApp.setAppUserModelId('com.electron.desktop48')
 
   // dev 按 F12 开 DevTools、prod 屏蔽 Ctrl+R（electron-toolkit optimizer）
@@ -331,7 +311,6 @@ app.whenReady().then(async () => {
   scheduleStartupCheck()
 
   app.on('activate', () => {
-    // 点击 Dock / 任务栏图标恢复应用，统一走 showMainWindow
     showMainWindow()
   })
 }).catch((error) => {
@@ -357,7 +336,7 @@ app.on('before-quit', () => {
   // 进入退出流程：解除 close→hide 拦截并销毁托盘
   isQuitting = true
   // 成员名单 / 升格是防抖落盘的：退出前必须冲刷，否则窗口期（300 ms）内的改动会丢。
-  // 写失败（文件被占用等）也不能把退出流程炸掉：主进程未捕获异常会弹错误框并中断退出，此时已无处重试
+  // 写失败（文件被占用等）也不能把退出流程炸掉：主进程未捕获异常会弹错误框并中断退出。
   try {
     database.flush()
   }
@@ -366,7 +345,6 @@ app.on('before-quit', () => {
   }
   closeSplashWindow()
   destroyTray()
-  // 应用退出前统一清理独立播放窗 / 直播会话 / 转流进程 / 弹幕长连接
   closeAllFloatWindows()
   cleanupStreamSessions()
   stopLocalStreamServer()
@@ -379,9 +357,8 @@ app.on('before-quit', () => {
   releaseAllSleepBlockers()
 })
 
-// 阻止休眠：id 由主进程按 webContents 维护。
-// 渲染进程刷新或崩溃时它无法把 id 传回来，只能由主进程在 webContents 销毁时兜底释放，
-// 否则 blocker 会一直生效到应用退出。
+// 阻止休眠：id 由主进程按 webContents 维护——渲染进程刷新/崩溃时传不回 id，
+// 只能靠 webContents 销毁兜底释放，否则 blocker 会一直生效到应用退出。
 // 状态与释放逻辑归 app.ts 所有；ipc/register-window-ipc.ts 只负责把通道接到下面两个导出函数。
 const sleepBlockers = new Map<number, number>()
 

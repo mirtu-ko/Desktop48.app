@@ -2,15 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 /**
  * stores/member-directory：成员名录（按 userId 反查合并详情）的缓存与失效语义。
- *
- * 盯住五件事：
- * - 并发反查只发一次请求（直播页与回放页相继点开抽屉）；
- * - members-updated 只**作废**、不立刻重拉 —— 没人开抽屉时不白跑请求，
- *   且下一次反查拿到的是新资料（立刻重拉会赶在 member-tree 作废之前读走旧树）；
- * - 失败不留坏缓存；
- * - 反查键归一化：列表接口给 string、成员树给 number，脏值（'123abc'）判无效而不是截断成 123 误命中；
+ * - members-updated 只**作废**、不立刻重拉：没人开抽屉时不白跑请求；立刻重拉会赶在 member-tree 作废之前读走旧树。
+ * - 反查键归一化：列表接口给 string、成员树给 number，脏值（'123abc'）判无效而不是截断成 123 误命中。
  * - 官方账号索引（officialInfo）与成员名录互不污染：官方号（袋王）查得到且不进成员索引。
- *
  * store 状态在模块作用域，每个用例都 resetModules 后重新 import，拿到干净的单例。
  */
 
@@ -141,13 +135,12 @@ describe('成员名录的 userId 反查', () => {
       getAllMembers: async () => ({ allmembers: [] }),
     })
 
-    // parseInt('123abc') 会得到 123，命中「丙」——必须判为无效
+    // 用 parseInt 的话 '123abc' 会得到 123 命中「丙」——归一化必须判为无效（实现走 Number）
     expect(await store.findMemberByUserId('123abc')).toBeNull()
     expect(await store.findMemberByUserId('')).toBeNull()
     expect(await store.findMemberByUserId('   ')).toBeNull()
     expect(await store.findMemberByUserId(undefined)).toBeNull()
     expect(await store.findMemberByUserId(null)).toBeNull()
-    // 名录里查无此人（成员库未同步 / 官网独有的成员）
     expect(await store.findMemberByUserId('9002')).toBeNull()
   })
 })

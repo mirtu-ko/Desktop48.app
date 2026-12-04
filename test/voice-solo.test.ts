@@ -1,8 +1,7 @@
 /**
- * 语音条互斥（utils/voice-solo.ts）：全局同时只允许一条在播。
- *
- * 这条链路的原始 bug 是「暂停器存在 <script setup> 顶层」——每个实例一份，
- * 后点的语音条停不掉先点的。本测试盯住两件事：抢占是否真停了旧的、让位是否会误伤新的。
+ * 语音条互斥（utils/voice-solo.ts）：全局同时只允许一条在播。原始 bug 是「暂停器存在
+ * <script setup> 顶层」——每实例一份，后点的停不掉先点的。盯两件事：抢占是否真停了旧的、
+ * 让位是否会误伤新的。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { claimVoiceSlot, releaseVoiceSlot } from '../src/renderer/src/utils/voice-solo'

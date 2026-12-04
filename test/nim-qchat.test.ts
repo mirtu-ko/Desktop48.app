@@ -36,7 +36,6 @@ function readVarintAt(buffer: Buffer, offset: number): { value: number, size: nu
   throw new Error('varint 越界（测试数据损坏）')
 }
 
-/** 从 offset 处解一个属性表，返回 props 与占用长度 */
 function parsePropsAt(buffer: Buffer, offset: number): { props: Map<number, string>, size: number } {
   const count = readVarintAt(buffer, offset)
   let cursor = offset + count.size
@@ -111,7 +110,6 @@ describe('nim-qchat / 发送属性表（24/10）', () => {
     expect(properties[11]).toBeUndefined()
     expect(properties[12]).toBe(base.ext)
     expect(properties[13]).toBe(base.msgIdClient)
-    // 开关位恒开（镜像参考实现）
     expect(properties[20]).toBe(0)
     expect(properties[21]).toBe('QChat')
     expect(properties[100]).toBe(1)
@@ -277,7 +275,6 @@ describe('nim-qchat / 编解码互通', () => {
 
     expect(decoded.get(1)?.toString()).toBe('999')
     expect(decoded.get(10)?.toString()).toBe('互通验证')
-    // 空值属性在编码时被跳过，与构造侧一致
     expect(decoded.has(11)).toBe(false)
   })
 })

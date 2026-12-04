@@ -11,13 +11,13 @@ const props = defineProps<{
   item: LiveListItemView
   /** 刷新版本号：封面失败后换版本号才会重试，成功的一直用原地址 */
   imageVersion?: number | string
-  /** 是否被关注成员的直播：为 true 时整卡金色描边高亮，右上角标「已关注」胶囊 */
+  /** 是否被关注成员的直播：整卡金色描边高亮 + 右上角「已关注」胶囊 */
   followed?: boolean
   /** 日期写法：relative 用于直播页空态「打发时间」区，默认保留完整时间戳 */
   dateMode?: 'absolute' | 'relative'
 }>()
 
-/** 点击成员名：交给列表页打开成员详情抽屉（卡片点击是播放，故模板上 .stop） */
+/** 点击成员名：交给列表页打开成员详情抽屉 */
 const emit = defineEmits<{ selectMember: [userId: string] }>()
 
 /** 相对写法解析失败时回退完整时间戳；悬停仍可看到精确时间（见模板 title） */
@@ -39,7 +39,6 @@ const team = computed(() =>
   displayTeamOf(props.item.userInfo.userId, props.item.member?.teamName, props.item.member?.teamColor),
 )
 
-// 直播类型角标：直播 / 录屏 / 电台
 const liveBadge = computed(() => {
   if (props.item.liveType === 1) {
     return props.item.liveMode === 1
@@ -73,7 +72,7 @@ const liveBadge = computed(() => {
         </template>
       </el-image>
       <span class="live-badge" :class="`live-badge--${liveBadge.type}`">{{ liveBadge.text }}</span>
-      <!-- 在线人数：列表接口 onlineUserNum 快照，零额外请求；回放条目无此字段自动不显示 -->
+      <!-- 在线人数：列表接口 onlineUserNum 快照，零额外请求；回放条目无此字段 -->
       <span
         v-if="item.onlineUserNum && item.onlineUserNum > 0"
         class="online-badge"
@@ -85,7 +84,7 @@ const liveBadge = computed(() => {
       <span v-if="item.duration" class="duration-badge" :title="`直播时长 ${item.duration}`">
         {{ item.duration }}
       </span>
-      <!-- 关注标识：封面右上角「已关注」胶囊角标；卡片同时有金色描边与淡金底染（未关注无此标记） -->
+      <!-- 关注标识：与整卡金色描边/底染配套，未关注时不渲染 -->
       <span v-if="followed" class="follow-badge" title="已关注成员 · 优先展示">
         <el-icon :size="12"><StarFilled /></el-icon>
         <span>已关注</span>
@@ -98,8 +97,8 @@ const liveBadge = computed(() => {
       </p>
       <div class="member-info">
         <div class="member-main">
-          <!-- 成员名可点开详情抽屉；点击不冒泡，否则连带触发卡片播放。
-               抽屉内的操作键盘可达，故入口本身必须是 button 而非裸 span。 -->
+          <!-- 成员名可点开详情抽屉；点击不冒泡（否则连带触发卡片播放）。
+               抽屉内的操作要键盘可达，入口必须是 button 而非裸 span。 -->
           <button
             type="button"
             class="nickname ellipsis"
@@ -151,7 +150,7 @@ const liveBadge = computed(() => {
     }
   }
 
-  /* 关注卡高亮：整卡金色描边 + 轻发光 + 底部淡金底染（比角落单颗星更醒目） */
+  /* 关注卡高亮：金色描边 + 轻发光 + 底部淡金底染 */
   &.live-card--followed {
     --fb-color: var(--color-follow);
 
@@ -212,7 +211,7 @@ const liveBadge = computed(() => {
     }
   }
 
-  /* 时长角标：录播卡片封面右下角半透明黑底，避免遮挡左上角类型与右上角关注标 */
+  /* 时长角标：封面右下角半透明黑底，不遮左上角类型与右上角关注标 */
   .duration-badge {
     position: absolute;
     right: 8px;
@@ -227,7 +226,7 @@ const liveBadge = computed(() => {
     backdrop-filter: blur(4px);
   }
 
-  /* 在线人数：封面左下角（时长在右下、已关注在右上，互不遮挡）；黑底白字同时长角标 */
+  /* 在线人数：封面左下角（时长在右下、已关注在右上，互不遮挡） */
   .online-badge {
     position: absolute;
     left: 8px;
@@ -246,7 +245,6 @@ const liveBadge = computed(() => {
     backdrop-filter: blur(4px);
   }
 
-  /* 关注标识：封面右上角「已关注」胶囊，配合整卡金色描边/底染，扫一眼即可认出关注成员 */
   .follow-badge {
     --fb-color: var(--color-follow);
 
@@ -318,8 +316,7 @@ const liveBadge = computed(() => {
         background-color 0.2s ease,
         box-shadow 0.2s ease;
 
-      /* 可点开成员详情抽屉：悬浮成品牌紫淡染片（与 tab 悬浮同款），
-       * 与标题那套「只变字色」区分开 */
+      /* 可点开成员详情抽屉：悬浮成品牌紫淡染片（与 tab 悬浮同款），与标题那套「只变字色」区分开 */
       &:hover {
         color: var(--brand-primary-dark);
         background: rgba(var(--brand-rgb), 0.12);

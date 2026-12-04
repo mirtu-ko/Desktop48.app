@@ -1,17 +1,13 @@
 /**
  * 口袋48请求底座：凭证状态、客户端身份头、HTTP 请求与登录态读接口。
+ * 业务模块（登录会话 / 房间 / 关注 / IM 凭据）都建立在它之上，它不反向依赖任何业务模块。
  *
- * 这是 pocket48 主进程请求链路的公共底座，业务模块（登录会话 / 房间 / 关注 / IM 凭据）
- * 都建立在它之上，它不反向依赖任何业务模块：
- *
- * - 凭证：token 经 safeStorage 异步加密后落盘 userData/pocket48-auth.json；平台无加密能力
- *   （部分 Linux 无钥匙环）时降级明文并打 plainFallback 标记。由 auth-credentials.ts 收敛为
- *   单一内存状态源：启动解密一次，之后业务侧同步读取。token 有效期由服务端掌控
- *   （被踢 / 长期未用会失效），本模块不自动重登。
+ * - 凭证：token 经 safeStorage 异步加密后落盘 userData/pocket48-auth.json；无加密能力（部分 Linux
+ *   无钥匙环）时降级明文并打 plainFallback 标记，由 auth-credentials.ts 收敛为单一内存状态源。
+ *   token 有效期由服务端掌控，本模块不自动重登。
  * - 请求：主进程直连 pocketapi.48.cn（不经渲染层 netRequest），按客户端身份补头、pa 每次现算；
  *   失效状态码统一经 throwAuthExpired 清凭证并广播。
- * - 客户端身份：恒定「塞纳河48」官方 Android 客户端（见 client-profile.ts），不可选择、不随凭证变。
- *
+ * - 客户端身份：恒定「塞纳河48」官方 Android 客户端（见 client-profile.ts），不随凭证变。
  * 对外入口统一是 `./pocket-auth`（barrel），消费方不要直接引用本文件。
  */
 import type { StoredAuth } from './auth-credentials'
@@ -40,8 +36,8 @@ function authStore(): SafeJSONFileSync<StoredAuth> {
 /**
  * 凭证内存状态源：单例，全 pocket48 请求链共用（session / im 模块复用它，不要再 new 第二个）。
  *
- * safeStorage 只走异步 API（同步版在 Electron 46 已移除）。旧版同步 API 加密的
- * tokenEnc 可由 decryptStringAsync 解开，升级后无需重新登录；反向不保证兼容。
+ * safeStorage 只走异步 API（同步版 Electron 46 已移除）。旧同步 API 加密的 tokenEnc
+ * 可由 decryptStringAsync 解开，升级无需重登；反向不保证兼容。
  */
 export const credentials = new AuthCredentialStore(
   {
@@ -84,35 +80,33 @@ export const credentials = new AuthCredentialStore(
   token => debug('[pocket-auth] 解密后的 token：', token),
 )
 
-/** app.whenReady 之后预热：异步加密器就绪后才能解密，业务侧在此之前的读取一律视为未登录 */
+/** app.whenReady 后预热：加密器就绪才能解密，此前的读取一律视为未登录 */
 export function ensureAuthLoaded(): Promise<void> {
   return credentials.load()
 }
 
-// ===== 接口常量：统一在 common/pocket-api-urls.ts（与渲染层同源），见文件头 import =====
+// ===== 接口常量：统一在 common/pocket-api-urls.ts（与渲染层同源） =====
 
 const REQUEST_TIMEOUT_MS = 20 * 1000
 
 /**
- * `pa` 请求头兜底静态值：正常由官方 Android APK 抽出的 wasm 现算（见 pa-sign.ts），
- * 仅 wasm 加载/生成失败时使用（2021 年签名，实测服务端不拦请求）。
- * 主 App HTTP 头也统一为 Android 档（与 pa 同源）；v2 登录端点已对齐 7.1.44 APK。
+ * `pa` 兜底静态值：正常由 wasm 现算（见 pa-sign.ts），仅 wasm 加载/生成失败时使用
+ * （2021 年签名，实测服务端不拦请求）。请求头统一 Android 档，与 pa 同源。
  */
 const POCKET_PA = 'MTYzNjAxNzMxNTAwMCw3NjkyNzVkNTliZWU0MmQ0OGVjOWIyYTMwY2FkOWQzOSw3NzFhY2QwY2JiZDhkZDUzZDdjZGY3YTcxNGYzNmVlOCwyMDIxMDYwOTAx'
 
-/** token 失效的服务端状态码（与 pocket48_api 社区实现一致） */
+/** token 失效的服务端状态码 */
 export const TOKEN_INVALID_STATUSES = new Set([401003, 401004, 401005])
 
 /**
  * 登录态变更（登出 / 失效）时要清掉的模块级缓存登记表。
  *
- * 频道名缓存、发言权限缓存、发言者资料快照都按登录会话存在，换号后必须失效；
- * 但它们的实现分属 pocket-room-api / pocket-im，core 不认识这些模块。
- * 各业务模块在加载时把自己的清理函数登记进来，core 在登出/失效时统一执行，避免反向依赖。
+ * 频道名 / 发言权限 / 发言者资料缓存都按登录会话存在，换号后必须失效；实现分属
+ * pocket-room-api / pocket-im，core 不认识它们，故由各模块登记清理函数，避免反向依赖。
  */
 const sessionResetHooks: Array<() => void> = []
 
-/** 登记一个「登录态变更时清空本模块缓存」的回调（由业务模块在模块顶层调用一次） */
+/** 登记「登录态变更时清空本模块缓存」的回调（业务模块顶层调用一次） */
 export function onSessionReset(reset: () => void): void {
   sessionResetHooks.push(reset)
 }
@@ -124,14 +118,14 @@ function resetSessionCaches(): void {
       reset()
     }
     catch (error) {
-      // 单个模块清理失败不能阻断其余清理，更不能阻断凭证作废
+      // 单个模块清理失败不能阻断其余清理与凭证作废
       log('[pocket-auth] 会话缓存清理失败', error)
     }
   }
 }
 
 /**
- * 凭证失效广播钩子：IPC 层注入广播函数（见 register-pocket-ipc.ts），默认空实现便于单测直跑。
+ * 凭证失效广播钩子：IPC 层注入（见 register-pocket-ipc.ts），默认空实现便于单测直跑；
  * 失效即广播，各窗口登录态镜像同步复位。
  */
 let notifyAuthExpired: () => void = () => {}
@@ -198,7 +192,7 @@ function clipForLog(text: string, max = 500): string {
   return text.length > max ? `${text.slice(0, max)}…（共 ${text.length} 字符）` : text
 }
 
-/** 日志用：信封摘要只保留状态、message 与 content 字段名，避免 token 等敏感值落日志 */
+/** 日志用：信封摘要只留状态、message 与 content 字段名，避免敏感值落日志 */
 export function summarizeEnvelope(envelope: PocketEnvelope<unknown> | null | undefined): string {
   const content = envelope?.content
   const contentSummary = content && typeof content === 'object' && !Array.isArray(content)
@@ -227,17 +221,11 @@ function pocketHeaders(token?: string, pa?: string): Record<string, string> {
 }
 
 /**
- * 生成 App 身份头（含 pa；withToken 时再带登录 token），与业务请求同一口径
- * （UA / appInfo / pa / token 全部同源）。
+ * 生成 App 身份头（含 pa；withToken 时再带登录 token），与业务请求同一口径。
  *
- * 两个调用方：
- * 1. `main/ipc/register-system-ipc.ts` 的 `netRequest`——渲染层打 pocketapi 的读接口
- *    （直播 / 回放列表、直播详情）由它补头。服务端按客户端身份判定，站点身份（浏览器 UA、
- *    无 appInfo/pa）在境外线路直接 403（2026-10-17 实测），故必须换成 App 身份。
- * 2. `main/net/net-diagnose.ts` 的身份对照行——同一出口下换身份重探，差异即判定维度。
- *
- * 读接口不带 token 即可（实测 App 身份 200），故默认不发登录凭证；
- * 这些头只用于发请求，不会随诊断结果或 IPC 回传渲染层。
+ * 调用方：`register-system-ipc.ts` 的 `netRequest`（渲染层打 pocketapi 读接口由它补头；
+ * 站点身份在境外线路直接 403，2026-10-17 实测，故必须换 App 身份）与 `net-diagnose.ts`
+ * 的身份对照行。读接口不带 token 即可；这些头不回传渲染层。
  */
 export async function pocketAppHeaders(withToken = false): Promise<Record<string, string>> {
   await ensurePaWasm()
@@ -252,9 +240,9 @@ export async function postPocket<T>(
   extraHeaders?: Record<string, string>,
   reviver?: Parameters<typeof JSON.parse>[1],
 ): Promise<PocketEnvelope<T>> {
-  // 已登录请求可能在切换账号后才返回，旧回包不能再更新资料或清除新凭证。
+  // 切换账号后旧回包不能再更新资料或清除新凭证
   const usesActiveSession = !!token && getToken() === token
-  // pa 每次请求现算（内嵌当下时间戳）；wasm 加载失败时退回静态值，不影响请求发出
+  // pa 每次现算；wasm 失败退回静态值，不影响请求发出
   await ensurePaWasm()
   if (usesActiveSession && getToken() !== token)
     throw new Error('登录状态已变更，请重试')
@@ -329,8 +317,8 @@ export function normalizeArea(area?: string): string {
 }
 
 /**
- * 脱敏手机号（139****1234）。非 86 区号加 `+区号 ` 前缀——区号是归属地信息，
- * 无脱敏必要；海外号码 4-15 位不定长，头尾各留 2 位（短于 5 位时头尾重叠，脱敏无意义）。
+ * 脱敏手机号（139****1234）。非 86 区号加 `+区号 ` 前缀（区号是归属地信息，无需脱敏）；
+ * 海外号码长度不定，头尾各留 2 位（短于 5 位时头尾重叠，脱敏无意义）。
  */
 export function maskMobile(mobile: string, area?: string): string {
   const normalized = normalizeArea(area)
@@ -360,7 +348,7 @@ function toAuthState(stored: StoredAuth | null): PocketAuthState {
 
 // ===== 对外：登录态 =====
 
-/** 当前登录态（读内存凭证，不发起网络校验；token 是否真有效由调用方用时才知道） */
+/** 当前登录态（读内存凭证，不联网校验；token 真正有效性到用时才知） */
 export function getAuthState(): PocketAuthState {
   return toAuthState(credentials.getStored())
 }
@@ -370,7 +358,7 @@ export function getToken(): string {
   return credentials.getToken()
 }
 
-/** 落盘凭证：此后所有请求按固定的塞纳河48 身份发头 */
+/** 落盘凭证：此后请求按固定的塞纳河48 身份发头 */
 export async function saveAuth(
   mobile: string,
   token: string,

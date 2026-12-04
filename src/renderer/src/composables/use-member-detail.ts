@@ -1,4 +1,4 @@
-/** 页面级成员详情卡片：列表点成员名 → 按 userId 从 stores/member-directory 反查合并详情并打开卡片。关注 / 屏蔽的互斥规则见 use-member-actions，状态每页各持一份故落在 composables */
+/** 页面级成员详情卡片：列表点成员名 → 按 userId 从 stores/member-directory 反查合并详情并打开卡片；关注 / 屏蔽的互斥规则见 use-member-actions */
 import type { MemberDetail } from '@renderer/utils/member-merge'
 import type { MemberActionPage } from './use-member-actions'
 import { useMemberDirectoryStore } from '@renderer/stores/member-directory'
@@ -46,7 +46,6 @@ export function useMemberDetail() {
     selectedMember.value = null
   }
 
-  // 详情按钮按 detail 来源 + 当前页面记账
   const toggleFollowInDetail = (member: MemberDetail) => toggleFollowMember(member, 'detail', detailPage.value)
   const toggleBlockInDetail = (member: MemberDetail) => toggleBlockMember(member, 'detail', detailPage.value)
 

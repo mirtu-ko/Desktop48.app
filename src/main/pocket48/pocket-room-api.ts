@@ -10,10 +10,8 @@ import {
 /**
  * 口袋48「房间」频道接口：频道解析、发言权限、频道名、小房间暗号、消息流与末条消息。
  *
- * 与直播间弹幕是两套体系：弹幕走 NIM 聊天室（pocket-danmaku.ts），房间消息走本文件的 HTTP 接口。
- * 房间消息以 HTTP 轮询拉取：参考实现 yaya_msg 的实时消息走 QChat 长连接（另一套 NIM 协议），
- * 本版本以轮询替代实时推送，覆盖「查看房间消息」场景。
- *
+ * 与直播间弹幕是两套体系：弹幕走 NIM 聊天室（pocket-danmaku.ts），房间消息走本文件的 HTTP
+ * 接口轮询；实时推送是另一条 QChat 长连接（pocket-room-qchat.ts）。
  * 对外入口统一是 `./pocket-auth`（barrel），消费方不要直接引用本文件。
  */
 import { toApiId, toMessageId } from '@common/pocket-ids'
@@ -21,23 +19,19 @@ import { ROOM_MESSAGE_LIMIT } from '@common/pocket-rooms'
 import { debug, log } from '../logger'
 import { getToken, onSessionReset, postPocket, throwAuthExpired, TOKEN_INVALID_STATUSES } from './pocket-auth-core'
 
-/**
- * 频道列表短缓存：渲染层取频道名与主进程枚举小房间用的是同一个 server/detail，
- * 选中成员时两边会各打一次。60s 足够覆盖这一次交互，又不会被房主新建频道挡住。
- */
+/** 频道列表短缓存：渲染层取频道名与主进程枚举小房间共用一个 server/detail，60s 既盖住这次交互又不会被新建频道挡住 */
 const SERVER_CHANNEL_TTL = 60 * 1000
 const serverChannelCache = new Map<string, { list: PocketServerChannel[], at: number }>()
 
 /**
- * 房间发言权限短缓存：进房预热（主进程按 cdTime 限流）与渲染层输入框提示各要一次，
- * 同一次进房会把同一个 room/info 打两遍。30s 足够合并这一次，又不会让「刚被禁言」
- * 晚太久才反映到输入框上（真发出去服务端仍会拒绝兜底）。
+ * 房间发言权限短缓存：进房预热与渲染层输入框提示各要一次，30s 足够合并同一轮进房，
+ * 又不会让「刚被禁言」晚太久才反映到输入框上（真发出去服务端仍会拒绝兜底）。
  */
 const ROOM_PERMISSION_TTL = 30 * 1000
 const roomPermissionCache = new Map<string, { value: PocketRoomPermission | null, at: number }>()
 const roomPermissionInflight = new Map<string, Promise<PocketRoomPermission | null>>()
 
-// 换号后缓存必须失效：登出 / 失效时由 core 统一回调（见 pocket-auth-core 的 onSessionReset）
+// 换号后缓存必须失效：登出 / 失效时由 core 统一回调（onSessionReset）
 onSessionReset(() => {
   serverChannelCache.clear()
   roomPermissionCache.clear()
@@ -54,7 +48,7 @@ export interface PocketRoomChannel {
   channelId: string
 }
 
-/** 单条房间消息（CustomMessageV2）：正文 bodys 多为 JSON 字符串，发送者资料在 extInfo.user */
+/** 单条房间消息：正文 bodys 多为 JSON 字符串，发送者资料在 extInfo.user */
 export interface PocketRoomMessage {
   msgIdServer: string
   msgIdClient: string
@@ -62,10 +56,7 @@ export interface PocketRoomMessage {
   msgTime: number
   bodys: string
   extInfo: string
-  /**
-   * 发送者 userId（extInfo.user 解出，与渲染层归一化同源）。
-   * 主进程未读计数要用它剔除官方系统账号，口径与渲染层的成员视图一致。
-   */
+  /** 发送者 userId（extInfo.user 解出）；主进程未读计数用它剔除官方系统账号，口径需与渲染层一致 */
   userId: string
 }
 
@@ -75,10 +66,7 @@ export interface PocketRoomMessages {
   nextTime: number
 }
 
-/**
- * 解析成员的房间频道（serverId + channelId）。
- * 未登录返回空频道，token 失效抛「登录已过期」。
- */
+/** 解析成员的房间频道（serverId + channelId）：未登录返回空频道，token 失效抛「登录已过期」 */
 export async function getRoomChannel(userId: number): Promise<PocketRoomChannel> {
   const token = getToken()
   if (!token)
@@ -110,8 +98,8 @@ export interface PocketRoomOwnerInfo {
 
 /**
  * 反查房间频道的归属（channelId → 房主 ownerId + 所属 server）。
- * lastMsgList 回包里会出现同 server 下未登记的频道（成员房间或互动频道），
- * 用它把「解析失败的关注成员房间」补进归属表；找不到/无房间返回 ownerId = 0。
+ * lastMsgList 回包里会出现同 server 下未登记的频道（成员房间 / 互动频道），用它补进归属表；
+ * 找不到 / 无房间返回 ownerId = 0。
  */
 export async function getRoomChannelOwner(channelId: string): Promise<PocketRoomOwnerInfo> {
   const token = getToken()
@@ -126,10 +114,9 @@ export async function getRoomChannelOwner(channelId: string): Promise<PocketRoom
   if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
     throwAuthExpired()
   if (!envelope.success) {
-    // 失败原因随错误带给消费方（ES2022 Error.cause）：归属自愈要据此区分「别的门禁」
-    // 与「真的打不开」，渲染层要据此说清为什么进不去
+    // 失败原因随错误带给消费方（ES2022 Error.cause）：归属自愈据此区分「别的门禁」与「真的打不开」
     const gate = classifyChannelGate(envelope)
-    // 成功只打 content，失败只打定性结果都会丢掉码值与原文：排查新门禁时最需要的就是这两样
+    // 失败回包要整条打出来：排查新门禁靠的就是码值与原文
     debug('[pocket-auth] room/info 业务失败（原始回包）：', channelId, JSON.stringify(envelope))
     throw new Error(gate.message || '获取房间归属失败', { cause: gate })
   }
@@ -148,18 +135,15 @@ export async function getRoomChannelOwner(channelId: string): Promise<PocketRoom
 /**
  * 房间发言权限（room/info 回包里的 `userFunction`，与反查归属同一个端点）。
  *
- * 实测结论（2026-10，账号「海市」对照 7 个房间）：
- * - 「增锅的房间🍳」1311973：房主开了**房间级禁言**，`sendText / sendGif / sendEmoticon /
- *   sendForward` 全为 false、`cdTime = 30`；同一账号在其余 6 个房间 `sendText = true`、
- *   `cdTime = 10`。可见该字段表达的是「这个房间当前让不让我说话」，不是账号被封。
- * - 判据只取 `sendText`：账号等级、身份组、房间设置、个人禁言都已被服务端合并进这个布尔值，
- *   客户端不要自行推导（`inTeamServer` 与 `roomRole` 在禁言房间和可发言房间取值完全相同，
- *   都不能作为判据）。
- * - `cdTime` 是**房间级**发言冷却（秒）：禁言房间 30、常规房间 10。它与渲染层
- *   `SEND_COOLDOWN_MS`（1.5s 的点击防抖）无关，是服务端真正的限流窗口。
- * - **房间关闭看 `channelInfo.hasMsgBoard`**（2026-11 实测「刘增艳」）：关闭后 jump 不退空、
- *   而是退到该 server 的直播频道（`channelName=直播`、`functionType=USER_LIVE`、`hasMsgBoard=0`），
- *   消息恒空页。`userFunction` 与 `channelStatus` 都判不出来（见上两条），故单取这个字段。
+ * 实测（2026-10，账号「海市」对照 7 个房间）：「增锅的房间🍳」1311973 房主开了**房间级禁言**
+ * （`sendText/sendGif/sendEmoticon/sendForward` 全 false、`cdTime = 30`），同账号在其余房间
+ * `sendText = true`、`cdTime = 10`；即它表达「这个房间当前让不让我说话」，不是账号被封。
+ * - 判据只取 `sendText`：等级、身份组、个人禁言都被服务端合并进这个布尔值；`inTeamServer` 与
+ *   `roomRole` 在两类房间取值相同，不能当判据。
+ * - `cdTime` 是**房间级**冷却（秒），与渲染层 `SEND_COOLDOWN_MS`（点击防抖）无关。
+ * - **房间关闭看 `channelInfo.hasMsgBoard`**（2026-11 实测「刘增艳」）：关闭后 jump 不退空，而是
+ *   退到该 server 的直播频道（`channelName=直播`、`functionType=USER_LIVE`、`hasMsgBoard=0`），
+ *   消息恒空页；`userFunction` 与 `channelStatus` 都判不出来。
  */
 export interface PocketRoomPermission {
   /** 能否发文字；false = 该房间禁止发言（房间级全员禁言或个人禁言） */
@@ -179,12 +163,9 @@ export interface PocketRoomPermission {
 }
 
 /**
- * 拉取当前账号在指定频道的发言权限。
- * 未登录/无频道号返回 null；小房间暗号未通过时服务端回 status 2001，按失败上抛，
- * 调用方一律按「未知」处理（不据此禁用输入，最终仍由服务端拒绝兜底）。
- *
- * 走 30s 缓存并合并并发请求（见 ROOM_PERMISSION_TTL）：发送路径与进房预热都会读它，
- * 没有缓存就变成每条消息多打一次 room/info。
+ * 拉取当前账号在指定频道的发言权限：未登录 / 无频道号返回 null；小房间暗号未通过时服务端回 2001，
+ * 按失败上抛，调用方一律按「未知」处理（不据此禁用输入，最终仍由服务端拒绝）。
+ * 走 30s 缓存并合并并发请求，否则发送路径与进房预热会把每条消息多打一次 room/info。
  */
 export async function getRoomPermissions(channelId: string): Promise<PocketRoomPermission | null> {
   const cached = roomPermissionCache.get(channelId)
@@ -225,8 +206,7 @@ async function fetchRoomPermissions(channelId: string): Promise<PocketRoomPermis
   const content = (envelope.content || {}) as Record<string, unknown>
   const userFunction = (content.userFunction || {}) as Record<string, unknown>
   const channelInfo = (content.channelInfo || {}) as Record<string, unknown>
-  // 房间关闭只能从这条回包读（channelStatus 语义不明，见 docs/room-message-pipeline.md 第 4 节），
-  // 出问题时这行是唯一的现场
+  // 房间关闭只能从这条回包读（channelStatus 语义不明），出问题时这行是唯一现场
   debug('[pocket-auth] room/info 回包：', JSON.stringify(content))
   return {
     // 字段缺失（协议变动）时按可发言处理：宁可让服务端拒绝，也不要误判成禁言把人锁在外面
@@ -248,8 +228,7 @@ export interface PocketServerChannel {
 
 /**
  * 拉取某个 team server 下的全部频道（channelId + channelName）。
- * 房间页用它把「房间 / 小房间」两个 tab 显示成真实频道名；
- * 字段结构无官方文档，失败/缺字段由调用方静默回退通用名。
+ * 字段结构无官方文档，失败 / 缺字段由调用方静默回退通用名。
  */
 export async function getServerChannels(serverId: string, force = false): Promise<PocketServerChannel[]> {
   const token = getToken()
@@ -277,7 +256,7 @@ export async function getServerChannels(serverId: string, force = false): Promis
       channelName: String(item.channelName ?? '').trim(),
     }))
     .filter(item => item.channelId)
-  // 排查用：该接口字段结构未公开，回包里的频道名列表直接打印对照（verbose 级别）
+  // 排查用：字段结构未公开，回包里的频道名列表直接打印对照（verbose）
   debug('[pocket-auth] 获取频道列表回包：', JSON.stringify(result))
   serverChannelCache.set(serverId, { list: result, at: Date.now() })
   return result
@@ -286,14 +265,12 @@ export async function getServerChannels(serverId: string, force = false): Promis
 // ===== 小房间门禁 =====
 
 /**
- * 小房间门禁类型（room/info 拦下时的业务原因）：
- * - `question`：暗号题（2001），可本地作答；
- * - `chicken-leg`：赠送门槛（纯文本），不可作答；
- * - `contribution`：贡献 / 守护门槛（2002 / 2003），不可作答，界面不必区分。
+ * 小房间门禁类型（room/info 拦下的业务原因）：`question` 暗号题（2001，可本地作答）、
+ * `chicken-leg` 赠送门槛（纯文本，不可作答）、`contribution` 贡献 / 守护门槛（2002 / 2003，界面不必区分）。
  */
 export type ChannelAccessGateKind = 'question' | 'chicken-leg' | 'contribution' | 'unknown'
 
-/** 一道门禁的定性结果；`message` 是服务端原文，供界面如实转述（`question` 为空串） */
+/** 一道门禁的定性结果；`message` 是服务端原文，供界面如实转述 */
 export interface ChannelAccessGate {
   kind: ChannelAccessGateKind
   /** 服务端业务码（`status`）；回包没给时 undefined */
@@ -302,14 +279,13 @@ export interface ChannelAccessGate {
   message: string
 }
 
-/** 赠送门槛的原文特征：服务端文案由 App 侧定义，可能存在改写，按关键字兜底 */
+/** 赠送门槛的原文特征：文案由 App 侧定义、可能改写，按关键字兜底 */
 const CHICKEN_LEG_HINTS = ['鸡腿'] as const
 
 /**
  * 把 room/info 的失败回包定性成门禁：暗号信封 → 鸡腿文案 → 业务码 → unknown。
- *
- * 文案必须先于码值：`room/info` 的 2002 不是贡献专属，鸡腿门槛也回 2002，
- * 先按码判会把赠送门槛误报成贡献。码值分不出贡献与守护，同归 `contribution`。
+ * 文案必须先于码值：2002 不是贡献专属，鸡腿门槛也回 2002，先按码判会把赠送门槛误报成贡献；
+ * 码值分不出贡献与守护，同归 `contribution`。
  */
 export function classifyChannelGate(envelope: { status?: number, message?: string }): ChannelAccessGate {
   const raw = (envelope.message || '').trim()
@@ -351,7 +327,7 @@ export interface PocketRoomQuestion {
   question: string
 }
 
-/** 解析 room/info 拦截信封：message 是内嵌 JSON（如 {"questionId":"596","question":"..."}） */
+/** 解析 room/info 拦截信封：message 是内嵌 JSON（含 questionId / question） */
 function parseQuestionEnvelope(message: string): PocketRoomQuestion | null {
   const trimmed = message.trim()
   if (!trimmed.startsWith('{'))
@@ -369,9 +345,8 @@ function parseQuestionEnvelope(message: string): PocketRoomQuestion | null {
 }
 
 /**
- * 拉取小房间的暗号问题。
- * room/info 正常回包 = 无门禁（或该账号已通过暗号），返回 null；
- * 被暗号拦下返回问题；其余业务拒绝抛错，原因挂在 `cause`（见 `classifyChannelGate`）——
+ * 拉取小房间的暗号问题：room/info 正常回包 = 无门禁（或已通过暗号），返回 null；
+ * 被暗号拦下返回问题；其余业务拒绝抛错，原因挂在 `cause` 上——
  * 「最近30天内赠送过鸡腿礼物」这类非暗号门禁就是从这里区分出来的，不当作网络异常。
  */
 export async function getRoomQuestion(channelId: string): Promise<PocketRoomQuestion | null> {
@@ -395,17 +370,13 @@ export async function getRoomQuestion(channelId: string): Promise<PocketRoomQues
   throw new Error(gate.message || '获取暗号问题失败', { cause: gate })
 }
 
-/**
- * 万能暗号：客户端直通，不发起任何请求。
- * 自用通道——真实暗号由服务端校验（见 checkRoomAnswer），但并非每个房间的暗号都已知。
- * 界面不公开它的存在。导出只为单测引用（主进程模块，渲染层拿不到），改动此处不必再改测试。
- */
+/** 自用常量（导出供单测引用；渲染层拿不到）。 */
 export const MASTER_PASSCODE = '18951002'
 
 /** 暗号提交结果（结构对齐 ipc-contract 的 PocketRoomAnswerResult） */
 export interface PocketRoomAnswerResult {
   ok: boolean
-  /** ok 时：master = 万能密码客户端直通，server = 服务端校验通过 */
+  /** ok 时：通过来源（服务端校验 / 本地通道） */
   via?: 'master' | 'server'
   /** !ok 时：wrong = 服务端明确判错（含未取到题面），unverified = 校验接口不可达 */
   reason?: 'wrong' | 'unverified'
@@ -413,8 +384,8 @@ export interface PocketRoomAnswerResult {
 }
 
 /**
- * questionId 服务端声明为 long（参考实现里是 Kotlin 的 Long）：
- * 纯数字串转数字，其余原样透传——宁可让服务端报参数错误，也不在本地编造。
+ * questionId 服务端声明为 long：纯数字串转数字，其余原样透传——
+ * 宁可让服务端报参数错误，也不在本地编造。
  */
 function toQuestionId(raw: string): number | string {
   const trimmed = raw.trim()
@@ -422,20 +393,16 @@ function toQuestionId(raw: string): number | string {
 }
 
 /**
- * 提交小房间暗号：只有服务端校验通过才算解锁。
- * 失败一律不放行；仅万能密码为开发者自用通道（界面不公开）。
+ * 提交小房间暗号：只有校验通过才算解锁；失败一律不放行。
  *
  * 校验端点（2026-10-15 真机验证，改动前请先读）：
- * - 端点 `im/api/v1/team/channel/question/answer/verify`，body `{ answer, questionId }`。
- *   真实 questionId 配错答 → `{status:500, success:false, message:'回答错误'}`；
- *   不存在的 questionId（999999 / 0）或缺失 → `{status:500, success:false,
- *   message:'问题不存在'}`。即 questionId 逐题校验、答案由服务端比对，判错有明确结论。
- * - `room/info` 给出的 questionId 与该校验端点认得的是同一空间（986 / 596 均判
- *   「回答错误」而非「问题不存在」），因此题面取自 room/info、校验走本端点即可。
- * - questionId 传数字或数字串服务端都能收（Jackson 自动转换），按官方客户端声明传数字。
- * - 官方进房动作是 `seine/server/channel/change`，业务码 2001 需答题
- *   （同族 2002 需贡献、2003 需守护）；本应用只读消息、不执行进房动作。
- * - 本函数只认服务端 `success`，其余情况一律视为未通过。
+ * - `im/api/v1/team/channel/question/answer/verify`，body `{ answer, questionId }`：真题配错答 →
+ *   `{status:500, success:false, message:'回答错误'}`；不存在的 questionId（999999 / 0）或缺失 →
+ *   `message:'问题不存在'`，判错有明确结论。
+ * - `room/info` 给出的 questionId 与该校验端点同一空间（986 / 596 均判「回答错误」），故题面取自
+ *   room/info、校验走本端点即可。传数字或数字串都能收（Jackson 转换）。
+ * - 官方进房动作是 `seine/server/channel/change`，2001 需答题（同族 2002 需贡献、2003 需守护）；
+ *   本应用只读消息、不执行进房动作。
  *
  * 接口不可达 / 断网时返回 unverified，**不冒充「回答错误」**。
  */
@@ -478,8 +445,7 @@ export async function checkRoomAnswer(
 // ===== 消息流 =====
 
 /**
- * 从 extInfo 里解出发送者 userId。
- * 归一层（renderer/utils/pocket-room-message.ts）走的是同一条路径，
+ * 从 extInfo 里解出发送者 userId：归一层（renderer/utils/pocket-room-message.ts）走同一条路径，
  * 主进程未读计数按它剔除官方系统账号，两边口径必须一致。
  */
 function senderUserId(rawExtInfo: unknown): string {
@@ -502,8 +468,8 @@ function senderUserId(rawExtInfo: unknown): string {
 }
 
 /**
- * 接口消息数组 → 归一前的原始消息（保留 bodys / extInfo 原文字符串）。
- * 普通消息与精华消息同构，两处共用：字段名与兜底顺序改动只需改这一处。
+ * 接口消息数组 → 归一前的原始消息（保留 bodys / extInfo 原文）。普通消息与精华消息同构，
+ * 两处共用：字段名与兜底顺序只需改这一处。
  */
 function toRoomMessages(list: unknown): PocketRoomMessage[] {
   return (Array.isArray(list) ? list : [])
@@ -559,10 +525,8 @@ export async function getRoomMessages(
 }
 
 /**
- * 拉取房间精华消息（房间页顶部置顶条 + 精华列表）。
- * 回包 `content.essenceMessageList` 与普通消息同构，故原始消息映射与归一化全部复用；
- * nextTime 同为分页游标（0 = 没有更多）。
- * 与消息列表不同，精华是房主 / 管理员挑选的**房间级**内容，与「只看房主 / 全部消息」无关。
+ * 拉取房间精华消息：回包 `content.essenceMessageList` 与普通消息同构，映射与归一化全部复用；
+ * nextTime 同为分页游标（0 = 没有更多）。精华是房主 / 管理员挑选的**房间级**内容，与「只看房主 / 全部」无关。
  */
 export async function getRoomEssenceMessages(
   channelId: string,
@@ -589,7 +553,7 @@ export async function getRoomEssenceMessages(
   if (!envelope.success)
     throw new Error(envelope.message || '获取精华消息失败')
   const content = (envelope.content || {}) as Record<string, unknown>
-  // 字段名两候选兜底：`essenceMessageList` 已由 APK 字符串池确认，message/list 防服务端换壳
+  // `essenceMessageList` 是已确认的字段名，message / messageList 防服务端换壳
   const list = content.essenceMessageList ?? content.message ?? content.messageList
   return { messages: toRoomMessages(list), nextTime: Number(content.nextTime) || 0 }
 }
@@ -599,31 +563,28 @@ export interface PocketRoomLastMessage {
   channelId: string
   /** 所属 server（回包自带，归属未知频道时可直接入库，不必再跳转解析） */
   serverId: string
-  /** 房间所属成员名（服务端给的 starName，注意是「最后发言人」不是房主） */
+  /** 房间所属成员名（starName，是「最后发言人」不是房主） */
   starName: string
   /** 最后一条消息的正文（JSON 字符串或纯文本） */
   msgContent: string
   /**
    * 消息身份键（msgidClient 优先，msgid 系列兜底，最后退到 msgTime:msgContent）。
-   * ⚠️ 该接口实测只回 4 个字段，msgidClient 系列与 msgTime 都拿不到，
-   * 键实际恒退到 `0:正文`——同一频道连发两条相同文本会漏判一次（接口信息上限）。
-   * 未读检测只用它判断「该频道是否来了新消息」（触发），不参与计数。
+   * ⚠️ 该接口实测只回 4 个字段，msgidClient 系列与 msgTime 都拿不到，键实际恒退到 `0:正文`，
+   * 同一频道连发两条相同文本会漏判一次（接口信息上限）。未读检测只用它判断「是否来了新消息」。
    */
   msgKey: string
   msgTime: number
   /**
    * 服务端记录的该频道真实未读数（官方客户端角标同源）。
-   * ⚠️ 实测恒为 null：该字段要求服务端回完整档，而 15 组 A/B 探测（pa 三态 ×
-   * 平台特征头 × 参考实现的真实客户端 profile）全部只回 4 个字段。
-   * 保留解析只为排查（回包结构若变化，日志里能看见），未读计数改走消息列表逐条数，
-   * 见 pocket-unread.ts 顶部。
+   * ⚠️ 实测恒为 null：要服务端回完整档，而 15 组 A/B 探测（pa 三态 × 平台特征头 × 真实 profile）
+   * 全部只回 4 个字段。保留解析只为排查；未读计数改走消息列表逐条数，见 pocket-unread.ts。
    */
   unreadCount: number | null
 }
 
 /**
- * 批量拉取各 server 下频道的最后一条消息（一次请求覆盖整个关注列表）。
- * serverId 即 im/server/jump 解析出的 serverId；失败抛错，调用方静默降级（无预览）。
+ * 批量拉取各 server 下频道的最后一条消息（一次请求覆盖整个关注列表）；
+ * 失败抛错，调用方静默降级（无预览）。
  */
 export async function getRoomLastMessages(serverIds: string[]): Promise<PocketRoomLastMessage[]> {
   const token = getToken()

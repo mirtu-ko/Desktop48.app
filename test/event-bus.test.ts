@@ -2,11 +2,11 @@ import { describe, expect, expectTypeOf, it } from 'vitest'
 import EventBus from '../src/renderer/src/services/event-bus'
 
 /**
- * 渲染层事件总线：订阅 / 退订 / 分发语义，以及**事件名与参数在编译期被校验**。
+ * 渲染层事件总线：订阅 / 退订 / 分发语义 + 事件名与参数在编译期被校验。
  *
- * 后者是换掉 mitt 的全部理由：mitt 的泛型约束逼着 Events 带 `[key: string]: unknown` 兜底，
- * 拼错事件名不报错。这里用 @ts-expect-error 把「必须报错」固化下来 ——
- * 如果哪天兜底 index signature 被加回来，这些指令会变成「未使用」而让测试失败。
+ * 弃用 mitt 是因为它要求 `Events` 带 `[key: string]: unknown` 兜底才能编译，事件名
+ * 写错不报错。这里用 @ts-expect-error 固化「必须报错」：兜底一旦加回来，这些指令
+ * 会因「未使用」而让测试失败。
  */
 describe('eventBus 分发语义', () => {
   it('具参事件把 payload 传给订阅者', () => {
@@ -89,7 +89,6 @@ describe('eventBus 分发语义', () => {
 
     EventBus.emit('lives-refresh')
 
-    // 快照保证 second 仍收到本次事件；退订只影响下一次
     expect(seen).toEqual(['first', 'second'])
     EventBus.off('lives-refresh', first)
     EventBus.off('lives-refresh', second)
@@ -109,7 +108,7 @@ describe('eventBus 编译期校验', () => {
     // @ts-expect-error 未登记的事件名
     EventBus.off('unknown-event', () => {})
 
-    expect(true).toBe(true) // 这些调用在运行期不会发生（类型层面已拒绝）
+    expect(true).toBe(true) // 这些调用运行期不会发生，类型层面已拒绝
   })
 
   it('具参事件漏传/错传参数时编译失败，无参事件多传也失败', () => {

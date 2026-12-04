@@ -1,12 +1,12 @@
 import type { ExecFileOptions } from 'node:child_process'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import afterPack, { buildWrapperScript } from '../scripts/after-pack.mjs'
 
-/** 包一层 Promise，方便 await 子进程输出的参数回显 */
 function execFileAsync(file: string, args: string[], options: ExecFileOptions): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(file, args, options, (error, stdout) => (error ? reject(error) : resolve(String(stdout))))
@@ -14,6 +14,46 @@ function execFileAsync(file: string, args: string[], options: ExecFileOptions): 
 }
 
 const FAKE_BINARY = '#!/bin/true\n# 假 electron 二进制\n'
+
+interface PosixShell {
+  command: string
+  /** 需要前置进子进程 PATH 的目录；undefined 表示 PATH 上本来就能找到 coreutils */
+  pathDir?: string
+}
+
+/**
+ * 定位一份可执行的 POSIX shell，用来真跑包装脚本。
+ *
+ * 非 Windows 直接用 PATH 上的 `sh`。Windows 上 `sh` 通常不在 PATH 里：Git for Windows
+ * 只把 `<root>\cmd` 加进 PATH，而 sh.exe 与它依赖的 coreutils 都在 `<root>\usr\bin`。
+ * 这里由 `git --exec-path`（形如 `<root>/mingw64/libexec/git-core`）逐级上溯到安装根，
+ * 没装 git 时再试常见安装位置；都找不到就返回 undefined，整组用例跳过。
+ */
+function resolvePosixShell(): PosixShell | undefined {
+  if (process.platform !== 'win32')
+    return { command: 'sh' }
+
+  const candidates: string[] = []
+  try {
+    let root: string = execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim()
+    for (let depth = 0; root && depth < 4; depth++) {
+      candidates.push(join(root, 'usr', 'bin', 'sh.exe'))
+      root = dirname(root)
+    }
+  }
+  catch {
+    // 没有 git 时只走下面的固定位置
+  }
+  for (const base of [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]) {
+    if (base)
+      candidates.push(join(base, 'Git', 'usr', 'bin', 'sh.exe'), join(base, 'Programs', 'Git', 'usr', 'bin', 'sh.exe'))
+  }
+
+  const found = candidates.find(candidate => existsSync(candidate))
+  return found === undefined ? undefined : { command: found, pathDir: dirname(found) }
+}
+
+const posixShell = resolvePosixShell()
 
 const tempDirs: string[] = []
 
@@ -143,9 +183,12 @@ describe('buildWrapperScript（生成内容）', () => {
   })
 })
 
-describe('包装脚本的实际行为（真跑一遍 sh）', () => {
+describe.skipIf(posixShell === undefined)('包装脚本的实际行为（真跑一遍 sh）', () => {
   /** 包装脚本 + 只回显参数的假二进制 */
   async function runWrapper(args: string[], env: Record<string, string>): Promise<string> {
+    if (posixShell === undefined)
+      throw new Error('未找到 POSIX shell：Windows 上需要 Git for Windows 或 MSYS2 提供的 sh.exe')
+
     const dir = await tempDir('desktop48-wrapper-')
     await writeFile(join(dir, 'Desktop48-bin'), '#!/bin/sh\nprintf "%s\\n" "$*"\n', { mode: 0o755 })
     const wrapper = join(dir, 'Desktop48')
@@ -157,16 +200,24 @@ describe('包装脚本的实际行为（真跑一遍 sh）', () => {
         cleanEnv[key] = value
     }
 
-    const stdout = await execFileAsync('sh', [wrapper, ...args], {
-      env: { ...cleanEnv, PATH: await shellPath(dir), ...env },
+    const stdout = await execFileAsync(posixShell.command, [wrapper, ...args], {
+      env: { ...cleanEnv, PATH: await shellPath(dir, posixShell), ...env },
     })
     return stdout.trim()
   }
 
-  /** macOS 的 readlink 没有 -f，补一份等价实现进 PATH */
-  async function shellPath(dir: string): Promise<string> {
+  /**
+   * 子进程的 PATH。
+   * Windows 上必须把 shell 所在目录（Git 的 usr/bin）前置：包装脚本用到的
+   * dirname / readlink / stat / cat 都在那里，默认 PATH 里一个也没有。
+   * macOS 的 readlink 没有 -f，补一份等价实现进 PATH。
+   */
+  async function shellPath(dir: string, shell: PosixShell): Promise<string> {
+    const basePath = process.env.PATH ?? '/usr/bin:/bin'
+    if (shell.pathDir !== undefined)
+      return `${shell.pathDir};${basePath}`
     if (process.platform !== 'darwin')
-      return process.env.PATH ?? '/usr/bin:/bin'
+      return basePath
     const binDir = join(dir, '.shell-bin')
     await mkdir(binDir, { recursive: true })
     await writeFile(join(binDir, 'readlink'), `#!/bin/sh
@@ -175,7 +226,7 @@ if [ "$1" = "-f" ]; then
 fi
 exec /usr/bin/readlink "$@"
 `, { mode: 0o755 })
-    return `${binDir}:${process.env.PATH ?? '/usr/bin:/bin'}`
+    return `${binDir}:${basePath}`
   }
 
   it('crostini 下注入 --ozone-platform=x11', async () => {

@@ -3,7 +3,6 @@ import dayjs from 'dayjs'
 /** 一直播 HLS 域名：streamPathHandle 只对它的路径前缀做重写 */
 const YI_ZHI_BO_HOST = 'alcdn.hls.xiaoka.tv'
 
-/** 流地址前缀：http(s)://host/{数字} */
 const STREAM_PATH_REGEX = /^(http|https):\/\/([^/]+)\/(\d+)/
 
 /** 失败过的图片 URL 追加 _r：同一地址失败后 <img> 不会重试，换成新地址才会重新请求 */
@@ -35,9 +34,7 @@ function toSourceUrl(path: string): string {
   return `https://source.48.cn${path}`
 }
 
-/**
- * 将逗号分隔的图片路径转换为完整的URL数组
- */
+/** 逗号分隔的图片路径 → 完整 URL 数组 */
 function pictureUrls(picturesStr: string) {
   // teamLogo 等字段为可选，数据缺失（undefined/null）时返回空数组，
   // 避免 .split 抛错导致整页列表加载失败
@@ -46,7 +43,6 @@ function pictureUrls(picturesStr: string) {
   return picturesStr.split(',').map(picture => toSourceUrl(picture))
 }
 
-/** 归一单个图片地址为可直接 <img src> 的 URL */
 function sourceUrl(sourcePath: string) {
   return toSourceUrl(sourcePath)
 }
@@ -93,29 +89,23 @@ function streamPathHandle(streamPath: string, timestamp: number) {
 }
 
 /**
- * 下载/录制任务文件名：成员名 + 任务开始时间（yyyyMMddhhmm）+ 扩展名。
- * separator 为成员名与时间戳之间的分隔符（录制为空格、回放下载紧连，保持既有命名）；
- * 同场直播同一时刻只允许一个任务，文件名保持分钟精度即可，
- * 跨任务的同名冲突由主进程 Start 前的冲突检测兜底（自动加序号）。
- * 录制名取自直播标题，可能含文件名非法字符（如「4/8班联合公演」的斜杠，
- * 主进程按路径穿越防御会拒绝），这里统一替换成下划线
+ * 下载/录制任务文件名：成员名 + 任务开始时间（yyyyMMddhhmm）+ 扩展名。separator 区分录制（空格）
+ * 与回放下载（紧连）；同场直播同一时刻只允许一个任务，分钟精度即可，冲突由主进程 Start 前兜底。
+ * 录制名取自直播标题，可能含路径分隔符等非法字符（主进程会拒绝），这里统一替换成下划线。
  */
 function taskFilename(realName: string, startTime: number, ext: string, separator = ''): string {
   const safeName = realName.replace(/[/\\:*?"<>|]/g, '_')
   return `${safeName}${separator}${dayjs(startTime).format('YYYYMMDDHHmm')}.${ext}`
 }
 
-/**
- * 队伍名展示名：剥掉 TEAM 前缀（TEAM SII → SII）
- */
+/** 队伍展示名：剥掉 TEAM 前缀（TEAM SII → SII） */
 function shortTeamName(teamName: string): string {
   return (teamName || '').replace('TEAM ', '')
 }
 
 /**
- * userId 归一化：成员树为 number，接口可能为 string。
- * 用 Number 而非 parseInt：'123abc' 这类脏值应判为无效，而不是被截断成 123 误命中别人。
- * 关注 / 屏蔽 / 成员名录三个 store 与直播列表的屏蔽过滤共用同一份口径。
+ * userId 归一化：成员树为 number，接口可能为 string。用 Number 而非 parseInt —— '123abc'
+ * 应判为无效，而不是被截断成 123 误命中别人。三个 store 与直播列表共用这一份口径。
  */
 function normalizeUserId(userId: number | string | undefined | null): number {
   if (typeof userId === 'number')
@@ -124,7 +114,7 @@ function normalizeUserId(userId: number | string | undefined | null): number {
   return text ? Number(text) : Number.NaN
 }
 
-/** 队色归一化：接口下发的是裸 HEX，交给 CSS 前补 #；已带 # 的原样返回。空值返回空串，不能返回 '#'（会产出非法颜色并吃掉调用方的兜底） */
+/** 队色归一化：接口下发裸 HEX，交给 CSS 前补 #；空值返回空串而非 '#'（会产出非法颜色并吃掉调用方兜底） */
 function toHex(color: string | undefined): string {
   const value = (color || '').trim()
   if (!value)
@@ -138,15 +128,13 @@ function colorVarStyle(name: string, color: string | undefined): Record<string, 
   return hex ? { [name]: hex } : undefined
 }
 
-/** 亮底上用的深墨（带一点品牌紫，比纯黑柔和） */
 const DARK_INK = '#2b2440'
 
 /**
  * 依据背景亮度挑可读的前景色：亮底给深墨，暗底给纯白。
  *
- * 分团 tab 的激活态用它 —— 各团体色的明度跨度极大（SNH48 #8FD3F6 的浅蓝 ↔ CGT48 #D21217 的深红），
- * 一律用白字会让浅色底上的文字糊成一片，激活与未激活就分不出来了。
- * 认不出颜色（如 `var(--color-members)` 这类 CSS 变量）时按白字兜底：现有的变量色都是中深色。
+ * 分团 tab 的激活态用它 —— 各团体色明度跨度极大（SNH48 #8FD3F6 ↔ CGT48 #D21217），一律白字会
+ * 让浅色底上的文字糊成一片。认不出颜色（如 `var(--color-members)`）时按白字兜底。
  */
 function readableInk(background: string | undefined): string {
   const matched = /^#([\da-f]{3}|[\da-f]{6})$/i.exec(toHex(background))
@@ -160,9 +148,7 @@ function readableInk(background: string | undefined): string {
   return luma > 0.62 ? DARK_INK : '#fff'
 }
 
-/**
- * 纯函数工具集：不依赖 DOM、IPC 或响应式状态。
- */
+/** 纯函数工具集：不依赖 DOM、IPC 或响应式状态 */
 const Tools = {
   pictureUrls,
   sourceUrl,

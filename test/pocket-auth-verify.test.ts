@@ -25,11 +25,11 @@ import {
 } from '../src/main/pocket48/pocket-auth'
 
 /**
- * verifyLogin 的接口编排：token 校验 / IM 凭据 / 口袋钱包三个请求的
- * 失败隔离、字段兜底与资料回写。网络层用假 net 按 URL 分派响应。
+ * pocket-auth 主进程接口契约：verifyLogin 的字段兜底与资料回写，以及登录退出 / 关注 / 房间频道与
+ * 消息 / 小房间暗号 / 区号 / 客户端身份头。网络层用假 net 按 URL 分派响应，断言请求体与写盘。
  */
 
-/** 假 net 的响应分派表：key 为 URL 匹配串；networkError=true 时触发 request error */
+/** 假 net 测试环境：replies 按 URL 子串分派回包，networkError=true 时触发 request error */
 interface Env {
   requests: Array<{ url: string, body: Record<string, unknown>, headers: Record<string, string> }>
   stored: Record<string, unknown> | null
@@ -132,7 +132,7 @@ const STORED = {
   savedAt: 1_700_000_000_000,
 }
 
-/** 默认响应：资料（扁平 content）+ IM 凭据 + 钱包 + 签到 */
+/** 默认回包：资料（扁平 content）+ 钱包 + 签到 */
 function defaultReplies() {
   return {
     'user/info/reload': {
@@ -168,9 +168,8 @@ beforeEach(async () => {
   env.requests.length = 0
   env.written = null
   env.replies = defaultReplies()
-  // 发言资料是模块级缓存：别让上一例的结果漏到下一例
+  // 发言资料与明文 token 都是模块级缓存：先清掉，再按本例的 env.stored 重新载入
   resetRoomSenderProfile()
-  // 明文 token 是模块级缓存：先清再按本例的 env.stored 重新载入
   logout()
   env.stored = { ...STORED }
   await ensureAuthLoaded()
@@ -194,7 +193,7 @@ describe('pocket-auth verifyLogin', () => {
     expect(result.signature).toBe('今天也要元气满满')
     expect(result.verified).toBe(true)
     expect(result.message).toBe('登录有效')
-    // 钱包接口与 48tools 一致：token 同时走请求头与请求体
+    // 钱包请求体额外带 token（请求头那份由 postPocket 统一补，48tools 同款）
     const moneyRequest = env.requests.find(r => r.url.includes('user/money'))
     expect(moneyRequest?.body).toEqual({ token: 'test-token' })
   })
@@ -534,8 +533,7 @@ describe('pocket-auth 成员房间', () => {
   })
 
   it('getRoomLastMessages：占位 id 0 不进 msgKey，退回 msgTime:msgContent 兜底', async () => {
-    // 字符串 '0' 是真值，直接拼链会让 msgKey 恒为 '0'——连续两条占位 id 消息
-    // 身份键不变，未读探测漏触发（数字 0 是假值，本来就落进兜底）
+    // 字符串 '0' 是真值，直接拼链会让 msgKey 恒为 '0'、连续占位消息漏判未读（数字 0 本就走兜底）
     env.replies['team/classic/last/message/get'] = {
       status: 200,
       body: {
@@ -568,7 +566,7 @@ describe('pocket-auth 成员房间', () => {
 })
 
 describe('pocket-auth checkRoomAnswer', () => {
-  /** 真实校验端点（塞纳河48 反编译所得），见 pocket-auth.checkRoomAnswer 注释 */
+  /** 真实校验端点，详见 pocket-room-api.ts 的 checkRoomAnswer 注释 */
   const VERIFY = 'team/channel/question/answer/verify'
 
   it('万能密码客户端直通：不发任何请求', async () => {
@@ -651,7 +649,7 @@ describe('pocket-auth 客户端身份（恒为塞纳河48 Android 档）', () =>
     // Android 档设备 ID 持久化为 16 位小写 IMEI 形状
     expect(mainAppInfo.deviceId).toMatch(/^[0-9a-f]{16}$/)
 
-    // seine 接口：同一身份，另带专属 Device-Type 头
+    // seine 接口：同一身份，另带 X-Custom-Device-Type 头
     const seine = headersOf('im/api/seine/server/detail')
     expect(seine['X-Custom-Device-Type']).toBe('ANDROID')
     expect(seine['User-Agent']).toBe(main['User-Agent'])
@@ -660,7 +658,6 @@ describe('pocket-auth 客户端身份（恒为塞纳河48 Android 档）', () =>
 
   it('身份特征不自带 pa / token，由 postPocket 统一补（避免签名被覆盖）', async () => {
     await getRoomChannel(10001)
-    // force：频道列表有 60s 进程内缓存，同文件的上一条用例刚拉过，这里要的是真实请求头
     await getServerChannels('1213951', true)
     // 两个请求都带上了签名与 token（由调用方补）
     for (const urlPart of ['im/api/v1/im/server/jump', 'im/api/seine/server/detail']) {
@@ -672,8 +669,7 @@ describe('pocket-auth 客户端身份（恒为塞纳河48 Android 档）', () =>
 })
 
 /**
- * 房间发言者资料（ext.user）：等级 / 身份组 / 徽章只有 reload 会给，
- * 缓存策略决定「一次瞬时失败会不会让整个登录会话的发言资料都停在降级值」。
+ * 房间发言者资料（ext.user）：等级 / 身份组 / 徽章只有 reload 会给；失败不得写缓存，否则整个会话停在降级值。
  */
 describe('pocket-auth 房间发言资料', () => {
   it('reload 失败时按登录态兜底，且不把降级值写进缓存', async () => {
@@ -702,10 +698,7 @@ describe('pocket-auth 房间发言资料', () => {
   })
 })
 
-/**
- * 区号支持：发码 / 登录 / 凭证落盘三处的 area 归一化与展示。
- * 网络层同样走假 net，断言请求体里的 area 与写盘的 area 字段。
- */
+/** 区号：发码 / 登录 / 凭证落盘三处的 area 归一化与展示。 */
 describe('pocket-auth 区号处理', () => {
   it('发码缺省区号时按 86 提交', async () => {
     env.replies['sms/send_sms'] = { status: 200, body: { status: 200, success: true, message: 'OK' } }
@@ -770,12 +763,9 @@ describe('pocket-auth 区号处理', () => {
 })
 
 /**
- * 客户端身份：全应用恒为塞纳河48 官方 Android 客户端，决定请求头里的 appName、
- * UA 版本号与 Device-Type 头。身份是常量，不再有档位选择与回退逻辑，这里钉住
- * 「登录前 / 登录后 / 带凭证」三种时机都用同一套特征头。
+ * 身份是常量（无档位 / 回退）：登录前、登录后与带凭证三种时机都用同一套塞纳河48 特征头。
  */
 describe('pocket-auth 客户端身份', () => {
-  /** 从请求头还原该请求实际使用的身份特征 */
   function profileOf(request?: { headers: Record<string, string> }) {
     const appInfo = JSON.parse(request?.headers.appInfo || '{}') as Record<string, unknown>
     return {
@@ -834,8 +824,7 @@ describe('pocket-auth 客户端身份', () => {
 })
 
 /**
- * 明文 token 只在载入 / 保存时产生，读取不再解密（也不再刷 token 日志）；
- * 磁盘快照仍按原口径每次读盘。
+ * 明文 token 只在载入 / 保存时产生，读取不解密也不打日志；磁盘快照仍按原口径每次读盘。
  */
 describe('pocket-auth 凭证载入', () => {
   const tokenLogs = () => loggerMock.debug.mock.calls.filter(([message]) => String(message).includes('解密后的 token'))

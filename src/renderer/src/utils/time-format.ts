@@ -5,12 +5,9 @@ import utc from 'dayjs/plugin/utc'
 dayjs.extend(utc)
 
 /**
- * 媒体时长格式化：不足 1 小时显示 mm:ss，超过则 hh:mm:ss。
- * 供 MiniControls 进度段、直播 LIVE 时长段与专辑卡片总时长共用，保证各处观感一致。
- *
- * 非有限值（NaN / Infinity）按 0 处理：直接交给 dayjs.utc 会 format 出
- * 'Invalid Date' 渲染到界面上。注意不能只写 `seconds || 0`——Infinity 是真值，
- * 绕过短路后 Math.floor 仍得 Infinity。
+ * 媒体时长格式化：不足 1 小时 mm:ss，超过则 hh:mm:ss。MiniControls 进度段、直播 LIVE 时长段与专辑
+ * 卡片共用这一份。非有限值按 0 处理（不能只写 `seconds || 0`——Infinity 是真值，绕过短路后仍得
+ * Infinity，交给 dayjs.utc 会 format 出 'Invalid Date'）。
  */
 export function formatMediaTime(seconds: number): string {
   const total = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0

@@ -1,13 +1,7 @@
 /**
  * 翻牌（问答）接口：价格表读取 + 粉丝提问提交。
  *
- * 端点与字段来自口袋48 7.1.44 反编译（类名被混淆成汉字，这里按角色称呼）：
- * - 翻牌接口包装类的「拉价格表」方法（参数 memberId）→ `idolanswer/v2/custom/index`
- * - 同一个包装类的「提交提问」方法（type / answerType / content / cost / memberId）
- *   → `idolanswer/v1/user/question`
- *
- * 校验顺序复刻 Android 提问页 Fragment 的提交校验回调
- * （见 docs/android-fanpai-submit-rules.md）：
+ * 校验顺序复刻 Android 提问页（见 docs/android-fanpai-submit-rules.md）：
  * 空内容 → 鸡腿为 0 → 低于最低价 → 余额不足。原版用 `cost.containsKey(getType())`
  * 取最低价（键混用，等于半个 bug），这里按意图用 answerType 取，不复刻。
  *
@@ -23,15 +17,15 @@ import { getToken, isEnvelopeOk, postPocket, throwAuthExpired, TOKEN_INVALID_STA
 const ANSWER_TYPES = new Set([1, 2, 3])
 /** 公开范围：1 公开 / 2 私密 / 3 匿名（与 Android type 一致） */
 const QUESTION_TYPES = new Set([1, 2, 3])
-/** Android 输入框硬上限：提问卡 Adapter（smali :43 `const/16 0xc8`）的 TextWatcher 直接截断 */
+/** 输入框硬上限：客户端在 TextWatcher 里直接截断，超过 200 字根本发不出去 */
 const MAX_CONTENT_LENGTH = 200
-/** 同成员同内容的防重窗口（Android 用 xh 的单例去重表，桌面端只挡连点） */
+/** 同成员同内容的防重窗口：桌面端只挡连点 */
 const DUPLICATE_WINDOW_MS = 10_000
 /** 发言闸门缓存时长：同一次提交流程会问两遍（弹窗前 + 主进程兜底），只该打一次接口 */
 const SPEAK_CACHE_MS = 30_000
 
 /**
- * commentStatus 语义（Android 发言闸门与 j0.canComment 的判据）：
+ * commentStatus 语义（发言闸门判据）：
  * 99 正常可发言 / 44 未实名或已禁言 / 1 未实名 / 0 未绑手机或未实名 / -1 资料待刷新
  */
 const SPEAK_OK = 99
@@ -89,8 +83,7 @@ export function minCostFor(cost: PocketFanpaiCost, type: number): number {
 
 /**
  * 拉取成员的翻牌价格表。
- * 回包 `content.customs[]`（Android bean 字段名 `customs`，getter 叫 getList），
- * 空数组 = 该成员未开翻牌或全部关闭。
+ * 回包 `content.customs[]`（字段名就叫 customs，缺省再试 list），空数组 = 该成员未开翻牌或全部关闭。
  */
 export async function getFanpaiCosts(memberId: string): Promise<PocketFanpaiCost[]> {
   const id = assertMemberId(memberId)
@@ -165,10 +158,8 @@ export function speakPermission(commentStatus: number | undefined, verified: boo
 /**
  * 发翻牌的完整闸门：**入口先过实名**，提交时再过 commentStatus。
  *
- * Android 的翻牌入口走 ARouter，`/memberflipcard/ask` 挂了三个拦截器（登录 → 青少年 → 实名），
- * 实名那个直接看 `UserInfo.verification`：未实名就弹「该功能仅对实名用户开放 / 请实名认证后使用完整功能」
- * 并中止跳转，压根进不了提问页——这条和 commentStatus 无关。
- * 进了页面之后，提交前还有一道 commentStatus 闸门（SNHInnerPermissionRequestor）。
+ * Android 的翻牌入口挂三个拦截器（登录 → 青少年 → 实名），实名那个直接看 `UserInfo.verification`，
+ * 未实名连提问页都进不去——与 commentStatus 无关；进页面后提交前才过 commentStatus 闸门。
  */
 export function fanpaiPermission(commentStatus: number | undefined, verified: boolean): PocketSpeakPermission {
   if (!verified)
@@ -184,8 +175,7 @@ export function clearSpeakCache(): void {
 }
 
 /**
- * 当前账号的发言闸门结论。数据源是 `user/info/reload` 的 commentStatus / verification，
- * 同一 token 缓存 30 秒：一次提交流程里弹窗前和主进程兜底会各问一次，只该打一次接口。
+ * 当前账号的发言闸门结论。数据源是 `user/info/reload` 的 commentStatus / verification。
  */
 export async function getSpeakPermission(options: { fresh?: boolean } = {}): Promise<PocketSpeakPermission> {
   const token = requireToken()
@@ -223,8 +213,8 @@ export async function getSpeakPermission(options: { fresh?: boolean } = {}): Pro
   catch (error) {
     if (error instanceof Error && (error.message.includes('登录已过期') || error.message.includes('登录状态已变更')))
       throw error
-    // 资料接口抖动（超时 / 5xx）不缓存、不挡人，交给服务端兜底；
-    // 注意这里走 speakPermission 而不是 fanpaiPermission：拿不到资料 ≠ 未实名，不能凭失败拦人
+    // 资料接口抖动（超时 / 5xx）不缓存、不挡人；注意走 speakPermission 而不是 fanpaiPermission——
+    // 拿不到资料 ≠ 未实名，不能凭失败拦人
     return speakPermission(undefined, false)
   }
 }

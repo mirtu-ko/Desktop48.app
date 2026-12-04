@@ -5,7 +5,7 @@ const RELATIVE_DAYS = 7
 
 type DateInput = string | number | null | undefined
 
-/** 毫秒时间戳串按数值解析，其余交给 dayjs 解析已格式化的日期串 */
+/** 毫秒时间戳串按数值解析，其余交给 dayjs */
 function parse(input: DateInput) {
   if (input === null || input === undefined || input === '')
     return null
@@ -15,9 +15,8 @@ function parse(input: DateInput) {
 }
 
 /**
- * 卡片日期的相对写法：今天显示时刻、昨天显示「昨天」、一周内显示「N 天前」，
- * 更早（或脏数据落在未来）回退绝对日期。无效输入返回 null，由调用方回退原日期串。
- * 用于直播页空态「打发时间」区；正式列表仍用完整的 YYYY-MM-DD HH:mm:ss。
+ * 卡片日期的相对写法：今天显示时刻、昨天显示「昨天」、一周内显示「N 天前」，更早（或脏数据落在未来）
+ * 回退绝对日期。无效输入返回 null。
  */
 export function formatRelativeDate(input: DateInput, now: number = Date.now()): string | null {
   const date = parse(input)

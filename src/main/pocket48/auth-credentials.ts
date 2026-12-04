@@ -1,14 +1,13 @@
 /**
- * 口袋48 凭证的读写入口：磁盘是凭证真相，只有解密后的明文 token 因异步 API 无法同步取得而留在内存。
- * safeStorage 的加解密只在载入 / 保存时各做一次，业务侧仍按原口径读盘取快照、读内存取 token。
- * 加解密与文件读写由调用方注入，本模块不依赖 Electron，可在 node 环境单测。
+ * 口袋48 凭证读写入口：磁盘是凭证真相；只有解密后的明文 token 因异步 API 无法同步取得而留在内存。
+ * 加解密与文件读写由调用方注入，本模块不依赖 Electron，可 node 单测。
  */
 
-/** 落盘形态：token 以系统密文或明文降级二选一保存，二者不同时有值 */
+/** 落盘形态：token 为系统密文或明文降级二选一，二者不同时有值 */
 export interface StoredAuth {
-  /** 记住手机号（下次打开弹窗预填；明文，手机号本身不算机密） */
+  /** 记住手机号（登录弹窗预填；明文，手机号不算机密） */
   mobile: string
-  /** 登录时使用的区号（如 '852'）；旧版本无此字段，读取时按 86 处理 */
+  /** 登录区号（如 '852'）；旧版无此字段，按 86 处理 */
   area?: string
   tokenEnc: string
   tokenPlain: string
@@ -20,7 +19,7 @@ export interface StoredAuth {
 
 export interface DecryptedToken {
   token: string
-  /** 密钥已轮换或出现更高安全级别的密钥，应把明文重新加密后写回 */
+  /** 密钥已轮换或有更高安全级别密钥，应把明文重新加密写回 */
   shouldReEncrypt: boolean
 }
 
@@ -36,7 +35,7 @@ export interface AuthFile {
   remove: () => void
 }
 
-/** 系统密钥环短暂不可用（如 Linux 钥匙环未解锁）：与密文损坏区分，前者重试，后者按未登录处理 */
+/** 密钥环短暂不可用（如 Linux 未解锁）：前者重试，密文损坏按未登录处理 */
 export class TokenTemporarilyUnavailableError extends Error {}
 
 type Reporter = (message: string, error?: unknown) => void
@@ -47,7 +46,7 @@ const DECRYPT_ATTEMPTS = 3
 const DECRYPT_RETRY_MS = 250
 
 export class AuthCredentialStore {
-  /** 解密结果：异步 API 无法同步取得，只在这里缓存一份，随载入 / 保存 / 清空更新 */
+  /** 解密结果：异步 API 无法同步取得，内存只留这一份，随载入 / 保存 / 清空更新 */
   private plainToken = ''
 
   constructor(
@@ -58,7 +57,7 @@ export class AuthCredentialStore {
     private readonly wait: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms)),
   ) {}
 
-  /** app.whenReady 之后调用：把磁盘凭证同步到内存；重复调用会重新解密（外部改动 / 单测重置） */
+  /** app.whenReady 后调用：磁盘凭证同步到内存；重复调用会重新解密（外部改动 / 单测重置） */
   async load(): Promise<void> {
     let stored: StoredAuth | null
     try {
@@ -88,13 +87,13 @@ export class AuthCredentialStore {
         await this.reEncrypt(token)
     }
     catch (error) {
-      // 保留磁盘快照：手机号 / 资料仍可读，下次启动或重新登录还能恢复
+      // 保留磁盘快照：手机号 / 资料仍可读，下次启动或重登还能恢复
       this.report('[pocket-auth] token 解密失败，按未登录处理', error)
       this.plainToken = ''
     }
   }
 
-  /** 落盘快照（手机号 / 资料）；读盘代价可忽略，登录与退出都不需要缓存失效 */
+  /** 落盘快照（手机号 / 资料）；读盘代价可忽略，登录 / 退出无需缓存失效 */
   getStored(): StoredAuth | null {
     return this.file.read()
   }
@@ -104,7 +103,7 @@ export class AuthCredentialStore {
     return this.file.read() ? this.plainToken : ''
   }
 
-  /** 保存新凭证；返回是否以系统加密落盘，false 表示明文降级 */
+  /** 保存新凭证；返回是否系统加密落盘，false = 明文降级 */
   async save(profile: Profile, token: string, expectedToken?: string): Promise<boolean> {
     let available = false
     try {
@@ -113,7 +112,7 @@ export class AuthCredentialStore {
     catch (error) {
       this.report('[pocket-auth] 加密能力探测失败，本次按明文降级保存', error)
     }
-    // 探测成功但加密失败不静默降级：把错误交给登录流程，避免 token 以明文意外落盘
+    // 加密失败不静默降级：错误交给登录流程，避免 token 意外明文落盘
     const tokenEnc = available ? await this.cipher.encrypt(token) : ''
     const tokenPlain = available ? '' : token
     if (expectedToken !== undefined && this.getToken() !== expectedToken)
@@ -134,7 +133,7 @@ export class AuthCredentialStore {
     this.file.write({ ...stored, ...patch })
   }
 
-  /** 退出 / token 失效：删文件并清空内存明文 */
+  /** 退出 / token 失效：删文件并清内存明文 */
   clear(): void {
     this.plainToken = ''
     this.file.remove()
@@ -153,7 +152,7 @@ export class AuthCredentialStore {
     }
   }
 
-  /** 密钥轮换：用新密钥重加密并写回；失败时保留原密文，不影响本次会话的明文 token */
+  /** 密钥轮换：新密钥重加密并写回；失败保留原密文，不影响本次会话的明文 token */
   private async reEncrypt(token: string): Promise<void> {
     try {
       const tokenEnc = await this.cipher.encrypt(token)

@@ -3,16 +3,12 @@ import Constants from '@renderer/utils/constants'
 import { getCurrentInstance } from 'vue'
 
 /**
- * 「引导用户去设置页」的唯一入口（各前置校验守卫共用）。
+ * 「引导用户去设置页」的唯一入口（各前置校验守卫共用）。三级取值，优先级：
+ * 显式注入 → 当前组件实例的 $router → main.ts 安装的全局 Router。
+ * 组件之外（stores/float-players.ts 这类纯模块）取不到 $router，只能依赖 installSettingsRouter。
  *
- * 三种上下文都要覆盖，优先级：显式注入 → 当前组件实例的 $router → main.ts 安装的全局 Router。
- * - 组件 setup 内（播放器、页面）走 $router；
- * - 组件之外（stores/float-players.ts 这类纯模块）取不到 $router，只能依赖 installSettingsRouter。
- *
- * 独立播放窗刻意不装 Router，那里三级全部落空 → settingsName 自动降级为「主窗口「设置」」，
- * 提示用户去主窗口操作，而不是给一个点了没反应的按钮。
- *
- * ★ 全局 Router 只在主窗口分支安装：播放窗的模块实例没有它，也就不会出现
+ * 独立播放窗刻意不装 Router，三级全部落空 → settingsName 降级为「主窗口「设置」」，
+ * 提示用户去主窗口操作。全局 Router 只在主窗口分支安装，因此不会出现
  * 「在播放窗里 push 主窗口路由」这种跨窗错跳。
  */
 let installedRouter: Router | undefined

@@ -1,15 +1,14 @@
 import type { PocketRoomQChatMessage } from '@preload/ipc-contract'
 import { describe, expect, it } from 'vitest'
 /**
- * 房间频道消息归一化（pocket-room-message.ts）：
- * CustomMessageV2 → PocketRoomMessageView，覆盖 msgType 分支、extInfo 解析与兜底；
- * 左列最新消息预览（lastMsgList.msgContent → 文案）与消息流共用同一套类型分发；
- * QChat 实时推送（24/11）改写成 HTTP 链路原始形状后复用同一套归一。
+ * 房间频道消息归一化（CustomMessageV2 → PocketRoomMessageView）：msgType 分支、extInfo 解析与兜底；
+ * 左列预览（lastMsgList.msgContent）与消息流共用同一套类型分发；
+ * QChat 推送改写成 HTTP 链路原始形状后复用同一套归一。
  */
 
 import { isPlaceholderText, liveShareTitle, normalizePocketRoomMessage, normalizePocketRoomPreview, normalizePocketRoomQChatMessage, pocketRoomCopyTargets } from '../src/renderer/src/utils/pocket-room-message'
 
-/** 构造一条房间消息：extInfo.bodys 可传对象（自动 JSON 化） */
+/** 构造一条房间消息：bodys 可传对象（自动 JSON 化），extInfo 随 user 一并拼成 JSON 串 */
 function roomMessage(msgType: string, options: {
   bodys?: unknown
   user?: Record<string, unknown>
@@ -238,7 +237,6 @@ describe('pocket-room-message / 回复与翻牌', () => {
     }))!
     expect(view.kind).toBe('flip')
     expect(view.text).toBe('今天也要加油')
-    // 无 question 时不渲染空引用块
     expect(view.quote).toBeNull()
   })
 
@@ -291,7 +289,7 @@ describe('pocket-room-message / 回复与翻牌', () => {
 
 describe('pocket-room-message / 分享、礼物与系统通知', () => {
   it('shareLive 展示 [直播分享] 标题并提取 liveId（jumpPath 正则）/liveType/封面', () => {
-    // 真实报文（对齐 yaya_msg 解析）：SHARE_LIVE 无独立 liveId 字段（藏在 jumpPath），封面是 sharePic
+    // 真实报文：SHARE_LIVE 的 liveId 常藏在 jumpPath（…id=9001…），封面是 sharePic
     const view = normalizePocketRoomMessage(roomMessage('SHARE_LIVE', {
       bodys: {
         shareInfo: {
@@ -545,8 +543,8 @@ describe('pocket-room-message / 表情占位符还原', () => {
 })
 
 /**
- * 消息卡「复制」的取材清单（pocketRoomCopyTargets）：正文优先、媒体退化为直链。
- * 关键约束是「只复制用户原文」——归一化自己拼的占位文案与礼物 / 分享文案都不能进清单。
+ * 消息卡「复制」的取材清单（pocketRoomCopyTargets）：正文优先、媒体退化为直链；只复制用户原文，
+ * 归一化自己拼的占位文案与礼物 / 分享文案都不进清单。
  */
 describe('pocket-room-message / 可复制内容', () => {
   it('占位文案判定：拼出来的类型文案算占位，空串同判', () => {
@@ -595,8 +593,8 @@ describe('pocket-room-message / 可复制内容', () => {
 })
 
 /**
- * QChat 实时推送归一化（normalizePocketRoomQChatMessage）：推送 / 发送回显 /
- * HTTP 回包三源共用同一套类型分发，按 msgIdClient 同一 id 键去重。
+ * QChat 实时推送归一化（normalizePocketRoomQChatMessage）：推送 / 发送回显 / HTTP 回包
+ * 三源共用同一套类型分发，按 msgIdClient 同一 id 键去重。
  */
 describe('pocket-room-message / QChat 实时推送（24/11）', () => {
   /** 传输层消息（主进程 nim-qchat.ts 解码出的形状） */
@@ -732,7 +730,6 @@ describe('pocket-room-message / QChat 实时推送（24/11）', () => {
 
     expect(view.text).toBe('hi')
     expect(view.nick).toBe('口袋用户')
-    // ext 没有 user 时，QChat 线路的发送者身份就是 fromAccount
     expect(view.userId).toBe('acc-1')
   })
 
@@ -743,7 +740,6 @@ describe('pocket-room-message / QChat 实时推送（24/11）', () => {
 
     expect(objView.text).toBe('{"a": 1}')
     expect(arrView.text).toBe('[1, 2, 3]')
-    // 空协议壳 {} 仍不当作正文
     expect(emptyShell.text).toBe('')
   })
 })

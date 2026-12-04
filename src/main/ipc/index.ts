@@ -1,9 +1,6 @@
 /**
- * 全部 IPC 通道的唯一注册入口。
- *
- * 新人查「某个通道在哪注册」只需要看这个文件：按域列出所有 register-* 模块，
- * 每个模块头部注释都标明其通道与 preload/index.ts mainAPI 契约的对应关系。
- * 新增通道域时在此追加一行调用，不要在业务模块里散落 ipcMain.handle。
+ * 全部 IPC 通道的唯一注册入口：新域在此追加一行，不在业务模块里散落 ipcMain.handle。
+ * 通道清单三处同步：ipc-contract.d.ts、preload/index.ts、register-*-ipc.ts，漏一处即 typecheck 报错。
  */
 import { registerFfmpegDownloadIPC } from '../ffmpeg/ffmpeg-download'
 import { registerRoomAlbumDownloadIPC } from '../pocket48/room-album-download'

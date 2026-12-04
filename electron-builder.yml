@@ -17,7 +17,7 @@ asarUnpack:
 electronLanguages:
   - zh-CN
   - en-US
-  # ⚠ macOS 必须额外写 zh_CN：win/linux 的 locale 是 locales/zh-CN.pak（连字符），
+  # ⚠ macOS 的语言目录用下划线（zh_CN.lproj），win/linux 用连字符（zh-CN.pak）。
   - zh_CN
 # 压缩档位仅影响安装包体积与构建耗时，不影响运行时。
 compression: maximum
@@ -41,7 +41,8 @@ mac:
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   # 双架构：CI runner 均为 arm64，不写 arch 出不了 Intel 包；产物名须带 ${arch} 防撞名。
-  # 只出 dmg：electron-updater；接入时需加回。
+  # 只出 dmg：mac 未签名、只能手动更新（见 main/updater/index.ts），无需 Squirrel 的 zip；
+  # 若接入 mac 自动更新，必须把 zip 加回来。
   target:
     - target: dmg
       arch:

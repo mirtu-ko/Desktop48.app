@@ -14,7 +14,7 @@
   /* 品牌渐变的 hover 变体：两端向「更亮 / 更偏紫」方向各挪一档 */
   --gradient-brand-hover: linear-gradient(135deg, var(--brand-primary-light), var(--brand-secondary));
 
-  /* ===== 阴影体系：统一为偏紫的柔和多层阴影，替代零散的黑灰投影 ===== */
+  /* ===== 阴影体系：偏紫的柔和多层阴影 ===== */
   /* 阴影色 = 品牌深紫（与 --brand-primary-dark 同值，改一个另一个要跟着改） */
   --shadow-rgb: 79, 63, 196;
   --shadow-xs: 0 1px 2px rgba(var(--shadow-rgb), 0.05);
@@ -58,20 +58,17 @@
 
   /* ===== z-index 分层表：全项目堆叠层级一览，新增层先在此登记 =====
    * 1-9    组件内微层：卡片徽章/标签、播放器内 loading 与占位（局部堆叠，互不越界）
-   * 10-35  播放器浮层（相对 video-box 定位）：loading/封面层(10) ≈ 弹幕气泡(10)
-   *        < MiniControls 控制条(20) < 弹幕输入条(22) < 旋转提示(25)
-   *        < player-actions 悬浮按钮(30) < 下播结束卡(35)
+   * 10-35  播放器浮层（相对 video-box 定位）：loading/封面层(10) ≈ 弹幕气泡(10) < MiniControls 控制条(20)
+   *        < 弹幕输入条(22) < 旋转提示(25) < player-actions 悬浮按钮(30) < 下播结束卡(35)
    * 30-89  页内浮动件：弹幕侧栏开关(30)、页内磨砂浮动 Dock/TabBar(6 属容器内微层)
-   * 90-99  全局固定浮层：FloatAudioBar 迷你播放条(99)、BackTopButton 回顶按钮(95)、
-   *        DownloadsEntry 下载入口(96)
-   * 0-2    AppDock 内部微层（局部堆叠，不出 Dock）：后仰的玻璃板 .dock-board(0)，
-   *        含板内氛围光 < 激活指示条(1) < 导航项(2)
-   * 100    AppDock 底部导航（页内最高固定层）
+   * 90-99  全局固定浮层：FloatAudioBar 迷你播放条(99)、BackTopButton 回顶按钮(95)、DownloadsEntry 下载入口(96)
+   * 0-2 / 100  AppDock：后仰玻璃板 .dock-board(0) < 板内氛围光 < 激活指示条(1) < 导航项(2)
+   *        < 整条导航(100，页内最高固定层)
    * 1900   生日贺卡半透明蒙层 + 弹卡（低于 Element Plus 弹层 2000+，保证复制/保存提示可见）
    * 注：直播 / 回放播放窗已是独立 BrowserWindow，不再参与本窗口的层叠体系 */
 
   /* ===== 浮层让位：页面内容为悬浮控件预留的空间 =====
-   * 三者都等于某个浮动件的自身高度，因此必须与那几个组件的尺寸同源（都走 fluid），
+   * 三者都等于某个浮动件的自身高度，必须与那几个组件的尺寸同源（都走 fluid），
    * 否则曲线斜率不一致，栏底到内容顶的间距会随窗口高漂移。 */
   --tabbar-offset-top: #{fluid(50px, 64px)}; // 左上角 FloatingTabBar 顶距 + 栏高 + 间隙
   /* 页首浮动控件（左上 tab 栏 / 右上工具条 / 回放页整行）的顶距：四处共用一个值 */
@@ -82,20 +79,17 @@
 
   /* ===== 高度轴：垂直留白连续变化，不再按档切换 =====
    * --vh-step 是一个长度：641px（紧凑档原锚点）为 0，900px（基准窗口）为 1。
-   * 垂直量统一写成 fluid(紧凑值, 基准值)（见 _fluid.scss），展开即
-   * clamp(紧凑值, 紧凑值 + 差 * var(--vh-step), 基准值)——
-   * 没有断点，也就没有「窗口矮 1px 整页跳一格」。
-   * data-density 只留给结构性规则（按钮高度、弹窗高度上限、字号台阶）。 */
+   * 垂直量统一写成 fluid(紧凑值, 基准值)（见 _fluid.scss），展开即 clamp(紧凑值, 紧凑值 + 差 * var(--vh-step), 基准值)——
+   * 没有断点，也就没有「窗口矮 1px 整页跳一格」。data-density 只留给结构性规则（按钮高度、弹窗高度上限、字号台阶）。 */
   --vh-step: calc((100vh - 641px) / 259);
 
   /* ===== 密度 token：紧凑档只覆盖这一组，跨组件共用的尺寸放这里 =====
    * 档位由 html[data-density] 提供，断点值见 src/common/density.ts；正文与消息字号不降。 */
   /* 水平内距只由窗口宽度决定：1vw 里的 vw 是窗口宽，主进程按工作区宽定窗口宽，两者是上下游。
-   * 紧凑档不覆盖，它参与内容宽计算，改了会让同宽换高度就换列数。
-   * 下限 12 保住小屏排 5 列，宽屏渐增到 32 */
+   * 紧凑档不覆盖——它参与内容宽计算，改了会让同宽换高度就换列数。下限 12 保住小屏排 5 列，宽屏渐增到 32 */
   --space-page-x: clamp(12px, 1vw, 32px);
-  /* 卡片尺寸只由窗口宽度决定（紧凑档不碰这一组）：小屏按 vw 连续收一档，≥1400 宽回到基准值。
-   * clamp 系数 = 基准值 / 1400，满意档与既有观感逐像素一致。 */
+  /* 卡片尺寸只由窗口宽度决定（紧凑档不碰这一组）：小屏按 vw 连续收一档，≥1400 宽回到基准值，
+   * clamp 系数 = 基准值 / 1400。 */
   --card-gap: clamp(12px, 1.15vw, 16px); // 1:1 卡与专辑网格间距
   --show-gap: clamp(15px, 1.43vw, 20px); // 公演网格间距比 1:1 卡宽松
   /* 基准 225 是「1216 窗口排 5 列」与「1920 窗口仍排 7 列」的唯一交集，区间仅 1.6px。
@@ -125,7 +119,7 @@
 
   /* ===== 浅色玻璃表层 token：底部 Dock / 左上 tab 栏 / 右上工具条 / 左下播放条共用 =====
    * 观感由四层叠出来：光带给体积、底色定通透、边给厚度、落影让它浮起来。
-   * 右下角回顶钮不走玻璃，它直接复用刷新按钮的 el-button circle primary */
+   * 回顶钮不走玻璃，直接复用刷新按钮的 el-button circle primary */
   --glass-fill: color-mix(in srgb, var(--el-bg-color) 54%, transparent);
   --glass-sheen: linear-gradient(
     170deg,
@@ -145,17 +139,16 @@
     0 0 0 1px rgba(var(--glass-edge-rgb), 0.07), 0 2px 6px -1px rgba(var(--shadow-rgb), 0.1), var(--shadow-lg);
 
   /* ===== 播放器深色玻璃 token：.action-btn / .player-capsule 体系共用 =====
-   * 一律不带 backdrop-filter：这些元素都悬在视频上，每帧模糊在 DWM 合成退化
-   * （多屏/高刷致 MPO 关闭）时成本翻倍，改用加深的实色底压画面 */
+   * 一律不带 backdrop-filter：这些元素都悬在视频上，每帧模糊在 DWM 合成退化（多屏 / 高刷致 MPO 关闭）时成本翻倍，
+   * 改用加深的实色底压画面 */
   --player-glass-bg: rgba(15, 17, 26, 0.68);
   --player-glass-ring: rgba(255, 255, 255, 0.16);
   --player-glass-hover: rgba(255, 255, 255, 0.12);
 }
 
 /* ===== 紧凑档：html[data-density='compact'] 由 main.ts 按 src/common/density.ts 的断点写入 =====
- * 垂直留白与装饰尺寸都已改由 --vh-step 连续驱动（fluid()，见 _fluid.scss），
- * 这里只剩「不能连续变」的结构性规则：EP 按钮高度（构建期常量）、弹窗高度上限、字号台阶。
- * 一律不碰参与内容宽计算的变量（列宽 / 网格间距 / 水平内距）。 */
+ * 垂直留白与装饰尺寸已改由 --vh-step 连续驱动（fluid()，见 _fluid.scss），这里只剩「不能连续变」的结构性规则：
+ * EP 按钮高度（构建期常量）、弹窗高度上限、字号台阶。一律不碰参与内容宽计算的变量（列宽 / 网格间距 / 水平内距）。 */
 :root[data-density='compact'] {
   /* EP 默认按钮高度构建期写死 32px，只能运行时覆写；圆钮与 small / large 保持原尺寸 */
   .el-button:not(.is-circle):not(.el-button--small):not(.el-button--large):not(.is-link):not(.is-text) {
@@ -185,8 +178,8 @@
 }
 
 /* ===== Element Plus 变量覆写（浅色） =====
- * 用 html:root 而非 :root：Element Plus 的 base.css 同样在 :root 定义这些变量，
- * 同特异性下由加载顺序决定胜负；组件样式改为按需后顺序不再可控，提一级抛开顺序依赖。*/
+ * 用 html:root 而非 :root：EP 的 base.css 同样在 :root 定义这些变量，同特异性下由加载顺序决定胜负；
+ * 组件样式改为按需加载后顺序不再可控，提一级抛开顺序依赖。*/
 html:root {
   --el-color-primary: var(--brand-primary);
   --el-color-primary-light-3: #8f82ee;
@@ -224,9 +217,8 @@ body,
   -webkit-font-smoothing: antialiased;
 }
 
-/* 键盘焦点框：桌面端以鼠标交互为主，隐藏方向键/Tab 触发的默认选中态。
- * !important 用于压过 Element Plus 组件级 :focus-visible（如 .el-button）；
- * 输入框等组件的聚焦反馈走自绘 box-shadow 边框，不受影响 */
+/* 键盘焦点框：桌面端以鼠标交互为主，隐藏方向键 / Tab 触发的默认选中态。
+ * !important 用于压过 EP 组件级 :focus-visible；输入框等走自绘 box-shadow 边框，不受影响 */
 :focus,
 :focus-visible {
   outline: none !important;
@@ -299,8 +291,7 @@ body,
 }
 
 /* ===== 空态 =====
- * .page-empty：el-empty 列表页定制（留白 + 描述文字提亮）；
- * .empty-hint：行内占位提示；.empty-block：页面级居中占位文案 */
+ * .page-empty：el-empty 列表页定制；.empty-hint 行内占位提示；.empty-block 页面级居中占位文案 */
 .page-empty {
   padding: 80px 0 0;
 
@@ -321,10 +312,8 @@ body,
 }
 
 /* ===== 列表分区标题（公演 / 成员 / 总选页共用） =====
- * 结构：主题色小药丸 + 标题文字 + 右侧渐隐细线；
- * 主题色由 --st-accent 注入，默认品牌紫；
- * 在自带描边/底色的容器（队伍头部条、详情卡片）里，
- * 尾线与容器描边重复，由使用方隐藏 ::after */
+ * 结构：主题色小药丸 + 标题文字 + 右侧渐隐细线；主题色由 --st-accent 注入，默认品牌紫。
+ * 在自带描边 / 底色的容器（队伍头部条、详情卡片）里尾线与容器描边重复，由使用方隐藏 ::after */
 .section-title {
   --st-accent: var(--brand-primary);
 
@@ -386,8 +375,7 @@ body,
 }
 
 /* 玻璃浮层面板：左右上角 tab 栏 / 工具条、左下播放条等共用的表层。
- * 配方全部来自 :root 的 --glass-* token（见上），这里只是把它们组装起来，
- * 因此不要再往这里写死颜色 —— 要调观感去改 token */
+ * 配方全部来自 :root 的 --glass-* token，这里只是组装，不要再往这里写死颜色 —— 要调观感去改 token */
 .frosted-surface {
   background: var(--glass-sheen), var(--glass-fill);
   backdrop-filter: var(--glass-blur);
@@ -423,9 +411,8 @@ body,
 }
 
 /* ===== 应用标题栏配方：主窗 AppTitleBar 与独立播放窗 .fw-bar 共用 =====
- * 只定义「皮肤」（底色渐变 + 底边 + 落影 + 按钮外观）；
- * 分区布局（justify-content / gap / padding）由各窗自持 —— 主窗是「品牌靠左 + 按钮靠右」，
- * 视频窗是「标签 / 头像 / 标题 + 按钮」的连续流，二者无法共用一套排布。 */
+ * 只定义「皮肤」（底色渐变 + 底边 + 落影 + 按钮外观）；分区布局（justify-content / gap / padding）由各窗自持 ——
+ * 主窗是「品牌靠左 + 按钮靠右」，视频窗是「标签 / 头像 / 标题 + 按钮」的连续流，无法共用一套排布。 */
 .app-title-bar {
   flex-shrink: 0;
   display: flex;
@@ -452,8 +439,7 @@ body,
 }
 
 /* 按钮宽 / 图标边长由各窗注入：主窗不定义即用默认值（44 / 15），
-   独立播放窗在 .fw-bar 里按窗口宽度收窄（窄窗三个按钮会吃掉四成屏宽）；
-   高度始终撑满整条栏，栏高本身由 .fw-bar 按宽度收 */
+   独立播放窗在 .fw-bar 里按窗口宽度收窄（窄窗三个按钮会吃掉四成屏宽）；高度始终撑满整条栏 */
 .app-title-bar-btn {
   width: var(--bar-btn-w, 44px);
   height: 100%;
@@ -492,9 +478,8 @@ body,
 }
 
 /* ===== 实底列表卡片皮肤（直播 / 回放 / 公演 / 成员列表卡共用） =====
- * 与 .glass-card（磨砂半透明）语义不同，二者并存；
- * hover 上浮仅在 .clickable 时启用；不可点击的卡片不置灰（整片置灰更难看也更难分辨），
- * 可辨识性全部加在可点击一侧：指针 + 上浮 + 品牌色描边。 */
+ * 与 .glass-card（磨砂半透明）语义不同，二者并存；hover 上浮仅在 .clickable 时启用。
+ * 不可点击的卡片不置灰，可辨识性全加在可点击一侧：指针 + 上浮 + 品牌色描边。 */
 .lift-card {
   overflow: hidden;
   border: 1px solid var(--el-border-color-lighter);
@@ -506,7 +491,7 @@ body,
     box-shadow 0.2s ease-in-out,
     border-color 0.2s ease-in-out;
 
-  /* 默认态（.lift-card 不带 .clickable）：无法交互，视觉保持原样 */
+  /* 默认态：不可交互，视觉保持原样 */
   &,
   &.is-disabled {
     cursor: default;
@@ -541,8 +526,7 @@ body,
 }
 
 /* 列表页滚动区统一给底部 Dock 留出空间。
- * 用 `.page-root` 后代限定而非全局：非列表页（设置）直接以 el-scrollbar 为根、
- * 内容区自带 --dock-reserve 内边距，重复给会变成双份留白 */
+ * 用 `.page-root` 后代限定而非全局：非列表页（设置）直接以 el-scrollbar 为根、内容区自带 --dock-reserve，重复给会变双份留白 */
 .page-root .el-scrollbar__view {
   padding-bottom: var(--dock-reserve);
 }
@@ -579,10 +563,9 @@ body,
 }
 
 /* ===== 圆环头像卡：成员卡（MemberCard）与总选名次卡（ElectionRankCard）共用 =====
- * 无实底卡片皮肤：透明底，悬浮时才浮出「强调色柔光卡」；头像带主题色渐变环与
- * 顶部高光，悬浮时头像放大并亮起旋转流光环。强调色由卡片根节点内联注入
- * --avatar-accent（成员页是队色，总选页前三名是奖牌色）；头像尺寸走
- * --avatar-size（默认 92px，总选页网格注入 112px）。 */
+ * 透明底，悬浮时才浮出「强调色柔光卡」；头像带主题色渐变环与顶部高光，悬浮时放大并亮起旋转流光环。
+ * 强调色由卡片根节点内联注入 --avatar-accent（成员页队色，总选页前三名奖牌色）；
+ * 头像尺寸走 --avatar-size（默认 92px，总选页网格注入 112px）。 */
 
 .card-item {
   position: relative;
@@ -655,7 +638,6 @@ body,
   }
 
   &::after {
-    /* 顶部高光：营造玻璃质感 */
     content: '';
     position: absolute;
     inset: 0;
@@ -664,7 +646,6 @@ body,
     pointer-events: none;
   }
 
-  /* 圆形头像本身 */
   .avatar {
     position: relative;
     display: block;
@@ -770,8 +751,8 @@ body,
 }
 
 /* ===== 药丸徽章底座：.album-tag / .team-badge 共用的外观骨架 =====
- * 两类徽章同一套视觉语言（药丸形 + 11px 白字），仅底色配方与 display 不同，
- * 骨架在此只写一份；display 由各自补充（album-tag 默认 inline，team-badge 居中 inline-flex） */
+ * 两类徽章同一套视觉语言（药丸形 + 11px 白字），骨架只写一份，底色配方与 display 各自补充
+ * （album-tag 默认 inline，team-badge 居中 inline-flex） */
 .album-tag,
 .team-badge {
   flex: none;
@@ -799,15 +780,13 @@ body,
   }
 
   &.album-tag--sg {
-    /* 亮端由语义色白化派生 */
     background: linear-gradient(135deg, var(--color-downloads), color-mix(in srgb, var(--color-downloads) 70%, #fff));
     box-shadow: 0 3px 8px -3px color-mix(in srgb, var(--color-downloads) 55%, transparent);
   }
 }
 
-/* 未读数字角标：红色胶囊 + 白字，单位数占 16px 方块、两位数自动撑宽。
- * 只描述外观与排版，落点由使用处决定（房间列表贴头像角、频道页签跟在文字后）。
- * 房间列表与频道页签共用，避免同页出现两种规格的未读标记 */
+/* 未读数字角标：红色胶囊 + 白字，单位数占 16px 方块、两位数自动撑宽。只描述外观与排版，
+ * 落点由使用处决定（房间列表贴头像角、频道页签跟在文字后），两处共用免得同页出现两种规格 */
 .unread-badge {
   display: inline-flex;
   align-items: center;
@@ -869,7 +848,6 @@ body,
     inset 0 0 0 1px rgba(255, 255, 255, 0.06);
   transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
 
-  /* 玻璃高光 */
   &::after {
     content: '';
     position: absolute;
@@ -892,7 +870,6 @@ body,
   animation: spin 7s linear infinite;
   overflow: hidden;
 
-  /* 中心孔 */
   &::after {
     content: '';
     position: absolute;
@@ -907,9 +884,8 @@ body,
 }
 
 /* ===== 详情卡片共用（MemberDetailCard / AlbumDetailCard / DownloadsCard） =====
- * 三张卡只在「左右栏放什么」上不同：外壳、卡面、关闭钮、滚动列一律用这里的定义。
- * 差异化走变量注入 —— --accent 是卡面主题色（投影跟着它走），
- * --detail-close-bg / --detail-close-ink 是关闭钮的底色与图标色（按所在底色的深浅给） */
+ * 三张卡只在「左右栏放什么」上不同：外壳、卡面、关闭钮、滚动列一律用这里的定义，差异走变量注入 ——
+ * --accent 是卡面主题色（投影跟着它走），--detail-close-bg / --detail-close-ink 是关闭钮的底色与图标色。 */
 
 /* 蒙版：让背景虚化退场，而不是被纯黑盖住 */
 .detail-card-overlay.el-overlay {
@@ -960,9 +936,8 @@ body,
   width: min(92vw, 660px);
 }
 
-/* 发翻牌弹窗：单栏表单，比成员 / 专辑卡窄一档。高度随内容——表单比列表短，
- * 用基准定高会在按钮条下方留一大块空；矮屏时由 max-height 封顶、正文自己滚。
- * 同理重置 __body 的 height:100% / overflow:hidden（基准为定高列表卡写的）。 */
+/* 发翻牌弹窗：单栏表单，高度随内容——表单比列表短，用基准定高会在按钮条下方留一大块空；
+ * 矮屏由 max-height 封顶、正文自己滚。同理重置 __body 的 height:100% / overflow:hidden（基准为定高列表卡写的）。 */
 .detail-card-dialog.fanpai-dialog.el-dialog {
   display: flex;
   flex-direction: column;
@@ -985,8 +960,8 @@ body,
 }
 
 /* ===== 预备生升格弹窗（房间资料卡） =====
- * 弹窗根节点是 el-dialog 的 Teleport 内容，组件 scoped 样式够不到，
- * 所以外壳（底色 / 圆角 / EP 内部盒的 padding / 蒙版）写在这里；插槽内容仍在组件内。 */
+ * 弹窗根节点是 el-dialog 的 Teleport 内容，组件 scoped 样式够不到，所以外壳（底色 / 圆角 /
+ * EP 内部盒的 padding / 蒙版）写在这里；插槽内容仍在组件内。 */
 .promote-overlay.el-overlay {
   background: rgba(var(--overlay-scrim-rgb), 0.42);
   backdrop-filter: blur(6px);
@@ -1119,11 +1094,9 @@ body,
 }
 
 /* ===== 详情卡片共用 · 左右栏骨架 =====
- * 左右分栏的两张卡（专辑 / 下载）结构一致：左栏是「氛围底 + 可滚动列 + 居中内容列」，
- * 右栏是「标题头 + 可滚动内容区」，只有栏宽 / 间距 / 放什么不同 —— 故骨架收在这里，
- * 差异由各卡注成变量：--side-basis 栏宽，--side-pad / --side-gap / --side-justify 内容列排布，
- * --pane-head-pad 标题头左内距。氛围层（专辑卡模糊封面、下载卡主题色底）差异太大，各卡自画。
- * 成员卡是「上立绘 + 下操作条」的纵向分栏，不用这一层。 */
+ * 左右分栏的两张卡（专辑 / 下载）结构一致：左栏「氛围底 + 可滚动列 + 居中内容列」，右栏「标题头 + 可滚动内容区」，
+ * 只有栏宽 / 间距 / 放什么不同 —— 故骨架收在这里，差异由各卡注成变量：--side-basis 栏宽，
+ * --side-pad / --side-gap / --side-justify 内容列排布，--pane-head-pad 标题头左内距；氛围层各卡自画。 */
 
 /* 左栏：定宽不伸缩 + 裁剪（氛围层的出血由它兜住）。栏宽由各卡注入，缺省值只是兜底 */
 .detail-side {
@@ -1134,8 +1107,7 @@ body,
   background: var(--el-fill-color-light);
 }
 
-/* 卡宽 92vw 缩到 740 以下（窗口约 804）时左栏收到 220，把宽度让给右栏；
- * 两栏结构保持不变，下卡注入的 --side-basis 在宽屏下照常生效。
+/* 卡宽 92vw 缩到 740 以下（窗口约 804）时左栏收到 220，把宽度让给右栏；两栏结构不变。
  * 用容器查询而非媒体查询：卡宽由 min(92vw, 980px) 决定，判断要贴着卡自己 */
 @container (max-width: 740px) {
   .detail-side {
@@ -1193,7 +1165,6 @@ body,
   display: flex;
   align-items: center;
   gap: 8px;
-  /* 右侧给关闭钮留位 */
   padding: fluid(12px, 17px) fluid(44px, 50px) fluid(8px, 12px) var(--pane-head-pad, fluid(18px, 22px));
   border-bottom: 1px solid var(--el-border-color-extra-light);
 }
@@ -1209,8 +1180,7 @@ body,
   color: var(--el-text-color-placeholder);
 }
 
-/* 错峰上浮：左栏内容列逐块、右栏标题头、右栏列表行逐行。
- * 步长与上界只在这里写一份，免得每张卡各写一个 @for、上界还要跟着子块数量改。
+/* 错峰上浮：左栏内容列逐块、右栏标题头、右栏列表行逐行。步长与上界只在这里写一份，免得每张卡各写 @for。
  * 上界 6：左栏内容列最多 6 块，少写一块的话最后那块会退回 delay 0，反而排在前面先出现 */
 .detail-side-inner > *,
 .detail-pane-head,
@@ -1254,10 +1224,7 @@ body,
 /* ===== 确认弹窗共用（ElMessageBox） =====
  * 全项目的 ElMessageBox 二次确认都走这一套：蒙版直接复用 .detail-card-overlay，
  * 圆角 / 投影 / 标题药丸沿用卡片与 .section-title 的配方。用法：
- *   ElMessageBox.confirm(message, title, {
- *     customClass: 'app-confirm',
- *     modalClass: 'detail-card-overlay',
- *   })
+ *   ElMessageBox.confirm(message, title, { customClass: 'app-confirm', modalClass: 'detail-card-overlay' })
  * 主题色由 --confirm-accent 注入，缺省品牌紫：图标徽章、标题药丸、顶部氛围光都跟着它走 */
 .el-message-box.app-confirm {
   --confirm-accent: var(--brand-primary);
@@ -1455,8 +1422,7 @@ body,
 }
 
 /* ===== 队伍徽章（直播/回放卡片、成员卡片、成员详情、公演卡片共用） =====
- * 药丸骨架与 .album-tag 共用上面的底座，底色配方自持；
- * 队伍主题色由 --tb-color 注入，缺省时中性灰 */
+ * 药丸骨架与 .album-tag 共用上面的底座，底色配方自持；队伍主题色由 --tb-color 注入，缺省时中性灰 */
 .team-badge {
   --tb-color: #909399;
 
@@ -1524,15 +1490,10 @@ body,
 }
 
 /* ===== 独立播放窗浮层尺寸轴 =====
- * 播放窗是独立 BrowserWindow，本窗 100vw 就是窗口内容宽，浮层尺寸直接按它插值：
- * 320 → 900 线性推进（竖屏 9:16 常见 320–430、横屏 16:9 常见 640–900），
- * 两端之外由 clamp 收住。
- * 下端是**竖屏小窗**的档位（320–430 宽，1280 / 1440 屏开出来就是这一段）：
- * 桌面播放窗里最窄的可用窗口，元素按「占窗口宽度的比例」定，32px 的钮在 320 宽里
- * 已占近 1/10，所以这里比早期固定值整体收紧约 12%。
+ * 播放窗是独立 BrowserWindow，本窗 100vw 就是窗口内容宽：浮层尺寸按 320 → 900 线性插值
+ * （竖屏 9:16 常见 320–430、横屏 16:9 常见 640–900），两端由 clamp 收住，900 以上继续长到
+ * _fluid.scss 的 $growth 倍才封顶（标题栏那三条传 $grow = 1，因为栏高被主进程钉死）。
  * 这里只立跨文件共用的量；单点使用的间距就地写 fp()，不另立 token。
- * fp() 的两端是「320 宽 / 900 宽」，900 以上继续长到 _fluid.scss 的 $growth 倍才封顶
- * （标题栏那三条传 $grow = 1，因为栏高被主进程钉死）。
  * 挂在 .fw-root（FloatWindowApp）而非 :root：主窗口没有播放浮层，取不到也不会串味 */
 .fw-root {
   --fp-step: calc((100vw - 320px) / 580);
@@ -1546,7 +1507,6 @@ body,
   /* 浮层文字：主 / 次 */
   --fp-font: #{fp(11px, 13.5px)};
   --fp-font-sm: #{fp(10px, 12.5px)};
-  /* 浮层内元素间距 */
   --fp-gap: #{fp(3px, 7px)};
   /* 底部控制条离窗口底边的悬空量：弹幕避让量把它算在内，改这里一处即可 */
   --fp-control-gap: #{fp(8px, 12px)};
@@ -1653,7 +1613,6 @@ body,
   border: none;
   border-radius: 50%;
   font-family: inherit;
-  /* 图标是 1em：这里定字号即定图标边长，按钮放大时图标同比跟上 */
   font-size: var(--fp-icon);
   font-variant-numeric: tabular-nums;
   color: #fff;
@@ -1674,11 +1633,10 @@ body,
 }
 
 /* ===== 弹幕层（直播 / 回放共用） =====
- * left / width 由组件脚本注入（锚视频实际渲染区，左右不越黑边）；bottom 恒为控制条避让量、
- * top 见下方，纵向一律贴窗口——画面上下有黑边时气泡照旧铺到黑边上。
- * top + bottom 双约束把盒子拉伸为确定高度，面板的 max-height:100% 才有参照。
- * 此处 width 仅为元数据未就绪（脚本拿不到渲染区）时的兜底：百分比落在 shrink-to-fit
- * 的绝对定位父上会解析成 auto，必须定死，面板宽度才不会随内容抖动 */
+ * left / width 由组件脚本注入（锚视频实际渲染区，左右不越黑边）；bottom 恒为控制条避让量、top 见下方，
+ * 纵向一律贴窗口——画面上下有黑边时气泡照旧铺到黑边上。top + bottom 双约束把盒子拉伸为确定高度，
+ * 面板的 max-height:100% 才有参照。此处 width 仅为元数据未就绪时的兜底：百分比落在 shrink-to-fit 的
+ * 绝对定位父上会解析成 auto，必须定死，面板宽度才不会随内容抖动 */
 .danmaku-list {
   position: absolute;
   /* 贴窗口顶：不跟画面渲染区顶边的黑边下沉；与互动榜锚点留同一内缩量，差几像素两者就错行 */
@@ -1686,7 +1644,6 @@ body,
   z-index: 10;
   /* 盒子被拉伸到整个可用高度，必须显式声明，否则挡住视频的双击全屏 */
   pointer-events: none;
-  /* 宽度上限用 em，跟随字号缩放 */
   width: min(90%, 37em);
   margin-bottom: 6px;
   display: flex;
@@ -1719,9 +1676,8 @@ body,
   overflow-wrap: break-word;
 }
 
-/* 悬浮圆形操作按钮（录制 / 下载）：与 RotationControls 胶囊同一套视觉语言。
- * 底色两层：背景色是固定深色底、背景图是白纱叠加层（同 .rotate-btn）——
- * 直接换底色会让半透明白压到视频画面上泛白。
+/* 悬浮圆形操作按钮（录制 / 下载）：与 RotationControls 胶囊同一套视觉语言。底色两层：背景色是固定深色底、
+ * 背景图是白纱叠加层（同 .rotate-btn）——直接换底色会让半透明白压到视频画面上泛白。
  * is-active = 任务进行中：--ab-active-bg 实底色、--ab-pulse 呼吸光圈 */
 .action-btn {
   --ab-active-bg: rgba(255, 255, 255, 0.18);
@@ -1737,7 +1693,6 @@ body,
   justify-content: center;
   border: none;
   border-radius: 50%;
-  /* 图标是 1em：定字号即定图标边长 */
   font-size: var(--fp-icon);
   font-family: inherit;
   font-variant-numeric: tabular-nums;
@@ -1853,7 +1808,7 @@ body,
 }
 
 /* 原生 title 替身：浏览器 tooltip 在 Electron 窗口里不弹，改用纯文本小浮层。
- * 不带箭头与入场动画，颜色走 Element Plus 变量，亮暗主题一并跟随 */
+ * 不带箭头与入场动画，颜色一律走 Element Plus 变量，不写死色值 */
 .native-title-tip {
   position: fixed;
   left: 0;
@@ -1879,8 +1834,8 @@ body,
 }
 
 /* ===== 首页新版本 toast =====
- * ElMessage 由 JS 挂到 body，样式必须放全局层；customClass 只命中这一条消息，
- * 不影响项目里其他 ElMessage 提示。颜色走主题变量，亮暗主题一并跟随。 */
+ * ElMessage 由 JS 挂到 body，样式必须放全局层；customClass 只命中这一条消息，不影响其他 ElMessage 提示。
+ * 颜色走主题变量 */
 .el-message.update-toast-message {
   --el-message-bg-color: var(--el-bg-color);
   --el-message-text-color: var(--el-text-color-primary);
@@ -1935,8 +1890,7 @@ body,
 }
 
 /* ===== 双栏聊天页骨架（Rooms.vue / Messages.vue 共用） =====
- * 两个子页共用同一套外层双栏、玻璃面板、左栏头部与右栏头部尺寸，
- * 切页时左栏宽度、图标磁贴、分栏线与右栏头部底边逐像素对齐。
+ * 两个子页共用外层双栏、玻璃面板、左栏头部与右栏头部尺寸，切页时左栏宽度、图标磁贴、分栏线与右栏头部底边逐像素对齐。
  * 页面只通过 --shell-accent（默认 --color-rooms）注入各自的主题色。 */
 .chat-shell {
   --shell-accent: var(--color-rooms);

@@ -4,18 +4,17 @@
  * - 成员树（getMemberTree，源自 starInfo）：主键 userId，带头像 / 写真 / 微博 / 精确状态
  * - h5.48.cn allmembers：带排名 / 经历 / Catch Phrase / 所属公司等官网字段
  *
- * 两者是同一批人但键不同，按可靠度分四轮认领（每轮只处理上一轮没配上的记录）：
- *   1. pocket_id === userId  —— 最可靠，实测 236 条全部精确命中
+ * 同一批人但键不同，按可靠度分四轮认领（每轮只处理上一轮没配上的）：
+ *   1. pocket_id === userId —— 最可靠，实测 236 条全部精确命中
  *   2. sid === 头像里的 zp_<sid> —— 官网头像即 sid
  *   3. 姓名 + 分团 —— 同名成员（如「李想」跨团两条）靠 gid 映射回 groupId 消歧
  *   4. 姓名
- * 收尾：allmembers 对同一个人会留两条（首次登记的 SNH 体系 + 现属分团），
- * 除已配对的那条外按「同名 + 同期数」判为镜像重复丢弃；仍配不上的（官网独有的
- * 离团成员）作为补充记录追加，能展示、能进「成员库」，但没有 userId 因此不能
- * 屏蔽也不会出现在回放筛选里。
+ * 收尾：allmembers 对同一个人会留两条（首次登记的 SNH 体系 + 现属分团），除已配对的那条外
+ * 按「同名 + 同期数」判为镜像丢弃；仍配不上的（官网独有）作为补充记录追加 —— 能展示、能进
+ * 「成员库」，但没有 userId 因此不能屏蔽、也不会出现在回放筛选里。
  *
- * 兼任成员（starAdjunctInfo）不在这里合并：见文件末尾的 buildAdjuncts ——
- * 它以合并结果里的本人档案为底、只覆盖队伍定位字段。
+ * 兼任成员（starAdjunctInfo）不在这里合并：见 buildAdjuncts，它以合并结果里的本人档案为底、
+ * 只覆盖队伍定位字段。
  */
 import type { AllMemberItem, StarAdjunctItem } from '@preload/ipc-contract'
 import Constants from '@renderer/utils/constants'
@@ -39,13 +38,10 @@ export interface MemberDetail {
   teamName: string
   /** 已归一化的队伍徽章 */
   teamBadge: string
-  /** 队伍色（HEX 无 #）：与 teamName 同一支队伍的颜色 */
   teamColor: string
   /**
-   * 头像圆环强调色（HEX 无 #），仅兼任记录有值。
-   * 兼任记录展示在「兼任队伍」的分区里（teamName/teamColor 都是兼任队伍的），
-   * 但圆环改用成员本人所属队伍（主队）的颜色，一眼看出兼任成员的来源队伍。
-   * 取值来源见本文件 buildAdjuncts；为空时圆环回退 teamColor / 默认渐变。
+   * 头像圆环强调色（HEX 无 #），仅兼任记录有值：用本人主队色标示来源队伍；为空时回退 teamColor /
+   * 默认渐变。取值来源见 buildAdjuncts。
    */
   ringColor?: string
   /** 兼职档案主键（starAdjunctInfo.adjunctId），仅兼任记录有值：卡片 key 用它，与本人记录区分 */
@@ -68,15 +64,11 @@ export interface MemberDetail {
   /** ===== 以下仅 allmembers 提供 ===== */
   /** 总选举排名（'0' 表示无排名） */
   ranking: string
-  /**
-   * 排名所属年份：只有本地总选表（utils/member-ranking.ts）能给出。
-   * 官网名单的 `ranking` 不带年份，所以两个来源混用时这里可能为空。
-   */
+  /** 排名所属年份：只有本地总选表（utils/member-ranking.ts）能给；官网 ranking 不带年份，混用时可能为空 */
   rankingYear?: number
   /** 经历（接口用 <br> 分行） */
   experience: string
   catchPhrase: string
-  /** 所属公司 */
   company: string
   [key: string]: unknown
 }
@@ -87,7 +79,6 @@ export interface MemberTreeLike {
   groupId?: number | string
   children: Array<{
     teamName: string
-    /** 队伍 id：兼任记录按 id 归位时用；官网补充数据里可能没有 */
     value?: string
     teamBadge?: string
     children: TreeMemberLike[]
@@ -155,8 +146,8 @@ function text(raw: unknown): string {
 }
 
 /**
- * 合并微博 UID：优先以官网 allmembers.weibo_uid 为准；
- * 当 allmembers 明确给出了 weibo_uid（含 0 / 空 / '-'）时直接采用该结果，不再回退 starInfo.wbUid。
+ * 合并微博 UID：全部以 allmembers 的 weibo_uid 为准 —— 它明确给出（含 0 / 空 / '-'）时就是它，
+ * 不再回退 starInfo.wbUid。
  */
 function resolveMergedWeiboUid(member: TreeMemberLike, record: AllMemberItem | undefined): string {
   if (record !== undefined && record.weibo_uid !== undefined)
@@ -243,10 +234,7 @@ function buildMember(
   }
 }
 
-/**
- * 合并成员树与 allmembers 名单，返回按树顺序排列的成员列表
- * （官网独有的补充成员追加在末尾）。
- */
+/** 合并成员树与 allmembers：按树顺序排列，官网独有的补充成员追加在末尾 */
 export function mergeMembers(
   tree: MemberTreeLike[] | undefined,
   allmembers: AllMemberItem[] | undefined,
@@ -313,19 +301,12 @@ export function mergeMembers(
 /**
  * 由兼职成员档案（starAdjunctInfo）构造兼任成员的展示记录（纯函数，可单测）。
  *
- * 详情字段不另起炉灶：整条以 `members` 里该成员本人的合并记录（主队档案）打底，
- * 与普通卡片共用同一份数据源 —— 于是点开抽屉能看到完整的生日 / 写真 / 经历 / 排名，
- * 而不是一堆空字段。兼职档案只负责「这张卡归到哪支队伍」：
- *   - 覆盖队伍定位字段（groupId/groupName/teamName/teamColor/teamBadge → 兼任队伍）
- *   - 带出档案主键 adjunctId（卡片 key 用）
- * 档案里只有 id，队伍名 / 队色从成员树查表（队色逐成员派生在叶子上，同队必然同色）。
+ * 详情字段不另起炉灶：整条以 `members` 里该成员本人的合并记录打底，与普通卡片共用同一份数据，
+ * 兼职档案只负责「这张卡归到哪支队伍」：覆盖队伍定位字段（groupId/groupName/teamName/teamColor/
+ * teamBadge）并带出档案主键 adjunctId（卡片 key 用）；队伍名 / 队色从成员树查表（叶子天然同色）。
  *
- * 两个例外：
- *   - 头像圆环取**主队色** ringColor：卡片排在兼任队伍分区里，圆环用来标示来源队伍
- *   - 有效兼任一律按在团（status=1）展示：本人档案可能是暂休 / 退团态
- *
- * 被丢弃的两类档案：定位不到队伍（团队名查不到）；兼任队伍与本人主队相同
- * （不产生任何额外信息，留下只会让同一人在同一分区出现两张卡）。
+ * 两个例外：头像圆环取**主队色** ringColor（标示来源队伍）；有效兼任一律按在团（status=1）展示。
+ * 被丢弃的两类档案：定位不到队伍；兼任队伍与本人主队相同（只会在同一分区长出两张卡）。
  */
 export function buildAdjuncts(
   members: MemberDetail[],
@@ -389,7 +370,6 @@ export function buildAdjuncts(
         teamName: teamNameById.get(teamId) || '',
         teamColor: teamColorById.get(teamId) || '',
         teamBadge: teamBadgeById.get(teamId) || '',
-        // 圆环取主队色（兼任队伍色由分区标题承担）
         ringColor: own?.teamColor || '',
         // 有效兼任按在团处理（本人档案可能是暂休 / 退团态）
         status: Constants.MemberStatus.Active,
@@ -399,9 +379,7 @@ export function buildAdjuncts(
         avatar: own?.avatar || Tools.sourceUrl(text(a.headImg)),
         sid: own?.sid || '',
         ranking: own?.ranking || '',
-        // 本人档案缺失时仍保留档案里的 userId：屏蔽与回放入口依赖它
         userId: own?.userId ?? (Number.isFinite(ownUserId) && ownUserId > 0 ? ownUserId : undefined),
-        // 档案主键：卡片 key 用它（见 Members.vue cardKey）
         adjunctId: a.adjunctId,
       } as MemberDetail
     })

@@ -15,8 +15,7 @@ vi.mock('../src/main/logger', () => ({
 }))
 
 /**
- * 聊天室进房身份：属性 6（SDK 版本）与 25（包名）必须来自传入的云信身份，
- * 且成对取自同一个 APK。这层直接断言二进制的属性表，防止身份来源被隐式写死。
+ * 进房身份：认证属性 6（SDK 版本）/ 25（包名）必须成对取自传入的云信身份，直接断言二进制属性表以防写死。
  */
 
 function readVarint(buffer: Buffer, offset: number): { value: number, size: number } {

@@ -6,11 +6,9 @@ import { Database } from '../src/main/database'
 import { SafeJSONFileSync } from '../src/main/safe-json-file-sync'
 
 /**
- * 名单 / 升格的落盘是防抖的（见 database.ts 的 queueWrite）：
- * 一次写盘 = 备份 copyFile + 全量 stringify + fsync + rename，成员库满时单次数 MB 同步 I/O，
- * 连续点关注 / 屏蔽不该逐次付这个代价。
- *
- * 契约：改动先进内存（读立刻可见），300 ms 内合并成一次写盘；退出流程调用 flush() 强制落盘。
+ * 落盘防抖（database.ts 的 queueWrite）：一次写盘 = 备份 copyFile + 全量 stringify + fsync + rename，
+ * 成员库满时单次数 MB 同步 I/O，连续点关注 / 屏蔽不该逐次付这个代价。
+ * 契约：改动先进内存（读立刻可见），300 ms 内合并成一次写盘；退出流程调 flush() 强制落盘。
  */
 function tempDatabaseFile(): string {
   return join(mkdtempSync(join(tmpdir(), 'desktop48-db-debounce-')), 'database.json')

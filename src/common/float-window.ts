@@ -39,7 +39,7 @@ export function floatBarHeight(windowWidth: number): number {
 
 /**
  * 视频元数据未就绪时的兜底宽高比（多数个人直播为竖屏）；
- * 电台窗（liveType===2）无视频轨、永不上报 aspect，恒用此比例，随工作区按比例缩放。
+ * 电台窗（liveType===2）无视频轨、永不上报 aspect，恒用此比例，建窗时按工作区比例算尺寸。
  */
 export const FLOAT_DEFAULT_ASPECT = 9 / 16
 

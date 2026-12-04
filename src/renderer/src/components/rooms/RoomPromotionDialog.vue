@@ -44,7 +44,6 @@ const treeLoading = ref(false)
 const treeError = ref(false)
 
 const pickedOption = computed(() => teamOptions.value.find(team => team.teamName === pickedTeam.value) ?? null)
-/** 选中队伍后整段预演区域染上队色 */
 const stageStyle = computed(() => Tools.colorVarStyle('--tc', pickedOption.value?.teamColor || ''))
 
 const title = computed(() => adjusting.value ? '调整队伍' : '让我给你升格')
@@ -116,7 +115,7 @@ function onTeamKeydown(event: KeyboardEvent) {
   teamButtons[next]?.focus()
 }
 
-/** 确认升格：只落本机，队伍色取自队伍目录 */
+/** 确认升格：队伍色取自队伍目录 */
 async function confirmPromotion() {
   const option = pickedOption.value
   if (!option)
@@ -155,7 +154,7 @@ async function cancelPromotion() {
 </script>
 
 <template>
-  <!-- 预备生升格弹窗：只列有官方队徽的队伍，只落本机记录 -->
+  <!-- 只列有官方队徽的队伍 -->
   <el-dialog
     v-model="visible"
     class="promote-dialog"
@@ -180,7 +179,6 @@ async function cancelPromotion() {
     </template>
 
     <div class="promote-body">
-      <!-- 升格预演：现在的她 → 你选的队伍；选中后才亮起队色 -->
       <div class="promote-stage" :class="{ 'has-team': !!pickedOption }" :style="stageStyle">
         <div class="stage-slot">
           <span class="stage-avatar">
@@ -222,7 +220,6 @@ async function cancelPromotion() {
         </div>
       </div>
 
-      <!-- 队伍卡：队标 + 全称，选中后整卡染队色 -->
       <div class="promote-teams" role="radiogroup" aria-label="选择升格队伍" @keydown="onTeamKeydown">
         <button
           v-for="(team, index) in teamOptions"

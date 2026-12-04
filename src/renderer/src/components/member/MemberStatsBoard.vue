@@ -130,7 +130,6 @@ function pickScope(key: string) {
 
 <template>
   <div class="stats-board">
-    <!-- 范围和状态是两个正交筛选维度。 -->
     <div class="board-filters">
       <div class="scope-bar">
         <button
@@ -303,7 +302,6 @@ function pickScope(key: string) {
   gap: 14px;
 }
 
-/* 范围和状态是两个正交筛选维度。 */
 .board-filters {
   display: flex;
   flex-wrap: wrap;

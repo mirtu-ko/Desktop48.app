@@ -1,11 +1,7 @@
 /**
- * 全站直播状态共享 store（模块级单例）。
- *
- * Lives 与 Rooms 都需要「当前有哪些人在播」，但两页各自轮询会重复请求全站
- * getLiveList。这里统一负责分页拉取、120s 轮询、并发去重与新鲜度判断：
- * - Rooms 用它匹配房间 LIVE 状态与分享消息的直播/回放选路；
- * - Lives 列表与空态检测都读它（全站直播并发量小，一次拉全量，最多 10 页）；
- * - 手动刷新通过 force=true 立即更新，跳过新鲜度缓存。
+ * 全站直播状态共享 store（模块级单例）。Lives 与 Rooms 都要「当前有哪些人在播」，
+ * 这里统一负责分页拉取、120s 轮询、并发去重与新鲜度判断，避免两页各自轮询重复请求 getLiveList。
+ * Rooms 用它匹配房间 LIVE 状态与分享消息的直播/回放选路；Lives 列表与空态检测也读它（一次拉全量，最多 10 页）。
  */
 import type { LiveListItem } from '@renderer/services/api-types'
 import Apis from '@renderer/services/apis'
@@ -13,9 +9,9 @@ import { debugLog } from '@renderer/utils/debug'
 import Tools from '@renderer/utils/tools'
 import { computed, ref } from 'vue'
 
-/** 全站直播状态轮询间隔。 */
+/** 轮询间隔 */
 export const LIVE_STATUS_POLL_MS = 120_000
-/** 全站直播分页上限：防接口异常时无限翻页。 */
+/** 分页上限：防接口异常时无限翻页 */
 const MAX_LIVE_PAGES = 10
 
 const liveItems = ref<LiveListItem[]>([])
@@ -24,17 +20,16 @@ const refreshing = ref(false)
 const lastFetchedAt = ref(0)
 
 /**
- * 本会话内被判定下架（直播不存在/已下播）的 liveId。
- * 播放器链在拿到「不可用」结论后会广播 live-unavailable，此时服务端列表或缓存里可能仍短暂留有该场，
- * 必须同步摘掉并在后续拉取结果中持续过滤，否则空态轮询会拿旧条目把列表重新刷回来。
- * liveId 标识一场直播，不会复用，因此本会话内永久过滤即可，不需要定时清理。
+ * 本会话内被判定下架（直播不存在/已下播）的 liveId。服务端列表或缓存里可能仍短暂留有该场，
+ * 必须同步摘掉并在后续拉取结果中持续过滤，否则空态轮询会拿旧条目把列表重刷回来。
+ * liveId 不会复用，因此本会话内永久过滤即可。
  */
 const removedLiveIds = new Set<string>()
 
-/** 进行中的全量刷新：并发调用共用同一请求；记录是否静默以便前台显式刷新失败时兜底补拉。 */
+/** 进行中的全量刷新：并发调用共用；inflightSilent 用于前台显式刷新失败时兜底补拉。 */
 let inflight: Promise<LiveListItem[]> | null = null
 let inflightSilent = true
-/** 轮询消费者的引用计数：没有页面需要时停止定时器。 */
+/** 轮询消费者引用计数：没人需要时停定时器 */
 let pollConsumers = 0
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
@@ -77,8 +72,7 @@ async function fetchAllLiveItems(silent = true): Promise<LiveListItem[]> {
 }
 
 /**
- * 刷新共享直播状态。
- * force=true 用于手动刷新；否则在 120s 新鲜期内直接复用缓存。
+ * 刷新共享直播状态。force=true 用于手动刷新；否则在 120s 新鲜期内直接复用缓存。
  * silent 默认 true（后台轮询不弹窗）；前景列表显式加载/手动刷新可传 false。
  */
 async function refreshLiveStatus(force = false, options?: { silent?: boolean }): Promise<LiveListItem[]> {
@@ -92,7 +86,7 @@ async function refreshLiveStatus(force = false, options?: { silent?: boolean }):
         return await inflight
       }
       catch {
-        // 后台静默请求失败时，前台显式刷新补发一次非静默请求以给出错误提示
+        // 静默请求失败时，前台显式刷新补发一次非静默请求以弹出提示
       }
     }
     else {
@@ -105,7 +99,7 @@ async function refreshLiveStatus(force = false, options?: { silent?: boolean }):
   inflight = (async () => {
     try {
       const fetched = await fetchAllLiveItems(silent)
-      // 请求发出后才收到下架广播时，回包仍可能带着那一场；按最新 removedLiveIds 再过滤一次
+      // 请求发出后才收到下架广播时，回包仍可能带着那一场：按最新 removedLiveIds 再过滤
       const items = fetched.filter(item => !removedLiveIds.has(String(item.liveId)))
       liveItems.value = items
       loaded.value = true
@@ -132,9 +126,8 @@ function ensureLiveStatusFresh(): Promise<LiveListItem[]> {
 }
 
 /**
- * 播放器链判定某场直播已不可用：立即从共享状态摘掉。
- * 同步更新很关键 —— 空态轮询在列表摘空后马上读 liveItems，若这里留着旧条目，
- * 会立刻触发 handleLiveFound → 列表重刷，把刚摘掉的直播又拉回来。
+ * 播放器链判定某场直播已不可用：立即从共享状态摘掉。同步更新很关键——空态轮询在列表摘空后马上读
+ * liveItems，若留着旧条目会立刻触发 handleLiveFound → 列表重刷，把刚摘掉的直播又拉回来。
  */
 function removeLive(liveId: string): void {
   const removed = String(liveId)
@@ -158,8 +151,7 @@ function startPollTimer(): void {
 }
 
 /**
- * 订阅共享轮询；返回释放函数。
- * 第一个消费者会立即检查一次新鲜度并启动 120s 定时器，最后一个释放时停止。
+ * 订阅共享轮询；返回释放函数。第一个消费者会立即检查一次新鲜度并启动 120s 定时器，最后一个释放时停止。
  */
 function acquireLiveStatusPolling(): () => void {
   pollConsumers++

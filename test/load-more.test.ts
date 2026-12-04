@@ -134,7 +134,7 @@ describe('useLoadMore 不足一屏自动补拉', () => {
   it('load 返回 true / void 视为成功，继续补拉', async () => {
     const wrap: FakeWrap = { scrollTop: 0, clientHeight: 500, scrollHeight: 300 }
     const load = vi.fn(() => {
-      wrap.scrollHeight += 400 // 一次就撑满
+      wrap.scrollHeight += 400
     })
     const { onInfiniteScroll } = useLoadMore({ load, disabled: ref(false), scrollbarRef: scrollbarOf(wrap) })
 

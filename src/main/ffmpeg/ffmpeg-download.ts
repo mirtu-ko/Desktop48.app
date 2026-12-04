@@ -11,26 +11,21 @@ import { log, warn } from '../logger'
 import { inspectFfmpegDir } from './ffmpeg-process'
 
 /**
- * ffmpeg 在线下载：按当前平台从 ffmpeg-static 的 npmmirror 镜像拉取预编译二进制，
- * 解压写入应用数据目录（userData/ffmpeg），首次初始化时一键完成环境配置。
- *
- * - 选 npmmirror：与 electron-builder.yml 的 electronDownload.mirror 同源，国内可直连；
- *   ffmpeg-static 不含 ffplay，而应用只使用 ffmpeg（stream.ts 拉流 / ffmpeg-process.ts 任务），
- *   inspectFfmpegDir 已相应只检查 ffmpeg
- * - 产物是 gzip 单文件（.gz），用 Node 内置 zlib 解压，不依赖系统解压工具
- * - 进度经 ffmpegDownloadProgress 通道回推发起方（webContents 销毁后静默丢弃）
+ * ffmpeg 在线下载：从 ffmpeg-static 的 npmmirror 镜像拉预编译二进制（与 electron-builder.yml 的
+ * electronDownload.mirror 同源，国内直连），解压写入 userData/ffmpeg。产物是 gzip 单文件，用 zlib
+ * 解压；ffmpeg-static 不含 ffplay，故 inspectFfmpegDir 只检查 ffmpeg。
  */
 
-/** ffmpeg-static 镜像上固定的构建版本（升级时手动更换并回归验证拉流/录制） */
+/** 镜像上固定的构建版本（升级时手动更换并回归拉流 / 录制） */
 const FFMPEG_STATIC_VERSION = 'b6.0'
 
 export interface FfmpegDownloadSource {
   url: string
-  /** 解压落盘后的可执行文件名（win32 为 ffmpeg.exe） */
+  /** 落盘后的可执行文件名（win32 为 ffmpeg.exe） */
   filename: string
 }
 
-/** 按平台与架构选择 ffmpeg-static 预编译二进制（纯函数，可单测） */
+/** 按平台架构选预编译二进制（纯函数，可单测） */
 export function pickFfmpegSource(platform: string, arch: string): FfmpegDownloadSource {
   const base = `https://registry.npmmirror.com/-/binary/ffmpeg-static/${FFMPEG_STATIC_VERSION}`
   let name: string
@@ -39,8 +34,8 @@ export function pickFfmpegSource(platform: string, arch: string): FfmpegDownload
   else if (platform === 'win32')
     name = 'ffmpeg-win32-x64'
   else if (platform === 'linux')
-    // ffmpeg-static 的 linux 构建为静态 glibc 链接，dlopen libnss_dns.so.2 会失败导致域名解析异常，
-    // 不能提供给用户下载，统一引导使用系统包管理器安装动态链接版
+    // linux 构建是静态 glibc，dlopen libnss_dns.so.2 失败导致域名解析异常，故不提供下载、
+    // 引导用系统包管理器装动态链接版
     throw new Error('Linux 请通过系统包管理器安装 ffmpeg（如 sudo apt install ffmpeg）')
   else
     throw new Error(`暂不支持的平台: ${platform}`)
@@ -51,30 +46,28 @@ export function pickFfmpegSource(platform: string, arch: string): FfmpegDownload
   }
 }
 
-/** 下载进度回推通道（渲染端经 preload 的 onFfmpegDownloadProgress 订阅） */
-
 /**
- * 下载落盘目录：userData/ffmpeg。安装目录受代码签名/权限约束不能作为写入目标，
- * 且 userData 已在 openPath 的允许根列表内（register-system-ipc.ts）
+ * 下载落盘目录：userData/ffmpeg。安装目录受签名 / 权限约束不能作为写入目标；userData 在 openPath 的允许根
+ * 列表内（register-system-ipc.ts）。
  */
 function ffmpegTargetDir(): string {
   return path.join(app.getPath('userData'), 'ffmpeg')
 }
 
-/** 60s 无新数据视为网络卡死；慢网络整体耗时可能很长，不能按总时长设超时 */
+/** 60s 无新数据视为卡死；慢网络整体耗时长，不能按总时长设超时 */
 const DOWNLOAD_STALL_TIMEOUT_MS = 60 * 1000
 
-/** 进度上报节流间隔：ffmpeg 二进制几十 MB，按 512KB 粒度上报足以平滑展示 */
+/** 进度节流间隔：几十 MB 的包按 512KB 粒度上报即可 */
 const PROGRESS_REPORT_STEP = 512 * 1024
 
 /**
- * 下载 gzip 文件并边下载边解压写入 dest；失败时清理半成品。
- * 使用 Electron net 模块（自动跟随重定向）+ zlib 解压流。
+ * 下载 gzip 并边下边解压写入 dest；失败清理半成品。
+ * 用 Electron net（自动跟随重定向）+ zlib 解压流。
  */
 function downloadBinary(url: string, dest: string, onProgress: (p: FfmpegDownloadProgress) => void): Promise<void> {
   return new Promise((resolve, reject) => {
     const request = net.request(url)
-    // .gz 文件本身已是压缩格式，显式声明不再压缩，避免 CDN 传输压缩造成双重解压
+    // .gz 已是压缩格式，显式声明不再压缩，避免 CDN 传输压缩造成双重解压
     request.setHeader('accept-encoding', 'identity')
 
     let settled = false
@@ -96,7 +89,7 @@ function downloadBinary(url: string, dest: string, onProgress: (p: FfmpegDownloa
         request.abort()
         gunzip.destroy()
         file.destroy()
-        // 清理半成品：落盘的是 .download 临时名，正常流程不会伪装成已下载，这里兜底不留垃圾
+        // 兜底清理半成品：落盘的是 .download 临时名，不会被当成已下载
         fs.promises.unlink(dest).catch(() => {})
         reject(err)
         return
@@ -161,8 +154,7 @@ async function runDownload(sender: WebContents): Promise<string> {
   const source = pickFfmpegSource(process.platform, process.arch)
   const dir = ffmpegTargetDir()
   const targetPath = path.join(dir, source.filename)
-  // 已存在且校验通过才复用（重复发起不重复下载）；半成品写 .download 临时名不会被误判，
-  // 但截断 / 换平台残留的坏档必须重下
+  // 存在且校验通过才复用；.download 临时名不会被误判，但截断 / 换平台的坏档必须重下
   if (inspectFfmpegDir(dir).ok) {
     log('[ffmpeg-download]ffmpeg 已存在且校验通过，跳过下载:', targetPath)
     return dir
@@ -189,10 +181,7 @@ async function runDownload(sender: WebContents): Promise<string> {
   return dir
 }
 
-/**
- * ffmpeg 在线下载通道（对端：preload/index.ts 的 downloadFfmpeg / onFfmpegDownloadProgress）。
- * 返回 ffmpeg 所在目录，渲染层据此 getFfmpegStatus 校验通过后写入 ffmpegDirectory 配置。
- */
+/** ffmpeg 下载通道（对端：preload 的 downloadFfmpeg / onFfmpegDownloadProgress）；返回目录，渲染层校验后写入配置。 */
 export function registerFfmpegDownloadIPC(): void {
   handleTraced('downloadFfmpeg', async (event: IpcMainInvokeEvent): Promise<string> => {
     if (inFlight)

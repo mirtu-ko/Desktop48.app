@@ -8,11 +8,8 @@ import dayjs from 'dayjs'
 
 /** 入选分组（官网口径） */
 export interface ElectionSection {
-  /** 分组名 */
   title: string
-  /** 名次段文案 */
   range: string
-  /** 组内成员，按名次升序 */
   members: ElectionMember[]
 }
 
@@ -24,7 +21,7 @@ const SECTION_RULES: Array<{ title: string, range: string, upTo: number }> = [
   { title: '未来组', range: 'TOP66', upTo: 66 },
 ]
 
-/** 已解散 / 非现役团体的徽章色；现役五团一律取 Constants.GroupTabs，不在这里另存一份 */
+/** 已解散 / 非现役团体的徽章色；现役五团取 Constants.GroupTabs，不另存一份 */
 const HISTORIC_GROUP_COLORS: Record<string, string> = {
   SHY48: '#5b8def',
   IDFT: '#9b8ec4',
@@ -58,7 +55,7 @@ export function avatarUrl(sid?: string): string {
   return sid ? `${AVATAR_PREFIX}${sid}.jpg` : ''
 }
 
-/** 前三名的奖牌色：色值只留变量引用，具体色在 app.scss 的 --medal 变量组 */
+/** 前三名的奖牌色：具体色在 app.scss 的 --medal 变量组 */
 const MEDAL_COLORS: Record<number, string> = {
   1: 'var(--medal-gold)',
   2: 'var(--medal-silver)',
@@ -91,19 +88,16 @@ export function sectionTitleOf(rank: number): string {
 }
 
 /**
- * 与上一届总选排名相比的名次变动：
- * - up / down：上届也入选，delta 为上升 / 下降的名次数（正数）
- * - same：名次持平
- * - new：此前从未入选（首次入选）
- * - return：曾经入选，但上一届落选
+ * 与上一届相比的名次变动：up / down 为上升 / 下降的名次数（正数），same 持平，new 此前从未入选，
+ * return 曾经入选但上一届落选。
  */
 export type RankChange
   = | { kind: 'up' | 'down', delta: number }
     | { kind: 'same' | 'new' | 'return' }
 
 /**
- * 计算某成员在某届的名次变动。
- * elections 须按届数升序；首届没有可比较的上一届，返回 undefined（避免整页都是 NEW 的噪音）。
+ * 计算某成员在某届的名次变动。elections 须按届数升序；首届没有可比较的上一届，返回 undefined
+ * （避免整页都是 NEW 的噪音）。
  */
 export function rankChange(
   userId: number,
@@ -152,15 +146,11 @@ export interface ElectionHistoryEntry {
   ordinal: number
   year: number
   theme: string
-  /** 总选名次（未入选为 undefined） */
   rank?: number
-  /** 当届票数（未公布或未入选为 undefined） */
   votes?: number
   /** 当届所属团体（未入选时取新人榜里的团体，都没有则 undefined） */
   group?: string
-  /** 新人榜名次（未上新人榜为 undefined） */
   newcomerRank?: number
-  /** 与上一届相比的名次变动（仅入选的届次） */
   change?: RankChange
 }
 

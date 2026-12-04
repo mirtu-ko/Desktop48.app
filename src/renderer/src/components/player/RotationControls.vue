@@ -22,7 +22,7 @@ const emit = defineEmits<{
       <MediaIcon name="rotateLeft" />
     </button>
     <!-- 0 度时重置无意义，但不设 disabled：项目约定开关态用样式表达，
-         真 disabled 会让按钮退出焦点序列。点击无副作用，aria 照实说明。 -->
+         真 disabled 会让按钮退出焦点序列（故用 aria-disabled + is-zero） -->
     <button
       class="rotate-btn rotate-angle player-capsule__btn"
       :class="{ 'is-zero': angle === 0 }"
@@ -45,8 +45,7 @@ const emit = defineEmits<{
 </template>
 
 <style scoped lang="scss">
-/* 旋转三件套合并成一个胶囊，读起来是「一个控件」而不是三个孤立功能；
- * 深色玻璃胶囊骨架见全局 .player-capsule */
+/* 三段合并成一个胶囊，深色玻璃骨架见全局 .player-capsule */
 .action-group {
   overflow: hidden;
 }

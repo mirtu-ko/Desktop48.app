@@ -37,47 +37,39 @@ function normalizeFlagIds(value: Array<number | string> | undefined): Array<numb
 }
 
 /**
- * database.json 的落库结构：成员相关原始数据（UPDATE_INFO_URL 的 9 个分节 + h5.48.cn 的 allmembers）+ 屏蔽名单 + 应用配置。
- * 分节字段定义见 ./data（依据 UPDATE_INFO_URL 真实返回逐字段建模）。
+ * database.json 的落库结构：成员原始数据（UPDATE_INFO_URL 的 9 个分节 + h5.48.cn 的 allmembers）
+ * + 名单 + 旧配置；分节字段定义见 ./data。
  */
 export interface DatabaseShape {
-  /** 官方账号 */
   officialInfo?: OfficialInfoItem[]
-  /** 站点域名配置 */
   domainInfo?: DomainInfoItem[]
-  /** 成员原始数据（建树与屏蔽名单解析的数据源） */
+  /** 成员原始数据（建树与名单解析的数据源） */
   starInfo?: StarInfoItem[]
-  /** 兼职成员档案 */
   starAdjunctInfo?: StarAdjunctItem[]
-  /** 成员重复档案 */
   starRepeatInfo?: StarRepeatItem[]
-  /** 团体 */
   groupInfo?: GroupInfoItem[]
-  /** 期数（生） */
   periodInfo?: PeriodInfoItem[]
   /** 队伍（提供排序权重、队伍色、徽章） */
   teamInfo?: TeamInfoItem[]
-  /** 官方账号与成员的关联（接口当前返回空数组，字段待样本补充） */
+  /** 接口当前返回空数组，字段待样本补充 */
   starOfficialRelationInfo?: StarOfficialRelationItem[]
   /** h5.48.cn 全量成员名单（allmembers.php） */
   allmembers?: AllMemberItem[]
   /**
    * 已屏蔽成员的 userId 列表（旧库可能残留 hiddenMemberIds，init() 时迁移）。
-   * 宽容 number|string：旧库存过字符串形式的 id（member-flags 的纯函数按此设计）
+   * 宽容 number|string：旧库存过字符串形式的 id
    */
   blockedMemberIds?: Array<number | string>
-  /** 已关注成员的 userId 列表（宽容 number|string，与 blockedMemberIds 同款设计） */
+  /** 已关注成员的 userId 列表（宽容 number|string，与 blockedMemberIds 同款） */
   followedMemberIds?: Array<number | string>
   /**
-   * 预备生的本地升格记录（仅本机生效，不写回口袋账号）。
-   * 记录归属口袋账号（ownerId）：同一账号重登仍有效，换号后不再套用；
-   * 同一账号的同一成员只保留最后一条。
+   * 预备生的本地升格记录（仅本机生效，不写回口袋账号）；按 ownerId 归属口袋账号：
+   * 同账号重登仍有效、换号后不再套用，同账号同成员只保留最后一条。
    */
   memberTeamPromotions?: MemberTeamPromotionRecord[]
   /**
-   * @deprecated 旧版本把应用配置存在这里。现由 app-config.json（main/config-store.ts）持有，
-   * 该字段只为升级迁移保留：init() 后经 takeLegacyConfig() 交给 ConfigStore，
-   * 迁移成功再由 dropLegacyConfig() 清除。
+   * @deprecated 旧版本把应用配置存在这里，现由 app-config.json 持有，仅为升级迁移保留：
+   * init() 后经 takeLegacyConfig() 交给 ConfigStore，迁移成功再由 dropLegacyConfig() 清除。
    */
   config?: AppConfig
   /** 兼容旧库残留字段（init() 清理）：迁移来源 / 已废弃的持久化树 / 已停止拉取的精简名单 */
@@ -89,14 +81,9 @@ export interface DatabaseShape {
 /**
  * 成员数据 JSON 数据库门面：负责原子读写与成员标记名单查询。
  *
- * 职责边界：
- * - 应用配置在 `config-store.ts`（app-config.json），本类不再读写配置
- * - 建树逻辑在 `domain/member-tree.ts`（纯函数）
- * - 屏蔽 / 关注名单的匹配与过滤在 `domain/member-flags.ts`（纯函数），本类只管落库
- * - IPC 注册在 `ipc/register-database-ipc.ts`
- *
- * 模块导入无副作用：单例懒创建（首次 instance() 时构造），init() 由 app.ts 显式调用。
- * dbPath 支持注入，便于脱离 Electron 做测试。
+ * 职责边界：配置在 config-store.ts、建树在 domain/member-tree.ts、名单匹配在
+ * domain/member-flags.ts（均纯函数）、IPC 在 ipc/register-database-ipc.ts，本类只管落库。
+ * 导入无副作用：单例懒创建，init() 由 app.ts 显式调用；dbPath 可注入便于测试。
  */
 class Database {
   /** 成员树：starInfo 的内存派生（不落盘），见 domain/member-tree.ts */
@@ -110,8 +97,7 @@ class Database {
   private readonly dbPath: string
   /**
    * 名单 / 升格的小改动走落盘防抖：一次写盘 = 备份 copyFile + 全量 stringify + fsync + rename，
-   * 库里带几百条成员记录时单次约 3 MB 级同步 I/O。批量关注（几十个点击 / 账号同步合并）逐次写
-   * 会把主进程卡住；合并到一个窗口内只写最后一次即可（内存里的 this.db 始终是最新的，读不延迟）。
+   * 库里带几百条成员时是 MB 级同步 I/O，逐次写会卡住主进程（内存里的 this.db 始终最新）。
    * 300 ms 足够吃掉连续点击，又远小于用户能感知的崩溃丢失窗口。
    */
   private flushTimer: NodeJS.Timeout | null = null
@@ -129,18 +115,15 @@ class Database {
 
   /**
    * 初始化成员库：读盘、迁移/清理旧字段、建树，内容有变化才落盘。
-   *
-   * 配置不在这里处理：旧库里的 `config` 字段原样保留，由 app.ts 交给
-   * ConfigStore 迁移（takeLegacyConfig），迁移成功后 dropLegacyConfig() 清理。
+   * 配置不在这里处理：旧库的 `config` 字段原样保留，由 app.ts 交给 ConfigStore 迁移。
    */
   public init() {
     if (!existsSync(dirname(this.dbPath))) {
       mkdirSync(dirname(this.dbPath), { recursive: true })
     }
     const raw = this.storage.read()
-    // 落盘判定只跟踪「本次真的动过的字段」，不再把整个库序列化两次做前后比对：
-    // 成员库有几百条记录，整库 JSON.stringify 一次 1.6 MB，启动时同做两次纯属白烧 CPU 与临时内存。
-    // 下面的规范化动作就是全部可能的改动点，逐条记 dirty 与字符串比对等价，还更省。
+    // 落盘判定只跟踪「本次真的动过的字段」，不把整库序列化两次做前后比对：
+    // 成员库几百条记录，整库 stringify 一次 1.6 MB，下面这些规范化动作就是全部可能的改动点。
     let needsWrite = raw === null
     this.db = raw ?? structuredClone(data)
     this.membersDB = this.db.starInfo
@@ -152,9 +135,8 @@ class Database {
       needsWrite = true
     }
 
-    // 名单字段兜成数组：旧库可能存了非数组值。放在 init 里一次性规范化，
-    // 读路径（memberFlagIds）才可能是纯读——它在旧库上被调用时会同步 fsync 全量数据，阻塞主进程。
-    // normalizeFlagIds 对已是数组的值原样返回（不改内容），所以「不是数组」就是唯一需要写回的情况
+    // 名单字段兜成数组：放在 init 里一次性规范化，读路径（memberFlagIds）才是纯读——
+    // 它在旧库上被调用时会同步 fsync 全量数据，阻塞主进程。normalizeFlagIds 对已是数组的值原样返回。
     if (!Array.isArray(this.db.blockedMemberIds)) {
       this.db.blockedMemberIds = normalizeFlagIds(this.db.blockedMemberIds)
       needsWrite = true
@@ -166,8 +148,7 @@ class Database {
     // 本地升格记录：缺字段保持缺失（新库首次设置时才落盘），存在时清掉脏记录并去重
     if (this.db.memberTeamPromotions !== undefined) {
       const normalized = normalizeMemberTeamPromotions(this.db.memberTeamPromotions)
-      // 升格记录是个位数到几十条的小数组，序列化它比对不值一提；
-      // 本版本写回后键序已统一，不会出现「每启动都判脏」的抖动
+      // 小数组，序列化比对不值一提；写回后键序已统一，不会「每启动都判脏」
       if (JSON.stringify(normalized) !== JSON.stringify(this.db.memberTeamPromotions))
         needsWrite = true
       this.db.memberTeamPromotions = normalized
@@ -185,7 +166,7 @@ class Database {
       needsWrite = true
     }
 
-    // 建树（纯内存派生，不写回原始数据）
+    // 建树（纯内存派生）
     this.rebuildMemberTree()
 
     // 只在内容真的变了才落盘：成员库有数百条记录，每次启动无条件 fsync 会拖慢启动
@@ -195,16 +176,14 @@ class Database {
   }
 
   /**
-   * 旧库里的配置（升级迁移用）：只读，不改内存也不落盘。
-   * 由 app.ts 交给 ConfigStore.init()，校验后写入 app-config.json。
+   * 旧库里的配置（升级迁移用）：只读，不改内存也不落盘；由 app.ts 交给 ConfigStore.init()。
    */
   public takeLegacyConfig(): Partial<AppConfig> | undefined {
     return this.db.config
   }
 
   /**
-   * 迁移完成后的清理：删掉 database.json 里的 config 字段并落盘一次。
-   * 只在旧字段确实存在时写（新库无此字段，启动不会多一次 1 MB 级 fsync）。
+   * 迁移完成后的清理：删掉 database.json 里的 config 字段并落盘一次，只在旧字段存在时写。
    * 调用前必须确保 ConfigStore 已成功写出 app-config.json，否则配置会丢。
    */
   public dropLegacyConfig(): void {
@@ -260,8 +239,7 @@ class Database {
     const member = this.db.starInfo?.find(m => Number(m.userId) === Number(userId))
     if (!member)
       return member
-    // teamColor 纯派生：原始 starInfo 不带颜色（颜色只存在于 teamInfo），
-    // 与成员树同款规则查 teamInfo 补上；浅拷贝返回，不改写原始数据
+    // teamColor 纯派生：原始 starInfo 不带颜色（只在 teamInfo 里），浅拷贝返回、不改写原始数据
     return {
       ...member,
       teamColor: teamColorOf(this.db.teamInfo, member.teamId) || (typeof member.teamColor === 'string' ? member.teamColor : ''),
@@ -280,7 +258,7 @@ class Database {
 
   /**
    * 屏蔽 / 关注共用的名单字段；持久化键保持旧格式，避免迁移已有 database.json。
-   * 纯读：字段规范化在 init() 完成，此处不再写盘。
+   * 纯读：字段规范化在 init() 完成。
    */
   private memberFlagIds(kind: MemberFlagKind): Array<number | string> {
     assertMemberFlagKind(kind)
@@ -303,8 +281,7 @@ class Database {
   }
 
   /**
-   * 名单 id 的轻量读法：只归一出数字 id，不解析成员详情。
-   * 给主进程未读检测用（每轮都要读屏蔽名单，没必要为几百条成员记录建一次表）。
+   * 名单 id 的轻量读法：只归一出数字 id，不解析成员详情（主进程未读检测每轮都要读，无需建表）。
    */
   public getMemberFlagIds(kind: MemberFlagKind): number[] {
     return this.memberFlagIds(kind)
@@ -389,7 +366,7 @@ class Database {
   }
 
   /**
-   * 把这次改动排进防抖窗口：已有待写任务就不重置计时（避免持续点击把落盘无限推迟）。
+   * 排进防抖窗口：已有待写任务就不重置计时（避免持续点击把落盘无限推迟）。
    * unref：纯后台任务不该把事件循环钉住（退出流程另由 flush() 强制落盘）。
    */
   private queueWrite(): void {
@@ -397,8 +374,8 @@ class Database {
     if (this.flushTimer)
       return
     this.flushTimer = setTimeout(() => {
-      // 定时器里抛出的异常没人接，会直接变成 uncaughtException；记日志并保留 dirty，
-      // 下次改动或退出前的 flush 还会重试
+      // 定时器里抛的异常没人接，会直接变成 uncaughtException；记日志并保留 dirty，
+      // 下次改动或退出前的 flush 会重试
       try {
         this.flush()
       }
@@ -427,7 +404,6 @@ class Database {
     return Array.isArray(this.membersDB) && this.membersDB.length > 0
   }
 
-  /** 重建内存派生的成员树 */
   private rebuildMemberTree() {
     this.memberTree = buildMemberTree(this.db.starInfo, this.db.teamInfo, this.db.groupInfo)
   }

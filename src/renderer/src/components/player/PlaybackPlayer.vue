@@ -68,16 +68,14 @@ const trimmedKeyword = computed(() => keyword.value.trim().toLowerCase())
 
 const videoBoxRef = ref<HTMLElement | null>(null)
 
-// 录播页只做两类事情：
-// 1. 按播放地址选择 HLS 或原生 MP4 播放（use-playback-engine）
-// 2. 按录播资源加载弹幕，并在回退/重播时重置弹幕状态
+// 录播页只做两件事：按播放地址选 HLS / 原生 MP4（use-playback-engine）；
+// 按录播资源加载弹幕，并在回退 / 重播时重置弹幕状态。
 function getActiveMediaElement() {
   return isRadio.value ? nativeAudio.value : nativeVideo.value
 }
 
 // =========== 画面旋转 / 容器全屏 / 迷你控制条（与 LivePlayer 共用 useVideoRotation） ===========
-// 旋转只作用于 video wrapper，弹幕叠加层与之同级不参与旋转；
-// 但其锚点取自 videoRect（已含 90/270° 的显示宽高交换），全屏下也贴住画面左下角。
+// 旋转只作用于 video wrapper（弹幕层不旋转，但锚点取已交换宽高的 videoRect，全屏下也贴住画面左下角）
 const {
   rotationAngle,
   videoRect,
@@ -148,7 +146,6 @@ const displayEntries = computed(() => {
 // 开播时间，与观看人数同处面板头部 meta 行
 const startDate = computed(() => dayjs(props.startTime).format('YYYY-MM-DD HH:mm'))
 
-// 切换弹幕展示模式：实时 ⇄ 全部
 function toggleDanmakuMode() {
   if (!hasBarrage.value)
     return
@@ -376,9 +373,8 @@ function onMiniSeek(value: number) {
 }
 
 /**
- * 获取回放详情。
- * 拉取与归一交给 services/live-detail.ts（与直播链路共用），这里只处理回放特有的分支：
- * 开放公演选流为空、录播尚未生成、弹幕源变化需重载。
+ * 获取回放详情：拉取与归一在 services/live-detail.ts（与直播链路共用）；
+ * 这里只处理回放特有分支：公演选流为空、录播未生成、弹幕源变化重载。
  */
 async function getLiveOne() {
   detailError.value = ''
@@ -584,7 +580,6 @@ onUnmounted(() => {
           <div v-else-if="mediaBuffering" class="video-mask buffering">
             <span>缓冲中…</span>
           </div>
-          <!-- 录播加载失败卡：与直播失败卡同款深色卡片视觉 -->
           <div v-if="playbackError" class="playback-error" :class="{ 'is-compact': compact }">
             <div class="playback-error__title">
               录播加载失败

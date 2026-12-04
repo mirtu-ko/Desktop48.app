@@ -6,7 +6,7 @@ import { pocketAuthErrorMessage, pocketAuthState } from '@renderer/stores/pocket
 import { trackEvent } from '@renderer/utils/umami'
 import { ElMessage } from 'element-plus'
 
-/** 关注 / 屏蔽的入口来源：卡片按钮、详情抽屉 */
+/** 关注 / 屏蔽的入口来源：卡片按钮、详情抽屉、房间列表 */
 export type MemberActionFrom = 'card' | 'detail' | 'room'
 
 /** 详情抽屉所在页面（卡片路径不带） */
@@ -34,16 +34,15 @@ export function useMemberActions() {
     await ensureFollowedLoaded()
     if (owner !== pocketAccountKey(pocketAuthState.value) || followStatus(userId))
       return
-    // 屏蔽优先：已屏蔽时按钮展示为「未关注」（见 MemberCard / MemberDetailCard），
-    // 因此这一次点击表达的是「关注 TA」——先解除屏蔽。关注名单与屏蔽正交，原样保留。
+    // 屏蔽优先：已屏蔽时按钮展示为「未关注」，本次点击表达「关注 TA」——先解除屏蔽；
+    // 关注名单与屏蔽正交，原样保留。
     const blocked = isBlocked(userId)
     const followed = isFollowed(userId)
     const willFollow = blocked || !followed
     if (blocked && !await unblockMember(userId))
       return
-    // 已经关注时，本次点击只解除屏蔽。
+    // 已经关注时本次点击只解除屏蔽：按屏蔽操作记账，否则这一次交互没有数据
     if (willFollow === followed) {
-      // 点击落在「解除屏蔽」上，按屏蔽操作记账，否则这一次交互没有数据
       trackEvent('member:block', { action: 'unblock', from, ...pageData(page) })
       return
     }
@@ -72,7 +71,7 @@ export function useMemberActions() {
     const { userId } = member
     if (typeof userId !== 'number')
       return
-    // 屏蔽只动屏蔽名单：关注是账号维度的事实，取关不由屏蔽代劳（见文件头）
+    // 屏蔽只动屏蔽名单：关注是账号维度的事实，取关不由屏蔽代劳
     const blocked = isBlocked(userId)
     await toggleBlock({ ...member, userId })
     trackEvent('member:block', { action: blocked ? 'unblock' : 'block', from, ...pageData(page) })

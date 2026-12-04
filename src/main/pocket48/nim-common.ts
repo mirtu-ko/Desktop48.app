@@ -1,18 +1,14 @@
-/**
- * 网易云信 commonlink 私有协议共用原语：varint / 属性表 / 帧编解码 / RC4 / RSA 握手。
- * 聊天室（nim-chatroom.ts，直播弹幕）与圈组 QChat（nim-qchat.ts，房间消息）两个协议族
- * 共用这一层，各自只保留自己的服务号、登录包与帧语义。
- */
+/** 网易云信 commonlink 私有协议原语：varint / 属性表 / 帧 / RC4 / RSA 握手，两族共用 */
 import { Buffer } from 'node:buffer'
 import { createPublicKey, publicEncrypt } from 'node:crypto'
 import zlib from 'node:zlib'
 
-/** 握手 RSA 公钥（SPKI DER，base64）与密钥版本：两个协议族同一把 */
+/** 握手 RSA 公钥（SPKI DER，base64）与密钥版本：两族同一把 */
 const RSA_PUBLIC_KEY_DER
   = 'MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCBxLuL8+xpQSddSnSvPkvNOHdcr5Euqw+kkOSzO/buDMheCfFILRC/v5+nv8BsL7/YZWVpDA8sIBTxfNRqSCu0uLjlbJqT/sMnPT1xxdQrkb1HSnuSyTbZbqaInQ13tBE2SfcAhsQZJJ1hKQSE2QyKOMxQPhP583qcsIhDbdExvwIDAQAB'
 const RSA_KEY_VERSION = 0
 
-// ===== varint 与属性表编解码 =====
+// ===== varint 与属性表 =====
 
 export function encodeVarint(value: number): Buffer {
   let rest = value >>> 0
@@ -50,7 +46,7 @@ export function encodeBytes(value: string | number | Buffer): Buffer {
   return Buffer.concat([encodeVarint(bytes.length), bytes])
 }
 
-/** 属性表编码：按 key 升序，跳过空值 */
+/** 属性表：按 key 升序，跳过空值 */
 export function encodeProperties(input: Record<number, string | number | Buffer>): Buffer {
   const entries = Object.entries(input)
     .filter(([, value]) => value !== undefined && value !== null && value !== '')
@@ -87,8 +83,7 @@ export function text(buffer: Buffer | undefined): string {
   return (buffer || Buffer.alloc(0)).toString('utf8').trim()
 }
 
-// ===== 帧编解码 =====
-
+/** 解出的动作帧；tag&2 带 resultCode，tag&1 表示 body 是 zlib 压缩（前 4 字节为原始长度） */
 export interface WirePacket {
   serviceId: number
   commandId: number
@@ -140,7 +135,7 @@ export function decodePacket(raw: Buffer, embedded = false): WirePacket {
   return { serviceId, commandId, serial, resultCode, body }
 }
 
-/** 上行合并帧（service 4）内嵌真实数据包：跳过前 8 字节后解出，解不出返回 null */
+/** 上行合并帧（service 4）内嵌完整数据包：按内嵌长度字段解出，解不出返回 null */
 export function decodeEmbeddedPacket(raw: Buffer): WirePacket | null {
   const length = readVarint(raw)
   if (!length || raw.length < length.size + 5)
@@ -148,7 +143,7 @@ export function decodeEmbeddedPacket(raw: Buffer): WirePacket | null {
   return decodePacket(raw, true)
 }
 
-// ===== RC4 流加密（收发各持独立状态实例） =====
+// ===== RC4（收发各持独立状态） =====
 
 export class Rc4Stream {
   private state = Uint8Array.from({ length: 256 }, (_, index) => index)
@@ -184,8 +179,8 @@ export class Rc4Stream {
 // ===== 握手 =====
 
 /**
- * 握手包：i32LE(密钥版本) + RSA 分块加密的 [varint(len)+RC4密钥 + 登录包]。
- * 两个协议族的握手载荷结构一致，差别只在调用方传入的登录包。
+ * 握手包：i32LE(密钥版本) + RSA 分块加密的 [varint(len)+RC4密钥+登录包]，每块 117 字节；
+ * 两族只差登录包。
  */
 export function makeHandshake(key: Buffer, loginPacket: Buffer): Buffer {
   const publicKey = createPublicKey({

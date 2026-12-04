@@ -1,19 +1,18 @@
-/** 搜索关键词的文本切分（纯函数，可脱离 Electron 单测）。成员页用它把姓名 / 昵称切成命中片段分别着色 */
+/** 搜索关键词的文本切分（纯函数，可脱离 Electron 单测）：把姓名 / 昵称切成命中片段分别着色 */
 
 export interface TextSegment {
   text: string
-  /** 该片段是否命中关键词 */
+
   hit: boolean
 }
 
-/** 关键词归一化：去首尾空白 + 转小写（abbr 是小写字母，匹配前必须统一大小写） */
+/** 关键词归一化：去首尾空白 + 转小写（abbr 是小写，匹配前必须统一大小写） */
 export function normalizeKeyword(value: string): string {
   return (value || '').trim().toLowerCase()
 }
 
 /**
- * 把文本按关键词切成「命中 / 未命中」片段：用下标扫描而不是拼正则，关键词来自用户输入，进正则前要转义。
- * 关键词为空时整段返回（hit 全 false），文本为空时返回空数组。
+ * 按关键词把文本切成「命中 / 未命中」片段：用下标扫描而不是拼正则（关键词来自用户输入，进正则前要转义）。
  */
 export function segments(text: string | undefined, keyword: string): TextSegment[] {
   const value = text || ''

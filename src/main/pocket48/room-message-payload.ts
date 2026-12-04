@@ -6,7 +6,7 @@ import type { QChatSendInput } from './nim-qchat'
 
 import { randomUUID } from 'node:crypto'
 
-/** 发言者资料快照（ext.user；字段口径对齐参考实现的 buildExtension） */
+/** 发言者资料快照（ext.user） */
 export interface RoomSenderProfile {
   userId: string
   nickname: string
@@ -27,7 +27,7 @@ export interface RoomReplyTarget {
   giftInfo?: Record<string, unknown>
 }
 
-/** 清洗正文：剔除控制符（保留 \t \n \r，口径同参考实现）并 trim；空正文视为无内容 */
+/** 清洗正文：剔除控制符（保留 \t \n \r）并 trim；空正文视为无内容 */
 export function normalizeRoomText(value: string): string {
   const kept = Array.from(String(value || '')).filter((char) => {
     const code = char.codePointAt(0) ?? 0
@@ -36,7 +36,7 @@ export function normalizeRoomText(value: string): string {
   return kept.join('').trim()
 }
 
-/** ext：发言者资料快照（口袋客户端自己拼的那份 JSON，channelRole/bubbleId 恒默认） */
+/** ext：发言者资料快照（channelRole/bubbleId 恒默认） */
 export function buildRoomSenderExt(profile: RoomSenderProfile): string {
   return JSON.stringify({
     module: 'QCHAT',

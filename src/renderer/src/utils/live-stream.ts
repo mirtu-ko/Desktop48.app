@@ -1,15 +1,10 @@
 /**
- * 直播播放纯函数集合。
- * 全部无副作用——不碰 DOM / IPC / ElMessage，只做纯计算。
- * 类型 OpenLiveStream 来自 services/api-types，纯类型导入不产生运行时依赖。
+ * 直播播放纯函数集合：无副作用，不碰 DOM / IPC / ElMessage；类型导入不产生运行时依赖。
  * 对应单测见 test/live-stream.test.ts（测试即用法文档）。
  */
 import type { OpenLiveStream } from '@renderer/services/api-types'
 
-/**
- * 开放公演流选择：优先高清（streamType 2），
- * 其次第一条有地址的流；全空返回 null。
- */
+/** 开放公演流选择：优先高清（streamType 2），其次第一条有地址的流；全空返回 null */
 export function pickPreferredStream(streams: OpenLiveStream[] | undefined): OpenLiveStream | null {
   const list = streams || []
   return list.find(s => s.streamType === 2 && s.streamPath)
@@ -17,10 +12,7 @@ export function pickPreferredStream(streams: OpenLiveStream[] | undefined): Open
     || null
 }
 
-/**
- * 开放公演回放 VOD 流选择：优先超清（streamType 3），
- * 回落高清（2）与第一条有地址的流；全空返回 null。
- */
+/** VOD 流选择：优先超清（streamType 3），回落高清（2）与第一条有地址的流；全空返回 null */
 export function pickPreferredVodStream(streams: OpenLiveStream[] | undefined): OpenLiveStream | null {
   const list = streams || []
   return list.find(s => s.streamType === 3 && s.streamPath)
@@ -29,18 +21,12 @@ export function pickPreferredVodStream(streams: OpenLiveStream[] | undefined): O
     || null
 }
 
-/**
- * 本地 HTTP-FLV 播放地址：时间戳防缓存 + 重启序号防止
- * 同 URL 被浏览器/mpegts 复用旧连接。
- */
+/** 本地 HTTP-FLV 地址：时间戳防缓存 + 重启序号，防止同 URL 被浏览器/mpegts 复用旧连接 */
 export function buildPlaybackUrl(url: string, restartToken: number, now = Date.now()): string {
   return `${url}?t=${now}&r=${restartToken}`
 }
 
-/**
- * 直播详情接口的两类终结业务文案，处置不同：
- * 「回放生成中」= 本场刚下播（进结束卡）；「已被删除」= 内容下架（关窗）。
- */
+/** 详情接口的两类终结文案：「回放生成中」= 刚下播（进结束卡）；「已被删除」= 下架（关窗） */
 const LIVE_ENDED_MESSAGE = '回放生成中'
 const LIVE_REMOVED_MESSAGE = '该成员直播已被删除'
 
@@ -77,11 +63,7 @@ export function normalizeCarouselTime(raw: number | string | undefined | null): 
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 5000
 }
 
-/**
- * 电台轮播图列表：接口返回 carousels 时逐个转 URL，
- * 否则回退封面图单张展示；非电台模式返回空数组。
- * toSourceUrl 由调用方注入（Tools.sourceUrl），保持本函数纯净。
- */
+/** 电台轮播图列表：有 carousels 时逐个转 URL，否则回退封面单张；非电台模式返回空数组。toSourceUrl 由调用方注入 */
 export function resolveCarouselImages(
   isRadio: boolean,
   carousels: string[] | undefined,
@@ -96,8 +78,7 @@ export function resolveCarouselImages(
 }
 
 /**
- * 重试决策：未达上限返回下一次尝试序号；已达上限返回 null，
- * 由调用方查状态判是否下播，未确认则切加载失败卡。
+ * 重试决策：未达上限返回下一次尝试序号；已达上限返回 null，由调用方查状态判是否下播。
  */
 export function nextRetryAttempt(current: number, maxRetries: number): number | null {
   return current < maxRetries ? current + 1 : null
@@ -106,7 +87,7 @@ export function nextRetryAttempt(current: number, maxRetries: number): number | 
 /** 加载失败的来源：流本身 / 首次详情 / 本地网络断开 */
 export type LoadFailureKind = 'stream' | 'detail' | 'offline'
 
-/** 失败卡文案；三种来源共用一张卡，模板不再按分支拼字串 */
+/** 失败卡文案；三种来源共用一张卡 */
 export interface LoadFailureView {
   title: string
   hint: string

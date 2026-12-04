@@ -51,7 +51,6 @@ const {
   toggleBlockMember,
 } = useMemberDetail()
 
-// 列表滚动容器：绑给模板，并交给 usePagedLiveList 做回顶与触底判定
 const liveScrollRef = ref<any>(null)
 
 /** 下一次首页加载是否强制刷新共享直播状态，以及是否静默（后台切回/空态唤醒不弹错误提示） */
@@ -90,14 +89,13 @@ const imageVersion = ref(0)
 /** 列表是否已至少完成一次加载：首屏骨架与空态 / 错误态的分界 */
 const listSettled = ref(false)
 /**
- * 最近一次「落定」的加载是否失败。
- * 只在 loading 回落时更新：重试期间维持原来的错误 / 空态界面（刷新按钮转圈反馈），
- * 而不是在 错误页 ↔ 骨架屏 ↔ 空态 之间来回闪
+ * 最近一次「落定」的加载是否失败。只在 loading 回落时更新：重试期间维持原错误 / 空态界面
+ * （刷新按钮转圈反馈），避免 错误页 ↔ 骨架屏 ↔ 空态 来回闪。
+ * loading 只会被最新一次请求收回（见 use-paged-list），过期请求不会误触这里；
+ * flush: 'sync' 保证同一 tick 内 true → false 也不会被调度合并而漏记
  */
 const lastLoadFailed = ref(false)
 
-// loading 只会被最新一次请求收回（见 use-paged-list），过期请求不会误触这里。
-// flush: 'sync'：即便请求在同一 tick 内 true → false，也不会被调度合并成「没变化」而漏记
 watch(loading, (isLoading) => {
   if (isLoading)
     return
@@ -125,8 +123,8 @@ const viewState = computed<LiveViewState>(() => {
 })
 
 /**
- * 空态（白天无人直播）的等待期内容：静默轮询自动感知开播 + 公演排期预告 + 最近回放。
- * 轮询只在「本页可见 + 空态」时运行，发现新直播即把展示权交回列表（refreshList）；
+ * 空态（白天无人直播）的等待期内容：静默轮询感知开播 + 公演排期预告 + 最近回放。
+ * 轮询只在「本页可见 + 空态」时运行，发现新直播即交回列表（refreshList）；
  * 可见性由 composable 自己挂 onMounted / onActivated / onDeactivated 维护，页面无需接线。
  */
 const {
@@ -233,11 +231,10 @@ function onLivesRefresh() {
 }
 
 /**
- * 浮窗放流失败（流已不存在/直播下架）：只把这一条从本页列表摘掉，不整页重拉。
- * 整页重拉会多打一轮全站直播状态 + 第一页请求、回到顶部并重建全部卡片；
- * 摘空后 viewState 自然进入 idle，由空态轮询接管后续开播检测。
- * 必须同步摘掉共享状态里的同一场：空态轮询读的是 liveItems 缓存（120s 新鲜期），
- * 不清掉会立刻判定「发现新直播」并把列表刷新回来，形成 摘除 → 空态 → 重刷 的循环。
+ * 浮窗放流失败（流已不存在/直播下架）：只把这一条从本页列表摘掉，不整页重拉（那会多打一轮
+ * 全站状态 + 第一页请求、回顶并重建全部卡片）。摘空后 viewState 自然进入 idle，由空态轮询接管。
+ * 必须同步摘掉共享 store 里的同一场：空态轮询读 liveItems 缓存（120s 新鲜期），
+ * 不清掉会立刻判定「发现新直播」把列表刷回来，形成 摘除 → 空态 → 重刷 的循环。
  */
 function onLiveUnavailable(liveId: string) {
   const index = liveList.value.findIndex(item => item.liveId === liveId)
@@ -343,7 +340,7 @@ onUnmounted(() => {
         </div>
       </el-scrollbar>
 
-      <!-- 空态：白天无人直播时的等待位 —— 自动轮询 + 公演排期预告，而不是一句干等 -->
+      <!-- 空态：白天无人直播时的等待位 -->
       <el-scrollbar
         v-else-if="viewState === 'idle'"
         class="scrollbar-wrapper"
@@ -477,7 +474,7 @@ onUnmounted(() => {
         title="刷新"
         @refresh="refreshList"
       >
-        <!-- 关注条数只在有置顶项时出现：点击可一键切换「只看关注 / 全部」 -->
+        <!-- 已加载计数；有关注直播时多出「只看关注 / 全部」切换 -->
         <span v-if="visibleLiveList.length" class="dock-note">
           已加载 {{ visibleLiveList.length }} 个直播<template v-if="followedLiveCount">
             ·
@@ -537,11 +534,9 @@ onUnmounted(() => {
   }
 }
 
-/* 空态灵动岛：与左上 FloatingTabBar / 右上 FloatingRefreshDock 同用 .frosted-surface
- * 浅色玻璃，三个浮层同在顶部才是一套观感；这里只负责布局、文字层级与直播语义色点缀。
- * 严格按页面水平居中（left:50% + translateX(-50%)）；左上 tab 栏右边界约 216px，
- * 故两侧各预留 224px 作为宽度上限，居中时也不会压住任一浮层。
- * 主窗口 minWidth 为 900px，正常宽度下内容不会收缩；max() 兜住缩放后的极窄视口 */
+/* 空态灵动岛：与左上 tab / 右上 Dock 共用 .frosted-surface 浅色玻璃，三个顶部浮层同一套观感。
+ * 严格水平居中（left:50% + translateX(-50%)）；左上 tab 栏右边界约 216px，两侧各预留 224px，
+ * 居中时不压任一浮层；主窗口 minWidth 720px，max() 兜住缩放后的极窄视口 */
 .idle-head {
   --idle-side-reserve: 224px;
 
@@ -752,8 +747,8 @@ onUnmounted(() => {
   }
 }
 
-/* 正常窗口不会触发（minWidth 900px）；仅在页面缩放或日后调小窗口下限时逐级精简：
- * 先收起右侧动态信息，再收起副题，始终不让胶囊压住左 tab 栏 */
+/* 窗口下限 720px：760px 以下先收起右侧动态信息，680px 以下再收起副题，
+ * 始终不让胶囊压住左上 tab 栏 */
 @media (max-width: 760px) {
   .idle-head .idle-meta {
     display: none;

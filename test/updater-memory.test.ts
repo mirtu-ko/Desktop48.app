@@ -1,8 +1,7 @@
 /**
- * 更新记忆文件（userData/updater-memory.json）的读写。
- *
- * 这个文件决定「下次启动要不要静默装」，所以两条边界必须钉住：
- * 磁盘上的内容不可信（手改 / 旧版本 / 写到一半被杀）时要能安全降级，写失败不能影响本次会话。
+ * 更新记忆文件（userData/updater-memory.json）读写。它决定「下次启动要不要静默装」，
+ * 故钉住两条边界：磁盘内容不可信（手改 / 旧版本 / 写一半被杀）要能安全降级，
+ * 写失败不能影响本次会话。
  */
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

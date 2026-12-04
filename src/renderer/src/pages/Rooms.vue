@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 口袋「房间」页：左栏关注成员房间列表，右栏房间消息流（成员在房间频道的留言，非直播间弹幕）。
-// 数据与连接编排见 composables/use-pocket-rooms.ts（本页只做展示与交互）。
+// 本页只做展示与交互：链路与接口见 docs/room-message-pipeline.md，编排见 composables/use-pocket-rooms.ts。
 
 import type { PocketRoom } from '@renderer/composables/use-pocket-rooms'
 import type { PocketRoomCopyKey, PocketRoomMessageKind, PocketRoomMessageView } from '@renderer/utils/pocket-room-message'
@@ -119,7 +119,6 @@ const {
 const router = useRouter()
 const route = useRoute()
 
-/** 窗口可见性：与 pageActive 合并为 pageVisible */
 const docVisibility = useDocumentVisibility()
 /** 房间页可见性：合并 KeepAlive 激活态与窗口可见性，不可见时暂停左列动效与未读补标 */
 const pageVisible = computed(() => pageActive.value && docVisibility.value === 'visible')
@@ -136,11 +135,8 @@ watch([pageActive, loggedIn, () => pocketAccountKey(pocketAuthState.value)], ([a
     void refreshUnreadPocketMessages()
 }, { immediate: true })
 
-/** 精华消息弹层是否打开 */
 const essenceOpen = ref(false)
-/** 按日期查看弹层是否打开 */
 const dateOpen = ref(false)
-/** 发翻牌弹窗是否打开 */
 const fanpaiOpen = ref(false)
 
 /** 打开按日期查看：入口只有头部一处，埋点放在这里 */
@@ -228,10 +224,7 @@ watch(selectedUserId, async (userId) => {
 /** 按日期查看的可查起点：入团日与归档日取较晚者 */
 const roomArchiveStart = computed(() => resolveRoomArchiveStart(roomJoinTime.value))
 
-/**
- * 按日期查看的读取频道与不可用原因：关闭态只认历史存档频道，其余按视图取小房间 / 大房间
- * （见 resolveDateChannel）。关闭却没解析到存档频道时按日期无可读内容，弹层据此说明原因。
- */
+/** 按日期查看的读取频道与不可用原因（见 resolveDateChannel）：关闭态只认历史存档频道，其余按视图取小房间 / 大房间；关闭却解析不到存档频道时弹层说明按日期无可读内容 */
 const dateTarget = computed(() => {
   const closed = roomClosed.value
   const archive = archiveChannelOf(selectedUserId.value)
@@ -282,7 +275,6 @@ function isLocallyFollowed(source: PocketRoom['followSource']): boolean {
 const selectedPocketFollowed = computed(() => isPocketFollowed(selectedRoom.value?.followSource))
 const selectedLocalFollowed = computed(() => isLocallyFollowed(selectedRoom.value?.followSource))
 
-/** 口袋关注和本机收藏分别保存。 */
 const pocketFollowBusy = ref(false)
 const localFollowBusy = ref(false)
 
@@ -387,8 +379,8 @@ const unreadAnchor = ref<{
 /** 未读胶囊是否已让位：跳转过后、或用户自己上翻去找时收起（分割线本身保留） */
 const unreadJumped = ref(false)
 /**
- * 进房 / 切频道收尾在途数：不清零前贴底监听不抢跑 markRoomRead，否则锚点截不到旧水位。
- * 用计数而非布尔：连点两个房间时两趟收尾重叠，布尔会被先结束的一趟解掉，后一趟的分割线随之丢失。
+ * 进房 / 切频道收尾在途数：不清零前贴底监听不抢跑 markRoomRead，否则锚点截不到旧水位。用计数而非布尔——
+ * 连点两个房间时两趟收尾重叠，布尔会被先结束的一趟解掉，后一趟的分割线随之丢失。
  */
 let entryMarkDepth = 0
 function beginEntryMark() {
@@ -412,8 +404,8 @@ const unreadIndex = computed(() => {
   return list.findIndex(message => message.msgTime > anchor.msgTime)
 })
 /**
- * 分割线以下的可见条数（「以下是 N 条新消息」）：与分割线位置一致。
- * 不用 anchor.count——那是角标口径（只数房主发言、按一页封顶），与可见条数对不上。
+ * 分割线以下的可见条数（「以下是 N 条新消息」）：与分割线位置一致。不用 anchor.count——
+ * 那是角标口径（只数房主发言、按一页封顶），与可见条数对不上。
  */
 const unreadRegionCount = computed(() =>
   unreadIndex.value >= 0 ? messages.value.length - unreadIndex.value : 0,
@@ -459,7 +451,7 @@ const unreadAnchorBeyond = computed(() =>
 
 /**
  * 分割线与底部胶囊共用的条数文案：两处必须完全一致（非 beyond 报精确条数，beyond 走 50+ 封顶），
- * 避免「分割线 4 条、胶囊 3 条」或补页超 50 条时「分割线 65 条、胶囊 50+ 条」。
+ * 否则同屏会出现「分割线 4 条、胶囊 3 条」，补页超 50 条时则是「65 条 / 50+」。
  */
 const unreadShownLabel = computed(() =>
   unreadShownText({
@@ -478,29 +470,21 @@ const unreadDividerText = computed(() => {
     : `以下是 ${unreadShownLabel.value} 条新消息`
 })
 
-/**
- * 换消息范围（只看房主 / 全部消息）等于换了一批消息：进房时截的水位在新列表里通常不存在，
- * 分割线会退回按时刻比较、落在并非真实边界的位置。清掉重算，等下次进房再截。
- */
+/** 换消息范围（只看房主 / 全部消息）等于换了一批消息：旧水位在新列表里通常不存在，分割线会退回按时刻比较、落在并非真实边界的位置——清掉重算，等下次进房再截 */
 watch(messageScope, () => {
   unreadAnchor.value = null
   unreadJumped.value = false
 })
 
-/**
- * 频道切换（页签）：切到哪个频道就清该频道未读。
- * 点已激活的页签直接返回——重进会覆盖原分割线并强制回底打断上翻；
- * 上翻期间攒的未读由「回到底部即补标」清（onListScroll）。
- */
+// 频道切换（页签）：切到哪个频道就清该频道未读。点已激活的页签直接返回——重进会覆盖原分割线并强制回底打断上翻；
+// 上翻期间攒的未读由「回到底部即补标」清（onListScroll）
 async function onViewModeChange(mode: 'room' | 'small') {
   if (mode === viewMode.value)
     return
   const userId = selectedUserId.value
   if (mode !== 'room') {
-    // 小房间未读同样在清零前截（两个频道各有自己的水位与条数）：
-    // 1. 门禁锁定态：点过来即清零（避免没有门禁权限的用户永远消不掉角标），
-    //    同时保留截下的水位锚点——若用户随后输入暗号解锁，加载完消息仍能画出未读分割线；
-    // 2. 已解锁态：等首屏消息就绪后再标已读并回底（加载失败不清，保留角标待重试）。
+    // 小房间未读同样在清零前截（两个频道各有自己的水位与条数）：门禁锁定态点过来即清零（否则没门禁权限的用户永远消不掉角标），
+    // 但保留截下的水位锚点——随后输入暗号解锁、消息加载完仍能画出分割线；已解锁态等首屏就绪后再标并回底（加载失败不清，保留角标待重试）
     const hadUnread = userId !== null ? unreadChannelOf(userId).small : 0
     unreadAnchor.value = null
     unreadJumped.value = false
@@ -543,9 +527,8 @@ async function onViewModeChange(mode: 'room' | 'small') {
 }
 
 /**
- * 频道页签（大房间 + 已发现的小房间）：名称取服务端频道名（见 use-pocket-rooms 的
- * ensureChannelNames），未取到退回通用名；未读按频道分计，落在各自页签上。
- * 小房间未发现时也渲染整条页签栏（只剩大房间一个页签），保持头部结构稳定。
+ * 频道页签（大房间 + 已发现的小房间）：名称取服务端频道名（见 use-pocket-rooms 的 ensureChannelNames），未取到退回通用名；
+ * 未读按频道分计，落在各自页签上。小房间未发现时也渲染整条页签栏（只剩大房间一个页签），保持头部结构稳定。
  */
 const roomTabs = computed<Array<{ mode: 'room' | 'small', name: string, unread: number, locked: boolean }>>(() => {
   const userId = selectedRoom.value?.userId
@@ -587,10 +570,7 @@ function onSmallAnswerInput() {
   smallAnswerError.value = ''
 }
 
-/**
- * 提交暗号。只有校验通过（含万能密码）才解锁并加载小房间消息；
- * 未通过一律停留在锁定层，如实展示失败原因。
- */
+/** 提交暗号：只有校验通过才解锁并加载小房间消息，未通过一律停留在锁定层并如实展示失败原因 */
 async function submitSmallAnswer() {
   const answer = smallAnswer.value.trim()
   if (smallSubmitting.value || !answer)
@@ -674,17 +654,14 @@ watch([selectedUserId, chatStatus], ([userId, status]) => {
 watch(chatStatus, (status) => {
   if (status !== 'ready' || !import.meta.env.DEV)
     return
-  // 深拷贝只该发生在 dev：生产环境 debugLog 是 no-op，JSON 往返纯属浪费
+
   debugLog('rooms-page', '进入房间获取的消息列表', JSON.parse(JSON.stringify(messages.value)))
 })
 // ===== 消息流自动滚底 =====
-// 切房强制回底（新房子的滚动位置没有意义）；同房新消息且本就贴在底部时才拽回，
-// 上翻看历史不强行打断；翻更早历史时保持视口（新消息插在头部，贴回去等于白翻）
-//
-// atBottom 是「钉底」开关而非纯几何判断：内容增长（懒加载图片/视频撑高）只改
-// scrollHeight 不改 scrollTop，不能据此判定用户上滚 —— 否则贴底后异步派发的
-// scroll 事件会拿「已长高」的 scrollHeight 把钉底误判成离开底部，媒体补贴底
-// 全被拦住，进房就停在了半空。onListScroll 只在 scrollTop 相对上次变小时退钉。
+// 切房强制回底（新房子的滚动位置没有意义）；同房新消息且本就贴底才拽回，上翻看历史不强行打断；翻更早历史保持视口。
+// atBottom 是「钉底」开关而非纯几何判断：内容增长（懒加载图片/视频撑高）只改 scrollHeight 不改 scrollTop，
+// 不能据此判定用户上滚——否则贴底后异步派发的 scroll 事件会拿「已长高」的 scrollHeight 把钉底误判成离开底部，
+// 媒体补贴底全被拦住，进房就停在半空。onListScroll 只在 scrollTop 相对上次变小时退钉。
 const listRef = ref<HTMLElement | null>(null)
 const atBottom = ref(true)
 /** 消息窗口裁剪跟贴底状态联动：上翻浏览历史时裁掉头部会把视口拽跳，回底后下次追加再裁 */
@@ -709,8 +686,7 @@ const activeUnreadCount = computed(() => {
 })
 
 /**
- * 贴底自愈（见 composables/use-unread-seen）：检测轮把已经看过的消息又数成未读时补标一次。
- * 收尾在途不补——分割线还要截旧水位（entryMarkDepth）。
+ * 贴底自愈（见 composables/use-unread-seen）：检测轮把已经看过的消息又数成未读时补标一次；收尾在途不补——分割线还要截旧水位。
  */
 useUnreadSeenGuard({
   unread: activeUnreadCount,
@@ -727,8 +703,8 @@ useUnreadSeenGuard({
 let scrollRaf = 0
 
 /**
- * 滚动入口：按帧合并。判定逻辑每次都要读 scrollTop / scrollHeight / clientHeight 三个布局属性，
- * 逐个事件同步读等于每帧多次强制 reflow；合并后取到的仍是本帧最后的滚动位置，判定口径不变。
+ * 滚动入口：按帧合并。判定每次要读 scrollTop / scrollHeight / clientHeight 三个布局属性，逐事件同步读等于每帧多次强制 reflow；
+ * 合并后取到的仍是本帧最后的滚动位置，判定口径不变。
  */
 function onListScroll() {
   if (scrollRaf !== 0)
@@ -740,9 +716,8 @@ function onListScroll() {
 }
 
 /**
- * 丢掉未处理的滚动回调。keep-alive 切走时 Vue 先把子树搬进离线容器再跑 onDeactivated，
- * 此时 listRef 已脱离文档，scrollHeight / clientHeight / scrollTop 全是 0——
- * 补算会把 atBottom 强置为 true 并误触发 onLoadMore，所以这里只取消、不补算。
+ * 丢掉未处理的滚动回调。keep-alive 切走时 Vue 先把子树搬进离线容器再跑 onDeactivated，此时 listRef 已脱离文档，
+ * 布局属性全是 0——补算会把 atBottom 强置为 true 并误触发 onLoadMore，所以只取消、不补算。
  */
 function flushPendingScroll() {
   if (scrollRaf === 0)
@@ -847,14 +822,11 @@ function onRoomWrapDblClick(room: PocketRoom, event: MouseEvent) {
 }
 
 /**
- * 进入大房间视图的收尾（点左列条目、点大房间页签共用）：进房即清该成员**大房间**的
- * 未读（Tab 级计数移交房间页），小房间未读保留、留给它自己的页签入口。
- * 首屏加载失败不清——用户没看到消息，角标留到重进或重试。
- * 首屏空页分两种：房间确已关闭（room/info 无留言板）或「全部消息」档也空，才当真没有内容；
- * 「只看房主」档的空页可能只是房主没发过言，粉丝发言在「全部消息」里，不能凭它清零。
- * 进房前有未读时加载完成强制回底，避免「角标没了但新消息还在上面」；
- * 未读为 0 时交给消息流自身的贴底逻辑（同房重进不重拉，位置保留）。
- *
+ * 进入大房间视图的收尾（点左列条目、点大房间页签共用）：进房即清该成员**大房间**的未读（Tab 级计数移交房间页），
+ * 小房间未读保留、留给它自己的页签入口。首屏加载失败不清——用户没看到消息，角标留到重进或重试。
+ * 首屏空页分两种：房间确已关闭（room/info 无留言板）或「全部消息」档也空，才当真没有内容；「只看房主」档的空页
+ * 可能只是房主没发过言，粉丝发言在「全部消息」里，不能凭它清零。
+ * 进房前有未读时加载完成强制回底，避免「角标没了但新消息还在上面」；未读为 0 时交给消息流自身的贴底逻辑。
  * unreadCount 传条数：锚点要用它，而 markRoomRead 会乐观清零，之后只剩 0。
  */
 async function settleBigRoomEnter(userId: number, unreadCount: number) {
@@ -903,10 +875,9 @@ async function enterRoom(userId: number, from: 'list' | 'query' = 'list') {
 }
 
 /**
- * 临时房间的边界就是这条路由 query：成员详情卡底栏入口 push `/rooms?member=<userId>`，
- * query 一旦消失（Dock 切回房间页、走别的入口）即撤掉临时条目——离开页面就不再保留。
- * 成员不在关注名单里也照样打开，这正是「临时」的用途（不写关注名单、不落盘）；
- * 若该成员已在关注列表中（如托盘点击未读房间），走 enterRoom 保留未读分割线与收尾保护。
+ * 临时房间的边界就是这条路由 query：成员详情卡底栏入口 push `/rooms?member=<userId>`，query 一旦消失
+ * （Dock 切回房间页、走别的入口）即撤掉临时条目——离开页面就不再保留。成员不在关注名单里也照样打开，
+ * 这正是「临时」的用途（不写关注名单、不落盘）；若该成员已在关注列表中（如托盘点击未读房间），走 enterRoom 保留分割线与收尾保护。
  */
 watch(() => route.query.member, async (value) => {
   const userId = Number(Array.isArray(value) ? value[0] : value)
@@ -951,14 +922,12 @@ watch(selectedUserId, () => {
   resetCardState()
 })
 
-// 监听数组引用而不是 length：消息窗口饱和后会一直钉在 MESSAGE_WINDOW_SIZE 条，每次 append 都是
-// 800 → 800，按 length 监听会被 Vue 判为「没变」整段跳过——贴底不再滚、长文不再折叠、未读不再标已读。
-// messages 是 shallowRef，增删都是整数组替换，引用变化就是内容变化的充分信号；同长度换内容（换口径）也该重测。
+// 监听数组引用而不是 length：消息窗口饱和后会一直钉在 MESSAGE_WINDOW_SIZE 条，append 时 800 → 800 会被 Vue 判为「没变」
+// 整段跳过——贴底不再滚、长文不再折叠、未读不再标已读。messages 是 shallowRef，增删都是整数组替换，引用变化即内容变化。
 watch(messages, async (list, prev) => {
   const len = list.length
   const oldLen = prev?.length
-  // 内容增删都会改变折行与「是否超长」，统一在这条监听里重新测量长文
-  // （含翻历史 prepend 的旧消息——它们同样可能触发折叠）
+  // 内容增删都会改变折行与「是否超长」，统一在这条监听里重测长文（含翻历史 prepend 的旧消息）
   void nextTick(measureLongText)
   // 翻更早历史：视口由 onLoadMore 保持，prepend 不计入新消息
   if (preservingScroll)
@@ -979,9 +948,8 @@ watch(messages, async (list, prev) => {
 })
 
 /**
- * 回显 / 切回补标：不可见期间攒有未读时，截旧水位画「以下是 N 条新消息」分割线再清零
- * （新消息由 onActivated 的 pollRoomMessages 补齐后分割线自动落位）；无未读时仅常规补标。
- * 带 member 深链切入且指向其他房间（如托盘点另一位未读成员）时让位给 enterRoom，避免误标旧房间。
+ * 回显 / 切回补标：不可见期间攒有未读时，截旧水位画「以下是 N 条新消息」分割线再清零（新消息由 onActivated 的
+ * pollRoomMessages 补齐后分割线自动落位）；无未读时仅常规补标。带 member 深链且指向其他房间时让位给 enterRoom。
  */
 watch(pageVisible, async (visible) => {
   if (!visible)
@@ -1009,11 +977,9 @@ watch(pageVisible, async (visible) => {
 })
 
 /**
- * 媒体加载后重新贴底：图片/视频在 length 监听滚底时高度还是 0（lazy / preload=metadata），
- * 加载完成内容变高会把底部「拽」下去，导致选房后停在不贴底的位置——
- * 且 onListScroll 会把 atBottom 置 false，之后再也不自动回底。
- * 所以媒体加载完成（成功或失败，占位高度都可能变）且仍贴底时补一次贴底；
- * 用户已上翻（atBottom=false）则不打扰。
+ * 媒体加载后重新贴底：图片/视频在 length 监听滚底时高度还是 0（lazy / preload=metadata），加载完成内容变高会把底部
+ * 「拽」下去，同时 onListScroll 把 atBottom 置 false，之后再也不自动回底。所以媒体加载完成（成功或失败，占位高度
+ * 都可能变）且仍贴底时补一次；用户已上翻（atBottom=false）则不打扰。
  */
 function onMediaLoad() {
   if (preservingScroll || !atBottom.value)
@@ -1046,8 +1012,8 @@ async function onLoadMore() {
 }
 
 /**
- * 未读补页的一页：与 onLoadMore 只差视口策略——贴底时保持贴底（与进房回底并行时，
- * 视口换算会把人拽回旧位置），上翻中按插入增量保持视口；不弹到头提示。
+ * 未读补页的一页：与 onLoadMore 只差视口策略——贴底时保持贴底（与进房回底并行时视口换算会把人拽回旧位置），
+ * 上翻中按插入增量保持视口；不弹到头提示。
  */
 async function fillLoadPage() {
   const el = listRef.value
@@ -1075,9 +1041,8 @@ async function fillLoadPage() {
 }
 
 /**
- * 未读补页（触顶兜底）：`unreadIndex === 0` 说明水位那条沉在已加载窗口外（未读 ≥ 一页）。
- * 循环补拉更早历史把它补进窗口，分割线落到真实边界、条数一并精确；补满上限仍在窗口外
- * 则标记 `beyond`、文案降级（继续上翻补进后恢复）。
+ * 未读补页（触顶兜底）：`unreadIndex === 0` 说明水位那条沉在已加载窗口外（未读 ≥ 一页）。循环补拉更早历史把它补进窗口，
+ * 分割线落到真实边界、条数一并精确；补满上限仍在窗口外则标记 `beyond`、文案降级（继续上翻补进后恢复）。
  * 锚点对象身份即令牌：换房 / 重进换了锚点即作废在途补页。
  */
 const UNREAD_FILL_MAX_PAGES = 4
@@ -1124,11 +1089,7 @@ function avatarUrl(avatar: string) {
   return avatar ? Tools.sourceUrl(avatar) : ''
 }
 
-/**
- * 是否当前房间的房主本人。
- * `isMember` 只表示「发言者是成员（roleId>1）」——「全部消息」档下其他成员串门发言
- * 也满足该条件，标成「房主」是错的，这里按 userId 与房间成员比对区分。
- */
+/** 是否当前房间的房主本人：`isMember` 只表示「发言者是成员（roleId>1）」，「全部消息」档下串门成员也满足，标成「房主」是错的，这里按 userId 与房间成员比对区分 */
 function isRoomOwner(message: PocketRoomMessageView): boolean {
   return selectedUserId.value !== null && message.userId === String(selectedUserId.value)
 }
@@ -1137,10 +1098,7 @@ function isRoomOwner(message: PocketRoomMessageView): boolean {
 /** 折叠行数：注入 CSS 变量 --collapse-lines，由 .msg-text.is-clamped 按行高换算成 max-height */
 const COLLAPSE_LINES = 10
 
-/**
- * 判定为超长的消息 id。只登记不撤销：展开态没有高度截断，再量一次会「量不到溢出」，
- * 把刚点开的「收起」按钮判没。登记表每轮整体重建，顺带清掉已不在列表里的旧 id。
- */
+/** 判定为超长的消息 id。只登记不撤销：展开态没有高度截断，再量一次会「量不到溢出」把刚点开的「收起」按钮判没；登记表每轮整体重建，顺带清掉已不在列表的旧 id */
 const longTextIds = ref<Set<string>>(new Set())
 /** 已展开全文的消息 id：只在内存，切房即复位（换个人没必要继承上一位的阅读状态） */
 const expandedTextIds = ref<Set<string>>(new Set())
@@ -1160,9 +1118,8 @@ function toggleLongText(id: string) {
 }
 
 /**
- * 量一遍已渲染的正文高度，超出折叠行数的登记为超长。
- * 收起态用 max-height 截断，scrollHeight 仍是完整内容高度 —— 反复量结果稳定，
- * 不会「量一次收起来、再量就不是超长」地来回抖。
+ * 量一遍已渲染的正文高度，超出折叠行数的登记为超长。收起态用 max-height 截断，scrollHeight 仍是完整内容高度——
+ * 反复量结果稳定，不会「量一次收起来、再量就不是超长」地来回抖。
  */
 function measureLongText() {
   const root = listRef.value
@@ -1181,9 +1138,8 @@ function measureLongText() {
   longTextIds.value = next
 }
 
-// 列宽变化会改变折行数，只有窗口缩放会把列宽改掉（右栏固定宽、聊天区自适应）；
-// 内容变化的触发点收在 messages 的 length 监听里（与贴底逻辑同一条），两个入口覆盖
-// 全部「需要重量」的时机
+// 列宽变化会改变折行数，只有窗口缩放会把列宽改掉（右栏固定宽、聊天区自适应）；内容变化的触发点收在 messages 的
+// length 监听里（与贴底逻辑同一条），两个入口覆盖全部「需要重量」的时机
 const measureLongTextDebounced = useDebounceFn(measureLongText, 150)
 useEventListener(window, 'resize', measureLongTextDebounced)
 
@@ -1208,9 +1164,8 @@ function flashArrivals(ids: string[]) {
 }
 
 /**
- * 上一条消息 id：只有「它仍在列表里」才把其后的消息当作新到。
- * 切房与换消息范围都先 clearChat（列表清空 → 记为 null），翻更早历史插在头部，
- * 三者都不会误判成「新到」；上翻浏览历史时不打扰阅读，交给浮标计数。
+ * 上一条消息 id：只有「它仍在列表里」才把其后的消息当作新到。切房与换消息范围都先 clearChat（列表清空 → 记为 null），
+ * 翻更早历史插在头部，三者都不会误判成「新到」；上翻浏览历史时不打扰阅读，交给浮标计数。
  */
 let tailMessageId: string | null = null
 
@@ -1266,10 +1221,8 @@ const composerVisible = computed(() =>
 )
 
 /**
- * 发言阻断原因（房间级不可发言的唯一判定口）：
- * unfollowed = 该成员不在口袋账号关注里（只有本地名单或临时房间），服务端不接受发言；
- * muted = 房主开了房间级禁言（room/info 的 userFunction.sendText === false）。
- * null = 可发言，剩下的只看连接与冷却。
+ * 发言阻断原因（房间级不可发言的唯一判定口）：unfollowed = 该成员不在口袋账号关注里（只有本地名单或临时房间），
+ * 服务端不接受发言；muted = 房主开了房间级禁言（room/info 的 userFunction.sendText === false）；null = 可发言，其余只看连接与冷却。
  */
 const speakBlock = computed<'unfollowed' | 'muted' | null>(() => {
   if (!composerVisible.value)
@@ -1362,7 +1315,6 @@ function noticeSpeakBlock(): void {
     : '房主已开启全员禁言，暂时不能发言')
 }
 
-/** 点输入框：阻断态只解释原因（连接随进房自动建立） */
 function onComposerClick(): void {
   if (speakBlock.value)
     noticeSpeakBlock()
@@ -1420,7 +1372,6 @@ async function confirmDeleteOwn(message: PocketRoomMessageView) {
     })
   }
   catch {
-    // 用户取消：安静退出，不弹错误
     return
   }
   const result = await deleteOwnMessage(message)
@@ -1451,8 +1402,7 @@ type RoomMenuTarget
     | { kind: 'room', room: PocketRoom }
 
 /**
- * 右键菜单的唯一状态：光标位置 + 目标。两类菜单共用一个 ref，
- * 「同时只开一个」由赋值天然成立，不再靠两套 close 互相调用来维持。
+ * 右键菜单的唯一状态：光标位置 + 目标。两类菜单共用一个 ref，「同时只开一个」由赋值天然成立，不靠两套 close 互相调用维持。
  */
 const menu = ref<{ x: number, y: number, target: RoomMenuTarget } | null>(null)
 
@@ -1477,9 +1427,8 @@ function copyMenuItems(message: PocketRoomMessageView): RoomMenuItem[] {
 }
 
 /**
- * 消息菜单全量项：回复 → 复制 → 删除。
- * 回复 / 删除的 eligibility 在归一层（canReplyMessage / canDeleteMessage）：
- * 别人发的文本类消息可回复，自己发的才可删（服务端也只允许删自己的）。
+ * 消息菜单全量项：回复 → 复制 → 删除。回复 / 删除的 eligibility 在归一层（canReplyMessage / canDeleteMessage）：
+ * 文本 / 回复 / 礼物类消息都可回复（不限归属），自己发的才可删（服务端也只允许删自己的）。
  */
 function messageMenuItems(message: PocketRoomMessageView): RoomMenuItem[] {
   const items: RoomMenuItem[] = []
@@ -1539,8 +1488,7 @@ function copyPrimary(message: PocketRoomMessageView) {
 }
 
 /**
- * 打开菜单（唯一入口）：消息没有可回复 / 可复制 / 可删除的动作时不弹（系统通知、投票等），
- * 房间条目恒可弹——置顶是常规操作。
+ * 打开菜单（唯一入口）：消息没有可回复 / 可复制 / 可删除的动作时不弹（系统通知、投票等）；房间条目恒可弹——置顶是常规操作。
  */
 function openMenu(event: MouseEvent, target: RoomMenuTarget) {
   if (target.kind === 'message') {
@@ -1588,14 +1536,12 @@ function openMessageMenu(event: MouseEvent, message: PocketRoomMessageView) {
 }
 
 // ===== 左列房间条目的右键菜单 =====
-// 两件事：置顶 / 取消置顶（展示顺序），以及未读的手动出口。
-// 未读出口的由来：进房清零要求首屏消息加载成功（见 settleBigRoomEnter），频道失效 / 空页时
-// 那条路走不通，角标会一直挂着；右键直接标已读是这类房间当前唯一的手动出口。
+// 两件事：置顶 / 取消置顶（展示顺序），以及未读的手动出口。进房清零要求首屏消息加载成功（见 settleBigRoomEnter），
+// 频道失效 / 空页时那条路走不通，角标会一直挂着，右键直接标已读是这类房间当前唯一的手动出口。
 // 菜单状态与消息菜单共用上面那一个 menu，动作在 onMenuPick 里按 target.kind 分流。
 
 /**
- * 图钉（MediaIcon 实心壳）：菜单只接受组件，这里把 name 固定住；
- * 列标记与菜单共用同一枚，避免「同一个概念两套图标语言」。
+ * 图钉（MediaIcon 实心壳）：菜单只接受组件，这里把 name 固定住；列标记与菜单共用同一枚，避免「同一个概念两套图标语言」。
  */
 const PinIcon = () => h(MediaIcon, { name: 'pushpinFilled' })
 
@@ -1615,7 +1561,7 @@ function roomMenuItems(room: PocketRoom): RoomMenuItem[] {
   return items
 }
 
-/** 右键必定接管：置顶是常规操作，不再只在有未读时才弹菜单 */
+/** 右键一律接管：置顶是常规操作 */
 function onRoomContextMenu(room: PocketRoom, event: MouseEvent) {
   event.preventDefault()
   openMenu(event, { kind: 'room', room })
@@ -1628,8 +1574,7 @@ onDeactivated(() => {
 })
 
 /**
- * 折叠 / 到达高亮 / 右键菜单的整块复位：换房与页面切走共用。
- * 待高亮的定时器一并清掉，避免它在新房间的列表上把 id 撞亮。
+ * 折叠 / 到达高亮 / 右键菜单的整块复位：换房与页面切走共用。待高亮的定时器一并清掉，避免它在新房间的列表上把 id 撞亮。
  */
 function resetCardState() {
   longTextIds.value = new Set()
@@ -1643,13 +1588,12 @@ function resetCardState() {
 }
 
 // ===== 引用块 =====
-// 引用块只读展示「谁 + 说了什么」摘要：回复类是被回复者 + 被引用内容，翻牌是被翻提问
-// （昵称位固定「提问」）。不做点击跳转——被引用消息往往不在当前列表，跳转价值有限。
+// 引用块只读展示「谁 + 说了什么」摘要：回复类是被回复者 + 被引用内容，翻牌是被翻提问（昵称位固定「提问」）。
+// 不做点击跳转——被引用消息往往不在当前列表，跳转价值有限。
 
 /**
- * 视频尺寸占位：服务端 bodys 带真实 w/h（实测竖屏 w=1080/h=1920）。
- * 横屏沿用 280px 宽上限、按真实比例出高；竖屏高度封顶 360px（小窗再按视口收缩）、
- * 宽度按比例收——两维都显式算出，不赌 aspect-ratio 对 block 尺寸的解析。
+ * 视频尺寸占位：服务端 bodys 带真实 w/h（实测竖屏 w=1080/h=1920）。横屏沿用 280px 宽上限、按真实比例出高；
+ * 竖屏高度封顶 360px（小窗再按视口收缩）、宽度按比例收——两维都显式算出，不赌 aspect-ratio 对 block 尺寸的解析。
  * 无尺寸（视频翻牌等）返回 undefined，回退 .msg-video 默认 16:9 占位。
  */
 function videoBoxStyle(message: PocketRoomMessageView) {
@@ -1696,8 +1640,7 @@ const messageImageMetas = computed(() =>
 )
 
 /**
- * 消息 id → 在预览列表中的下标。
- * 不能按 URL 反查：同一条图片被转发两次时 indexOf 恒指第一张，点第二张会从第一张开始看。
+ * 消息 id → 在预览列表中的下标。不能按 URL 反查：同一条图片被转发两次时 indexOf 恒指第一张，点第二张会从第一张开始看。
  */
 const messageImageIndex = computed(() => {
   const map = new Map<string, number>()
@@ -1731,11 +1674,9 @@ function dayLabel(msgTime: number): string {
 const TIME_GAP_MS = 5 * 60 * 1000
 
 /**
- * 分隔条预计算：消息下标 → 文案。跨天用日期（今天/昨天/M月D日），同一天内断档超过
- * TIME_GAP_MS 用时刻（HH:mm）。两条都满足时日期优先——断档文案跨天时没有信息量。
- *
- * 一次性 O(n) 算好给模板 O(1) 查表：逐条在模板里判断要对每条消息做两次 dayjs 解析，
- * 翻历史一页上百条、且每次重渲染都要重算。
+ * 分隔条预计算：消息下标 → 文案。跨天用日期（今天/昨天/M月D日），同一天内断档超过 TIME_GAP_MS 用时刻（HH:mm），
+ * 两条都满足时日期优先——断档文案跨天时没有信息量。一次性 O(n) 算好给模板 O(1) 查表：逐条在模板里判断要对每条
+ * 消息做两次 dayjs 解析，翻历史一页上百条、且每次重渲染都要重算。
  */
 const dividerMap = computed(() => {
   const map = new Map<number, string>()
@@ -1762,10 +1703,8 @@ const dividerMap = computed(() => {
 const COMPACT_GAP_MS = 2 * 60 * 1000
 
 /**
- * 可参与聚合的消息类别：只有普通内容消息（文字 / 图片 / 语音 / 视频）。
- * 回复 / 翻牌自带引用块，礼物 / 投票 / 直播是事件卡片——这些消息的收发两侧都开新组：
- * 回复若并入上一条，引用块会挂在上一条的昵称行下，读起来像上一条在引用；
- * 卡片若被聚合则丢失发送者身份，且卡片本身自带视觉层级，不需要靠聚合省空间。
+ * 可参与聚合的消息类别：只有普通内容消息（文字 / 图片 / 语音 / 视频）。回复 / 翻牌自带引用块，礼物 / 投票 / 直播是事件卡片——
+ * 这些消息的收发两侧都开新组：回复若并入上一条，引用块会挂在上一条的昵称行下；卡片被聚合则丢失发送者身份，且自带视觉层级。
  */
 const COMPACT_KINDS = new Set<PocketRoomMessageKind>(['text', 'image', 'audio', 'video'])
 
@@ -1813,9 +1752,8 @@ function onQuickReply(message: PocketRoomMessageView) {
   void nextTick(() => composerEl.value?.focus())
 }
 /**
- * 直播分享卡角标（类型语义对齐 LiveItem）：回放 > 录屏 > 电台 > 直播。
- * 在播与否优先于 liveType：分享消息本身不带可靠回放标记（yaya_msg 同款），
- * 以当前直播列表判定——liveId 不在播即回放；列表未拉到（null）时按 liveType 兜底展示。
+ * 直播分享卡角标（类型语义对齐 LiveItem）：回放 > 录屏 > 电台 > 直播。在播与否优先于 liveType——分享消息本身不带可靠回放标记，
+ * 以当前直播列表判定：liveId 不在播即回放；列表未拉到（null）时按 liveType 兜底展示。
  */
 function liveCardBadge(message: PocketRoomMessageView): { text: string, type: 'live' | 'screen' | 'radio' | 'playback' } {
   if (message.liveIsPlayback || isSharedLiveOnAir(message.liveId) === false)
@@ -1978,8 +1916,7 @@ watch([chatStatus, chatStatusText], () => {
               </p>
             </div>
 
-            <!-- 频道切换（大房间 / 小房间）：放头部右侧，页签显示服务端真实频道名；
-                 小房间未发现时也整条渲染（只剩大房间一个页签） -->
+            <!-- 频道切换（大房间 / 小房间）：放头部右侧，页签显示服务端真实频道名；小房间未发现时也整条渲染 -->
             <div
               v-if="roomTabs.length > 0"
               class="room-tabs"
@@ -2006,8 +1943,7 @@ watch([chatStatus, chatStatusText], () => {
             </div>
 
             <!-- 置顶入口：右键菜单之外的可发现入口，落在头部右端。
-                 左列的图钉是「已置顶」状态，这里是操作，同一枚图标串起两者；
-                 带文字是因为纯图标没人认得出来（藏起来就等于没有入口） -->
+                 左列的图钉是「已置顶」状态，这里是操作，同一枚图标串起两者；带文字是因为纯图标没人认得出来 -->
             <button
               type="button"
               class="head-pin-btn"
@@ -2023,11 +1959,9 @@ watch([chatStatus, chatStatusText], () => {
           <!-- 右区双栏：左侧聊天流，右侧成员信息卡 + 相册 -->
           <div class="main-body">
             <section class="main-chat">
-              <!-- 消息范围（只看房主 / 全部消息）：聊天区右上角。
-                   与头部的频道页签分两层——频道是导航、范围是次级筛选，故用中性配色 -->
+              <!-- 消息范围（只看房主 / 全部消息）：聊天区右上角的次级筛选，与头部频道页签分两层，故用中性配色 -->
               <div v-if="!smallLocked" class="chat-tools">
-                <!-- 精华消息：房间顶部置顶条，展示最新一条精华；点击打开完整列表。
-                     房间没有精华时整条不渲染，不占位、不留空壳 -->
+                <!-- 精华消息：房间顶部置顶条，展示最新一条精华；点击打开完整列表，没有精华时整条不渲染、不留空壳 -->
                 <button
                   v-if="newestEssence"
                   type="button"
@@ -2180,8 +2114,7 @@ watch([chatStatus, chatStatusText], () => {
                           <span class="msg-time">{{ messageTime(message.msgTime) }}</span>
                         </div>
 
-                        <!-- 引用块：被回复消息的摘要（昵称 + 内容），只读展示。
-                             翻牌不走这里——翻牌不是回复某条消息，而是一张问答卡（见 .msg-flip） -->
+                        <!-- 引用块：被回复消息的摘要（昵称 + 内容），只读展示；翻牌不走这里（见 .msg-flip） -->
                         <div
                           v-if="message.quote && message.kind !== 'flip'"
                           class="msg-quote"
@@ -2191,9 +2124,8 @@ watch([chatStatus, chatStatusText], () => {
                           <span class="msg-quote-text">{{ message.quote.text || '引用了一条消息' }}</span>
                         </div>
 
-                        <!-- 翻牌卡：上「回答」下「提问」，中间一条分隔线。
-                             翻牌不引用某条消息，而是成员对粉丝提问的公开回答，所以不复用引用块：
-                             回答是主内容（文字 / 语音条 / 视频），提问是被翻原文，完整展开不截断 -->
+                        <!-- 翻牌卡：上「回答」下「提问」，中间一条分隔线。翻牌不是回复某条消息，而是成员对粉丝提问的公开回答，
+                             故不复用引用块：回答是主内容（文字 / 语音条 / 视频），提问是被翻原文，完整展开不截断 -->
                         <div
                           v-if="message.kind === 'flip' && message.quote"
                           class="msg-flip"
@@ -2230,8 +2162,7 @@ watch([chatStatus, chatStatusText], () => {
                             'msg-bubble--live': message.kind === 'live',
                           }"
                         >
-                          <!-- 图片：PreviewImage（el-image 全屏预览 + 下载工具条，按原始尺寸占位；
-                               预览范围 = 当前已加载消息的图片列表，可与相册一样左右切换） -->
+                          <!-- 图片：PreviewImage（el-image 全屏预览 + 下载工具条，按原始尺寸占位；预览范围 = 当前已加载消息的图片列表） -->
 
                           <PreviewImage
                             v-if="message.imageUrl"
@@ -2266,9 +2197,8 @@ watch([chatStatus, chatStatusText], () => {
                             @loadedmetadata="onMediaLoad"
                           />
 
-                          <!-- 直播/回放分享卡：竖排小卡（与 LiveItem 同构）——16:9 封面 + 类型角标叠封面 +
-                         标题 + 开播时间与动作提示，可点开独立播放窗（liveId 缺失时只读）。
-                         回放卡由 liveIsPlayback 区分（角标 + 动作文案），点击走回放播放窗 -->
+                          <!-- 直播/回放分享卡：竖排小卡（与 LiveItem 同构）——16:9 封面 + 类型角标叠封面 + 标题 + 开播时间与动作提示。
+                         可点开独立播放窗（liveId 缺失时只读）；回放卡由 liveIsPlayback 区分（角标 + 动作文案），点击走回放播放窗 -->
                           <RoomLiveCard
                             v-else-if="message.kind === 'live'"
                             :cover="message.liveCover"
@@ -2304,9 +2234,8 @@ watch([chatStatus, chatStatusText], () => {
                 </template>
               </div>
 
-              <!-- 小房间门禁层：不展示消息内容。两种形态——
-                   暗号门禁给输入框（本地可作答）；赠送鸡腿一类的门槛只说明原因，本地无从解锁，
-                   给输入框只会把人引到「输错了无数遍」的死路 -->
+              <!-- 小房间门禁层：不展示消息内容。两种形态——暗号门禁给输入框（本地可作答）；
+                   赠送鸡腿一类的门槛只说明原因，本地无从解锁，给输入框只会把人引到「输错了无数遍」的死路 -->
               <div v-else-if="smallLocked" class="small-lock">
                 <div v-if="smallGateNotice" class="small-lock-card">
                   <span class="small-lock-badge">
@@ -2425,8 +2354,7 @@ watch([chatStatus, chatStatusText], () => {
                 {{ statusText }}
               </footer>
 
-              <!-- 进房遗留未读的跳转浮标：贴底且分割线不在视口内才出现，点它滚到那里。
-                   与下面的「新消息」浮标互斥（一个只在贴底、一个只在离开底部时出现） -->
+              <!-- 进房遗留未读的跳转浮标：贴底且分割线不在视口内才出现，点它滚到那里（与「新消息」浮标互斥） -->
               <Transition name="msg-float">
                 <button
                   v-if="atBottom && unreadAnchor && unreadIndex >= 0 && !unreadJumped && !unreadAnchorVisible"
@@ -2525,8 +2453,7 @@ watch([chatStatus, chatStatusText], () => {
       </main>
     </template>
 
-    <!-- 右键菜单（Teleport 到 body，定位在光标处）：目标为消息或左列房间条目，
-         动作按 menu.target.kind 分发；两类共用一个状态，同时只会有一个 -->
+    <!-- 右键菜单（Teleport 到 body，定位在光标处）：目标为消息或左列房间条目，动作按 menu.target.kind 分发 -->
     <RoomMessageMenu
       v-if="menu"
       :x="menu.x"
@@ -2667,11 +2594,6 @@ watch([chatStatus, chatStatusText], () => {
   color: var(--el-text-color-placeholder);
 }
 
-/* 条目外层：关闭钮的定位基准（关闭钮不能嵌在 <button> 条目里） */
-
-/* 未读数字角标：贴在头像右上角；开播时头像外圈是呼吸光环（.room-live-badge），
- * 红点叠在光环一角仍清晰可读。外观走全局 .unread-badge，这里只给落点与外描边 */
-
 .side-empty,
 .side-loading {
   @extend %empty-block;
@@ -2697,8 +2619,7 @@ watch([chatStatus, chatStatusText], () => {
 
 /* ===== 右栏：房间消息 ===== */
 
-/* 头部置顶按钮：右键菜单之外的可发现入口。
- * 未置顶是中性底（提示可操作），置顶后转房间青 + 淡底 + 细描边，与左列图钉标记同一观感。
+/* 头部置顶按钮：未置顶是中性底（提示可操作），置顶后转房间青 + 淡底 + 细描边，与左列图钉标记同一观感。
  * min-width 固定「置顶 / 已置顶」两态的宽度，切换时不推动左侧页签 */
 .head-pin-btn {
   display: inline-flex;
@@ -2744,9 +2665,6 @@ watch([chatStatus, chatStatusText], () => {
   gap: fluid(8px, 12px);
   padding: fluid(6px, 10px) var(--chat-pad-x) 0;
 }
-
-/* 只有精华条让位：右侧两个控件定宽不压缩，否则窄栏里按钮会被挤到文字逐字换行
- * （<button> 的 min-width 是 auto，中文没有断词点，压缩后每行只剩一个字） */
 
 /* 顶部精华条：房间置顶精华消息的入口，展示最新一条。
  * 与右侧消息范围同一行——两者都是消息区的次级控件，不额外占一行高度。
@@ -2875,9 +2793,8 @@ watch([chatStatus, chatStatusText], () => {
   min-width: 0;
 }
 
-/* 频道页签（大房间 / 小房间）：落在头部右侧，显示服务端真实频道名。
- * 强调色用房间主题青（页面里所有房间语义都用它），不用品牌紫——
- * 这一条正是「我在哪个频道」最需要一眼看清的地方；未读走全局 .unread-badge */
+/* 频道页签（大房间 / 小房间）：落在头部右侧，显示服务端真实频道名。强调色用房间主题青（页面里所有房间语义都用它），
+ * 不用品牌紫——这一条正是「我在哪个频道」最需要一眼看清的地方；未读走全局 .unread-badge */
 .room-tabs {
   @extend %segmented;
 
@@ -2928,10 +2845,8 @@ watch([chatStatus, chatStatusText], () => {
   text-overflow: ellipsis;
 }
 
-/* 小房间门禁层：盖住消息区，不展示任何消息内容。
- * 卡片自成一块「门牌」：徽标 → 标题 → 成员设的条件（引用块）→ 输入行 / 说明 → 兜底提示。
- * 引用块里的都是成员或服务端给的原话（暗号题面 / 「最近30天内赠送过鸡腿礼物…」），
- * 用引用块而非正文呈现，避免与界面自己的措辞混作一类。 */
+/* 小房间门禁层：盖住消息区，不展示任何消息内容。卡片自成一块「门牌」：徽标 → 标题 → 成员设的条件（引用块）→ 输入行 / 说明 → 兜底提示。
+ * 引用块里的都是成员或服务端给的原话（暗号题面 / 「最近30天内赠送过鸡腿礼物…」），用引用块而非正文，避免与界面自己的措辞混作一类。 */
 .small-lock {
   display: flex;
   flex: 1;
@@ -3031,10 +2946,8 @@ watch([chatStatus, chatStatusText], () => {
   border-left: 1px solid var(--el-border-color-lighter);
 }
 
-/* 窗口不够宽时收起右侧信息栏（资料卡 + 相册），把宽度让给聊天区：
- * 固定占用 = 页面左右内距 28 + 列表 300 + 间距 14 + 信息栏 200–264，约 542–606px，
- * 低于 960px 时聊天区余量不足以舒展气泡，宁可失去信息栏也不压缩消息可读性。
- * 信息是「有更好」，相册与资料在成员页另有入口，隐藏不损失关键路径 */
+/* 窗口不够宽时收起右侧信息栏（资料卡 + 相册），把宽度让给聊天区：固定占用 = 页面左右内距 28 + 列表 300 + 间距 14 + 信息栏 200–264，
+ * 约 542–606px，低于 960px 时聊天区余量不足以舒展气泡，宁可失去信息栏也不压缩消息可读性；相册与资料在成员页另有入口，隐藏不损失关键路径 */
 @media (max-width: 960px) {
   .rooms-aside {
     display: none;
@@ -3047,10 +2960,8 @@ watch([chatStatus, chatStatusText], () => {
   min-height: 0;
   padding: fluid(8px, 12px) var(--chat-pad-x);
 
-  /* 消息列圆角表：整列只分「大 / 小」两档 + 指向头像的收角，改这一处即整列同步。
-   * --msg-radius-inner 是「大档 − 内距」的同心内角（直播卡在气泡内含 4px 内距），
-   * 内部盒在收角那一侧沿用收角，否则会从外角后露出底衬缺口；
-   * 媒体块（图片 / 视频 / 语音条）不带收角——它们不是「说话」 */
+  /* 消息列圆角表：整列只分「大 / 小」两档 + 指向头像的收角，改这一处即整列同步。--msg-radius-inner 是「大档 − 内距」的同心内角
+   * （直播卡在气泡内含 4px 内距），内部盒在收角那一侧沿用收角，否则会从外角后露出底衬缺口；媒体块不带收角——它们不是「说话」 */
   --msg-radius: 14px;
   --msg-radius-sm: 6px;
   --msg-radius-inner: calc(var(--msg-radius) - 4px);
@@ -3145,7 +3056,7 @@ watch([chatStatus, chatStatusText], () => {
 
   line-height: 15px;
   color: #fff;
-  /* 随行取色：房主房间青、串门成员成员蓝（见 .msg-row--member-visitor） */
+  /* 随行取色：房主房间青、串门成员树莓（见 .msg-row--member-visitor） */
   background: var(--msg-accent, var(--color-rooms));
 }
 
@@ -3300,10 +3211,8 @@ watch([chatStatus, chatStatusText], () => {
   }
 }
 
-/* 串门成员（roleId>1 但不是本房间房主）：身份色换成树莓，房间青留给房主本人。
- * 树莓与青接近互补，冷暖分层比蓝/青更稳；撞直播玫红是刻意的，亮度对齐房主青
- * （白底 2.54:1，房主 2.49:1），不抢视觉也不比房主更重。
- * 只改取色变量——昵称 / 气泡底色与描边 / 「成员」徽标同步换色 */
+/* 串门成员（roleId>1 但不是本房间房主）：身份色换成树莓，房间青留给房主本人。树莓与青接近互补，冷暖分层比蓝/青更稳；
+ * 撞直播玫红是刻意的，亮度对齐房主青（白底 2.54:1，房主 2.49:1），不抢视觉也不比房主更重。只改取色变量，昵称 / 气泡 / 徽标同步换色 */
 .msg-row--member-visitor {
   --msg-accent: var(--color-member-guest);
 }
@@ -3564,8 +3473,7 @@ watch([chatStatus, chatStatusText], () => {
 }
 
 /* ===== 新消息到达：一次性高亮（只贴底时挂上）=====
- * 底色渐隐 + 左侧细条，一眼看出「刚进来这几条」；上翻浏览时不挂，交给浮标计数。
- * prefers-reduced-motion 下动画关掉、退化为静态细条 —— 不用动效也仍有位置提示 */
+ * 底色渐隐 + 左侧细条，一眼看出「刚进来这几条」；上翻浏览时不挂，交给浮标计数。prefers-reduced-motion 下动画关掉、退化为静态细条 */
 .msg-row.is-arriving {
   animation: msg-arrive-flash var(--arrive-flash) ease-out both;
 }

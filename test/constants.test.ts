@@ -13,7 +13,7 @@ describe('constants.Menu 与路由表', () => {
   })
 
   it('与 routes.ts 的路径集合一一对应（新增页面漏配菜单在这里报错）', () => {
-    // 只做文本比对，不 import routes.ts：那会把 6 个 .vue 组件连同播放器依赖
+    // 只做文本比对：import routes.ts 会牵进 vue-router 与 9 个页面组件，收益不抵成本
     // 一起拉进 Node 测试环境，收益不抵成本
     const source = readFileSync(new URL('../src/renderer/src/routes.ts', import.meta.url), 'utf-8')
     const menuPaths = new Set(Object.values(Constants.Menu))
@@ -34,7 +34,7 @@ describe('app.scss 语义主题色', () => {
   const themeColors = new Map(matches.map(match => [match[1].toLowerCase(), match[2]]))
 
   it('覆盖每个 Menu 页面与非菜单语义色（downloads / follow / messages），且键不重复', () => {
-    // downloads（右下角常驻件）与 messages（房间子页）已不是独立 Dock 菜单，但仍各自保留语义色
+    // downloads / messages 不是 Dock 菜单项，但仍保留语义色（右下角常驻件 / 房间子页）
     const expectedKeys = [...Object.keys(Constants.Menu).map(key => key.toLowerCase()), 'downloads', 'follow', 'messages'].sort()
     expect(themeColors.size).toBe(matches.length)
     expect([...themeColors.keys()].sort()).toEqual(expectedKeys)

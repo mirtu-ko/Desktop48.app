@@ -361,7 +361,7 @@ onUnmounted(() => {
       </button>
     </div>
 
-    <!-- 展开态迷你播放条：小旋转黑胶 + 进度 + 控制键；悬停右上角浮出关闭徽章 -->
+    <!-- 展开态迷你播放条：小旋转黑胶 + 进度 + 控制键 -->
     <div v-else class="audio-bar frosted-surface" :class="{ 'is-playing': playing }">
       <button
         class="bar-close"
@@ -454,7 +454,6 @@ onUnmounted(() => {
           <MediaIcon name="nextFilled" :size="14" />
         </button>
 
-        <!-- 音量：点喇叭切静音，悬停浮出竖向滑块，支持滚轮微调 -->
         <div
           class="bar-volume"
           @pointerenter="openVolume"
@@ -509,7 +508,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped lang="scss">
-/* 左下角浮动播放条：与底部 Dock 同层的磨砂玻璃质感 */
+/* 左下角浮动播放条：磨砂玻璃质感，z-index 99 仍压在 AppDock（100）之下 */
 .float-audio {
   position: fixed;
   left: 16px;
@@ -910,7 +909,7 @@ onUnmounted(() => {
   pointer-events: none;
 }
 
-/* 小黑胶：纹理由类样式绘制，外圈反光与封面盘标同步旋转，播放时亮起呼吸光环 */
+/* 小黑胶：纹理由 CSS 绘制，外圈反光与封面盘标同步旋转，播放时亮起呼吸光环 */
 .bar-vinyl {
   position: relative;
   flex: none;
@@ -923,7 +922,7 @@ onUnmounted(() => {
     inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   cursor: pointer;
 
-  /* 黑胶盘面高光反光：随盘标同步旋转，播放时肉眼可见整张黑胶在转 */
+  /* 盘面高光反光：动画与盘标同相，看起来才是一整张黑胶在转 */
   &::before {
     content: '';
     position: absolute;
@@ -956,7 +955,7 @@ onUnmounted(() => {
     background-size: cover;
     background-position: center;
     box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
-    /* 旋转动画见全局 @keyframes spin */
+    /* 播放时旋转，@keyframes spin 见全局 */
     animation: spin 8s linear infinite;
     animation-play-state: paused;
   }

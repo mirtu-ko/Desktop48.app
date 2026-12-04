@@ -99,7 +99,6 @@ describe('live-status 共享 store', () => {
     expect(api.liveItems.value.map(item => item.liveId)).toEqual(['L2'])
     expect(api.liveByUserId.value.has(1)).toBe(false)
     expect(api.liveIdSet.value).toEqual(new Set(['L2']))
-    // 空态轮询在新鲜期内读缓存，不能再拿到已下架的那一场
     expect((await api.ensureLiveStatusFresh()).map(item => item.liveId)).toEqual(['L2'])
 
     // 即使服务端列表仍短暂带着已下架直播，强刷结果也要继续过滤

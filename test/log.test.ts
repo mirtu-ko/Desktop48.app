@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { debug, debugLog, error, isVerboseEnabled, log, setVerboseEnabled, warn } from '../src/common/log'
 
 /**
- * 日志核心的 verbose 门控：渲染层按 import.meta.env.DEV、主进程按 is.dev 在模块加载时注入，
- * 运行期不再切换。门控失效的后果是生产包里刷日志，或排查时"以为没日志"。
+ * 日志核心的 verbose 门控：各进程在模块加载时注入一次（渲染层 import.meta.env.DEV、主进程 is.dev）。
+ * 门控失效的后果是生产包里刷日志，或排查时"以为没日志"。
  */
 let logSpy: ReturnType<typeof vi.spyOn>
 let warnSpy: ReturnType<typeof vi.spyOn>

@@ -1,10 +1,9 @@
 import { error, setVerboseEnabled } from '@common/log'
 import { is } from '@electron-toolkit/utils'
 
-// 主进程日志门控与崩溃兜底（核心 emit 在 src/common/log.ts，仅 console 输出，不落盘）：
-// - 打包后的生产环境 console 不可见；需要看主进程日志请以开发模式运行
-// - 未捕获异常/unhandledRejection 兜底：加了 handler 后进程不会因未捕获异常直接崩溃，
-//   只记录并继续运行——桌面应用宁可带伤运行也不要闪退丢现场
+// 主进程日志门控与崩溃兜底（emit 在 src/common/log.ts，仅 console，不落盘）：打包后 console
+// 不可见，要看日志请以开发模式运行；加了 uncaughtException/unhandledRejection
+// handler 后进程不会闪退，只记录并继续跑——宁可带伤跑也不要丢现场
 
 setVerboseEnabled(is.dev)
 

@@ -1,17 +1,14 @@
 <script setup lang="ts">
-// 统一底部 Dock 导航：后仰的玻璃板 + 站在板上的图标。
-// 3D 只做在板这一层（.dock-board），导航项待在平板层里 —— 父级 3D 变换会把子元素压平，
-// 子元素的 rotateX 反不过来，所以图标绝不能放进倾斜的坐标系
+// 统一底部 Dock 导航：后仰玻璃板 + 站板上的图标；3D 只在 .dock-board 一层（见样式区）
 
 import type { ComponentPublicInstance, CSSProperties } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 
 export interface DockItem {
-  /** 路由 path（Constants.Menu 值，如 '/lives'），同时作为激活态匹配标识；点击后原样 push */
+  /** 路由 path（Constants.Menu 值），也是激活态匹配标识 */
   index: string
   label: string
-  /** Element Plus 图标组件 */
   icon: any
   /** 主题色：悬浮/激活时图标渐变与光晕的颜色，缺省用品牌紫 */
   color?: string
@@ -37,7 +34,6 @@ const dockRef = ref<HTMLElement | null>(null)
 /** 首帧定位完成后才放开指示条过渡，否则它会从左上角滑入 */
 const ready = ref(false)
 
-/** 各导航项元素，只在脚本内做测量，不参与渲染 */
 const itemEls: HTMLElement[] = []
 const indicatorStyle = ref<CSSProperties>({ opacity: 0 })
 const activeColor = computed(() => props.items.find(item => item.index === props.active)?.color || FALLBACK_COLOR)
@@ -50,16 +46,15 @@ function setItemEl(el: Element | ComponentPublicInstance | null, index: number) 
 }
 
 /**
- * 双击导航项：只对当前项生效（非当前项的第一次 click 已经导航过去，双击不再额外响应），
- * 语义交给父组件 —— 回顶 / 刷新是页面级动作，Dock 只管报告手势。
- * 与左上角 FloatingTabBar 的「双击当前 tab 刷新」是同一套手势语言。
+ * 双击只对当前项生效（非当前项的首击已导航过去，双击不再额外响应）。
+ * 回顶 / 刷新是页面级动作，语义交给父组件；与 FloatingTabBar 的「双击当前 tab」同一套手势。
  */
 function onItemDblClick(item: DockItem) {
   if (item.index === props.active)
     emit('revisit', item.index)
 }
 
-/** 滑动激活指示条：贴住板下沿（y 由 Dock 自身高度算），横坐标取激活项的布局位置 */
+/** 指示条贴板下沿（y 由自身高度算），横坐标取激活项布局位置 */
 function syncIndicator() {
   const dock = dockRef.value
   const el = itemEls[props.items.findIndex(item => item.index === props.active)]
@@ -77,7 +72,7 @@ function onPointerMove(e: PointerEvent) {
     return
   dock.style.setProperty('--mx', `${e.clientX - dock.getBoundingClientRect().left}px`)
   dock.style.setProperty('--glow', '1')
-  // 阴影 / 氛围光的色源 = 光标正指向的那一项（图标、标签都算在项内）
+  // 色源 = 光标所指项（图标、标签都算项内）
   const color = (e.target as HTMLElement | null)?.closest<HTMLElement>('.dock-item')?.style.getPropertyValue('--item-color')
   if (color && color !== glowColor) {
     glowColor = color
@@ -115,15 +110,13 @@ onMounted(async () => {
     :class="{ 'is-ready': ready }"
     :style="{ '--accent-color': activeColor }"
   >
-    <!-- 后仰的玻璃板（纯背景层，不接事件）：3D 只在这里，图标不会跟着歪 -->
+    <!-- 后仰的玻璃板（纯背景层，不接事件） -->
     <span
       class="dock-board"
       aria-hidden="true"
     >
-      <!-- 光标跟随的氛围光层 -->
       <span class="dock-glow" />
     </span>
-    <!-- 滑动激活指示条：位置由脚本测量后注入 -->
     <span
       class="dock-indicator"
       :style="indicatorStyle"
@@ -144,7 +137,6 @@ onMounted(async () => {
     >
       <span class="dock-icon">
         <el-icon><component :is="item.icon" /></el-icon>
-        <!-- 角标：正在进行的任务数量，最多 2 位 -->
         <span
           v-if="item.badge"
           class="dock-badge"
@@ -158,8 +150,7 @@ onMounted(async () => {
 <style scoped lang="scss">
 @use '../../assets/css/fluid' as *;
 
-/* 底部 Dock。后仰只做在板这一层：板绕 X 轴转、origin 在底边 → 只有板顶向后倒，
- * 屏幕上是上窄下宽的梯形；图标待在平板层里，天然是正的 */
+/* 底部 Dock：后仰只在板层做（绕 X 轴转、origin 在底边），屏幕上是上窄下宽的梯形 */
 .app-dock {
   position: fixed;
   left: 50%;
@@ -174,7 +165,7 @@ onMounted(async () => {
 
   /* 后仰角，只在 .dock-board 上用 */
   --dock-tilt: 30deg;
-  /* 脚本实时写入：--mx 氛围光横坐标 / --glow 显隐 / --hover-color 光标指向项的主题色 */
+  /* 脚本写入：--mx 氛围光横坐标 / --glow 显隐 / --hover-color 光标项主题色 */
   --mx: 50%;
   --glow: 0;
   --accent-color: var(--brand-primary);
@@ -182,8 +173,8 @@ onMounted(async () => {
   --glow-color: var(--hover-color, var(--accent-color));
 }
 
-/* ===== 后仰的玻璃板：Dock 的 3D 全部集中在这一层 =====
- * 导航项不能进这个坐标系：父级 3D 变换下的子元素会被压平，反向旋转只剩竖向压扁 */
+/* ===== 3D 全部集中在板这一层 =====
+ * 导航项不能进这个坐标系：父级 3D 变换会把子元素压平，反向旋转只剩竖向压扁 */
 .dock-board {
   position: absolute;
   inset: 0;
@@ -197,8 +188,7 @@ onMounted(async () => {
   /* 锚在底边：板贴住页面底部不动，只有顶边向后倒 */
   transform-origin: center bottom;
   /* 玻璃配方同源于 :root 的 --glass-*，只多两处：跟随 --glow-color 的氛围投影、
-   * 下边更亮的前沿亮线（后仰时就是这块厚玻璃的断面）。
-   * box-shadow 先写的画在上面，前沿线必须排在 --glass-lip 之前 */
+   * 下边更亮的前沿亮线（后仰时即玻璃断面）。box-shadow 先写的画在上面，前沿线必须排在 --glass-lip 之前 */
   background: var(--glass-sheen), var(--glass-fill);
   backdrop-filter: var(--glass-blur);
   box-shadow:
@@ -243,7 +233,6 @@ onMounted(async () => {
   animation: dock-dot-pulse 2.4s ease-in-out infinite;
 }
 
-/* 过渡只在首帧定位完成后启用，否则指示条会从左上角飞过来 */
 .app-dock.is-ready .dock-indicator {
   transition:
     transform 0.42s cubic-bezier(0.34, 1.4, 0.64, 1),
@@ -297,7 +286,6 @@ onMounted(async () => {
       font-size: fluid(19px, 21px);
     }
 
-    /* 角标：磁贴右上角的任务数胶囊，用该项主题色点亮 */
     .dock-badge {
       position: absolute;
       top: -5px;
@@ -353,7 +341,7 @@ onMounted(async () => {
         color-mix(in srgb, var(--item-color) 55%, #fff) 100%
       );
       color: #fff;
-      /* 激活态没有整项底框，全靠磁贴自身撑住：渐变 + 更实的同色光晕 */
+      /* 激活态无整项底框，全靠磁贴自身撑住 */
       box-shadow: 0 12px 24px -8px color-mix(in srgb, var(--item-color) 88%, transparent);
     }
 
@@ -390,6 +378,6 @@ onMounted(async () => {
   }
 }
 
-/* 整条高度 = 上下内距 + 图标 + 项间距 + 标签行（字号 * 1.2）+ 项下内距，
- * 全部走 fluid，与 --dock-reserve（底距 + 整条高）同一条曲线，不会出现「字变小了但板还高」 */
+/* 整条高度 = 内距 + 图标 + 项间距 + 标签行（字号 * 1.2），全走 fluid，与 --dock-reserve 同一条曲线，
+ * 避免「字变小了但板还高」 */
 </style>

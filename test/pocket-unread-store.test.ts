@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 /**
- * stores/pocket-unread 的乐观清零：markRoomRead 只清目标频道，
- * 另一路（大房间 / 小房间各算一路）未读在广播到达前不得被一起抹掉。
- * store 是模块级单例：每个用例 resetModules 后重新 import，拿到干净状态。
+ * stores/pocket-unread 的乐观清零：markRoomRead 只清目标频道，另一路（大 / 小房间
+ * 各一路）未读在广播到达前不得被抹掉。store 是模块级单例：每用例 resetModules
+ * 后重新 import。
  */
 
 interface RoomState {
@@ -13,7 +13,7 @@ interface RoomState {
   latestTime: number
 }
 
-/** 主进程广播的全量快照（pocketUnreadBatch 的载荷） */
+/** 主进程广播的全量快照（pocketUnreadBatch 载荷） */
 interface BatchState {
   rooms: Record<string, RoomState>
   total: number
@@ -21,7 +21,7 @@ interface BatchState {
   previews?: Array<{ channelId: string, starName: string, msgContent: string, msgTime: number, unreadCount: number | null }>
 }
 
-/** 假主进程：未读快照回取一次 + 记录 markRead 调用 + 留住广播订阅回调（按生产链路推广播用） */
+/** 假主进程：快照回取 + 记录 markRead 调用 + 留住广播回调 */
 async function setup(
   rooms: Record<string, RoomState>,
   closedChannels?: Array<{ serverId: string, channelId: string }>,
@@ -29,8 +29,7 @@ async function setup(
 ) {
   vi.resetModules()
   const calls: Array<[number, string]> = []
-  // 生产链路的订阅方式：preload 的 pocketUnreadBatch 把回调转给 ipcRenderer.on，
-  // 主进程每次广播都调它。这里留住回调，由用例按同样的方式推一次快照。
+  // 生产订阅方式：preload 的 pocketUnreadBatch 转给 ipcRenderer.on，主进程每次广播都调它；这里留住回调推快照。
   let onBatch: ((state: BatchState) => void) | null = null
   vi.stubGlobal('window', {
     mainAPI: {
@@ -43,7 +42,7 @@ async function setup(
         ...(closedChannels ? { closedChannels } : {}),
         ...(previews ? { previews } : {}),
       })),
-      // markRead 原样带回清零前的水位（分割线锚点），这里给固定值供断言
+      // 主进程返回清零前水位（分割线锚点），固定值供断言
       pocketMarkRead: vi.fn(async (userId: number, target: string) => {
         calls.push([userId, target])
         return { msgTime: 1000, msgIdServer: 'm1' }
@@ -52,9 +51,9 @@ async function setup(
   })
   const store = await import('../src/renderer/src/stores/pocket-unread')
   store.installPocketUnread()
-  // 快照回取是异步的，等它落到镜像里再断言
+  // 快照回取是异步的，等落到镜像再断言
   await vi.waitFor(() => expect(store.unreadCountOf(1)).toBe(5))
-  /** 模拟主进程广播：必须经订阅回调（未订阅即用例写错了） */
+  /** 模拟主进程广播：必须经订阅回调，未订阅即用例有误 */
   const broadcast = (state: BatchState) => {
     if (!onBatch)
       throw new Error('未读广播未订阅（installPocketUnread 未注册回调）')
@@ -88,7 +87,7 @@ describe('pocket-unread store（未读镜像与已读标记）', () => {
     await store.markRoomRead(1, 'small')
     expect(store.unreadChannelOf(1)).toEqual({ big: 3, small: 0 })
 
-    // 缺省 target：清大房间（与「点进房间即清大房间」的入口一致）
+    // 缺省 target 清大房间（与「点进房间即清」入口一致）
     await store.markRoomRead(1)
     expect(store.unreadChannelOf(1)).toEqual({ big: 0, small: 0 })
     expect(store.unreadCountOf(1)).toBe(0)
@@ -159,7 +158,7 @@ describe('pocket-unread store（预览镜像）', () => {
 
   it('广播链路：订阅回调推来的预览重建 roomPreviews，无 channelId 的条目不进镜像', async () => {
     const { store, broadcast } = await setup({ 1: { count: 5, bigCount: 5, smallCount: 0, latestTime: 100 } })
-    // 快照回取没有预览 → 镜像为空，随后由广播整体重建
+    // 快照无预览 → 镜像为空，广播重建
     expect(store.usePocketUnreadStore().roomPreviews.value.size).toBe(0)
 
     broadcast({
@@ -176,7 +175,7 @@ describe('pocket-unread store（预览镜像）', () => {
     expect([...roomPreviews.value.keys()]).toEqual(['c1'])
     expect(roomPreviews.value.get('c1')?.msgContent).toBe('广播正文')
 
-    // 再推一次空预览：整体换新 Map（不是原地清空，watch 才能观测到）
+    // 推空预览同样换新 Map（原地清空 watch 观测不到）
     const before = roomPreviews.value
     broadcast({ rooms: {}, total: 0, closedChannels: [], previews: [] })
     expect(roomPreviews.value).not.toBe(before)

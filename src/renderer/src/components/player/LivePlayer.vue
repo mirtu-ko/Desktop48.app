@@ -66,7 +66,7 @@ const nativeVideo = ref<HTMLVideoElement | null>(null)
 const nativeAudio = ref<HTMLAudioElement | null>(null)
 const videoBoxRef = ref<HTMLElement | null>(null)
 const mediaLoading = ref(true)
-// 下播结束态：停流后画面切复盘卡片（官方 LiveCloseFragment 同构），用户点关闭才关窗
+// 下播结束态：停流后画面切复盘卡片，用户点关闭才关窗
 const liveEnded = ref(false)
 /** 加载失败的唯一状态源：所有失败路径都走 markLoadFailed，按来源决定文案与恢复方式 */
 const loadFailureKind = ref<LoadFailureKind | null>(null)
@@ -86,10 +86,9 @@ let livePlayTracked = false
 /** 一次播放会话只报一条 live:end（下架等关窗路径不走 finishLiveEnded，需单独去重） */
 let liveEndTracked = false
 
-/** live:end 归因：结束卡 / 下架 / 推送，不合并 */
+/** live:end 归因，不合并 */
 type LiveEndBy = 'detail' | 'error' | 'list' | 'push' | 'removed'
 
-/** 终态上报（一次会话一条），失败率按此去重 */
 function trackLiveEnded(by: LiveEndBy) {
   if (liveEndTracked)
     return
@@ -165,21 +164,20 @@ const danmakuRoomId = computed(() => (props.source === 'open' && props.bilibiliR
 /**
  * 弹幕开关只管「看不看得见」，不管「连不连」：关闭时只收起气泡层，
  * 订阅照旧（enabled 恒为 true），互动榜 / 在线人数 / 下播推送等同一路上的消息不受影响，
- * 重新打开也无需重连。发送入口在收起时一并隐去（见 canSendDanmaku）。
+ * 重新打开也无需重连。
  */
 const danmakuEnabled = ref(true)
 // 摆放偏好是全局单例，读一次即可（两个播放器并发调用共用同一次 IPC）
 void ensureDanmakuPlacement()
 
 // ── 弹幕输入（仅个人直播的已登录用户）────────────────────────────
-// 官方 App 的发送入口是独立输入弹窗；浮窗空间小，这里收成「胶囊按钮 + 底部输入条」，
-// 展开时才占位（同时把气泡层抬起，见下方 extraBottom）
+// 浮窗空间小，发送收成「胶囊按钮 + 底部输入条」，展开时把气泡层抬起（见下方 extraBottom）
 const composing = ref(false)
 const draft = ref('')
 const sending = ref(false)
 const inputRef = ref<HTMLInputElement | null>(null)
 
-// ── 已播时长（在线人数不走轮询，见下方 LIVEUPDATE）──────────────
+// ── 已播时长（在线人数见下方 LIVEUPDATE 与游客轮询）──────────────
 const elapsedTime = ref(0)
 const elapsedTimer = useIntervalFn(() => {
   elapsedTime.value = Date.now() - props.startTime
@@ -189,8 +187,8 @@ const liveElapsedText = computed(() => {
   return formatMediaTime(totalSeconds)
 })
 
-// 在线人数：首帧来自会话详情；登录用户由口袋 LIVEUPDATE 推送实时更新（与官方 App 同构），
-// 游客没有 IM 会话，改走定时轮询（见下方「游客在线人数轮询」）；开放公演接口恒不带故显示为空
+// 在线人数：首帧来自会话详情；登录用户由口袋 LIVEUPDATE 推送实时更新，
+// 游客没有 IM 会话，改走定时轮询（见下）；开放公演接口不带该字段，恒显示为空
 const onlineNum = ref(0)
 /** 累计礼物流水（LIVEUPDATE.allMoney）：0 = 未收到，榜单面板不显示该段 */
 const liveAllMoney = ref(0)
@@ -219,8 +217,7 @@ const session = useLiveSession({
   onSessionStart: beginSession,
 })
 
-// 详情展示状态直接解构给模板（解构出的仍是 ref，不丢响应性）。
-// localPlaybackUrl = 本地 HTTP-FLV 地址，下方 watch 盯着它重建播放器
+// 详情展示状态直接解构给模板（解构出的仍是 ref，不丢响应性）
 const { localPlaybackUrl, coverImage, realName, carousels, carouselTime, chatroomId, ownerUserId, activeRtmpUrl } = session
 
 // 弹幕订阅须在 session 之后创建：口袋源读 session.chatroomId，同步时立即求值
@@ -233,15 +230,14 @@ const showDanmaku = computed(() => hasDanmakuRoom.value && danmakuEnabled.value)
 /** 弹幕开关：翻转并上报使用率（只记用户主动切换，不记初始状态） */
 function toggleDanmaku() {
   danmakuEnabled.value = !danmakuEnabled.value
-  // 只收起输入条，不断开连接：气泡层随开关隐藏，口袋会话与互动榜照旧
   if (!danmakuEnabled.value)
     composing.value = false
   trackEvent('danmaku:toggle', { enabled: danmakuEnabled.value ? 'on' : 'off' })
 }
 
 // ── 互动榜单（口袋 LIVEUPDATE 消息）─────────────────────────────
-// 榜单不进气泡层，独立锚画面左边缘、贴窗口顶（悬于气泡层正上方并左对齐）；可由胶囊开关收起。
-// 同报文的 online / allMoney 路由到胶囊在线人数与榜单面板的礼物流水段
+// 榜单不进气泡层（锚点见 useDanmakuLayer.topLeft），可由胶囊开关收起；
+// 同报文的 online / allMoney 路由到胶囊在线人数与榜单礼物流水段
 const RANK_VISIBLE_STORAGE_KEY = 'desktop48:live:rank-visible'
 function loadSavedRankVisible(isCompact: boolean): boolean {
   try {
@@ -280,7 +276,6 @@ const endDurationText = computed(() => {
 const endOnline = computed(() => liveResult.value?.liveOnline ?? 0)
 /** 总礼物：复盘 totalMoney 优先，回落 LIVEUPDATE 累计流水 */
 const endGift = computed(() => liveResult.value?.totalMoney || liveAllMoney.value)
-/** 榜单前三：与互动榜同构，头像/昵称/贡献值 */
 const endTopUsers = computed(() => liveResult.value?.topUsers.slice(0, 3) ?? [])
 
 /**
@@ -327,8 +322,7 @@ const { danmakuItems, stop: stopDanmaku, sendBarrage, pocketStatus } = useLiveDa
   roomId: () => danmakuRoomId.value,
   liveId: () => props.liveId,
   pocketRoomId: () => pocketChatroomId.value,
-  // 连接恒开：气泡层的显隐由 danmakuEnabled 单独控制（隐藏消息 ≠ 断开互动会话），
-  // 关掉弹幕后再开会话会让互动榜、在线人数、下播推送一并失联
+  // 恒连：显隐由 danmakuEnabled 控制；关掉再开会话会让榜单 / 在线人数 / 下播推送失联
   enabled: () => true,
   onRank: (users) => {
     rankUsers.value = users
@@ -351,8 +345,7 @@ const { danmakuItems, stop: stopDanmaku, sendBarrage, pocketStatus } = useLiveDa
 
 // ── 弹幕发送 ────────────────────────────────────────────────────
 // 发送走播放器已建立的同一条聊天室会话（13/6），因此入口只在「个人直播 + 已登录 +
-// 已拿到聊天室 ID」时出现；公演用的是 B 站弹幕，没有可写通道。
-// 隐藏消息不影响发送：会话一直在，按钮常驻，发出去的消息照样送达
+// 已拿到聊天室 ID」时出现；公演用的是 B 站弹幕，没有可写通道。隐藏消息不影响发送
 const canSendDanmaku = computed(() => props.source === 'user'
   && pocketAuthState.value.loggedIn
   && !!pocketChatroomId.value
@@ -635,7 +628,6 @@ async function retryAfterStall() {
   }
 }
 
-/** 单次恢复尝试：拉详情 → 判状态 → 重建流（节奏由重试状态机安排） */
 async function recoverStream() {
   if (shortCircuitIfOffline())
     return
@@ -686,7 +678,6 @@ function beginSession() {
   liveEndTracked = false
 }
 
-/** canplay：加载完成，复位恢复态与重试预算并刷新视频尺寸 */
 function onPlayerCanPlay() {
   debugLog('live', '①直播:播放就绪（canplay），复位恢复态与重试预算')
   stopStallTimer()
@@ -710,7 +701,6 @@ function onPlayerCanPlay() {
     updateVideoDimensions()
 }
 
-/** 重建流之前：清重试计时器、销毁播放器、复位媒体元素 */
 function rebuildMedia() {
   debugLog('live', '①直播:重建流前清理（重试计时器/播放器实例/媒体元素）')
   retry.clearTimer()
@@ -718,7 +708,6 @@ function rebuildMedia() {
   player.resetMediaElement()
 }
 
-/** 媒体元素/FLV 错误统一处理：网络错误保持 loading 重试，致命错误先销毁播放器 */
 function handleStreamError(reason: string, isNetwork: boolean) {
   // 结束态、失败卡、状态查询在途都不再驱动自动重试：前两者已有明确归属，
   // 查询在途时重复 schedule 会重复触发 onExhausted
@@ -744,9 +733,9 @@ function handleStreamError(reason: string, isNetwork: boolean) {
 }
 
 /**
- * 进入下播结束态（官方 LiveCloseFragment 同构：停流后画面切结束卡，用户点关闭才关窗）。
- * 入口：CLOSELIVE 推送（仅登录用户）、详情/列表状态确认（游客同样可用）。
- * 去重：多条路径可能结伴到达（下播时推流中断必触发错误）。
+ * 进入下播结束态：停流后画面切结束卡，点关闭才关窗。
+ * 入口：CLOSELIVE 推送（仅登录用户）、详情/列表状态确认（游客同样可用）；
+ * 多条路径可能结伴到达（下播时推流中断必触发错误）。
  */
 async function enterLiveEnded() {
   if (liveEnded.value)
@@ -843,7 +832,6 @@ async function confirmExhaustedEnding() {
   }
 }
 
-/** 主播下播（CLOSELIVE，官方收到即切结束态）：进结束态展示复盘，不再直接关窗 */
 function closeLiveEnded() {
   debugLog('live', `①直播:收到 CLOSELIVE，直播结束（liveId=${props.liveId}）`)
   // 走统一入口，避免推送路径漏报 live:end
@@ -852,7 +840,7 @@ function closeLiveEnded() {
 
 /**
  * 连麦/PK 换流信号（INFORM_PULL_STREAM）：推流地址主体不变、token 变，
- * 拉详情拿新 token 重建本地会话；地址没变则跳过（服务端推了信号但详情未变）。
+ * 拉详情拿新 token 重建本地会话；地址没变则跳过。
  * 不走重试计数——重建失败才转重试链兜底；下播判决归 CLOSELIVE 与详情/列表状态确认
  */
 async function handleLiveRestream() {
@@ -902,9 +890,8 @@ async function handleLiveRestream() {
 }
 
 // ── 录制 ─────────────────────────────────────────────────────────
-// 录制发起流程由 useMediaDownload 统一处理（目录校验 / 文件名 / 任务下发与回放下载共用）；
-// 录制走原始 RTMP 地址直存文件，和页面播放的 HTTP-FLV 链路保持解耦。
-// 状态查询与停止取共享任务 store：任务由谁发起、下载页是否挂载都不影响这里
+// 录制走原始 RTMP 直存文件，与页面 HTTP-FLV 链路解耦；目录校验 / 文件名 / 任务下发归 useMediaDownload。
+// 状态查询与停止取共享任务 store，与下载页是否挂载无关
 const { running: recording, onActionClick: onRecordClick } = useMediaDownload({
   kind: 'record',
   liveId: () => props.liveId,
@@ -927,9 +914,7 @@ const { running: recording, onActionClick: onRecordClick } = useMediaDownload({
 })
 
 // ── 键盘快捷键（窗口级监听：按键只到 OS 激活的播放窗） ──────────────────────
-// 按键分派与 PlaybackPlayer 共用 useMediaShortcuts（键位单源）；
-// 直播不接 ←/→（seek 对直播无意义）；F 全屏、M 静音与 ↑/↓ 音量照常生效
-// 电台模式只禁画面旋转，其余快捷键照常生效
+// 键位单源在 useMediaShortcuts：直播不接 ←/→（seek 无意义），电台只禁画面旋转
 useMediaShortcuts({
   getMedia: () => null,
   actions: {
@@ -969,7 +954,6 @@ async function resumeLive() {
     return
   await acquireSleepBlocker()
   elapsedTimer.resume()
-  // 播放器仍在则直接续播，否则按缓存地址重建或全量拉流
   if (player.hasPlayer()) {
     player.play()
   }
@@ -1087,8 +1071,7 @@ onUnmounted(() => {
         </button>
       </div>
 
-      <!-- 下播结束态：复盘卡片盖住画面（官方 LiveCloseFragment 同构）——停流后仍停留，
-           用户点关闭才关窗；复盘没拉到（未登录/接口失败）时退化为简版卡（标题+时长+关闭） -->
+      <!-- 下播结束态：复盘卡盖住画面；没拉到复盘（未登录/接口失败）时退化为简版卡 -->
       <div v-if="liveEnded" class="live-end" :class="{ 'is-compact': compact }">
         <div class="live-end__title">
           直播已结束
@@ -1174,7 +1157,7 @@ onUnmounted(() => {
         </button>
       </div>
 
-      <!-- 互动榜单：口袋 LIVEUPDATE 消息驱动，锚画面左边缘、贴窗口顶 —— 悬于弹幕气泡层正上方并左对齐 -->
+      <!-- 互动榜单：锚点与弹幕层同源（useDanmakuLayer.topLeft） -->
       <div
         v-if="rankUsers.length && !mediaLoading && !liveEnded"
         v-show="rankVisible"
@@ -1184,7 +1167,6 @@ onUnmounted(() => {
         <div class="rank-panel__title">
           <MediaIcon name="trophy" />
           <span>互动榜</span>
-          <!-- 累计礼物流水（LIVEUPDATE.allMoney）：标题行右端，未收到时不占位 -->
           <span v-if="liveAllMoney > 0" class="rank-panel__gift" :title="`本场累计礼物 ${liveAllMoney.toLocaleString()}`">
             礼物 {{ formatViewNum(liveAllMoney) }}
           </span>
@@ -1195,7 +1177,6 @@ onUnmounted(() => {
           class="rank-panel__row"
         >
           <span class="rank-panel__index" :class="{ 'is-top': index < 3 }">{{ index + 1 }}</span>
-          <!-- 头像：加载失败或服务端未给时回退用户名首字母 -->
           <img
             v-if="user.avatar && !failedRankAvatars.has(user.userId || String(index))"
             class="rank-panel__avatar"
@@ -1207,7 +1188,6 @@ onUnmounted(() => {
           >
           <span v-else class="rank-panel__avatar rank-panel__avatar--fallback">{{ (user.userName || '神')[0] }}</span>
           <span class="rank-panel__name" :title="user.userName || '神秘用户'">{{ user.userName || '神秘用户' }}</span>
-          <!-- 等级 + 贡献值：右对齐贴尾，任一缺失时只展示另一项 -->
           <span v-if="user.level || user.money" class="rank-panel__meta">
             <span v-if="user.level" class="rank-panel__level">Lv.{{ user.level }}</span>
             <span v-if="user.money" class="rank-panel__money">{{ user.money.toLocaleString() }}</span>
@@ -1215,7 +1195,6 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- 控制条：LIVE 状态段走 #leading 插槽；加载 / 失败 / 结束期间整条隐藏 -->
       <MiniControls
         v-if="!mediaLoading && !liveEnded && !loadFailed"
         :playing="playing"
@@ -1232,8 +1211,7 @@ onUnmounted(() => {
         @control-leave="onControlLeave"
       >
         <template #leading>
-          <!-- 发送弹幕排在控制条最左：直播里它是最高频的主动操作，放最外侧先够到。
-               隐藏消息时按钮照常保留（会话未断，仍可发送），只有输入条会随开关收起 -->
+          <!-- 发送弹幕排最左；隐藏消息时按钮保留（会话未断），只有输入条随开关收起 -->
           <button
             v-if="canSendDanmaku"
             class="player-capsule__btn danmaku-send-toggle"
@@ -1245,8 +1223,7 @@ onUnmounted(() => {
             <MediaIcon name="send" />
           </button>
 
-          <!-- 弹幕开关：录播窗口没有发送入口，它是最左一枚；直播里让位给发送钮，
-               两者同属「互动」语义，仍相邻常驻。只切显隐，不断开互动会话 -->
+          <!-- 弹幕开关：只切显隐，不断开互动会话 -->
           <button
             v-if="hasDanmakuRoom"
             class="player-capsule__btn danmaku-toggle"
@@ -1258,8 +1235,7 @@ onUnmounted(() => {
             <MediaIcon name="chat" />
           </button>
 
-          <!-- 摆放切换：左侧黑边够宽时出现（窗口态竖屏直播同样适用）。
-               不挡画面是刚需，故与弹幕开关并排常驻在胶囊最左段 -->
+          <!-- 摆放切换：左侧黑边够宽时出现，不挡画面是刚需 -->
           <button
             v-if="canFloatDanmaku"
             class="player-capsule__btn danmaku-float-toggle"
@@ -1271,7 +1247,7 @@ onUnmounted(() => {
             <MediaIcon name="panelLeft" />
           </button>
 
-          <!-- 榜单开关：有榜单数据才给入口（个人直播的 LIVEUPDATE 才会驱动） -->
+          <!-- 榜单开关：有榜单数据才给入口 -->
           <button
             v-if="rankUsers.length"
             class="player-capsule__btn rank-toggle"
@@ -1332,13 +1308,11 @@ onUnmounted(() => {
   background: #12131d;
 }
 
-/* 下播结束卡：盖住整块画面（官方 LiveCloseFragment 同构）——停流后仍停留，点关闭才关窗。
-   实色深底不用磨砂：悬在视频上的 backdrop-filter 每帧成本高（与榜单面板同一理由） */
+/* 实色深底不用磨砂：悬在视频上的 backdrop-filter 每帧成本高（与榜单面板同一理由） */
 .live-end {
   position: absolute;
   inset: 0;
   z-index: 35;
-  /* 卡内文字 / 头像共用一条曲线：12px 正文 → 15px、21px 头像 → 28px（紧凑档另有更紧的覆写） */
   --le-text: #{fp(12px, 15px)};
   --le-avatar: #{fp(21px, 28px)};
   display: flex;
@@ -1368,7 +1342,6 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-/* 三围（时长 / 总观看 / 礼物）：芯片横排，空间不够整组换行 */
 .live-end__stats {
   display: flex;
   flex-wrap: wrap;
@@ -1385,7 +1358,6 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-/* 榜单前三：头像 + 昵称 + 贡献值，金色贡献值与互动榜同语言 */
 .live-end__tops {
   display: flex;
   flex-direction: column;
@@ -1437,7 +1409,6 @@ onUnmounted(() => {
   color: #f7ba2a;
 }
 
-/* 关闭：品牌渐变胶囊；纯动作按钮，无状态语义 */
 .live-end__close {
   margin-top: 4px;
   padding: fp(5px, 8px) fp(17px, 26px);
@@ -1497,8 +1468,7 @@ onUnmounted(() => {
 }
 
 /* LIVE 状态段：内嵌在 MiniControls 胶囊最左段的芯片（样式作用于插槽内容）。
-   整条胶囊里唯一可收缩的就是它：放不下时先由在线人数自己让位（见 .live-online），
-   圆点、LIVE 标识与已播时长始终完整，右侧按钮也不会被挤出胶囊条 */
+   胶囊里唯一可收缩的一段：放不下时先由在线人数让位，圆点 / LIVE / 时长始终完整 */
 .live-status {
   display: inline-flex;
   align-items: center;
@@ -1516,8 +1486,7 @@ onUnmounted(() => {
   user-select: none;
 }
 
-/* 在线人数是胶囊里优先级最低的一段：位置不够时只有它收缩并省略（空间真让出去，
-   不是「留着空档只是不画字」），宽度够就完整显示 */
+/* 在线人数优先级最低：空间不足时收缩并省略（真让出空间，不是留着空档只不画字） */
 .live-online {
   flex: 0 1 auto;
   min-width: 0;
@@ -1540,8 +1509,7 @@ onUnmounted(() => {
   }
 }
 
-/* 发送开关：默认线条图标与控制条其他图标的红色语言一致。
-   激活（输入条展开）时整钮转为实色红底、图标反白，且 hover 不改变它 —— 保持「正在发」的状态直到收起 */
+/* 发送开关：激活（输入条展开）时整钮转实色红底、图标反白，hover 不改（保持「正在发」） */
 .danmaku-send-toggle {
   color: var(--brand-secondary);
 
@@ -1552,7 +1520,6 @@ onUnmounted(() => {
   }
 }
 
-/* 输入条：压在控制条上方，宽度与控制条同口径（左右留白 + 520px 封顶），窄窗下不越出窗口 */
 .danmaku-compose {
   position: absolute;
   /* 层级在控制条（20）之上、悬浮按钮（30）之下：输入条只与胶囊上下相邻，不参与争抢 */
@@ -1574,7 +1541,7 @@ onUnmounted(() => {
 .danmaku-compose__input {
   flex: 1;
   min-width: 0;
-  /* 用背景色而非默认控件外观：窗口无边框，原生 input 的浅色底在视频上过亮 */
+  /* 去掉原生控件外观：窗口无边框，原生 input 的浅色底在视频上过亮 */
   border: none;
   background: transparent;
   color: #fff;
@@ -1607,15 +1574,14 @@ onUnmounted(() => {
   cursor: default;
 }
 
-/* 榜单开关与面板：开关同弹幕语言；面板挂操作按钮（.player-actions 高约 36px）下方 */
+/* 榜单开关与面板：开关同弹幕语言 */
 .rank-toggle.is-on {
   color: #f7ba2a;
 }
 
 .rank-panel {
   position: absolute;
-  /* left / top 由脚本注入（useDanmakuLayer.topLeft）：锚画面左边缘、贴窗口顶，与气泡层同一内缩量。
-     宽度 / 内距 / 字号随 --fp-step 放大：面板同比例变宽，行内各件也不挤 */
+  /* left / top 由 useDanmakuLayer.topLeft 注入，与气泡层同一内缩量；宽度 / 内距 / 字号随 --fp-step 放大 */
   z-index: 29;
   min-width: fp(118px, 148px);
   max-width: fp(232px, 288px);
@@ -1623,7 +1589,7 @@ onUnmounted(() => {
   overflow-y: auto;
   padding: fp(7px, 12px) fp(8px, 14px);
   border-radius: fp(9px, 13px);
-  /* 实色深底（非磨砂）：悬在视频上的 backdrop-filter 每帧成本高，加深底色压画面 */
+  /* 实色深底（非磨砂）：理由同 .live-end */
   background: rgba(0, 0, 0, 0.62);
   color: #fff;
   font-size: var(--fp-font);
@@ -1641,7 +1607,6 @@ onUnmounted(() => {
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
 }
 
-/* 累计礼物流水（LIVEUPDATE.allMoney）：推到标题行右端，金色与贡献值列同语言 */
 .rank-panel__gift {
   margin-left: auto;
   font-size: var(--fp-font-sm);
@@ -1673,7 +1638,6 @@ onUnmounted(() => {
   opacity: 1;
 }
 
-/* 头像：无图 / 加载失败时回退用户名首字母占位（宽度即行高，随面板一同放大） */
 .rank-panel__avatar {
   flex: none;
   width: fp(18px, 24px);
@@ -1700,7 +1664,6 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-/* 尾部元信息（等级 + 贡献值）：flex:none 贴右，不随昵称伸缩 */
 .rank-panel__meta {
   display: inline-flex;
   flex: none;
@@ -1723,7 +1686,6 @@ onUnmounted(() => {
   background: var(--brand-primary);
 }
 
-/* 贡献值：金色数字列，定宽右对齐 + tabular-nums */
 .rank-panel__money {
   flex: none;
   min-width: 3.1em;

@@ -1,7 +1,6 @@
 /**
- * 启动画面：在凭证载入 / 更新器就位等异步启动阶段，先展示一个无边框的动画窗口，
- * 主窗口 ready-to-show 时与主窗口交叉淡入淡出，避免启动过程中出现空窗或生硬闪现。
- * 纯 CSS 动画 + data URL 页面，不依赖渲染层构建产物，dev / 生产表现一致。
+ * 启动画面：凭证载入 / 更新器就位等异步阶段先展示一个无边框动画窗口，主窗口 ready-to-show 时
+ * 交叉淡入淡出，避免空窗或生硬闪现。纯 CSS 动画 + data URL 页面，不依赖渲染层构建产物。
  */
 import { readFileSync } from 'node:fs'
 import { BrowserWindow, screen } from 'electron'
@@ -10,18 +9,18 @@ import { log } from '../logger'
 
 /** 启动画面尺寸（正方形，工作区居中） */
 const SPLASH_SIZE = 320
-/** 淡入淡出时长（毫秒），主窗口与启动画面共用，形成同步的交叉过渡 */
+/** 淡入淡出时长；主窗口与启动画面共用，形成同步过渡 */
 const FADE_DURATION = 260
-/** 安全网超时（毫秒）：主窗口 ready-to-show 在此之前仍未到来就强制收起启动画面 */
+/** 安全网超时：ready-to-show 在此之前未到就强制收起 */
 const SAFETY_TIMEOUT = 30_000
 
 let splashWindow: BrowserWindow | null = null
-/** 淡出进行中：防止 ready-to-show / before-quit 等多次触发重复收尾 */
+/** 淡出进行中：防止多次触发重复收尾 */
 let closing = false
-/** 安全网定时器：兜住加载失败、渲染崩溃等 ready-to-show 永不到来的路径，画面不会永久悬停 */
+/** 安全网定时器：兜住加载失败 / 渲染崩溃等 ready-to-show 永不来的路径 */
 let safetyTimer: NodeJS.Timeout | null = null
 
-/** 图标读取失败时的兜底图稿（仍是 data URL，页面无需外部资源） */
+/** 图标读取失败时的兜底图稿 */
 const FALLBACK_ICON = `data:image/svg+xml;charset=utf-8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" rx="24" fill="#6d5ae0"/><text x="48" y="62" font-size="38" font-family="sans-serif" font-weight="700" fill="#fff" text-anchor="middle">48</text></svg>')}`
 
 function splashPage(iconDataUrl: string): string {
@@ -134,7 +133,7 @@ function splashPage(iconDataUrl: string): string {
 </html>`
 }
 
-/** 线性插值窗口透明度；按帧驱动，窗口销毁或退出流程中自动停下 */
+/** 按 FADE_DURATION 逐帧插值透明度（easeOutCubic）；销毁或退出时自动停 */
 function animateOpacity(win: BrowserWindow, from: number, to: number, done?: () => void): void {
   const startedAt = Date.now()
   const timer = setInterval(() => {
@@ -152,7 +151,7 @@ function animateOpacity(win: BrowserWindow, from: number, to: number, done?: () 
   }, 16)
 }
 
-/** 收起安全网定时器：两条收尾路径（淡出 / 立即销毁）都会调用 */
+/** 收起安全网定时器：两条收尾路径都调用 */
 function disarmSafetyTimer(): void {
   if (safetyTimer) {
     clearTimeout(safetyTimer)
@@ -160,7 +159,7 @@ function disarmSafetyTimer(): void {
   }
 }
 
-/** 布下安全网：启动链路某条路径漏掉收尾时到点自毁，alwaysOnTop 的画面不会永久盖在屏幕上 */
+/** 布下安全网：启动链路漏掉收尾时到点自毁 */
 function armSafetyTimer(): void {
   disarmSafetyTimer()
   safetyTimer = setTimeout(() => {
@@ -171,12 +170,12 @@ function armSafetyTimer(): void {
   safetyTimer.unref()
 }
 
-/** 判定窗口是否为启动画面：主窗口查找逻辑（showMainWindow 兜底分支）需把它排除 */
+/** 判定窗口是否为启动画面：showMainWindow 兜底分支需排除它 */
 export function isSplashWindow(win: BrowserWindow): boolean {
   return win === splashWindow
 }
 
-/** 展示启动画面（app ready 后、异步启动步骤之前调用）；已存在时幂等 */
+/** 展示启动画面（ready 后、异步步骤前）；已存在时幂等 */
 export function showSplashWindow(): void {
   if (splashWindow && !splashWindow.isDestroyed())
     return
@@ -229,7 +228,7 @@ export function showSplashWindow(): void {
   })
 }
 
-/** 主窗口登场：从透明淡入，与启动画面淡出同步，形成交叉过渡 */
+/** 主窗口登场：透明淡入，与启动画面淡出同步 */
 export function fadeInWindow(win: BrowserWindow): void {
   if (win.isDestroyed())
     return
@@ -240,8 +239,7 @@ export function fadeInWindow(win: BrowserWindow): void {
     win.focus()
     return
   }
-  // 先置透明再 show，避免先闪一帧全不透明窗口；show 必须由这里负责，
-  // 调用方 ready-to-show 里不再直接 win.show()
+  // 先置透明再 show，避免闪一帧；show 由这里负责，调用方不再直接 win.show()
   try {
     win.setOpacity(0)
     win.show()

@@ -3,36 +3,27 @@ import { computed, ref } from 'vue'
 import { openDirectoryWithFeedback } from './use-app-config'
 
 /**
- * FFmpeg 环境状态与修复动作的唯一入口（启动门禁 Initialize 与设置页共用）。
+ * FFmpeg 环境状态与修复动作的唯一入口（启动页与设置页共用）：就绪与否只由主进程判定，
+ * 本模块仅消费结果；下载/选目录都以「校验通过 → 写配置」为完成条件，不留配置指向不可用目录的中间态；
+ * 用户文案统一由 describeFfmpegProblem 产出。
  *
- * 三条约定：
- * - 就绪判定只由主进程给出（window.mainAPI.getFfmpegStatus），本模块仅消费结构化结果。
- *   启动页、设置页、下载前校验共用同一次判定口径，杜绝「启动认为就绪、使用时才发现缺失」。
- * - 下载与选择目录都以「校验通过 → 写入配置」为完成条件，调用方只需看返回结果，
- *   不会出现「配置指向一个不可用目录」的中间态。
- * - 用户可见文案全部由 describeFfmpegProblem 产出，同一状态在启动页与设置页说法一致。
- *
- * ★ 跨进程：getFfmpegStatus / setConfig 对端是 main/ipc/register-system-ipc.ts、
- * main/ipc/register-database-ipc.ts；判定口径在 main/ffmpeg/ffmpeg-process.ts 的 resolveFfmpegEnvironment；
- * downloadFfmpeg 与下载进度事件对端是 main/ffmpeg/ffmpeg-download.ts。
+ * ★ 跨进程：getFfmpegStatus / setConfig 对端 main/ipc/register-system-ipc.ts、register-database-ipc.ts，
+ * 判定口径在 main/ffmpeg/ffmpeg-process.ts 的 resolveFfmpegEnvironment；下载与进度事件在 main/ffmpeg/ffmpeg-download.ts。
  */
 
 /** 不可用状态的用户文案：同一原因只有一处说法，避免启动页与设置页各写一套 */
 export interface FfmpegProblemCopy {
-  /** 状态短标签（设置页徽章、错误提示前缀） */
   label: string
-  /** 引导标题 */
   title: string
-  /** 补充说明（含失效路径等细节） */
   hint: string
   /** 下一步动作短语，用于拼「请在「设置」中 X」 */
   action: string
 }
 
 /**
- * 状态 → 文案（纯函数，可单测）。三类不可用的修复动作不同，必须分开描述：
- * 未配置要引导配置；目录不存在多因目录被移动/删除；缺二进制多因手选错了目录。
- * 就绪且来源是系统安装（linux）时单独说明，否则用户看到 /usr/bin 会以为配错了。
+ * 状态 → 文案（纯函数，可单测）：三类不可用原因的修复动作不同（未配置 → 引导配置；目录不存在
+ * 多因被移动/删除；缺二进制多因选错目录）。就绪且来源是系统安装（linux）时单独说明，
+ * 否则用户看到 /usr/bin 会以为配错了。
  */
 export function describeFfmpegProblem(
   problem: FfmpegProblem | null,
@@ -80,7 +71,7 @@ function formatSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
-/** 选择目录的结果：invalid 带回该目录的判定，failed 表示流程本身出错（调用方各自提示） */
+/** 选择目录的结果：invalid 带回该目录的判定，failed 表示流程本身出错 */
 export type FfmpegChooseResult
   = | { outcome: 'ok' }
     | { outcome: 'canceled' }
@@ -88,13 +79,13 @@ export type FfmpegChooseResult
     | { outcome: 'invalid', status: FfmpegStatus }
 
 export function useFfmpegSetup() {
-  /** 最近一次判定结果；null 表示尚未取到（首屏）或判定本身失败（配置读取中断等） */
+  /** 最近一次判定结果；null 表示尚未取到或判定本身失败（配置读取中断等） */
   const status = ref<FfmpegStatus | null>(null)
   const checking = ref(false)
   const downloading = ref(false)
   const receivedBytes = ref(0)
   const totalBytes = ref(0)
-  /** 下载期间挂上的进度订阅注销函数；只在 download() 生命周期内持有 */
+  /** 进度订阅的注销函数；只在 download() 期间持有 */
   let unsubscribeProgress: (() => void) | null = null
 
   const busy = computed(() => checking.value || downloading.value)
@@ -107,7 +98,7 @@ export function useFfmpegSetup() {
   /** 已由系统包提供时不该再走下载：linux 的下载产物正是解析不了域名的那份静态构建 */
   const isSystem = computed(() => status.value?.ok === true && source.value === 'system')
 
-  /** 已知 total 时显示真实进度；未知 total 时进度条走轻量流动动画 */
+  /** 已知 total 才显示真实进度，否则进度条走流动动画 */
   const downloadPercent = computed(() => {
     if (totalBytes.value <= 0)
       return null
@@ -122,8 +113,8 @@ export function useFfmpegSetup() {
   })
 
   /**
-   * 取回就绪状态。省略 dir 时校验当前生效配置，传入时校验指定目录。
-   * 判定失败返回 null：调用方据此显示失败态，不要把它当成「环境不可用」。
+   * 取回就绪状态：省略 dir 时校验当前生效配置，传入时校验指定目录。
+   * 判定失败返回 null —— 调用方应显示失败态，不要当成「环境不可用」。
    */
   async function refresh(dir?: string): Promise<FfmpegStatus | null> {
     checking.value = true
@@ -140,7 +131,7 @@ export function useFfmpegSetup() {
     return status.value
   }
 
-  /** 一键下载 → 校验 → 写入配置；返回是否已就绪（失败时 status 保持原值，便于继续展示修复引导） */
+  /** 一键下载 → 校验 → 写配置；成功才返回 true，失败时 status 保持原值以便继续展示修复引导 */
   async function download(): Promise<boolean> {
     if (busy.value)
       return false
@@ -173,8 +164,7 @@ export function useFfmpegSetup() {
   }
 
   /**
-   * 选择目录 → 校验 → 写入配置。
-   * 校验不通过时不覆盖 status（避免一次误选就把原本可用的环境显示成不可用），
+   * 选择目录 → 校验 → 写配置。校验不通过时不覆盖 status（避免一次误选就把可用环境显示成不可用），
    * 而是把该目录的判定随结果交回调用方说明原因。
    */
   async function choose(): Promise<FfmpegChooseResult> {

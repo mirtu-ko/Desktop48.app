@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-// 埋点口径的守卫测试。这三条都属于「改一行就静默失效、但看板上要几周后才看得出来」的约定，
+// 埋点口径的守卫测试。这些约定改一行就静默失效、看板要几周后才看得出来，运行时又无法断言
 // 运行时无法断言（组件测试没有 DOM 环境，见 vitest.config.ts 的 environment: 'node'），
 // 因此从源码文本里守——与 element-plus-components.test.ts 同一思路。
 
@@ -52,7 +52,6 @@ describe('直播终态事件一次会话只报一条', () => {
   it('收到 CLOSELIVE 走统一结束入口：绕过 finishLiveEnded 会让 live:end 的 by 分布失真', () => {
     const closeLiveEnded = LIVE_PLAYER.match(/function closeLiveEnded\(\)[\s\S]*?\n\}/)?.[0] ?? ''
     expect(closeLiveEnded).toContain('finishLiveEnded(\'push\')')
-    // 直接 enterLiveEnded 就是漏报的写法
     expect(closeLiveEnded).not.toContain('enterLiveEnded()')
   })
 

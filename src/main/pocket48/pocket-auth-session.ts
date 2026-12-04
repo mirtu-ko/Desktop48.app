@@ -1,5 +1,5 @@
 /**
- * 口袋48登录会话：短信验证码 / Token 粘贴两条登录链路、退出与失效、登录有效性校验。
+ * 口袋48登录会话：短信验证码 / Token 粘贴两条登录链路、登录有效性校验与签到。
  *
  * 登录链路（均为主进程直连 pocketapi.48.cn）：
  * 1. 短信验证码：v2 sms/send_sms 发送 → v2 login/app/app_login 换 token（实测成功）。
@@ -38,25 +38,24 @@ import {
 } from './pocket-auth-core'
 import { speakPermission } from './pocket-fanpai-api'
 
-// ===== 登录与退出 =====
+// ===== 登录 =====
 
 /** 反爬问答题状态码：message 字段为内嵌 JSON（{question, answer:[...]}) */
 const CAPTCHA_STATUS = 2001
 
-/** 手机号本地校验：中国大陆仍固定 11 位，其他区号放宽到 4-15 位数字 */
+/** 手机号校验：大陆固定 11 位，其他区号 4-15 位数字 */
 function isValidMobile(mobile: string, area: string): boolean {
   return area === '86' ? /^\d{11}$/.test(mobile) : /^\d{4,15}$/.test(mobile)
 }
 
-/** commentStatus 可能是 number 或数字字符串；缺失/非法返回 undefined（风控里 undefined 与 0 含义不同） */
+/** commentStatus 可能是 number 或数字字符串；缺失返回 undefined（风控里与 0 含义不同） */
 function optionalCommentStatus(value: unknown): number | undefined {
   const number = typeof value === 'string' && /^-?\d+$/.test(value) ? Number(value) : value
   return typeof number === 'number' && Number.isSafeInteger(number) ? number : undefined
 }
 
 /**
- * 发送登录验证码。
- * 正常返回 needCaptcha=false；命中反爬问答题（2001）时返回题目与选项，
+ * 发送登录验证码；命中反爬问答题（2001）时返回题目与选项，
  * 用户作答后把 answer 随下一次发送一并提交。
  */
 export async function sendSms(
@@ -68,7 +67,7 @@ export async function sendSms(
   const trimmed = mobile.trim()
   if (!isValidMobile(trimmed, normalizedArea))
     throw new Error(normalizedArea === '86' ? '请输入 11 位手机号' : '请输入有效的手机号')
-  // 7.1.44 APK：无答题时带业务码（登录注册=1）与空风控 token；有答题时只带 answer。
+  // 无答题时带业务码（登录注册=1）与空风控 token；有答题时只带 answer
   const payload: Record<string, unknown> = answer
     ? { mobile: trimmed, area: normalizedArea, answer }
     : {
@@ -106,7 +105,7 @@ export async function sendSms(
   throw new Error(envelope.message || '验证码发送失败')
 }
 
-/** 从登录响应/资料接口中提取展示用信息（字段名服务端不同接口不统一，逐个兜底） */
+/** 从登录响应 / 资料接口提取展示信息（各接口字段名不统一，逐个兜底） */
 function userRecord(content: Record<string, unknown> | undefined | null): Record<string, unknown> {
   const record = content ?? {}
   return (record.userInfo || record.user || record) as Record<string, unknown>
@@ -138,7 +137,7 @@ export async function loginByCode(
     mobile: maskMobile(trimmedMobile, normalizedArea) || '***',
     codeLength: trimmedCode.length,
   }))
-  // 7.1.44 APK：mobileCodeLogin setter 还会补 loginType=MOBILE_SMS_CODE；deviceToken 允许空串。
+  // loginType=MOBILE_SMS_CODE 与空 deviceToken 都要带上（官方客户端原样转发的入参）
   const envelope = await postPocket<{ token?: string }>(SMS_LOGIN_URL, {
     mobileCodeLogin: {
       mobile: trimmedMobile,
@@ -159,7 +158,7 @@ export async function loginByCode(
     }))
     throw new Error(envelope.message || '验证码错误或已过期')
   }
-  // 登录响应的 content 里未必带资料，再校验一次顺手取昵称头像（失败不阻断，资料只是展示用）
+  // 登录响应的 content 未必带资料，再校验一次顺手取昵称头像（失败不阻断）
   let info: PocketUserInfo = { nickname: '', avatar: '', userId: '' }
   try {
     const check = await postPocket<Record<string, unknown>>(TOKEN_CHECK_URL, { from: 'appstart' }, token)
@@ -285,7 +284,7 @@ export async function switchLinkedAccount(userId: string): Promise<PocketAuthSta
 
 // ===== 登录有效性 =====
 
-/** 登录有效性验证结果（只汇总展示用资料；IM 凭据由弹幕/房间各自按需获取） */
+/** 登录有效性结果（只有展示用资料；IM 凭据由弹幕 / 房间各自取） */
 export interface PocketVerifyResult {
   valid: boolean
   nickname: string
@@ -302,14 +301,14 @@ export interface PocketVerifyResult {
   fans: string
   likes: string
   signature: string
-  /** 是否已完成实名认证（user/info/reload 的 verification；发翻牌 / 评论 / 弹幕的发言闸门依赖它） */
+  /** 是否已实名（user/info/reload 的 verification；翻牌 / 评论 / 弹幕的发言闸门依赖它） */
   verified: boolean
-  /** 当前账号能否发言（commentStatus + verification 按 Android 分派表换算，见 docs/android-fanpai-submit-rules.md §4） */
+  /** 当前账号能否发言（commentStatus + verification 换算，见 docs/android-fanpai-submit-rules.md §4） */
   speak: PocketSpeakPermission
   message: string
 }
 
-/** 每日签到奖励；服务端字段缺失或非法时按 0 处理 */
+/** 每日签到奖励；字段缺失或非法按 0 */
 export interface PocketCheckInResult {
   addExp: number
   addMoney: number
@@ -317,7 +316,7 @@ export interface PocketCheckInResult {
   days: number
 }
 
-/** 社交资料提取：服务端不同接口字段名不统一，逐个兜底；缺失返回空串 */
+/** 社交资料：字段名各接口不统一，逐个兜底；缺失返回空串 */
 function pickSocialStats(user: Record<string, unknown>): { fans: string, likes: string, signature: string } {
   const num = (...keys: string[]): string => {
     for (const key of keys) {
@@ -357,7 +356,7 @@ function pickMoney(content: Record<string, unknown> | undefined | null): { money
   return { moneyPay, moneyFree, moneyTotal: num('moneyTotal') || moneyPay + moneyFree }
 }
 
-/** 读取非负数字段；服务端可能以 number 或数字字符串返回 */
+/** 读取非负数字段；可能是 number 或数字字符串 */
 function pickNonNegativeNumber(content: Record<string, unknown>, key: string): number {
   const value = content[key]
   const parsed = typeof value === 'number' ? value : Number(value)
@@ -365,10 +364,8 @@ function pickNonNegativeNumber(content: Record<string, unknown>, key: string): n
 }
 
 /**
- * 验证登录是否有效：真实请求需要登录的接口——
- * 1. user/info/reload（token 校验 + 资料 + 社交数据）；2. im/userinfo（弹幕聊天室凭据链路）；
- * 3. user/money（口袋钱包，失败不影响登录态判定）。
- * 前者失败即登录失效；后两者失败只降级对应展示，登录态本身仍有效。
+ * 验证登录是否有效：先真实请求 user/info/reload（token 校验 + 资料 + 社交数据），
+ * 再取 user/money（失败只影响余额展示）。
  */
 export async function verifyLogin(): Promise<PocketVerifyResult> {
   const empty: PocketVerifyResult = {
@@ -404,7 +401,7 @@ export async function verifyLogin(): Promise<PocketVerifyResult> {
   const verified = user.verification === true || user.verification === 1 || user.verification === '1'
   // 发言闸门结论：commentStatus 决定能不能发言，verification 只用来区分 44 分支的文案
   const speak = speakPermission(optionalCommentStatus(user.commentStatus), verified)
-  // 诊断：服务端到底下发了哪些字段（排查「未实名却显示正常」时看这行）
+  // 诊断：服务端下发了哪些字段（排查「未实名却显示正常」看这行）
   debug('[pocket-auth] 验证回包字段：', JSON.stringify({
     commentStatus: speak.commentStatus,
     verified,
@@ -416,7 +413,6 @@ export async function verifyLogin(): Promise<PocketVerifyResult> {
   }))
   const social = pickSocialStats(user)
   const support = pickNonNegativeNumber(user, 'support')
-  // 验证通过即用服务端最新资料回写本地（用户可能改过头像/昵称），token 不动
   refreshStoredProfile(info)
   let moneyOk = false
   let money: ReturnType<typeof pickMoney> = { moneyPay: 0, moneyFree: 0, moneyTotal: 0 }
@@ -428,7 +424,7 @@ export async function verifyLogin(): Promise<PocketVerifyResult> {
     }
   }
   catch {
-    // 钱包接口失败不影响登录态判定，仅余额展示为「获取失败」
+    // 钱包失败只影响余额展示与 moneyOk，不动登录态
   }
   return {
     valid: true,
@@ -447,7 +443,7 @@ export async function verifyLogin(): Promise<PocketVerifyResult> {
   }
 }
 
-/** 每日签到：调用唯一的签到接口，奖励字段由服务端返回；重复签到的判定也在服务端 */
+/** 每日签到：奖励字段与「今日已签」的判定都在服务端 */
 export async function checkIn(): Promise<PocketCheckInResult> {
   const token = getToken()
   if (!token)
@@ -466,7 +462,7 @@ export async function checkIn(): Promise<PocketCheckInResult> {
   }
 }
 
-/** 验证通过后把服务端最新资料回写本地凭证（头像/昵称变更后设置页即时刷新；无变化不写盘） */
+/** 验证通过后回写服务端最新资料（token 不动；无变化不写盘） */
 function refreshStoredProfile(info: PocketUserInfo): void {
   credentials.update({ nickname: info.nickname, avatar: info.avatar, userId: info.userId })
 }

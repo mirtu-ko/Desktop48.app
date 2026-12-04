@@ -5,7 +5,6 @@ import dayjs from 'dayjs'
 
 /** 专辑的纯函数层（可脱离 Electron 单测）：曲目转换 / 时长 / 标签 / 发行日期。播放动作见 composables/use-album-player.ts */
 
-/** 曲目唯一键：专辑 sid + 歌曲 id */
 export function trackKey(album: MusicAlbum, song: AlbumSong): string {
   return `${album.sid}:${song.songs_id}`
 }
@@ -29,7 +28,7 @@ export function toTracks(album: MusicAlbum): AudioTrack[] {
   return album.song.filter(song => song.url).map(song => toTrack(album, song))
 }
 
-/** 可播放曲目数（少于总曲目数说明有伴奏没音源） */
+/** 可播放曲目数：少于总曲目数说明有伴奏没音源 */
 export function playableCount(album: MusicAlbum): number {
   return album.song.filter(song => song.url).length
 }
@@ -74,17 +73,13 @@ export function releaseDate(album: MusicAlbum): string {
   return ts > 0 ? dayjs(ts * 1000).format('YYYY-MM-DD') : album.year || '未知'
 }
 
-/** 随机播放默认抽取曲目数 */
 export const RANDOM_PICK_COUNT = 15
 
 export interface PickRandomTracksOptions {
-  /** 抽取数量，默认 15 */
   count?: number
-  /** 判定音源是否已失效（如 audio-player 的 isBroken） */
   isBroken?: (url: string) => boolean
   /** 上一批刚抽过的曲目 key，曲库充足时优先避开以实现「换一批」手感 */
   excludeKeys?: ReadonlySet<string>
-  /** 随机数发生器（测试可注入） */
   random?: () => number
 }
 
@@ -97,10 +92,8 @@ function shuffleInPlace<T>(items: T[], random: () => number): T[] {
 }
 
 /**
- * 从曲库随机抽取指定数量的可播放曲目：
- * 1. 过滤无音源伴奏与已标记失效的链接
- * 2. 按音源 URL 去重（同一首歌收录在多张专辑/精选集时只入池一次）
- * 3. 优先从未在 excludeKeys 中的曲目抽满，不足时再从 excludeKeys 中补足
+ * 从曲库随机抽取指定数量的可播放曲目：滤掉无音源伴奏与失效链接 → 按音源 URL 去重（同一首歌
+ * 收录在多张专辑时只入池一次）→ 优先从未在 excludeKeys 中的曲目抽满，不足时再从其中补足。
  */
 export function pickRandomTracks(
   albums: MusicAlbum[],

@@ -52,7 +52,6 @@ describe('isAllowedStreamUrl（ffmpeg 输入地址校验）', () => {
   it('拒绝外部域名的 rtmp 与 http 地址', () => {
     expect(isAllowedStreamUrl('rtmp://evil.com/live/stream')).toBe(false)
     expect(isAllowedStreamUrl('https://evil.com/stream.m3u8')).toBe(false)
-    // 后缀匹配必须以 .48.cn 结尾，而不是包含 48.cn
     expect(isAllowedStreamUrl('rtmp://48.cn.evil.com/live/stream')).toBe(false)
   })
 

@@ -11,24 +11,21 @@ export interface UsePagedLiveListOptions {
   /** 请求一页数据：返回 { next, liveList }；通过闭包可注入筛选参数 */
   loadPage: (_next: string) => Promise<LiveListContent> | LiveListContent
   /**
-   * 并行补全单个条目的展示信息；在过滤屏蔽成员之后执行。
-   * 返回新对象 → 用它替换列表中的条目；返回 undefined → 沿用原对象
+   * 并行补全单个条目的展示信息（封面 / 成员 / 日期等）；在过滤屏蔽成员之后执行。
+   * 返回新对象 → 用它替换列表中的条目，返回 undefined → 沿用原对象
    */
   processItem?: (_item: LiveListItem, _index: number) => Promise<LiveListItemView | void> | LiveListItemView | void
   /** 是否按屏蔽名单过滤被屏蔽成员，默认 true */
   filterBlocked?: boolean
-  /** 请求失败时是否标记为"没有更多"，从而停止触底重试；Lives 默认 false，Playbacks 为 true */
   stopOnError?: boolean
   /** 列表滚动容器 ref：透传给 usePagedList，见 use-paged-list.ts */
   scrollbarRef?: Ref<any>
 }
 
 /**
- * 直播 / 回放列表共用的分页加载逻辑：在通用 usePagedList（use-paged-list.ts）
- * 之上叠加「按屏蔽名单过滤」的领域行为，并适配 { next, liveList } 响应结构。
- *
- * 列表元素类型固定为 LiveListItemView：上游给的是 LiveListItem，
- * 经 processItem（enrichLiveItem）补全后才具备 cover/date/member。
+ * 直播 / 回放列表共用的分页加载：在通用 usePagedList 之上叠加「按屏蔽名单过滤」，
+ * 并适配 { next, liveList } 响应结构。列表元素固定为 LiveListItemView——
+ * 上游给 LiveListItem，经 processItem（enrichLiveItem）补全后才具备 cover/date/member。
  */
 export function usePagedLiveList({
   loadPage,

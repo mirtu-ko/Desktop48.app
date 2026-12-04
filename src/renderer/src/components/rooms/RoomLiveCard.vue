@@ -4,8 +4,7 @@ import { ArrowRight, VideoCamera } from '@element-plus/icons-vue'
 /**
  * 直播 / 回放分享卡：竖版封面（3:4）+ 类型角标 + 标题 + 时间与动作提示。
  *
- * 角标与动作文案由「是否在播」决定（直播 / 录屏 / 电台 / 回放），这个判断依赖页面里
- * 的在线状态缓存，所以在页面算好后以 badge 传入；组件只按 type 换样式与文案。
+ * 角标与动作文案由「是否在播」决定，依赖页面的在线状态缓存，故以 badge 传入；组件只按 type 换样式。
  */
 defineProps<{
   /** 封面图；空则显示占位图标 */
@@ -54,7 +53,7 @@ const emit = defineEmits<{ open: [] }>()
           <VideoCamera />
         </el-icon>
       </span>
-      <!-- 封面蒙层与播放入口：强化分享卡的视频语义，同时保持角标在最上层 -->
+      <!-- 封面蒙层与播放入口 -->
       <span class="msg-live-cover-mask" aria-hidden="true">
         <span class="msg-live-play">
           <el-icon :size="24">
@@ -168,7 +167,7 @@ const emit = defineEmits<{ open: [] }>()
     box-shadow 0.2s ease;
 }
 
-/* 封面兜底：解析不到封面或加载失败时回退类型图标（直播色渐变块，与 LiveItem error 槽同思路） */
+/* 封面兜底：解析不到封面或加载失败时回退类型图标 */
 .msg-live-cover-ph {
   display: flex;
   align-items: center;
@@ -179,7 +178,7 @@ const emit = defineEmits<{ open: [] }>()
   background: linear-gradient(135deg, color-mix(in srgb, var(--color-lives) 70%, #fff), var(--color-lives));
 }
 
-/* 类型角标叠封面左上角（LiveItem 同位）；配色对齐 LiveItem（直播玫红 / 电台绿 / 录屏琥珀），回放中性灰 */
+/* 类型角标叠封面左上角（LiveItem 同位），配色也与 LiveItem 对齐，回放中性灰 */
 .msg-live-badge {
   position: absolute;
   top: 6px;
@@ -243,7 +242,7 @@ const emit = defineEmits<{ open: [] }>()
   color: var(--el-text-color-placeholder);
 }
 
-/* 动作提示：可点时才渲染，文案按回放/直播区分（观看回放 / 进入直播） */
+/* 动作提示：可点时才渲染，文案按回放/直播区分 */
 .msg-live-action {
   display: inline-flex;
   align-items: center;

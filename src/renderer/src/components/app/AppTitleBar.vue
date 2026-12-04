@@ -61,16 +61,13 @@ function close() {
     </div>
 
     <div class="app-title-bar-actions">
-      <!-- 图标与独立播放窗共用 MediaIcon（24 视口线性壳），不再各画一套 SVG -->
-      <!-- 最小化 -->
+      <!-- 图标与独立播放窗共用 MediaIcon（24 视口线性壳） -->
       <button class="app-title-bar-btn" title="最小化" @click="minimize()">
         <MediaIcon name="minus" :size="15" />
       </button>
-      <!-- 最大化 / 还原 -->
       <button class="app-title-bar-btn" :title="isMaximized ? '还原' : '最大化'" @click="toggleMaximize()">
         <MediaIcon :name="isMaximized ? 'windowRestore' : 'windowMaximize'" :size="15" />
       </button>
-      <!-- 关闭 -->
       <button class="app-title-bar-btn app-title-bar-btn--close" title="关闭" @click="close()">
         <MediaIcon name="close" :size="15" />
       </button>
@@ -79,16 +76,14 @@ function close() {
 </template>
 
 <style scoped lang="scss">
-/* 皮肤（底色 / 边框 / 拖拽 / 按钮）全在 app.scss 的 .app-title-bar 配方；
-   高度由 FLOAT_BAR_HEIGHT 经 :style 注入，与独立播放窗同源。
-   此处只留主窗独有部分：分区布局、品牌区、全屏态。 */
+/* 主窗特有的分区布局与品牌区；皮肤见 app.scss 的 .app-title-bar 配方 */
 
 /* 主窗是「品牌靠左 + 按钮靠右」，与视频窗的内容流排布不同，故布局不放进共享配方 */
 .app-title-bar {
   justify-content: space-between;
 }
 
-/* 全屏时停用拖拽：原因为何见 script 里的 htmlFullscreen 声明 */
+/* 全屏时停用拖拽（原因见 script 里的 htmlFullscreen） */
 .app-title-bar.is-html-fullscreen {
   -webkit-app-region: no-drag;
 }

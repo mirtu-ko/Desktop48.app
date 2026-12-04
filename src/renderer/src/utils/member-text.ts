@@ -1,14 +1,12 @@
 import type { MemberDetail } from '@renderer/utils/member-merge'
 
-/** 成员自由文本字段的解析（纯函数，可脱离 Electron 单测）。解析口径收在这里，页面与详情抽屉共用 */
+/** 成员自由文本字段的解析（纯函数）。口径收在这里，页面与详情抽屉共用 */
 
 /** 特长 / 兴趣爱好的分隔符：中英文逗号、顿号、分号、斜杠、竖线都出现过 */
 const TAG_SPLIT_REGEX = /[,，、;；/|]+/
 
-/** 经历字段的换行标记：接口用 <br> / <br/> 分行 */
 const EXPERIENCE_BREAK_REGEX = /<br\s*\/?>/i
 
-/** 微博字段常见的无效占位文本（空值由 trim 后判空覆盖） */
 const INVALID_WEIBO_PLACEHOLDERS = new Set(['-', '--', '—', '/', '0', 'null', 'undefined', '无', '暂无'])
 
 /** 有效微博 UID：必须是非 0 开头的纯数字串，空 / 0 / '-' 等占位一律过滤 */
@@ -37,7 +35,7 @@ export function toExperienceLines(value: string | undefined): string[] {
   return (value || '').split(EXPERIENCE_BREAK_REGEX).map(line => line.trim()).filter(Boolean)
 }
 
-/** 解析成员微博跳转信息：uid 无效（空 / 0 / '-' 等占位 / 非纯数字）时返回 null */
+/** 解析微博跳转信息：uid 无效（空 / 0 / '-' 等占位 / 非纯数字）时返回 null */
 export function resolveMemberWeibo(
   member: Pick<MemberDetail, 'wbUid' | 'wbName'> | null | undefined,
 ): { uid: string, label: string, url: string } | null {

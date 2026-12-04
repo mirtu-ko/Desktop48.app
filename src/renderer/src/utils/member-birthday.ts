@@ -1,19 +1,17 @@
 /**
  * 生日解析与倒计时（纯函数：无状态、无 IO，可脱离 Electron 直接单测）。
- * 成员页的「生日墙」横幅与成员详情卡共用这一份口径，页面里不再各写一套日期算法。
+ * 生日墙横幅与成员详情卡共用这一份口径，页面里不再各写一套日期算法。
  *
- * 接口下发的 birthday 格式并不统一（starInfo 与 allmembers 两个数据源混用），
- * 实测出现过 1998-03-15 / 1998/3/15 / 1998.3.15 / 1998年3月15日 / 03-15 / 3月15日 / 0315，
- * 故解析一律走宽松匹配；只给了年份的（如「1998」）无法定位到日，判为无效。
+ * 接口的 birthday 格式不统一（starInfo / allmembers 混用）：1998-03-15 / 1998.3.15 /
+ * 1998年3月15日 / 03-15 / 3月15日 / 0315 都出现过，故一律宽松匹配；只给年份
+ * （如「1998」）无法定位到日，判为无效。
  */
 import type { MemberDetail } from '@renderer/utils/member-merge'
 
 export interface BirthdayDate {
-  /** 1-12 */
+/** 月 / 日；年份未给时为 0 */
   month: number
-  /** 1-31 */
   day: number
-  /** 接口未给年份时为 0 */
   year: number
 }
 
@@ -41,16 +39,13 @@ function makeBirthday(month: number, day: number, year: number): BirthdayDate | 
   return { month, day, year }
 }
 
-/**
- * 生日文本解析：兼容 1998-03-15 / 1998/3/15 / 1998.3.15 / 1998年3月15日 /
- * 03-15 / 3月15日 / 0315。识别不出（含只给年份）时返回 null。
- */
+/** 生日文本解析（格式见文件头）；识别不出（含只给年份）返回 null */
 export function parseBirthday(value: string | undefined): BirthdayDate | null {
   const raw = (value || '').trim()
   if (!raw)
     return null
 
-  // 带年份：四位数年份 + 任意分隔符 + 月 + 任意分隔符 + 日
+  // 带年份：四位数年份 + 分隔符 + 月 + 分隔符 + 日
   const full = raw.match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/)
   if (full)
     return makeBirthday(Number(full[2]), Number(full[3]), Number(full[1]))
@@ -74,8 +69,7 @@ function startOfDay(date: Date): Date {
 }
 
 /**
- * 生日相对今天的天数（同一年内，不跨年回卷）：
- * 0 = 今天，负数 = 今年已过，正数 = 今年还有几天。
+ * 生日相对今天的天数（同一年内，不跨年回卷）：0 = 今天，负数 = 今年已过，正数 = 还有几天。
  * 生日墙需要区分「已过」与「未到」，故与 daysUntilBirthday 分开。
  */
 export function birthdayOffset(birthday: BirthdayDate, today: Date): number {
@@ -94,7 +88,7 @@ export function daysUntilBirthday(birthday: BirthdayDate, today: Date): number {
   return Math.round((target.getTime() - start.getTime()) / MS_PER_DAY)
 }
 
-/** 成员距下次生日的天数；生日缺失或解析不出时返回 null（详情卡据此决定要不要展示这一项） */
+/** 成员距下次生日的天数；缺失或解析不出时返回 null */
 export function memberDaysUntilBirthday(member: MemberDetail, today: Date): number | null {
   const birthday = parseBirthday(member.birthday)
   return birthday ? daysUntilBirthday(birthday, today) : null
@@ -109,7 +103,7 @@ export function formatBirthdayCountdown(offset: number): string {
   return offset > 1 ? `还有 ${offset} 天` : '已过'
 }
 
-/** 本月寿星（含本月内已过完的），按日期升序 —— 生日墙展开后的列表顺序 */
+/** 本月寿星（含已过完的），按日期升序 —— 生日墙的列表顺序 */
 export function monthBirthdays(members: MemberDetail[], today: Date): BirthdayEntry[] {
   const month = today.getMonth() + 1
   const entries: BirthdayEntry[] = []

@@ -14,12 +14,10 @@ let lastRandomKeys = new Set<string>()
 export function useAlbumPlayer() {
   const { playlist, currentIndex, playing, playAt, playAlbum, addAlbum, addTrack, isCurrent, isBroken } = useAudioPlayerStore()
 
-  /** 该曲目是否为当前播放条目 */
   function isCurrentTrack(album: MusicAlbum, song: AlbumSong): boolean {
     return isCurrent(trackKey(album, song))
   }
 
-  /** 无音源或已被标记为加载失效 */
   function isBrokenTrack(song: AlbumSong): boolean {
     return !song.url || isBroken(song.url)
   }
@@ -53,7 +51,6 @@ export function useAlbumPlayer() {
     return true
   }
 
-  /** 整张专辑追加进播放列表；队列原本为空时自动开始播放 */
   function queueWholeAlbum(album: MusicAlbum) {
     const firstAdded = addAlbum(toTracks(album))
     if (firstAdded === -1) {
@@ -80,7 +77,6 @@ export function useAlbumPlayer() {
     playAt(addTrack(toTrack(album, song)))
   }
 
-  /** 单曲加入播放列表；队列原本为空时自动播放该曲 */
   function addSingle(album: MusicAlbum, song: AlbumSong) {
     if (!song.url) {
       return

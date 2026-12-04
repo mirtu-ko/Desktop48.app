@@ -35,11 +35,9 @@ export interface RefreshOptions {
 }
 
 /**
- * 分页列表通用逻辑（Lives / Playbacks / Shows 三页共用）：
- * - 列表 / 游标 / loading / noMore 四件套
- * - 请求序号丢弃过期响应，避免刷新与滚动并发导致数据错乱
- * - 去重追加 + 触底加载（useLoadMore）
- * - 刷新重置（refresh）、软刷新（softRefresh）、回顶刷新（refreshFromTop）与仅重置（reset）
+ * 分页列表通用逻辑（Lives / Playbacks / Shows 三页共用）：列表 / 游标 / loading / noMore 四件套、
+ * 请求序号丢弃过期响应（避免刷新与滚动并发导致数据错乱）、去重追加 + 触底加载（useLoadMore），
+ * 以及 refresh / softRefresh / refreshFromTop / reset 四种刷新路径。
  */
 export function usePagedList<TIn, TOut extends TIn = TIn>({
   loadPage,
@@ -53,12 +51,10 @@ export function usePagedList<TIn, TOut extends TIn = TIn>({
   const listNext = ref('0')
   const loading = ref(false)
   const noMore = ref(false)
-  /** 最近一次加载是否失败：useLoadMore 的“不足一屏自动补拉”据此终止，避免失败后无限重试 */
   const loadFailed = ref(false)
 
   const disabled = computed(() => loading.value || noMore.value)
 
-  // 列表请求序号，用于丢弃过期响应，避免刷新/滚动并发时数据错乱
   let listRequestId = 0
 
   /**
@@ -80,7 +76,6 @@ export function usePagedList<TIn, TOut extends TIn = TIn>({
       return null
     if (processItem) {
       const enriched = await Promise.all(result.map((item, index) => processItem(item, index)))
-      // 返回新对象的条目用它替换自身；返回 undefined 的条目沿用原对象
       result = result.map((item, index) => (enriched[index] ?? item) as TIn)
     }
     if (requestId !== listRequestId)
@@ -148,14 +143,12 @@ export function usePagedList<TIn, TOut extends TIn = TIn>({
     }
   }
 
-  // 统一的触底加载：直播 / 回放 / 公演共用同一套交互逻辑
   const { onInfiniteScroll } = useLoadMore({
     load: getList,
     disabled,
     scrollbarRef,
   })
 
-  /** 仅重置列表状态，不发起请求（多列表联动的刷新序列里使用） */
   function reset() {
     list.value = []
     listNext.value = '0'
@@ -203,20 +196,20 @@ export function usePagedList<TIn, TOut extends TIn = TIn>({
   }
 
   return {
-    list, // 列表数据
-    listNext, // 分页游标
-    loading, // 加载状态
-    noMore, // 是否没有更多数据
-    disabled, // 是否禁用加载更多
+    list,
+    listNext,
+    loading,
+    noMore,
+    disabled,
     /** 最近一次加载是否失败：供 useLoadMore 终止自动补拉，也供调用方判断是否展示重试入口 */
     loadFailed,
-    scrollbarRef, // 滚动条引用
-    onInfiniteScroll, // 触底加载事件
-    getList, // 分页加载函数
+    scrollbarRef,
+    onInfiniteScroll,
+    getList,
     reset, // 仅重置列表状态，不发起请求（多列表联动的刷新序列里使用）
-    refresh, // 刷新重置后拉取第一页
+    refresh, // 重置后拉取第一页
     softRefresh, // 保留旧列表的刷新：成功整体替换，失败原样保留
-    refreshFromTop, // 回顶 + 刷新重置（手动刷新 / 双击回顶手势）
+    refreshFromTop, // 回顶 + 刷新（手动刷新 / 双击回顶手势）
   }
 }
 

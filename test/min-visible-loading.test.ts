@@ -69,7 +69,7 @@ describe('useMinVisibleLoading', () => {
     loading.value = true
     await nextTick()
     vi.advanceTimersByTime(600)
-    // 原定 500ms 后的收起已被取消，否则这里会看到「灭一下又亮」
+    // 原定 600ms（默认 minMs）后的收起已被取消，否则这里会看到「灭一下又亮」
     expect(visible.value).toBe(true)
 
     // 这一轮已亮满时长，落下即熄

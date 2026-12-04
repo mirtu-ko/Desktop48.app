@@ -3,7 +3,7 @@ import { Download } from '@element-plus/icons-vue'
 import useTasksStore from '@renderer/stores/tasks'
 import { computed } from 'vue'
 
-/** 右下角常驻下载入口：任务中心卡片的唯一入口，角标显示进行中的任务数（含正在启动） */
+/** 右下角常驻下载入口：任务中心唯一入口，角标为进行中任务数（含正在启动） */
 const emit = defineEmits<{ open: [] }>()
 
 const { downloadTasks, recordTasks } = useTasksStore()
@@ -71,7 +71,7 @@ const runningCount = computed(
   }
 }
 
-/* 运行中任务角标：白环把它从绿色按钮上剥离出来 */
+/* 角标：白环把它从按钮上剥离出来 */
 .entry-badge {
   position: absolute;
   top: -4px;

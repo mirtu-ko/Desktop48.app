@@ -356,9 +356,7 @@ describe('紧凑档布局不变量', () => {
   })
 
   /* 高度轴改成连续后，两端的取值就是唯一还钉得住的东西：
-   * 641 高必须逐像素等于原紧凑档，900 高必须逐像素等于基准档（step = 1）。
-   * 900 以上不停在这里，而是按同一斜率续长到 $growth 倍——这个倍数只在 _fluid.scss 一处。
-   * 声明里除 fluid() 之外不允许出现别的数值，否则这条轴又断了。 */
+   * 641 高必须逐像素等于原紧凑档，900 高必须逐像素等于基准档（step = 1）。 */
   it('高度轴曲线两端仍落在原档位值上', () => {
     const vars = declarations()
     const step = /^calc\(\(100vh - (\d+)px\) \/ (\d+)\)$/.exec(vars.get('--vh-step') ?? '')
@@ -429,9 +427,8 @@ describe('紧凑档布局不变量', () => {
 })
 
 describe('独立播放窗浮层尺寸轴', () => {
-  /* 播放窗（独立 BrowserWindow）的浮层按本窗窗口宽插值，与主窗口的高度轴互不相干。
-   * 两端不许相等：写成固定值就等于把这条轴拔了，而浮层只是看起来「没那么大」不报错，
-   * 靠肉眼很难发现，故在此钉住。 */
+  /* 播放窗浮层按本窗窗口宽插值，与主窗口的高度轴互不相干。两端不许相等：
+   * 写成固定值等于拔掉这条轴，浮层只会「没那么大」而不报错，靠肉眼很难发现。 */
   const FP_TOKENS = [
     '--fp-btn',
     '--fp-capsule-btn',
@@ -454,8 +451,7 @@ describe('独立播放窗浮层尺寸轴', () => {
     expect(floor).toBe(320)
     expect(floor + span).toBe(900)
 
-    /* 只认 fp(下限, 基准值) 这一种写法：续长的上限由 _fluid.scss 的 $growth 统一推出，
-     * 手写 clamp 就得自己手算第三参数，大屏放宽时漏一处不会报错、只表现为「这块没变大」。 */
+    /* 只认 fp(下限, 基准值)：续长上限由 $growth 统一推出，手写 clamp 要自己算第三参数、漏一处不报错 */
     const call = /^#\{fp\(([\d.]+)px, ([\d.]+)px\)\}$/
     for (const name of FP_TOKENS) {
       const raw = vars.get(name) ?? ''
@@ -489,8 +485,7 @@ describe('独立播放窗浮层尺寸轴', () => {
     expect(pinned).toEqual([])
   })
 
-  /* 栏高是唯一跨进程的尺寸：CSS 决定渲染层实际条高，主进程 floatBarHeight() 决定
-   * 窗口总高，两边漂了不会报错，只表现为视频区比预期高/矮几像素。 */
+  /* 栏高是唯一跨进程的尺寸：CSS 定条高、主进程 floatBarHeight() 定窗口总高，漂了不报错、只差几像素 */
   it('浮窗标题栏高度与主进程 floatBarHeight 同一条曲线', () => {
     const vue = read('components/floats/FloatWindowApp.vue')
     expect(vue).toMatch(/height:\s*var\(--bar-h\)/)

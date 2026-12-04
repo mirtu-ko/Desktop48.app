@@ -5,7 +5,7 @@ import { sortMembers } from '@renderer/utils/member-sort'
 import { normalizeKeyword } from '@renderer/utils/text-highlight'
 import Tools from '@renderer/utils/tools'
 
-/** 成员列表的命中判定 + 分区组织（纯函数，可脱离 Electron 单测）。分区内部排序见 utils/member-sort.ts */
+/** 成员列表的命中判定 + 分区组织（纯函数）。分区内部排序见 utils/member-sort.ts */
 
 export interface MemberSection {
   /** 分区标识（团体 + 队伍 / 状态分区名） */
@@ -15,14 +15,13 @@ export interface MemberSection {
   teamBadge: string
   /** 分区标题主题色：跟随队伍 teamColor；暂休/退团走弱化灰变体 */
   accent?: string
-  /** 分团官方 logo；查不到所属团体的走 Constants.GroupLogoFallback，故必有值 */
+  /** 分团官方 logo；查不到团体时走 Constants.GroupLogoFallback，故必有值 */
   groupLogo: string
-  /** 暂休 / 退团分区：整块退成中性灰，不与在团队伍抢注意力 */
   muted?: boolean
   members: MemberDetail[]
 }
 
-/** 命中判定：姓名 / 昵称 / 拼音缩写任一包含关键词即命中；成员 ID 仅作为隐藏检索条件，不显示在搜索提示里 */
+/** 命中判定：姓名 / 昵称 / 拼音缩写任一包含关键词即命中；成员 ID 只做隐藏检索条件 */
 export function memberMatches(member: MemberDetail, keyword: string): boolean {
   const kw = normalizeKeyword(keyword)
   if (!kw)
@@ -31,7 +30,7 @@ export function memberMatches(member: MemberDetail, keyword: string): boolean {
     .some(field => String(field ?? '').toLowerCase().includes(kw))
 }
 
-/** 按队伍分区：入参已按树的顺序（团体 → teamSort）排好，用 Map 保住首现顺序；徽章缺失时用分团 logo 兜底 */
+/** 按队伍分区：入参已按树的顺序排好，用 Map 保住首现顺序；徽章缺失时用分团 logo 兜底 */
 export function groupByTeam(list: MemberDetail[], withGroup: boolean): MemberSection[] {
   const sections = new Map<string, MemberSection>()
   const groupLogoOf = (member: MemberDetail) =>
@@ -56,7 +55,7 @@ export function groupByTeam(list: MemberDetail[], withGroup: boolean): MemberSec
   return [...sections.values()]
 }
 
-/** 先分组后排序：分组在未排序的列表上做，分区顺序不随排序口径变化（先排后分会整页重排） */
+/** 先分组后排序：分区顺序不随排序口径变化（先排后分会整页重排） */
 export function buildSections(list: MemberDetail[], withGroup: boolean, sortKey: SortKey): MemberSection[] {
   const grouped = groupByTeam(list, withGroup)
   for (const section of grouped)
@@ -64,7 +63,7 @@ export function buildSections(list: MemberDetail[], withGroup: boolean, sortKey:
   return grouped
 }
 
-/** 卡片 key：兼任记录用兼职档案主键（加前缀，避免数值上与别的 userId 相撞），其余用 userId / sid */
+/** 卡片 key：兼任记录用兼职档案主键（加前缀免得与 userId 数值相撞），其余用 userId / sid */
 export function memberCardKey(member: MemberDetail): string | number {
   if (member.adjunctId !== undefined)
     return `adjunct-${member.adjunctId}`

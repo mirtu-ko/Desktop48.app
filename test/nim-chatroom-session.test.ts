@@ -161,7 +161,6 @@ describe('nim-chatroom / 会话消费', () => {
     await client.connect()
     expect(sessions).toHaveLength(1)
 
-    // 旧会话断开 → 退避后重建，当前会话换成新的
     sessions[0].simulateClose()
     await vi.advanceTimersByTimeAsync(2000)
     expect(sessions).toHaveLength(2)
@@ -254,7 +253,6 @@ describe('nim-chatroom / 发送弹幕', () => {
     const request = sessions[0].requests[0]
     expect([request.serviceId, request.commandId]).toEqual([13, 6])
     const extension = JSON.parse(text(decodeProperties(request.body).get(4)))
-    // 正文去掉首尾空白后再发
     expect(extension.text).toBe('晚上好')
     expect(extension.sourceId).toBe('888')
   })

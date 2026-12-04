@@ -2,11 +2,8 @@ import Apis from '@renderer/services/apis'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
- * apis.request 的瞬时失败重试。
- *
- * 背景（2026-09-13 实测）：pocketapi 的 getLiveOne 会随机返回
- * `{status:1017, success:false, message:'参数错误'}`，同一份 body 约 1/3 命中，
- * 与参数/频率/并发无关。旧实现直接上抛 → 轮询弹红条、resumeLive 误判「直播不存在」关窗。
+ * apis.request 的瞬时失败重试。1017 是 pocketapi 的随机瞬时失败（2026-09-13 实测：同一份 body 约 1/3 命中，
+ * 与参数/频率/并发无关）。不重试的后果：轮询弹红条、resumeLive 误判「直播不存在」关窗。
  */
 const { messageMock } = vi.hoisted(() => ({ messageMock: vi.fn() }))
 vi.mock('element-plus', () => ({ ElMessage: { error: messageMock } }))
@@ -16,7 +13,7 @@ vi.mock('@renderer/utils/debug', () => ({ debugLog: vi.fn() }))
 interface NetResult { body?: string, status?: number, error?: Error }
 
 /**
- * 顺序消费预设的响应；用完后沿用最后一个，方便断言"调用了几次"。
+ * 顺序消费预设响应，用完后沿用最后一个，便于断言调用次数；
  * 回包形状对齐 preload 契约：状态码与正文分开，非 2xx 由 request.ts 判成 HttpError。
  */
 function stubNet(results: NetResult[]) {
@@ -52,7 +49,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-/** 等重试的退避定时器走完（400/800/1200ms）：先让出微任务排到定时器，再推进假时钟 */
+/** 等退避定时器走完（400/800/1200ms）：先让微任务排到定时器，再推进假时钟 */
 async function settleRetries() {
   for (let i = 0; i < 8; i++) {
     for (let j = 0; j < 20; j++)

@@ -83,7 +83,6 @@ function scheduleCloseRate() {
   }, 220)
 }
 
-/** 点击倍速钮循环切换到下一档 */
 function cyclePlaybackRate() {
   if (!props.playbackRates.length)
     return
@@ -325,7 +324,6 @@ function timeText(): string {
       </div>
     </div>
 
-    <!-- 音量：点喇叭切静音，悬停浮出滑块，滚轮可微调 -->
     <div
       class="mini-volume"
       @pointerenter="openVolume"

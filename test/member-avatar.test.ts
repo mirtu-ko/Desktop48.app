@@ -8,7 +8,7 @@ import { nextTick } from 'vue'
 
 /**
  * MemberAvatar 行为契约。项目无 DOM 环境：用 @vue/compiler-sfc 现场编译 SFC，
- * 再用 vue 的 createRenderer 建一个记录结构的虚拟渲染器（响应式与定时器都是真实的）。
+ * 再用 vue 的 createRenderer 建一个记录结构的虚拟渲染器（响应式是真实的，定时器用 fake timers 推进）。
  */
 const sfcPath = fileURLToPath(new URL('../src/renderer/src/components/ui/MemberAvatar.vue', import.meta.url))
 
@@ -41,7 +41,7 @@ function loadMemberAvatar(): Component {
   if (errors.length)
     throw errors[0]
 
-  // inlineTemplate：模板变量走 __props 而非 ctx，分离编译时 setup 绑定不会暴露到渲染函数
+  // inlineTemplate：渲染函数用闭包取 setup 绑定；产物带 (__props: any, ...) 签名，需单独擦类型
   const code = compileScript(descriptor, { id: 'member-avatar', genDefaultAs: '__sfc__', inlineTemplate: true }).content
   return evaluate(code).__sfc__ as Component
 }
@@ -169,7 +169,6 @@ function stateOf(app: ReturnType<typeof mount>['app']) {
   }
 }
 
-/** 当前 img 的 src，无 img 为 null */
 function imgSrc(container: MiniNode): string | null {
   return find(container, 'img')?.props.src ?? null
 }

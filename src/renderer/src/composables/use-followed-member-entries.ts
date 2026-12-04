@@ -1,11 +1,8 @@
 /**
  * 关注名单 → 展示条目（昵称 / 头像 / 队色 / 在团状态）。
- *
- * 关注名单本身只持久化 userId（见 common/member-flags），头像与队色要经成员名录反查；
- * 名单里混着的官方号（袋王 / 各团官方号）不在成员名录里，回退 officialInfo ——
- * 与房间页左列同一口径（见 composables/use-pocket-rooms.ts）。
- *
- * 反查失败时按名单里的 realName 兜底：宁可少一张头像，也不要整条消失。
+ * 名单只持久化 userId（见 common/member-flags），头像与队色需经成员名录反查；官方号不在名录里，
+ * 回退 officialInfo——与房间页左列同一口径（见 composables/use-pocket-rooms.ts）。
+ * 反查失败按名单里的 realName 兜底：宁可少一张头像，也不要整条消失。
  */
 import type { MemberFlag } from '@common/member-flags'
 import { useActiveFollows } from '@renderer/composables/use-pocket-follow'
@@ -23,8 +20,8 @@ export interface FollowedMemberEntry {
   /** 队色（带 # 的 CSS 颜色），空串表示无队色 */
   color: string
   /**
-   * 现役在团：有房间、能出回放的那批。快速筛选条默认只展示它们，
-   * 暂休 / 退团 / 荣誉毕业生收在折叠区（判据同成员页「在团」口径）。
+   * 现役在团：有房间、能出回放的那批。快速筛选条默认只展示它们，暂休 / 退团 / 荣誉毕业生收在折叠区
+   * （判据同成员页「在团」口径）。
    */
   active: boolean
   /** 非现役时的状态文案（暂休 / 退团 / 荣誉毕业生），用于折叠区的悬浮说明 */
@@ -32,10 +29,8 @@ export interface FollowedMemberEntry {
 }
 
 /**
- * 跟随关注名单派生的展示条目。
- *
- * 名单加载由消费方负责（回放页挂载时调 refreshFollowedMembers）；
- * 这里只跟随名单变化重算，关注 / 取关后头像条自动增删。
+ * 跟随关注名单派生的展示条目：关注 / 取关后头像条自动增删。
+ * 名单加载由消费方负责，这里只跟随变化重算，不发请求。
  */
 export function useFollowedMemberEntries() {
   const { followedMembers } = useActiveFollows()
@@ -55,8 +50,7 @@ export function useFollowedMemberEntries() {
       name: member?.realName || member?.nickname || official?.name || item.realName || `口袋用户 ${userId}`,
       avatar: member?.avatar || official?.avatar || '',
       color: Tools.toHex(member?.ringColor || member?.teamColor || item.teamColor),
-      // 名录查不到（官方号 / 反查失败）按在役处理：宁可多显示一条，
-      // 也不要因为一次失败的请求把用户关注的人悄悄藏进折叠区
+      // 名录查不到（官方号 / 反查失败）按在役处理：宁可多显示一条，也不要因一次失败的请求把人悄悄藏进折叠区
       active: !member || (!honorary && member.status === Constants.MemberStatus.Active),
       statusLabel: !member
         ? ''

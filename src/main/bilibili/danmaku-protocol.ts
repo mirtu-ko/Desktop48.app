@@ -1,6 +1,5 @@
 /**
- * B 站直播弹幕的二进制包协议（web 端 /sub 长连接）。全部纯函数，不碰网络 / IPC / 日志。
- * 协议未公开且变过版，故拆包与字段提取单独隔离，变更时只改这里。
+ * B 站直播弹幕的二进制包协议（web 端 /sub 长连接）；全部纯函数，协议未公开且变过版故单独隔离。
  */
 import type { DanmakuEmote, DanmakuEmoteMap, LiveDanmaku } from '@common/live-danmaku'
 import { Buffer } from 'node:buffer'
@@ -14,13 +13,12 @@ export const DANMAKU_OP_HEARTBEAT = 2
 export const DANMAKU_OP_MESSAGE = 5
 export const DANMAKU_OP_AUTH = 7
 
-/** 心跳包正文是这段固定字符串（不是 JSON，服务端只做非空校验） */
+/** 心跳正文是这段固定字符串（不是 JSON，服务端只做非空校验） */
 export const DANMAKU_HEARTBEAT_BODY = '[object Object]'
 
 /** 鉴权时请求的协议版本：3 = 正文为 brotli 压缩 */
 export const DANMAKU_PROTOVER = 3
 
-/** 压缩正文的协议版本 */
 const DEFLATE_PROTOVER = 2
 const BROTLI_PROTOVER = 3
 
@@ -30,7 +28,7 @@ export interface DanmakuPacket {
   body: unknown
 }
 
-/** 组装一个发往服务端的包（正文恒为未压缩的 JSON 文本） */
+/** 组装发往服务端的包（正文为未压缩 JSON 文本） */
 export function packDanmakuPacket(body: string, op: number): Buffer {
   const bodyBuffer = Buffer.from(body, 'utf8')
   const header = Buffer.alloc(PACKET_HEADER_SIZE)
@@ -42,7 +40,7 @@ export function packDanmakuPacket(body: string, op: number): Buffer {
   return Buffer.concat([header, bodyBuffer])
 }
 
-/** 鉴权包正文。uid 恒为 0（未登录）；buvid 必须非空，留空会被服务端降级到稀疏通道 */
+/** 鉴权包正文。uid 恒为 0（未登录）；buvid 留空会被降级（见 buvid.ts） */
 export function buildDanmakuAuthBody(roomId: number, token: string, buvid: string): string {
   return JSON.stringify({
     uid: 0,
@@ -55,7 +53,6 @@ export function buildDanmakuAuthBody(roomId: number, token: string, buvid: strin
   })
 }
 
-/** 拆出缓冲区里的全部包（含压缩包展开后的内层包） */
 export function unpackDanmakuPackets(buffer: Buffer): DanmakuPacket[] {
   const packets: DanmakuPacket[] = []
   appendPackets(buffer, packets)
@@ -63,8 +60,8 @@ export function unpackDanmakuPackets(buffer: Buffer): DanmakuPacket[] {
 }
 
 /**
- * 一个 TCP 帧里可能拼着多个包，压缩包的正文里还嵌着一层包，故按包头长度循环 + 递归展开。
- * 长度字段不自洽（半包 / 脏数据）时立即停止：继续按错误偏移读会切出一串垃圾包。
+ * TCP 帧里可能拼着多个包，压缩包正文还嵌一层包，故按包头长度循环 + 递归展开；长度字段
+ * 不自洽（半包 / 脏数据）立即停止，避免切出一串垃圾包。
  */
 function appendPackets(buffer: Buffer, out: DanmakuPacket[]): void {
   let offset = 0
@@ -114,8 +111,8 @@ function parseJsonBody(body: Buffer): unknown {
 }
 
 /**
- * 从消息正文里取出弹幕；正文可能是单个对象或对象数组。
- * 非 DANMU_MSG 一律丢弃：进场 / 人气 / 榜单格式各异，部分还是 base64 protobuf。
+ * 从消息正文里取出弹幕；可能是单个对象或对象数组。非 DANMU_MSG 一律丢弃：进场 / 人气 / 榜单
+ * 格式各异，部分还是 base64 protobuf。
  */
 export function extractDanmakuList(payload: unknown): LiveDanmaku[] {
   const items = Array.isArray(payload) ? payload : [payload]
@@ -149,13 +146,12 @@ function extractDanmaku(item: unknown): LiveDanmaku | null {
   return emots ? { text, username, emots } : { text, username }
 }
 
-/** 表情尺寸缺省值：协议里恒为 20×20，字段缺失时按正方形兜底 */
+/** 表情尺寸缺省值：协议恒为 20×20，缺失时按正方形兜底 */
 const EMOTE_FALLBACK_SIZE = 20
 
 /**
- * 取本条弹幕用到的表情。两个来源：普通表情在 info[0][15].extra 的 emots（键即占位符），
- * 粉丝装扮 / 大表情在 info[0][13]（单条，名字藏在 emoticon_unique 的方括号里）。
- * 取不到一律返回 undefined —— 渲染层据此保持纯文本，不做任何猜测。
+ * 取本条弹幕的表情：普通表情在 info[0][15].extra.emots（键即占位符），粉丝装扮 / 大表情在
+ * info[0][13]（名字藏在 emoticon_unique 的方括号里）。取不到返回 undefined，渲染层保持纯文本。
  */
 function extractEmotes(meta: unknown, content: string): DanmakuEmoteMap | undefined {
   if (!Array.isArray(meta))
@@ -185,7 +181,7 @@ function extractEmotes(meta: unknown, content: string): DanmakuEmoteMap | undefi
   return Object.keys(emots).length > 0 ? emots : undefined
 }
 
-/** 字段可能是对象，也可能是字符串化 JSON（B 站两种都下发过）；解析不出对象返回 null */
+/** 字段可能是对象或字符串化 JSON（两种都下发过）；解析不出返回 null */
 function parseJsonObject(value: unknown): Record<string, unknown> | null {
   if (typeof value === 'string') {
     try {
@@ -203,7 +199,7 @@ function toEmote(value: unknown): DanmakuEmote | undefined {
   const raw = value as { url?: unknown, width?: unknown, height?: unknown } | null | undefined
   if (typeof raw?.url !== 'string' || !raw.url)
     return undefined
-  // 协议下发的是 http，统一升级：渲染层在 file:// 下加载 http 图片会被混合内容拦
+  // 协议下发 http，统一升级：file:// 下加载 http 图片会被混合内容拦
   return {
     url: raw.url.replace(/^http:\/\//, 'https://'),
     width: emoteSize(raw.width),
@@ -215,7 +211,7 @@ function emoteSize(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : EMOTE_FALLBACK_SIZE
 }
 
-/** 取正文里各条消息的主指令名（诊断用）：弹幕数对不上网页时，靠它分清「没发」与「没认」 */
+/** 取各条消息主指令名（诊断用）：弹幕数对不上网页时，分清「没发」与「没认」 */
 export function listMessageCommands(payload: unknown): string[] {
   const items = Array.isArray(payload) ? payload : [payload]
   const names: string[] = []

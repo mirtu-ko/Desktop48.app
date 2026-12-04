@@ -29,16 +29,14 @@ const photos = computed(() =>
 )
 
 /**
- * 「小图」过滤开关：一键隐藏短边小于 SMALL_IMAGE_MIN_SIDE 的表情 / 贴纸类小图。
- * 只作用于相册展示与预览范围；批量下载仍走弹窗里自带的过滤项，互不影响。
- * 尺寸无从判定的图片保留展示（与下载链路「未知不误滤」同口径）。开关是浏览偏好，跨房间保持。
+ * 「小图」过滤开关：隐藏短边小于 SMALL_IMAGE_MIN_SIDE 的表情 / 贴纸类小图，只作用于相册展示与预览范围；
+ * 批量下载走弹窗里自带的过滤项，互不影响。尺寸无从判定的保留展示（未知不误滤）。开关是浏览偏好，跨房间保持。
  */
 const hideSmall = ref(false)
 
 /**
- * 实测尺寸缓存（url → 原始宽高）：表情（EXPRESSIMAGE）与部分图片消息不带宽高，
- * 归一层落成 0×0；光凭消息尺寸会永远判不出小图（点击过滤看似无效），
- * 故缩略图加载完成后用自然尺寸（naturalWidth，不受 CSS 缩放影响）兜底。
+ * 实测尺寸缓存（url → 原始宽高）：表情（EXPRESSIMAGE）与部分图片消息不带宽高，归一层落成 0×0，
+ * 光凭消息尺寸永远判不出小图（点击过滤看似无效），故缩略图加载后用自然尺寸兜底。
  */
 const measuredSizes = reactive<Record<string, { width: number, height: number }>>({})
 
@@ -47,7 +45,6 @@ function recordMeasuredSize(url: string, width: number, height: number): void {
     measuredSizes[url] = { width, height }
 }
 
-/** 缩略图加载完成：记下自然尺寸供过滤判定兜底 */
 function onPhotoLoad(event: Event, photo: { url: string }): void {
   const img = event.target as HTMLImageElement | null
   if (img)
@@ -67,9 +64,7 @@ function isSmallPhoto(photo: { url: string, width: number, height: number }): bo
 }
 
 /** 当前展示的图片（时间序）：过滤开启时剔除小图。
- * 成员没变时复用旧引用：实测尺寸是逐张到达的，若每来一张就产出新数组，
- * urls / 预览下标表 / 整个网格会跟着空转重渲染；Vue 3.4+ 的 computed 只在值变时
- * 通知下游，稳定引用即可把重渲染压到「真有小图被滤掉」的时刻。
+ * 成员没变时复用旧引用：实测尺寸是逐张到达的，每次产出新数组会让 urls / 预览下标表 / 网格空转重渲染。
  */
 let visibleCache: typeof photos.value | null = null
 const visiblePhotos = computed(() => {
@@ -89,14 +84,12 @@ const visiblePhotos = computed(() => {
 /** 被隐藏的小图张数：计数徽标与提示文案用（未开启过滤时为 0） */
 const hiddenCount = computed(() => photos.value.length - visiblePhotos.value.length)
 
-/** 计数徽标：过滤中显示「可见/总数」，否则只显示总数 */
 const albumCountText = computed(() =>
   hiddenCount.value
     ? `${visiblePhotos.value.length}/${photos.value.length}`
     : String(photos.value.length),
 )
 
-/** 过滤按钮提示：说清阈值与当前隐藏量，开 / 关两种状态文案不同 */
 const filterToggleTitle = computed(() =>
   hideSmall.value
     ? `显示全部图片（已隐藏 ${hiddenCount.value} 张小图）`
@@ -111,9 +104,8 @@ const nameMetas = computed(() =>
 )
 
 /**
- * 图片 id → 预览列表下标（对齐 Rooms.vue 的 messageImageIndex 模式）。
- * 不能按 URL 反查：同一张图被转发两次时 indexOf 恒指第一张；
- * 收成 computed Map 而非模板里逐项 findIndex——那是每次渲染 O(N²)。
+ * 图片 id → 预览列表下标（对齐 Rooms.vue 的 messageImageIndex 模式）。不能按 URL 反查：同一张图被转发两次时
+ * indexOf 恒指第一张；收成 Map 而非模板里逐项 findIndex——那是每次渲染 O(N²)。
  */
 const photoPreviewIndex = computed(() => {
   const map = new Map<string, number>()
@@ -220,7 +212,6 @@ async function downloadAll() {
       相册
       <span v-if="photos.length" class="album-count">{{ albumCountText }}</span>
       <div class="album-actions">
-        <!-- 小图过滤开关：一键隐藏 / 恢复表情贴纸类小图，只影响展示与预览范围 -->
         <button
           type="button"
           class="album-action"
@@ -314,7 +305,6 @@ async function downloadAll() {
   background: var(--el-fill-color);
 }
 
-/* 头部动作区：过滤开关 + 下载，统一推到右侧 */
 .album-actions {
   display: inline-flex;
   align-items: center;

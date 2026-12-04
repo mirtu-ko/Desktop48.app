@@ -10,11 +10,9 @@ import {
 } from '../src/main/pocket48/client-profile'
 
 /**
- * 客户端身份唯一来源：字段值是与真实客户端对齐过的契约（换值 = 换伪装身份，需重跑
- * D:/DEV/48/probe-profile.mjs 的多接口 A/B），故这里按精确值断言，不做模糊匹配。
- *
- * 设备 ID 现在落盘（userData/pocket48-device.json），落盘目录指向临时目录；
- * 「跨会话复用」用 vi.resetModules 重新加载模块模拟重启。
+ * client-profile.ts 的客户端身份：字段值对齐真实客户端（换值 = 换伪装身份，需重跑
+ * D:/DEV/48/probe-profile.mjs 的多接口 A/B），故按精确值断言。
+ * 设备 ID 落盘 userData/pocket48-device.json（此处指向临时目录），重启用 resetModules 模拟。
  */
 let tmpUserData = ''
 
@@ -35,7 +33,7 @@ afterEach(() => {
   fs.rmSync(tmpUserData, { recursive: true, force: true })
 })
 
-/** 设备 ID 的持久化文件（与 client-profile.ts 里的文件名一致） */
+/** 持久化文件（文件名须与 client-profile.ts 一致） */
 function deviceFilePath(): string {
   return path.join(tmpUserData, 'pocket48-device.json')
 }

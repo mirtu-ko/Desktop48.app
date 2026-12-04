@@ -91,7 +91,6 @@ describe('usePagedLiveList 屏蔽成员过滤', () => {
     await list.getList()
     expect(list.list.value).toEqual([])
 
-    // 屏蔽解除只改 store 一份数据，下一页立刻反映，无需重新请求接口
     blockedIds = []
     await store.refreshBlockedMembers()
     await list.getList()
@@ -129,7 +128,7 @@ describe('enrichLiveItem（列表条目展示信息补全）', () => {
     expect(view.cover).toEqual(['https://source.48.cn/cover/a.jpg', 'https://source.48.cn/cover/b.jpg'])
     expect(view.date).toBe('2026-09-05 02:03:04')
     expect(view.member).toEqual({ userId: 1, realName: '成员一', teamColor: '#f00' })
-    // teamLogo 不再被归一化：卡片队伍徽章走 member.teamName，改它只会让接口模型失真
+    // teamLogo 保持原值：卡片队伍徽章走 member.teamName，改写它只会让接口模型失真
     expect(view.userInfo.teamLogo).toBe('/team/logo.png')
     // 入参是接口 payload，不得被塞进派生字段
     expect(item).not.toHaveProperty('cover')
@@ -212,7 +211,6 @@ describe('enrichLiveItem（列表条目展示信息补全）', () => {
     const entry = list.list.value[0]
     expect(entry.cover).toEqual(['https://source.48.cn/a.jpg'])
     expect(entry.member).toEqual({ userId: 1, realName: '成员一', teamColor: '#f00' })
-    // 列表里存的是补全后的新对象，不是接口原对象
     expect(entry).not.toBe(raw)
   })
 
@@ -236,12 +234,10 @@ describe('enrichLiveItem（列表条目展示信息补全）', () => {
 })
 
 /**
- * 首灌保证（回归）：名单 store 是模块级单例，启动后若直奔直播页、从未访问过
- * 成员页 / 设置页，它仍是初始空名单 —— 此时直接过滤等于放行全部被屏蔽成员。
- * 过滤链路必须自己保证名单已加载过。
+ * 首灌保证（回归）：名单 store 是模块级单例，启动后直奔直播页时它仍是初始空名单，
+ * 直接过滤等于放行全部被屏蔽成员 —— 过滤链路必须自己保证名单已加载。
  *
- * ⚠️ 用 resetModules 取全新单例来复现"刚启动"状态，会重置整个模块注册表，
- * 故本 describe 必须留在文件末尾，否则会污染后续用例共享的 store 实例。
+ * ⚠️ resetModules 会重置整个模块注册表，本 describe 必须留在文件末尾，否则污染后续用例的 store。
  */
 describe('屏蔽名单首灌（启动后未预加载的场景）', () => {
   it('列表从未预加载也能正确过滤，且首灌只请求一次名单', async () => {

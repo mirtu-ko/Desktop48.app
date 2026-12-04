@@ -1,8 +1,6 @@
 /**
- * 手动更新源（镜像 → GitHub）的取版本逻辑。
- *
- * 只验证「拿到的 JSON / 响应形态怎么变成候选版本」，网络一律替身；
- * 真实可达性不是单测能覆盖的东西。
+ * 手动更新源（镜像 → GitHub）取版本逻辑：只验证「JSON / 响应形态怎么变成候选版本」，
+ * 网络一律替身；真实可达性不是单测能覆盖的。
  */
 import type { Mock } from 'vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'

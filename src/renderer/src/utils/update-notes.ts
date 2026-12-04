@@ -5,9 +5,8 @@ export interface ReleaseNotesPreview {
 }
 
 /**
- * 把 GitHub Release / electron-updater 的 markdown 说明收敛成纯文本预览。
- * 剥掉标题 / 列表 / 链接 / 加粗等标记，并过滤 GitHub 自动追加的
- * `Full Changelog` 汇总行（它只是 compare 链接的文本形式，不会让用户点击）。
+ * 把 GitHub Release / electron-updater 的 markdown 说明收敛成纯文本预览：剥掉标题 / 列表 / 链接 / 加粗
+ * 等标记，并过滤 GitHub 自动追加的 `Full Changelog` 汇总行。
  */
 export function previewReleaseNotes(raw: string, maxLines = 4): ReleaseNotesPreview {
   const lines = raw

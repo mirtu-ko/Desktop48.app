@@ -1,10 +1,7 @@
 /**
- * services/room-channel：大房间频道的渲染层解析缓存。
- *
- * 为什么盯这条：成员详情卡的入口显隐与房间页的临时房间都读它，缓存语义错一次
- * 就是「明明有房间却不给入口」或者「点进去扑空」。核心边界是
- * 「不可判定」（未登录 / 接口故障）与「确认没有大房间」不能混为一谈：
- * 前者一律不许落缓存，否则登录后那个入口再也长不出来。
+ * services/room-channel：渲染层大房间频道解析缓存。成员详情卡入口与房间页临时房间都读它，
+ * 缓存语义一错就「有房间不给入口」或「点进去扑空」：「不可判定」（未登录 / 接口故障）
+ * 一律不落缓存，否则登录后入口再也长不出来。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearRoomChannelCache, resolveMemberRoomChannel } from '../src/renderer/src/services/room-channel'
@@ -35,7 +32,7 @@ vi.mock('@renderer/stores/pocket-auth', async () => {
   }
 })
 
-/** 装一个假主进程频道接口，返回「调用过的 userId」流水 */
+/** 装假主进程频道接口，返回调用流水 */
 function stubChannel(impl: (userId: number) => Promise<{ serverId: string, channelId: string }>) {
   const calls: number[] = []
   vi.stubGlobal('window', {

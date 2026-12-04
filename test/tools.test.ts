@@ -96,7 +96,6 @@ describe('tools.streamPathHandle（一直播 HLS 路径日期重写）', () => {
   it('命中一直播域名时重写路径首段为直播日期', () => {
     expect(Tools.streamPathHandle('https://alcdn.hls.xiaoka.tv/12345/abc/index.m3u8', sept))
       .toBe('https://alcdn.hls.xiaoka.tv/202695/abc/index.m3u8')
-    // 两位数月日直接拼接，不补零
     expect(Tools.streamPathHandle('https://alcdn.hls.xiaoka.tv/12345/abc/index.m3u8', dec))
       .toBe('https://alcdn.hls.xiaoka.tv/20261225/abc/index.m3u8')
   })

@@ -28,8 +28,7 @@ describe('database 预备生本地升格', () => {
     const instance = new Database(dbPath)
     instance.init()
     instance.setMemberTeamPromotion(promotion, owner)
-    // 名单 / 升格的落盘是防抖的（300 ms）：落盘契约是「flush() 后持久化」，
-    // 真实退出流程由 app.ts 的 before-quit 调用 database.flush()
+    // 防抖落盘：测试里必须显式 flush() 才持久化（app.ts 的 before-quit 会替真实退出调用）
     instance.flush()
 
     const restarted = new Database(dbPath)

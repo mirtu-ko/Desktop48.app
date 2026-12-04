@@ -23,14 +23,14 @@ export interface FlvStreamProcessLike {
 }
 
 export interface LiveStreamServerOptions {
-  /** 根据 liveId 创建 FFmpeg 转流进程（由 app.ts 注入，避免与 stream.ts 循环依赖） */
+  /** 按 liveId 创建 FFmpeg 转流进程（由 app.ts 注入，避免与 stream.ts 循环依赖） */
   createFlvStreamProcess: (liveId: string) => FlvStreamProcessLike
-  /** 空闲超时阈值（毫秒）；缺省使用 STREAM_IDLE_TIMEOUT_MS */
+  /** 空闲超时阈值（毫秒）；缺省 STREAM_IDLE_TIMEOUT_MS */
   idleTimeoutMs?: number
 }
 
-// 渲染进程的来源：生产环境从 file:// 加载（Origin 为 'null'），开发环境是 electron-vite 的 dev server。
-// 其余来源（例如系统浏览器里打开的任意网页）一律拒绝，避免本机网页通过 CORS 读走直播流。
+// 只认渲染进程来源（生产 file:// / Origin 'null'，开发 dev server），其余一律拒绝，
+// 避免本机网页经 CORS 读走直播流。
 function isAllowedOrigin(origin: string) {
   if (origin === 'null' || origin.startsWith('file://'))
     return true
@@ -48,9 +48,8 @@ function isAllowedOrigin(origin: string) {
 }
 
 /**
- * 本地 HTTP-FLV 请求处理器（无网络监听副作用，供 startLocalStreamServer 与单测复用）：
- * 1. 把渲染进程要播放的本地地址映射到直播会话
- * 2. 把 FFmpeg 的 stdout 直接作为 HTTP-FLV 响应输出给播放器
+ * 本地 HTTP-FLV 请求处理器（无监听副作用，供 startLocalStreamServer 与单测复用）：把本地地址映射到
+ * 直播会话，再把 FFmpeg stdout 作为 HTTP-FLV 响应输出。
  */
 export function createLiveStreamRequestHandler(options: LiveStreamServerOptions): http.RequestListener {
   const { createFlvStreamProcess, idleTimeoutMs = STREAM_IDLE_TIMEOUT_MS } = options
@@ -60,7 +59,7 @@ export function createLiveStreamRequestHandler(options: LiveStreamServerOptions)
     res.setHeader('Pragma', 'no-cache')
     res.setHeader('Expires', '0')
 
-    // 无 Origin 头的请求（同源导航、非浏览器客户端）不需要 CORS 授权，直接放行。
+    // 无 Origin 头（同源导航、非浏览器客户端）不需要 CORS 授权，直接放行。
     const origin = req.headers.origin
     if (origin) {
       if (!isAllowedOrigin(origin)) {
@@ -104,10 +103,10 @@ export function createLiveStreamRequestHandler(options: LiveStreamServerOptions)
       debug(`[http-server.ts] 已为 ${liveId} spawn FFmpeg 转流进程, pid=${ffmpeg.pid}`)
       let responseClosed = false
       let hasReceivedData = false
-      // 上游连接还活着但不再吐数据时，FFmpeg 不会退出；由守卫结束响应以触发播放器重连
+      // 上游 TCP 活着但不再吐数据时 FFmpeg 不退出，由守卫结束响应触发播放器重连
       let idleGuard: ReturnType<typeof createStreamIdleGuard> | null = null
 
-      // 浏览器标签切换、播放器销毁或用户关闭页面时，都要尽快结束对应 FFmpeg。
+      // 标签切换、播放器销毁或关闭页面时，尽快结束对应 FFmpeg。
       const closeResponse = () => {
         if (responseClosed)
           return
@@ -136,7 +135,7 @@ export function createLiveStreamRequestHandler(options: LiveStreamServerOptions)
       res.on('finish', closeResponse)
       req.on('aborted', closeResponse)
 
-      // 先于 pipe 注册：收到首块流数据时再发 200 FLV 头，未出首帧即失败时可返回真实 502/504
+      // 首块流数据到达才发 200 FLV 头；未出首帧即失败才能返回真实 502/504
       ffmpeg.stdout.on('data', () => {
         if (!hasReceivedData) {
           hasReceivedData = true
@@ -155,7 +154,7 @@ export function createLiveStreamRequestHandler(options: LiveStreamServerOptions)
         if (responseClosed)
           return
         debug(`[http-server.ts] ${liveId} 超过 ${idleTimeoutMs}ms 无流数据，结束响应以触发重连`)
-        // 未发出 FLV 头时返回 504；已出流后空结束，复用既有 ended 断流重试链
+        // 未发 FLV 头返回 504；已出流空结束，复用既有 ended 断流重试链
         if (!res.headersSent)
           res.writeHead(504, { 'Content-Type': 'text/plain; charset=utf-8' })
         res.end('')
@@ -185,7 +184,7 @@ export function createLiveStreamRequestHandler(options: LiveStreamServerOptions)
             : 'Stream closed unexpectedly')
         }
         else {
-          // FLV 200 头已发出：不再向二进制流追加纯文本，防止 mpegts 报致命解析错
+          // 200 已发：不再追加纯文本，防止 mpegts 报致命解析错
           res.end('')
         }
         closeResponse()
@@ -203,7 +202,7 @@ export function createLiveStreamRequestHandler(options: LiveStreamServerOptions)
 
 let activeServer: http.Server | null = null
 
-/** 启动主进程本地流媒体服务（按 8080-8090 区间向后退避监听回环地址）；幂等 */
+/** 启动本地流媒体服务（8080-8090 区间退避监听回环地址）；幂等 */
 export function startLocalStreamServer(
   createFlvStreamProcess: LiveStreamServerOptions['createFlvStreamProcess'],
 ): http.Server {
@@ -214,8 +213,8 @@ export function startLocalStreamServer(
   activeServer = server
   let port = STREAM_SERVER_MIN_PORT
 
-  // 上次退出的残留监听或外部程序可能占用端口，按 minPort-maxPort 区间向后退避尝试。
-  // error 监听只注册一次：放进 tryListen 会随重试累积，一次 EADDRINUSE 会被多个监听器各处理一次。
+  // 残留监听或外部程序可能占用端口，按 minPort-maxPort 向后退避；error 监听只注册一次——
+  // 放进 tryListen 会随重试累积，一次 EADDRINUSE 被多个监听器各处理一次。
   const tryListen = () => {
     server.listen(port, STREAM_SERVER_HOST)
   }
@@ -253,7 +252,7 @@ export function startLocalStreamServer(
   return server
 }
 
-/** 应用退出前关闭本地流媒体监听并复位端口状态；幂等 */
+/** 退出前关闭监听并复位端口状态；幂等 */
 export function stopLocalStreamServer(): void {
   if (!activeServer)
     return

@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { decideTaskMerge } from '../src/renderer/src/services/task-runtime'
 
 /**
- * 跨窗任务镜像的并入判据（stores/tasks.ts 的 mergeStartedTask 核心）。
- * 这段逻辑决定「主进程广播的 Started 快照要不要在本窗口补卡片 / 重新对齐」。
+ * 跨窗任务镜像的并入判据（task-runtime.ts 的 decideTaskMerge）：决定主进程广播的
+ * Started 快照要不要在本窗口补卡片 / 重新对齐。
  */
 
 function makeTask(liveId: string, unsubscriberCount: number): TaskState {
@@ -28,8 +28,7 @@ describe('decideTaskMerge', () => {
   })
 
   it('本窗口已结束的任务被重启：有卡片但监听器已清空 → resync（按快照重新对齐）', () => {
-    // startTask 失败 / 任务结束后 cleanupListeners 会清空 unsubscribers，
-    // 此时列表里留着卡片但没人跟踪它，必须重新挂监听器
+    // startTask 失败 / cleanupListeners 会清空 unsubscribers：卡片还在但没人跟踪，必须重挂监听器
     const list = [makeTask('live-1', 0)]
     const decision = decideTaskMerge(list, runningSnapshot)
     expect(decision.action).toBe('resync')

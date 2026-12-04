@@ -4,10 +4,9 @@ import { describe, expect, it } from 'vitest'
 import { buildAdjuncts, mergeMembers } from '../src/renderer/src/utils/member-merge'
 
 /**
- * 用例按真实数据的三种形态构造：
- * - 常规成员：starInfo 有 userId / 头像，allmembers 用 pocket_id 或头像 sid 对应
- * - 同名成员：两个分团各一条（真实数据里的「李想」「陈佳莹」），需要按头像 sid / 分团消歧
- * - 镜像重复：官网对同一人留两条（首次登记的 SNH 体系 + 现属分团，同名同期数）
+ * 用例按真实数据的三种形态构造：常规成员（starInfo 有 userId / 头像，allmembers 用 pocket_id 或头像 sid 对应）、
+ * 同名成员（两个分团各一条，真实数据里的「李想」「陈佳莹」，按头像 sid / 分团消歧）、
+ * 镜像重复（官网对同一人留两条：首次登记的 SNH 体系 + 现属分团，同名同期数）。
  */
 describe('mergeMembers（两数据源合并的纯函数）', () => {
   const tree: MemberTreeLike[] = [
@@ -35,7 +34,7 @@ describe('mergeMembers（两数据源合并的纯函数）', () => {
               fullPhoto2: '',
             },
             { userId: 2, realName: '乙', avatar: 'https://www.snh48.com/images/member/zp_20030.jpg', status: 1 },
-            // 同名成员的另一条：官网那条记录的分团映射不出两侧任一分团，只有头像 sid 能判对
+            // 同名成员「己」的另一条：官网那条记录的分团映射不出两侧任一分团，只有头像 sid 能判对
             { userId: 7, realName: '己', avatar: '', status: 1 },
           ],
         },
@@ -59,7 +58,6 @@ describe('mergeMembers（两数据源合并的纯函数）', () => {
         {
           teamName: 'TEAM HIII',
           teamBadge: '',
-          // 同名成员的另一条：官网那条的 gid 映射不出这个分团，只有头像里的 sid 是线索
           children: [
             { userId: 5, realName: '丙', avatar: 'https://www.snh48.com/images/member/zp_40018.jpg', status: 1 },
             { userId: 8, realName: '己', avatar: 'https://www.snh48.com/images/member/zp_20181.jpg', status: 1 },
@@ -131,7 +129,7 @@ describe('mergeMembers（两数据源合并的纯函数）', () => {
     expect(first.teamBadge).toBe('https://source.48.cn/backstage/sii.png')
     expect(first.teamColor).toBe('90CCEA')
     expect(first.photos).toEqual(['https://source.48.cn/photo/1.jpg'])
-    // 排名 / 经历 / 公司 / 星座 / 身高 / 爱好 只有官网有
+    // 排名 / 经历 / 公司 / 星座 / 身高 只有官网有
     expect(first.ranking).toBe('12')
     expect(first.experience).toContain('加入')
     expect(first.company).toBe('上海丝芭文化传媒集团有限公司')
@@ -213,7 +211,7 @@ describe('mergeMembers（两数据源合并的纯函数）', () => {
 
 /**
  * 兼任成员（starAdjunctInfo）的展示记录：详情一律取本人档案，档案只负责队伍定位。
- * 用例覆盖数据里真实存在的四种形态：正常兼任 / 本人档案暂休 / 无效档案 / 队伍查不到。
+ * 用例覆盖：正常兼任 / 本人档案暂休或缺失 / 无效档案 / 队伍查不到 / 兼任队伍即主队。
  */
 describe('buildAdjuncts（兼任记录 = 本人档案 + 兼任队伍定位）', () => {
   // 主队：SNH48 TEAM SII（队色 90CCEA）；兼任队伍：GNZ48 TEAM G（队色 AAC913）
@@ -251,7 +249,6 @@ describe('buildAdjuncts（兼任记录 = 本人档案 + 兼任队伍定位）', 
           teamName: 'TEAM G',
           value: '402',
           teamBadge: '/backstage/gnz-g.png',
-          // 本人档案是暂休态：兼任有效时仍要出现在在团分区
           children: [{ userId: 4, realName: '丙', avatar: '', teamColor: 'AAC913', status: 2 }],
         },
       ],
@@ -313,7 +310,6 @@ describe('buildAdjuncts（兼任记录 = 本人档案 + 兼任队伍定位）', 
     expect(jia.experience).toBe('2012.10.14 加入')
     expect(jia.company).toBe('上海丝芭文化传媒集团有限公司')
     expect(jia.photos).toEqual(['https://source.48.cn/photo/1.jpg'])
-    // 头像也跟随本人档案，与普通卡片是同一张
     expect(jia.avatar).toBe('https://www.snh48.com/images/member/zp_10001.jpg')
   })
 

@@ -1,7 +1,5 @@
 /**
- * 设置页「关于」组的静态清单：友情链接与参考项目致谢。
- *
- * 纯数据 + 展示辅助，改链接不用碰组件；应用内主题色引用 app.scss 变量。
+ * 设置页「关于」组静态清单：友情链接与参考项目致谢；改链接不用碰组件，主题色引用 app.scss 变量。
  */
 import appIcon from '@renderer/assets/icon.png'
 import Constants from '@renderer/utils/constants'
@@ -13,7 +11,7 @@ export interface FriendLink {
   abbr: string
   color: string
   logo?: string
-  /** 内联品牌 SVG 图形（优先于 abbr 文本磁贴），viewBox 默认 0 0 24 24 */
+  /** 内联品牌 SVG（优先于 abbr 磁贴），viewBox 默认 0 0 24 24 */
   glyph?: string
   glyphBox?: string
 }
@@ -68,7 +66,6 @@ export const referenceProjects: ReferenceProject[] = [
   { name: 'yk1z/yaya_msg', url: 'https://github.com/yk1z/yaya_msg', role: '房间消息' },
 ]
 
-/** 展示链接域名 */
 export function linkHost(url: string): string {
   try {
     return new URL(url).hostname

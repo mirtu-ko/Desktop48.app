@@ -1,36 +1,14 @@
 /**
- * 口袋「房间」页编排层：左侧关注成员房间列表 + 右侧房间消息流。
+ * 口袋「房间」页编排层：左侧关注成员房间列表 + 右侧房间消息流（分层与接口清单见
+ * docs/room-message-pipeline.md，发言与 QChat 协议见 docs/room-message-send.md）。
  *
- * 数据来源（与参考实现 yk1z/yaya_msg 同思路，落地在 desktop48 既有管道上）：
- * - 关注名单：口袋账号关注 ID（friendships/friends/id，只给 ID）∪ 本地关注名单，
- *   成员详情（头像/昵称/队伍）由本地成员目录反查——接口本身不返回这些；
- *   名单里可能混着官方号（袋王 / 各团官方号），它们不在成员名录里，
- *   回退 officialInfo（见 member-directory 的 findOfficialAccount）取真名与头像，
- *   其余口径与成员房间完全一致（同样解析频道、拉预览、计未读、参与排序，不另立档位）；
- *   被屏蔽的成员从这份并集里整体剔除（屏蔽优先，见 loadFollowedIds），
- *   屏蔽名单变化时左列条目就地摘除、右侧消息流一并收起（见 watch(blockedMembers)）；
- * - 房间频道：im/server/jump（starId=成员 userId）解析出 team server + channel，
- *   即口袋 App「房间」tab 里该成员的留言频道。解析不出频道 = 成员没有房间
- *   （含房间已关闭/被回收：同样解析不出频道，一并过滤，进不了列表）；
- *   首灌走批量 IPC（主进程缓存），懒解析/临时房间仍单发；
- * - 房间预览：日常更新来自主进程检测轮广播（pocketUnreadBatch.previews 镜像，见
- *   stores/pocket-unread 的 roomPreviews），首灌与手动刷新仍一次性批量拉取
- *   （im/team/classic/last/message/get，一次请求）；
- * - 首屏：左列每行都要先有频道（解析不出 = 没房间 = 不进列表），所以列表天然被
- *   「关注名单 → 频道解析」按住；上一次成功首灌的列表落 localStorage
- *   （见 utils/room-list-snapshot），冷启动首帧直接渲染，随后由权威结果整体覆盖。
- *   频道解析本身不拆批：占位行会随解析结果整条消失，那比等一秒更难看；
- * - 房间消息：im/team/message/list/{homeowner,all} HTTP 拉取（msgTime 倒序，nextTime 游标翻历史），
- *   对应「只看房主 / 全部消息」两档范围；homeowner 会混入官方系统账号，已过滤。
- *   实时消息走 QChat 长连接（另一套 NIM 协议，见 main/pocket48/nim-qchat.ts）：
- *   进房订阅、收发消息与删除自己，推送（24/11）与 5s 轮询按 msgIdClient 双源去重，
- *   轮询同时是实时链路的兜底（断线 / 未识别类型的消息都靠它补齐）；
- * - 临时房间：成员详情卡底栏入口经 `/rooms?member=<userId>` 带进来的成员，可能不在关注
- *   名单里，只活在本次会话内存中（见 openTemporaryRoom / closeTemporaryRoom），
- *   频道解析缓存见 services/room-channel.ts。
- *
- * 失败一律静默降级：频道解析/消息拉取失败只影响右侧消息区，左侧列表照常可用；
- * 唯一例外是 token 失效（重新登录才能恢复），直接上抛让整页报错。
+ * 本文件只做渲染层编排：名单合并、频道解析、排序与快照水合、消息分页/轮询、
+ * QChat 订阅同步、小房间门禁。口袋接口一律经主进程发出（token 不出主进程）。
+ * 改动前必读的硬约束（细节见各函数处）：
+ * - 消息双链路：QChat 推送 24/11 为主路径，HTTP 轮询兜底（5s；QChat 健康时 30s），
+ *   ACK / 推送 / 轮询三源按 msgIdClient 去重；append 与推送绝不写 historyCursor。
+ * - 左列排序只在未读「浮上来」时重排，读掉未读不抽走当前条目（见 watch(unreadRooms)）。
+ * - 失败一律静默降级（只影响消息区 / 预览）；唯一例外是 token 失效，上抛让整页报错。
  */
 import type { PocketRoomFollowSource } from '@common/pocket-rooms'
 import type { PocketRoomBatch, PocketRoomChannel, PocketRoomGate, PocketRoomLastMessage, PocketRoomPermission, PocketRoomQChatStatus, PocketRoomQuestion, PocketRoomReplyTarget } from '@preload/ipc-contract'
@@ -70,39 +48,35 @@ export interface PocketRoom {
   /** 左列预览：频道最新一条消息文案；空串 = 暂无消息 */
   preview: string
   /**
-   * 预览对应消息时刻（0 = 未知）。批量预览接口不回该字段，实际只用于选中房间轮询的单调比较；
-   * 跨来源（批量 / 轮询）的先后由 refreshRoomPreviews 按来源划分所有权，不靠这个值。
+   * 预览时刻（0 = 未知）。批量预览接口不回该字段，只用于选中房间轮询的单调比较；
+   * 跨来源先后由 refreshRoomPreviews 按来源划分所有权，不靠它。
    */
   previewTime: number
   /** 匹配到的在直播；null = 未开播（房间留言流与直播与否无关，仍可查看） */
   live: LiveListItem | null
   /** 关注来源；临时房间缺省（不属于关注名单） */
   followSource?: PocketRoomFollowSource
-  /**
-   * 临时房间（成员详情卡入口带过来的）：成员不在关注名单里，只活在本次会话内存中，
-   * 不写关注名单、不落盘，撤掉条目即消失。见 openTemporaryRoom。
-   */
+  /** 临时房间（成员详情卡入口带过来，不在关注名单）：只活在本会话内存，不落盘，撤掉即消失 */
   temporary?: boolean
 }
 
 /** 右侧消息区状态 */
 export type PocketRoomChatStatus = 'idle' | 'loading' | 'ready' | 'error'
 
-/** 房间新消息轮询间隔：参考实现通知轮询 2s，这里取 5s 平衡实时性与接口压力 */
+/** 房间新消息轮询间隔（5s）：兼顾实时性与接口压力 */
 const MESSAGE_POLL_MS = 5_000
 /** 同房重选时强制重枚举小房间的最小间隔（同一成员） */
 const SAME_ROOM_RECHECK_MS = 60_000
 /** 昵称排序用的中文 Collator（与 localeCompare(x, 'zh') 同口径，但只构造一次） */
 const zhCollator = new Intl.Collator('zh')
 /**
- * QChat 已订阅且连接正常时的兜底轮询间隔。推送是主路径；轮询只为补断线期间漏掉的消息。
- * QChat 重连不回补历史（nim-qchat 的 scheduleReconnect 只重建连接），所以不能停掉兜底。
+ * QChat 已订阅且连接正常时的兜底轮询间隔。QChat 重连不回补历史（nim-qchat 的
+ * scheduleReconnect 只重建连接），所以推送之外必须保留这条兜底。
  */
 const MESSAGE_POLL_QCHAT_MS = 30_000
 /**
  * 发送冷却下限（与主进程 pocket-room-qchat.ts 的 SEND_INTERVAL_MS 同值）。
- * 实际冷却取 max(本值, 服务端房间级 cdTime)：cdTime 才是真实的限流窗口，
- * 这里只镜像成按钮禁用态，避免用户点了才被拒。
+ * 实际冷却取 max(本值, 服务端房间级 cdTime)：后者才是真实限流窗口，这里只镜像成按钮禁用态。
  */
 const SEND_COOLDOWN_MS = 1500
 
@@ -110,10 +84,9 @@ const SEND_COOLDOWN_MS = 1500
 const HISTORY_MISS_LIMIT = 2
 
 /**
- * 消息流保留上限（条）。轮询每 5 s 就会追加，不封顶时一个挂机一下午的房间会积累上千条：
- * 分隔线 / 紧凑聚合 / 图片索引这些 computed 都是 O(n) 全量重算，DOM 也是全量 diff。
- * 800 条按每分钟 10 条算足够回看一个多小时，更早的走「加载更早」重新拉。
- * 只裁新增方向的头部，不碰上翻（prepend）——那是用户主动往下挖，裁了会把他挖的丢掉。
+ * 消息流保留上限（条）。轮询每 5 s 追加，不封顶时挂机一下午会积上千条，而分隔线 /
+ * 紧凑聚合 / 图片索引这些 computed 都是 O(n) 全量重算。只裁新增方向的头部，不碰上翻
+ * （prepend）——那是用户主动往下挖，裁了会把他挖的丢掉。
  */
 const MESSAGE_WINDOW_SIZE = 800
 
@@ -174,10 +147,7 @@ export function usePocketRooms() {
   const hiddenRoomCount = ref(0)
   /** 是否已登录（登录态镜像；未登录时页面展示登录引导） */
   const loggedIn = computed(() => pocketAuthState.value.loggedIn)
-  /**
-   * 临时房间：成员详情卡底栏入口经路由 query 带过来的成员（可能不在关注名单里）。
-   * 只活在本次会话的内存中，不进关注名单、不落盘；撤掉条目即消失（见 closeTemporaryRoom）。
-   */
+  /** 临时房间条目（见 openTemporaryRoom / closeTemporaryRoom）：只活在本次会话内存，撤掉即消失 */
   const temporaryRoom = ref<PocketRoom | null>(null)
 
   const selectedUserId = ref<number | null>(null)
@@ -194,10 +164,8 @@ export function usePocketRooms() {
   const loadingMore = ref(false)
 
   /**
-   * 房间精华消息（房主 / 管理员置顶的那批，口袋 App 房间顶部的「精华」）。
-   * 按 msgTime **倒序**存：[0] 是最新一条，顶部精华条直接取它；弹层按同一顺序列出。
-   * 只在进入房间 / 切频道时拉一页，不随 5s 消息轮询复查——精华是低频变更的内容，
-   * 复查会让每个房间每次停留都多打一个请求。
+   * 房间精华消息（房主 / 管理员置顶的那批），按 msgTime 倒序存：[0] 最新，顶部精华条取它。
+   * 只在进房 / 切频道时拉一页，不随 5s 轮询复查——精华低频变更，复查只是给每个房间多打一个请求。
    */
   const essenceMessages = ref<PocketRoomMessageView[]>([])
   /** 精华拉取中（弹层「加载更多」按钮的 loading 态；首屏拉取不阻塞任何界面） */
@@ -250,7 +218,7 @@ export function usePocketRooms() {
     }
     return byUser
   })
-  /** 官方账号（officialInfo）的 userId：袋王 / 各团官方号没有留言板，jump 退到的直播频道 hasMsgBoard=0，会被通用关闭判据误标「已关闭」 */
+  /** 官方账号 userId：袋王 / 各团官方号没有留言板，jump 退到的直播频道 hasMsgBoard=0，会被通用关闭判据误标「已关闭」 */
   const officialIds = ref<Set<number>>(new Set())
   async function loadOfficialIds() {
     try {
@@ -296,9 +264,8 @@ export function usePocketRooms() {
     return closureOf(userId) !== undefined
   }
   /**
-   * QChat 连接状态：进房即订阅，登录即在线（同云信 SDK 的长连接常驻），状态由主进程经
-   * pocketRoomBatch 推进（connecting → connected；断线 disconnected → reconnecting）。
-   * 未 connected 时发送不可用。
+   * QChat 连接状态：进房即订阅，状态由主进程经 pocketRoomBatch 推进
+   * （connecting → connected；断线 disconnected → reconnecting）。未 connected 时发送不可用。
    */
   const qchatStatus = ref<PocketRoomQChatStatus>('disconnected')
   /** 连接状态附言（重连次数 / 失败原因）；空串 = 无 */
@@ -357,10 +324,9 @@ export function usePocketRooms() {
   const smallGate = ref<PocketRoomGate | null>(null)
   const smallGateCache = new Map<string, { gate: PocketRoomGate | null, at: number }>()
   /**
-   * 是否需要暗号（页签锁图标 + 输入层）：已发现频道 + 确认被暗号拦下（拿到问题）+ 本进程未解锁。
-   * 解锁态在 utils/small-room-unlock.ts（模块级，页面层重建不丢）；
-   * 刻意与当前视图解耦——页签上的锁要在大房间视图下同样可见，
-   * 否则「需要暗号」这件事只在切过去之后才暴露。
+   * 是否需要暗号（页签锁图标 + 输入层）：已发现频道 + 被暗号拦下（拿到问题）+ 本进程未解锁。
+   * 解锁态在 utils/small-room-unlock.ts（模块级，页面层重建不丢）。刻意与当前视图解耦——
+   * 页签上的锁要在大房间视图下同样可见，否则「需要暗号」只在切过去之后才暴露。
    */
   const smallRequiresAnswer = computed(() =>
     !!smallChannel.value
@@ -387,9 +353,8 @@ export function usePocketRooms() {
   /** 上次首灌时的账号 ID，换号时同步清掉账号相关的门禁与房间缓存 */
   let lastAccountUserId = ''
   /**
-   * 上次首灌成功时的成员集合签名（见 followSignature）与完成时刻。
-   * 切回页面时若签名未变且仍在复用窗口内，直接沿用当前列表。
-   * 用内容签名而非「变化即脏」：load() 自己写入关注 / 屏蔽名单也会触发对应 watch，
+   * 上次首灌成功的成员集合签名（见 followSignature）与完成时刻。
+   * 用内容签名而非「变化即脏」：load() 自己写关注 / 屏蔽名单也会触发对应 watch，
    * 脏标记会被自己置位，复用永远不生效。
    */
   let listSignature = ''
@@ -450,10 +415,8 @@ export function usePocketRooms() {
   }
 
   /**
-   * 左列成员：口袋关注 ID ∪ 本地关注 ID − 屏蔽名单。
-   *
-   * 减去屏蔽名单是「屏蔽优先」在房间页的落点：关注与屏蔽正交（见 composables/use-member-actions），
-   * 账号关注照旧存在，但被屏蔽的成员不进左列——也就不必为它解析房间频道。
+   * 左列成员：口袋关注 ID ∪ 本地关注 ID − 屏蔽名单（「屏蔽优先」在房间页的落点；
+   * 关注与屏蔽正交，见 composables/use-member-actions。被屏蔽者不进左列，也就不必解析频道）。
    */
   async function loadFollowedIds(): Promise<{ ids: number[], followSourceOf: Map<number, PocketRoomFollowSource> }> {
     // 屏蔽名单必须先就位：isBlocked 在未加载的空名单上恒为 false，漏加载等于放行被屏蔽成员
@@ -490,18 +453,14 @@ export function usePocketRooms() {
   }
 
   /**
-   * 左列排序，七级判据：
-   * 1. 临时房间恒置顶（用户刚点进来的那个，要第一眼看到）；
-   * 2. 其次是用户手动置顶的成员（压过直播与未读：这是显式意图，见 stores/room-pins）；
-   * 3. 已关闭的房间沉底——留言已停，没有「谁在说话」可看；
-   * 4. 在直播的排在没直播的前面——「谁的房间开着」是第一眼信息；
-   * 5. 其次是有未读的——「谁的房间有新消息」是第二眼信息；
-   * 6. 同为有未读按最新一条未读的时刻降序——「谁刚说话」一眼可见；
-   * 7. 同档按昵称 localeCompare('zh')。
+   * 左列排序，七级判据（顺序即优先级）：
+   * 1. 临时房间恒置顶——用户刚点进来，要第一眼看到；
+   * 2. 用户手动置顶（显式意图，压过直播与未读，见 stores/room-pins）；
+   * 3. 已关闭沉底——留言已停，没有「谁在说话」可看（历史仍走存档频道）；
+   * 4. 在直播；5. 有未读；6. 同有未读按最新未读时刻降序；7. 昵称 localeCompare('zh')。
    *
-   * 未读判据取大房间 + 小房间合计（与左列角标同源），不是只看大房间：
-   * 左列条目上只有一个角标，排序与它不一致会自相矛盾。
-   * latestTime 取两频道最大值（aggregate 口径）；无未读恒为 0，已被第 5 级分走。
+   * 未读取大房间 + 小房间合计（与左列角标同源）：条目上只有一个角标，
+   * 排序与它不一致会自相矛盾。latestTime 取两频道最大值，无未读恒为 0（已被第 5 级分走）。
    */
   function sortRooms(list: PocketRoom[]) {
     // 每条的判据只读一次 store，比较函数里不再重复查询；昵称比较复用同一个 Collator
@@ -528,9 +487,8 @@ export function usePocketRooms() {
     sortedUnreadIds = collectUnreadIds(list)
   }
 
-  // 共享 store 更新后同步到当前房间列表；页面不再自己持有直播轮询定时器。
-  // liveIdSet 为 null = 直播列表还没成功加载过：此刻 liveByUserId 是空的（不等于「都没开播」），
-  // 据此重排会把在播条目压到下面、等真数据回来再抬回去——载入后这次 watch 会再触发一次
+  // 共享 store 更新 → 同步到当前列表。liveIdSet 为 null = 直播列表还没成功加载过：
+  // 此刻 liveByUserId 是空的（≠「都没开播」），据此重排会把在播条目压下去，故跳过
   watch(liveByUserId, (liveMap) => {
     if (!rooms.value.length || liveIdSet.value === null)
       return
@@ -539,24 +497,17 @@ export function usePocketRooms() {
     sortRooms(rooms.value)
   }, { immediate: true })
 
-  /**
-   * 置顶变化 → 立即重排：置顶是用户当场点下的，等下一次自然排序会看起来没生效。
-   * 排序判据只此一处（sortRooms），页面不再按置顶二次分组。
-   */
+  /** 置顶变化 → 立即重排：用户当场点的，等下一次自然排序会看起来没生效（判据只此一处） */
   watch(pinnedIds, () => {
     if (rooms.value.length)
       sortRooms(rooms.value)
   })
 
   /**
-   * 未读变化 → 重排左列（新消息浮上来），只在两种「浮上来」时重排：
-   * 新出现未读、或已有未读的房间又来新消息（latestTime 前移）。
-   *
-   * 读掉未读（进房即 markRead，本地乐观清零 + 主进程广播）不重排：那条正是用户刚点的，
-   * 当场抽走会让人以为点错了。latestTime 回落同属「读掉」，也不重排——条目下沉留给
-   * 下一次自然排序（重进页面 / 手动刷新 / 直播状态刷新）。
-   *
-   * 临时房间不在主进程未读检测范围内，对它这条 watch 是空转。
+   * 未读变化 → 重排左列，只在「浮上来」时：新出现未读，或已有未读的房间又来新消息
+   * （latestTime 前移）。读掉未读（进房即 markRead，本地乐观清零 + 主进程广播）不重排——
+   * 那条正是用户刚点的，当场抽走像点错了；latestTime 回落同属「读掉」，下沉留给下一次
+   * 自然排序。临时房间不在主进程未读检测内，这条 watch 对它空转。
    */
   watch(unreadRooms, (snapshot, prevSnapshot) => {
     if (!rooms.value.length)
@@ -573,11 +524,8 @@ export function usePocketRooms() {
   })
 
   /**
-   * 屏蔽名单变化 → 就地摘掉对应条目，不等下一次首灌。
-   *
-   * 屏蔽入口在成员页卡片与三处详情抽屉（成员 / 直播 / 回放），都可能在房间页挂在
-   * keep-alive 后台时发生；只在 load() 里过滤的话，用户切回来看到的仍是旧列表。
-   * 临时条目除外：那是用户从成员详情卡主动打开的，显式意图压过屏蔽。
+   * 屏蔽名单变化 → 就地摘掉条目，不等下次首灌（成员页 / 详情抽屉可能在房间页挂在 keep-alive
+   * 后台时改）。临时条目除外：那是用户从成员卡主动打开的，显式意图压过屏蔽。
    */
   watch(blockedMembers, () => {
     if (!rooms.value.length)
@@ -596,12 +544,9 @@ export function usePocketRooms() {
   })
 
   /**
-   * 本地关注名单变化 → 就地重算左列来源（与屏蔽摘除同一条实时链路）。
-   *
-   * 成员页 / 设置页可能在房间页挂在 keep-alive 后台时改过本地 flag，只靠 load() 过滤
-   * 的话用户切回来之前看到的仍是旧来源。口袋侧用本页镜像判定，不额外打账号接口。
-   * 新关注的成员若还没有房间条目，不在这里解析频道——那是 load() 的职责，页面重新
-   * 激活时会补上。首灌期间跳过：load 已用最新名单重建列表，watch 拿旧列表重算反而会打架。
+   * 本地关注名单变化 → 就地重算左列来源（与屏蔽摘除同一条实时链路，不额外打账号接口）。
+   * 新关注成员若无条目，不在这里解析频道——那是 load() 的职责。
+   * 首灌期间跳过：load 已用最新名单重建列表，拿旧列表重算反而会打架。
    */
   watch([followedMembers, () => [...pocketFollowIds.value]], () => {
     if (loading.value || !rooms.value.length || lastAccountUserId !== pocketAuthState.value.userId)
@@ -671,18 +616,14 @@ export function usePocketRooms() {
 
   /**
    * 批量预览的所有权：选中且停在大房间视图的未关闭房间归 5s 消息轮询（批量接口有延迟，
-   * 回写会把用户正看着的房间退回上一条），其余归批量快照（首灌 / 页面重新激活 / 预览镜像）。
-   * 三个调用方（首灌回填、refreshRoomPreviews、applyMirrorPreviews）共用这一条判据。
+   * 回写会把正看着的房间退回上一条），其余归批量快照。三个调用方（首灌回填、
+   * refreshRoomPreviews、applyMirrorPreviews）共用这一条判据。
    */
   function ownsBatchPreview(room: PocketRoom): boolean {
     return !(room.userId === selectedUserId.value && viewMode.value === 'room' && !isRoomClosedOf(room.userId))
   }
 
-  /**
-   * 主进程检测轮的预览镜像 → 左列文案（替代页面自有的 60s 预览轮询）。
-   * 所有权见 ownsBatchPreview：选中且在大房间视图的未关闭房间归 5s 消息轮询即时维护，
-   * 镜像不回写；关闭房间取存档频道（applyRoomPreview 内部判定）。
-   */
+  /** 主进程检测轮的 pocketUnreadBatch.previews 镜像 → 左列文案；所有权见 ownsBatchPreview */
   function applyMirrorPreviews(): void {
     if (!rooms.value.length)
       return
@@ -695,11 +636,7 @@ export function usePocketRooms() {
 
   watch(roomPreviews, () => applyMirrorPreviews())
 
-  /**
-   * 关闭集合变化：已关闭的房间要沉到列表下方，左列还要显示关闭前那条告别语
-   * （load 拿的是 jump 频道的，恒空）。关闭集合很少变，预览随同一份广播的镜像回填，
-   * 不再另打批量接口。
-   */
+  /** 关闭集合变化：重排（沉底）+ 镜像回填告别语——load 拿的 jump 频道恒空，不再另打批量接口 */
   watch(
     () => closedChannels.value.map(item => `${item.serverId}:${item.channelId}`).join(','),
     () => {
@@ -710,13 +647,10 @@ export function usePocketRooms() {
   )
 
   /**
-   * 批量解析全部关注成员的房间频道：一次 IPC，主进程走持久化缓存（缺失才打 jump），
-   * 待解析成员全部失败**且**名单内没有任何有效频道（或 token 失效）才由主进程上抛
-   * → load 整页报错；个别失败按无房间占位返回，不影响整页。
-   * 解析为空（含失败占位）= 成员没有房间（含已关闭）→ 过滤，不进列表。
-   *
-   * 注：im/team/room/info 的 channelStatus 语义不明（实测正常房间也非 0），
-   * 不能作关闭判据；关闭的房间在 jump 阶段就解析不出频道，已在此过滤。
+   * 批量解析全部关注成员的房间频道：一次 IPC，主进程走持久化缓存（缺失才打 jump）。
+   * 个别失败按无房间占位返回；解析为空 = 没有房间（含已关闭）→ 过滤。
+   * 待解析全部失败且名单内无有效频道（或 token 失效）才由主进程上抛 → load 整页报错。
+   * im/team/room/info 的 channelStatus 语义不明（实测正常房间也非 0），不能作关闭判据。
    */
   async function resolveRooms(entries: PocketRoom[]): Promise<Array<{ entry: PocketRoom, channel: PocketRoomChannel }>> {
     const results = await window.mainAPI.pocketGetRoomChannels(entries.map(entry => entry.userId))
@@ -768,11 +702,8 @@ export function usePocketRooms() {
   }
 
   /**
-   * 首帧水合：把上一轮的列表直接摆上来，随后首灌用权威结果整体覆盖。
-   *
-   * 顺序照抄快照、不重排：快照本身就是上次的排序结论，而此刻直播与未读都还没回来
-   * （live 全体为 null），按当前判据重排反而会把在播条目压到下面。
-   * 屏蔽优先：名单已在前一步就位，水合时同步剔除。
+   * 首帧水合：把上次的列表直接摆上来（顺序照抄，不重排——此刻直播与未读还没回来，
+   * 按当前判据重排会把在播条目压下去），随后首灌用权威结果整体覆盖。屏蔽已在前一步剔除。
    */
   function hydrateRoomsFromSnapshot(): void {
     if (rooms.value.length)
@@ -801,9 +732,8 @@ export function usePocketRooms() {
   }
 
   /**
-   * 首灌：关注名单 + 成员详情 + 直播匹配 + 房间遍历（过滤无房间）+ 最新消息预览。
-   * forceLive=true 供手动刷新（绕过 120s 直播缓存）；进页面复用新鲜缓存即可——
-   * 直播只决定开播标记与排序，不该押在列表前面。
+   * 首灌：登录态 → 屏蔽名单 → 快照水合 → 关注名单 → 直播 → 频道解析 → 落列表排序
+   * → 临时房间并入 → 预览回填 → 落快照；顺序不可调换。forceLive=true 供手动刷新绕过直播缓存。
    */
   async function load(forceLive = false) {
     const requestId = ++loadRequestId
@@ -812,8 +742,8 @@ export function usePocketRooms() {
     pocketFollowError.value = ''
     hiddenRoomCount.value = 0
     try {
-      // 必须等登录态落库：ensurePocketAuthState 是「同步返回旧值 + 异步刷新」，
-      // 冷启动首帧会误判未登录；这里是页面级首灌，等得起一次本地读
+      // 必须等登录态落库：refreshPocketAuthState 是「同步返回旧值 + 异步刷新」，
+      // 冷启动首帧会误判未登录；页面级首灌等得起一次本地读
       await refreshPocketAuthState()
       if (requestId !== loadRequestId)
         return
@@ -838,8 +768,7 @@ export function usePocketRooms() {
       // 首帧先给上次的列表（本地读，零网络），下面拿到权威结果后整体覆盖
       hydrateRoomsFromSnapshot()
 
-      // 直播状态与关注名单互不依赖：并行发起，别前后脚等。
-      // 直播只影响开播标记与排序，拉取失败按无标记降级（与频道 / 预览同一口径）
+      // 直播与关注名单互不依赖：并行发起；直播失败按无标记降级（只影响标记与排序）
       const livePromise = fetchLiveMap(forceLive).catch((error) => {
         debugLog('pocket-rooms', '直播状态拉取失败（无开播标记降级）', error)
         return liveByUserId.value
@@ -856,9 +785,8 @@ export function usePocketRooms() {
       const entries: PocketRoom[] = await Promise.all(ids.map(async (userId): Promise<PocketRoom> => {
         const live = liveMap.get(userId) ?? null
         const member = await findMemberByUserId(userId)
-        // 关注名单里可能混着官方号（袋王 / 各团官方号）：它们不在成员名录里，
-        // 回退到 officialInfo 取真名与头像，否则左列只剩「口袋用户 N」且无头像。
-        // 其余口径与成员房间一致——同样参与频道解析、预览、未读与排序，不另立档位。
+        // 关注名单里可能混着官方号（袋王 / 各团官方号）：不在成员名录里，回退 officialInfo 取真名与头像；
+        // 其余口径（频道解析 / 预览 / 未读 / 排序）与成员房间一致，不另立档位
         const official = member ? null : await findOfficialAccount(userId)
         return {
           userId,
@@ -877,8 +805,6 @@ export function usePocketRooms() {
       if (requestId !== loadRequestId)
         return
 
-      // 批量解析房间：无房间（含已关闭）的成员直接过滤，不进列表；
-      // 名单内没有任何有效频道且待解析全部异常时主进程上抛，走下面的 catch 整页报错
       const resolved = await resolveRooms(entries)
       if (requestId !== loadRequestId)
         return
@@ -894,8 +820,7 @@ export function usePocketRooms() {
       rooms.value = nextRooms
       // 关闭态按列表里的 serverId 归属，先落列表再排序（否则首批关闭房间沉不下去）
       sortRooms(rooms.value)
-      // 临时房间不在关注名单里，重建列表会把它的条目一起冲掉：这里重新并入。
-      // 必须早于下面的选中复核 —— 用户正看着的可能就是它
+      // 临时房间不在关注名单里，重建列表会冲掉它：重新并入，且必须早于下面的选中复核
       insertTemporaryRoom()
       // 选中项已不在列表（取关/刷新/房间被过滤）时清空右侧；仍在则保持选中（消息流不动）
       const stillSelected = rooms.value.some(room => room.userId === selectedUserId.value)
@@ -905,8 +830,8 @@ export function usePocketRooms() {
         void syncQChatChannel()
       }
 
-      // 左列预览：一次批量请求拿全部频道最新一条消息（失败无预览，不阻断）。
-      // 列表已就位，回包到了逐条回填；关闭态由 rooms 与快照派生，此时才读得到关闭前的留言频道
+      // 预览：一次批量请求拿全部频道最新一条（失败不阻断）。列表与关闭态已就位，
+      // 此时才读得到关闭前的留言频道
       const lastMessageMap = await fetchLastMessageMap(resolved.map(item => item.channel.serverId))
       if (requestId !== loadRequestId)
         return
@@ -933,29 +858,18 @@ export function usePocketRooms() {
   }
 
   /**
-   * 刷新左列预览文案（批量最新消息，一次请求覆盖全部房间；失败静默）。
-   *
-   * 预览的所有权按「来源」划分，不按时间戳比较 —— `lastMsgList` 实测拿不到真实 msgTime
-   * （恒为 0，见 pa-sign.ts 的降级回包说明），时间守卫在这条链路上无从建立：
-   * - 非选中房间：日常由主进程预览镜像（applyMirrorPreviews）维护，本函数供页面重新激活
-   *   （手动刷新 refreshRoomStatus 与显式调用）时一次性拉取，回包文案与本地不同即采纳。
-   *   切回页面不再经此路径：onActivated 只在列表需要重拉时调 load()，load 内已整体回填预览
-   *   （左列刷新按钮走 load() 的首灌路径，同样会整表回填预览）；
-   * - 选中且未关闭的房间：由 5s 消息轮询即时维护（见 mergeMessages 的 append 分支），本函数不覆盖
-   *   —— 批量接口有延迟，回写会把用户正看着的房间的预览退回上一条。判定条件与
-   *   mergeMessages 一致（仅 viewMode === 'room' 时轮询才写大房间预览），否则用户停在
-   *   「小房间」视图时该房预览无人维护，会冻死。
-   *
-   * 回包若仍带真实 msgTime（pa 特征齐全时），退化为按时间单调：更旧的快照不采纳。
-   * 取哪一条由 applyRoomPreview 决定：已关闭房间读历史留言频道，其余读当前频道。
+   * 刷新左列预览（批量最新消息，一次请求覆盖全部房间；失败静默）。
+   * `lastMsgList` 实测拿不到真实 msgTime（恒为 0，pa-sign.ts 的降级回包），时间守卫
+   * 无从建立，故所有权按来源划分（见 ownsBatchPreview）：本函数只服务页面重新激活 /
+   * 手动刷新，日常由镜像（applyMirrorPreviews）与 5s 轮询维护。
+   * 回包若仍带真实 msgTime，applyRoomPreview 退化为按时间单调，更旧的快照不采纳。
    */
   async function refreshRoomPreviews() {
     if (!pocketAuthState.value.loggedIn || !rooms.value.length)
       return
     const lastMessageMap = await fetchLastMessageMap(rooms.value.map(room => room.serverId))
     for (const room of rooms.value) {
-      // 选中且未关闭房间的预览由 5s 轮询维护，本函数不覆盖；关闭房间的轮询已停，
-      // 由本函数与预览镜像（applyMirrorPreviews）按存档频道回填
+      // 关闭房间的轮询已停，由本函数与镜像（applyMirrorPreviews）按存档频道回填
       if (!ownsBatchPreview(room))
         continue
       applyRoomPreview(room, lastMessageMap)
@@ -963,10 +877,8 @@ export function usePocketRooms() {
   }
 
   /**
-   * 刷新直播状态 + 左列最新消息预览，不重建列表（保留选中与消息流）。
-   * force=false 供重新进入页面复用 120s 新鲜缓存；手动刷新传 true。
-   * 预览部分复用 refreshRoomPreviews：手动刷新与页面重新激活时的一次性拉取；
-   * 日常更新走主进程镜像广播（applyMirrorPreviews）。
+   * 刷新直播状态 + 预览，不重建列表（保留选中与消息流）。force=false 复用 120s 直播缓存；
+   * 预览走 refreshRoomPreviews（日常更新由主进程镜像广播，见 applyMirrorPreviews）。
    */
   async function refreshRoomStatus(force = true) {
     if (!pocketAuthState.value.loggedIn || !rooms.value.length)
@@ -1011,9 +923,8 @@ export function usePocketRooms() {
   }
 
   /**
-   * 裁剪消息窗口（只在贴底跟播时生效）：多余的最旧条目连同去重键一起移除。
-   * 去重键必须同步撤除：否则上翻历史拉回的整页都被当成「已见过」，
-   * 零新增会被 HISTORY_MISS_LIMIT 误判成「更早的消息已到头」。
+   * 裁剪消息窗口（只在贴底跟播时生效）。去重键必须同步撤除：否则上翻拉回的整页
+   * 都被当成「已见过」，零新增会被 HISTORY_MISS_LIMIT 误判成到头。
    */
   function trimMessageWindow(list: PocketRoomMessageView[]): PocketRoomMessageView[] {
     if (!messageTrimAllowed.value || list.length <= MESSAGE_WINDOW_SIZE)
@@ -1021,10 +932,9 @@ export function usePocketRooms() {
     const kept = list.slice(list.length - MESSAGE_WINDOW_SIZE)
     for (let index = 0; index < list.length - MESSAGE_WINDOW_SIZE; index += 1)
       messageKeys.delete(list[index]!.id)
-    // 游标一并归零：historyCursor 只在首屏 / 上翻时推进，裁头后它仍指向首屏之前，
-    // 下次「加载更早」会拉回比首屏还老的一页，被裁掉的那段永远接不上。
-    // 归零后 fetchRoomPage 改用 earliestHeldMsgTime() 锚定到当前持有的最早一条；
-    // 「已到头」也要清掉：被裁的那段相对当前窗口就是更早的历史，得允许重新拉。
+    // 游标一并归零：裁头后 historyCursor 仍指向首屏之前，下次「加载更早」会拉回比首屏还老的
+    // 一页，被裁那段永远接不上。归零后 fetchRoomPage 改用 earliestHeldMsgTime() 锚定；
+    // 「已到头」也清掉——被裁那段相对当前窗口就是更早的历史。
     historyCursor = 0
     historyMissStreak = 0
     historyExhausted.value = false
@@ -1032,20 +942,15 @@ export function usePocketRooms() {
   }
 
   /**
-   * 把归一后的消息并入消息流。
-   * mode=replace：首屏（接口倒序返回，翻转成时间升序）；
-   * mode=prepend：翻更早历史（保持升序插到头部）；
-   * mode=append：轮询增量（只收没见过的，排序后追加）。
-   * 返回新并入条数（0 = 全是已见过的重复），供上翻判到头用。
+   * 并入归一后的消息：replace = 首屏（接口倒序，翻成升序）；prepend = 翻更早历史；
+   * append = 轮询增量（只收没见过的）。返回新并入条数（0 = 全是重复），供上翻判到头。
    */
   function mergeMessages(incoming: PocketRoomMessageView[], mode: 'replace' | 'prepend' | 'append'): number {
     const fresh = incoming.filter(item => !messageKeys.has(item.id) && !deletedMessageIds.has(item.id))
     for (const item of fresh)
       messageKeys.add(item.id)
     if (mode === 'replace') {
-      // 首屏 / 换口径：以本页为准。空页也要落成空列表——换口径时旧内容不清、
-      // 若这里提前 return，会让上一档的消息留在新档位下
-      // 接口按 msgTime 倒序（最新在前），聊天流是最新在下，翻转
+      // 以本页为准，空页也要落成空列表：提前 return 会让上一档的消息留在新档位下
       messages.value = fresh.slice().sort((a, b) => a.msgTime - b.msgTime)
       return fresh.length
     }
@@ -1079,8 +984,8 @@ export function usePocketRooms() {
   }
 
   /**
-   * 可回复的消息：有 msgIdClient 的文本 / 回复 / 礼物消息，且正文非占位
-   * （eligibility 对齐参考实现——媒体消息没有可引用的文字，引用块会只剩空壳）。
+   * 可回复的消息：有 msgIdClient 的文本 / 回复 / 礼物，且正文非占位
+   * （媒体消息没有可引用的文字，引用块会只剩空壳）。
    */
   function canReplyMessage(message: PocketRoomMessageView): boolean {
     return !!message.msgIdClient
@@ -1135,9 +1040,8 @@ export function usePocketRooms() {
 
   /**
    * QChat 订阅与 activeChannel 对齐（唯一收敛点，串行执行防切房竞态）。
-   * 顺序与主进程约定一致：**先订新房再退旧房**——旧频道若是最后一条订阅，
-   * 先退会整条连接销毁，每次切房都要重连。连接状态走 pocketRoomBatch，这里只管调用与兜底；
-   * 失败不抛——发送不可用而已，HTTP 轮询仍是消息链路的兜底。
+   * 先订新房再退旧房：旧频道若是最后一条订阅，先退会整条连接销毁，每次切房都要重连。
+   * 失败不抛——发送不可用而已，HTTP 轮询仍是消息链路兜底。
    */
   let qchatSyncChain: Promise<void> = Promise.resolve()
 
@@ -1206,9 +1110,8 @@ export function usePocketRooms() {
   }
 
   /**
-   * 在当前房间发言（文字 / 回复）。走 QChat 长连接（主进程 24/10），
-   * ACK 带回一条发送回显（正文与资料由主进程用发送入参补全）——立即插入消息流；
-   * 24/11 推送回显与 HTTP 轮询回包按 msgIdClient 去重，哪条先到都只显示一次。
+   * 在当前房间发言（文字 / 回复）。走 QChat（主进程 24/10），ACK 回显立即插入；
+   * 24/11 推送与 HTTP 轮询回包按 msgIdClient 去重，哪条先到都只显示一次。
    */
   async function sendMessage(text: string): Promise<{ ok: boolean, message?: string }> {
     const channel = activeChannel
@@ -1248,8 +1151,8 @@ export function usePocketRooms() {
   }
 
   /**
-   * 删除自己发的消息（HTTP；服务端按 accId 校验只能删自己的）。
-   * 本地立即摘除，id 留在去重键里——服务端传播延迟内轮询回包仍会带上它，不放回屏上。
+   * 删除自己发的消息（HTTP）；本地立即摘除，id 转进 deletedMessageIds——服务端传播延迟内
+   * 轮询回包仍会带上它，不放回屏上。
    */
   async function deleteOwnMessage(message: PocketRoomMessageView): Promise<{ ok: boolean, message?: string }> {
     const channel = activeChannel
@@ -1271,9 +1174,8 @@ export function usePocketRooms() {
   }
 
   /**
-   * 实时推送的可见性（与 HTTP 两档口径对齐）：「全部消息」全收；
-   * 「只看房主」只收房主与自己——homeowner 链路本就不返回其他成员的发言，
-   * 实时链路不过滤会让两档口径不一致（同样一条消息，轮询能显示、推送不能）。
+   * 实时推送的可见性（与 HTTP 两档口径对齐）：「只看房主」只收房主与自己，否则实时链路
+   * 比轮询多出其他成员的发言，同一条消息两档表现不一致。
    */
   function visibleInScope(view: PocketRoomMessageView): boolean {
     if (messageScope.value === 'all')
@@ -1283,9 +1185,9 @@ export function usePocketRooms() {
   }
 
   /**
-   * QChat 事件批次（主进程推给订阅了该账号房间会话的窗口）：连接状态 + 频道消息。
-   * 消息只认当前订阅频道与 ready 态——切房瞬间可能收到旧频道的尾包；首屏拉取中
-   * （replace）插进来的消息会被回包顶掉（去重键已登记但不在新页里），交给轮询补齐。
+   * QChat 事件批次（连接状态 + 频道消息）。消息只认当前订阅频道与 ready 态——切房瞬间
+   * 可能收到旧频道尾包；首屏拉取中（replace）插进来的消息会被回包顶掉（去重键已登记但
+   * 不在新页里），交给轮询补齐。
    */
   function onRoomBatch(batch: PocketRoomBatch): void {
     if (batch.kind === 'status') {
@@ -1345,9 +1247,9 @@ export function usePocketRooms() {
       historyCursor = result.nextTime
       return
     }
-    // 上翻到头判定只认「无进展」：游标推进或有新增都算进展，居其一就不计 miss。
-    // 游标没前进或归零（协议终点；懒服务端也可能提前归零）→ 下次改用最早持有消息
-    // 兜底探测，连续 HISTORY_MISS_LIMIT 次无进展才认定到头；条数不满 limit 不代表到头。
+    // 上翻到头只认「无进展」：游标推进或有新增都算进展。游标没前进或归零（协议终点；
+    // 懒服务端也可能提前归零）→ 下次用最早持有消息兜底探测；连续 HISTORY_MISS_LIMIT 次
+    // 无进展才到头，条数不满 limit 不代表到头。
     const cursorAdvanced = result.nextTime > 0 && result.nextTime < cursor
     historyCursor = cursorAdvanced ? result.nextTime : 0
     if (freshCount > 0 || cursorAdvanced)
@@ -1357,9 +1259,8 @@ export function usePocketRooms() {
   }
 
   /**
-   * 拉取精华消息一页（mode=replace 首屏 / more 弹层加载更多）。
-   * 失败只记日志、不打断房间：精华是附加信息，拉不到时顶部条直接不出现。
-   * 接口按 msgTime 倒序返回，这里统一再排一次（[0] = 最新），不依赖服务端顺序。
+   * 拉取精华一页（replace 首屏 / more 加载更多）。失败只记日志：精华是附加信息，
+   * 拉不到时顶部条不出现。接口按 msgTime 倒序，这里统一再排一次。
    */
   async function fetchEssencePage(
     channel: { serverId: string, channelId: string },
@@ -1423,9 +1324,8 @@ export function usePocketRooms() {
     await fetchEssencePage(activeChannel, 'more')
   }
 
-  // 房间新消息轮询：仅选中房间就绪后由 selectRoom 启动，暂停/恢复随页面激活态。
-  // 定义须早于 selectRoom（其成功路径调 resumeMessagePoll）；回调引用的
-  // pollRoomMessages 是函数声明，提升后可用
+  // 房间新消息轮询：由 selectRoom 启动，暂停/恢复随页面激活态。定义须早于 selectRoom
+  // （其成功路径调 resumeMessagePoll）；回调引用的 pollRoomMessages 是函数声明，提升后可用
   const { pause: pauseMessagePoll, resume: resumeMessagePoll } = useIntervalFn(
     () => void pollRoomMessages(),
     MESSAGE_POLL_MS,
@@ -1433,9 +1333,8 @@ export function usePocketRooms() {
   )
 
   /**
-   * 取当前 server 的频道名表（页签显示真实频道名）。
-   * 一次请求覆盖该 server 下全部频道（大房间与小房间同 server）；命中缓存不再打接口；
-   * 失败静默——页签回退通用名，不影响消息链路。
+   * 取当前 server 的频道名表（页签显示真实频道名）。一次请求覆盖该 server 下全部频道
+   * （大房间与小房间同 server）；命中缓存不再打接口；失败静默——页签回退通用名。
    */
   async function ensureChannelNames(serverId: string): Promise<void> {
     if (!serverId)
@@ -1461,13 +1360,10 @@ export function usePocketRooms() {
   }
 
   /**
-   * 发现选中成员的小房间频道（主进程枚举 server 频道列表的结果）；null = 未发现，入口隐藏。
-   * 本地没有时让主进程重新枚举一次（server 级间隔，反复选中不会反复打接口）——
-   * 房主新建 / 换新的小房间不必等最多一分钟的检测轮才出现。
-   * `refresh` 用于同房重选：缓存命中也要问一次主进程，别一直显示已被换掉的旧频道。
-   * 只缓存命中：缓存 null 会让新频道等到重启才出现。
-   * 频道就位后顺手取一次暗号问题：页签上的锁图标靠它判定「是否需要暗号」，
-   * 不能等到切进小房间才拉，否则在大房间视图下永远看不到锁。
+   * 发现选中成员的小房间频道；null = 未发现，入口隐藏。只缓存命中——缓存 null 会让
+   * 新频道等到重启才出现。主进程重枚举受限（server 级间隔，反复选中不会反复打接口），
+   * 所以房主新建/换频道不必等下一轮检测。`refresh` 用于同房重选：缓存命中也要问主进程，
+   * 别一直显示旧频道。频道就位后顺手取暗号问题：页签锁图标靠它判定，不能等切进小房间才拉。
    */
   async function ensureSmallChannel(userId: number, refresh = false): Promise<void> {
     const cached = smallChannelCache.get(userId)
@@ -1495,9 +1391,8 @@ export function usePocketRooms() {
   }
 
   /**
-   * 作废失效的小房间频道并立刻重找：清本地缓存 → 通知主进程清归属 → 强制枚举该 server，
-   * 返回房主换上的新频道（没有则 null）。旧频道被删后新频道通常已经在列表里，
-   * 不必让用户等下一轮检测。
+   * 作废失效的小房间频道并立刻重找：清本地缓存 → 主进程清归属 → 强制枚举该 server。
+   * 旧频道被删后新频道通常已在列表里，不必等下一轮检测。
    */
   async function refreshAfterDrop(userId: number, channelId: string): Promise<{ serverId: string, channelId: string } | null> {
     smallChannelCache.delete(userId)
@@ -1575,9 +1470,8 @@ export function usePocketRooms() {
   }
 
   /**
-   * 提交暗号：只有服务端校验通过才解锁并加载小房间消息。
-   * 校验端点见 pocket-auth.checkRoomAnswer（`team/channel/question/answer/verify`）；
-   * 万能密码由主进程客户端直通。服务端判错或接口不可达时如实返回失败，**不放行**。
+   * 提交暗号：只有校验通过才解锁并加载小房间消息（`team/channel/question/answer/verify`）。
+   * 判错或接口不可达时如实返回失败，**不放行**。
    */
   async function unlockSmall(answer: string): Promise<{ ok: boolean, message?: string }> {
     const channel = smallChannel.value
@@ -1600,15 +1494,9 @@ export function usePocketRooms() {
   }
 
   /**
-   * 换拉取口径后重拉当前频道（切消息范围用）：只复位消息流自身，其余状态原样保留。
-   *
-   * 不走 clearChat + reopenActiveView —— 那条路径推倒的东西比换口径需要的多：
-   * 精华消息按频道取、与范围无关，却要被清空再拉一次（顶部条会闪一下）；
-   * activeChannel 置空后还得再走一遍 openChannel。这里保留频道与精华，只把
-   * 去重键 / 游标 / 到头标记复位，旧口径的消息先留在屏上
-   * （chatStatus=loading 由底部文案提示），回包后整体替换。
-   *
-   * 失败时清空消息：旧口径的内容留在新档位下会读成「这一档就这些」。
+   * 换拉取口径后重拉当前频道：只复位去重键 / 游标 / 到头标记，频道与精华保留
+   * （精华按频道取、与范围无关，走 clearChat + 重开会白闪一次顶部条）。旧口径消息
+   * 先留在屏上，回包后整体替换；失败则清空——旧内容留在新档位下会读成「这一档就这些」。
    */
   async function reloadMessagesForScope() {
     const channel = activeChannel
@@ -1644,10 +1532,9 @@ export function usePocketRooms() {
   }
 
   /**
-   * 拉取当前频道发言权限（进房时与消息并行，不阻塞消息渲染）。
-   * 失败一律保持「未知」：小房间暗号未通过（status 2001）、网络异常都只影响输入框提示，
-   * 不能把「没查到」当成「被禁言」——真禁言时服务端发送会拒绝，主进程也会回错误文案。
-   * 关闭判定顺带用这里的回包做实时结论，优先于主进程快照。
+   * 拉取当前频道发言权限（与消息并行，不阻塞渲染）。失败一律保持「未知」：
+   * 小房间暗号未通过（status 2001）、网络异常都只影响输入框提示——不能把「没查到」
+   * 当成「被禁言」（真禁言时发送会被服务端拒）。回包顺带做关闭判定，优先于主进程快照。
    */
   async function loadRoomPermission(userId: number, channelId: string): Promise<void> {
     permissionChannelId = channelId
@@ -1670,7 +1557,7 @@ export function usePocketRooms() {
 
   /**
    * 关闭态实时结论的唯一写入口。存档频道只认主进程快照（关闭频道由检测轮统一反查），
-   * 这里不再拿 lastMsgList 逐条试 room/info —— 那份探测与主进程完全同源，多打一轮只是浪费。
+   * 不再拿 lastMsgList 逐条试 room/info——那份探测与主进程同源，多打一轮只是浪费。
    */
   function applyRoomClosure(userId: number, channelId: string, closed: boolean): void {
     if (permissionChannelId !== channelId || selectedUserId.value !== userId)
@@ -1692,8 +1579,8 @@ export function usePocketRooms() {
     }
     catch (error) {
       if (requestId === selectRequestId) {
-        // 小房间在打开期间被房主更新：旧频道已删除。作废归属并立刻枚举该 server，
-        // 找到新频道就直接切过去；没有小房间了才退回大房间，不把「频道不存在」当错误页留给用户。
+        // 小房间在打开期间被房主更新：旧频道已删。作废归属并立刻枚举该 server，
+        // 有新区就切过去；没有小房间了才退回大房间，不把「频道不存在」当错误页留给用户。
         if (viewMode.value === 'small' && smallChannel.value?.channelId === channel.channelId && isChannelMissing(error)) {
           const next = await refreshAfterDrop(userId, channel.channelId)
           if (requestId !== selectRequestId)
@@ -1728,10 +1615,9 @@ export function usePocketRooms() {
   }
 
   /**
-   * 选中房间：取缓存频道 → 拉最近一页消息 → 启动轮询。
-   * 频道在首灌时已批量解析并缓存；缓存未命中（关注后有新增）才懒解析。
-   * 选中态在 await 期间可能已被切换/清空，回包后必须复核，否则消息会串房。
-   * 房间留言流与直播与否无关：未开播的成员同样有房间消息。
+   * 选中房间：取缓存频道（未命中才懒解析）→ 拉最近一页 → 启动轮询。
+   * await 期间选中态可能已被切换/清空，回包后必须复核，否则消息会串房。
+   * 留言流与是否开播无关：未开播的成员同样有房间消息。
    */
   async function selectRoom(userId: number | null) {
     // 同房且已就绪：消息流与轮询保持不动，只校正小房间入口（房主可能刚换了小房间）。
@@ -1829,11 +1715,8 @@ export function usePocketRooms() {
   }
 
   /**
-   * 取关后把房间移出左列：这一列的唯一来源就是关注名单（口袋 ∪ 本地），两边都不再关注时
-   * 它不该继续留在列表里。正看着它就把右侧一并收起，与屏蔽摘除同一条处理；
-   * 临时房间不在关注名单内，原样保留。
-   *
-   * 快照同步重写：否则下次冷启动的首帧会把已取关的房间再从本地快照水合出来。
+   * 取关后把房间移出左列（正看着它就一并收起右侧）；临时房间不在关注名单内，原样保留。
+   * 快照同步重写：否则下次冷启动首帧会把已取关的房间再从本地快照水合出来。
    */
   function dropRoom(userId: number): void {
     const room = rooms.value.find(item => item.userId === userId)
@@ -1850,9 +1733,8 @@ export function usePocketRooms() {
   }
 
   /**
-   * 临时房间「转正」：用户从资料卡给它加了关注（口袋或本地），它从此属于关注名单，
-   * 不该再带「临时」标记或关闭钮。temporaryRoom 一并清掉，否则下次首灌的
-   * insertTemporaryRoom 会把它当重复条目撤掉。
+   * 临时房间「转正」：加了关注后它不再带「临时」标记或关闭钮。temporaryRoom 一并清掉，
+   * 否则下次首灌的 insertTemporaryRoom 会把它当重复条目撤掉。
    */
   function promoteTemporaryRoom(userId: number): void {
     const temp = temporaryRoom.value
@@ -1884,12 +1766,9 @@ export function usePocketRooms() {
   }
 
   /**
-   * 临时打开某成员的大房间（成员详情卡入口 → 路由 query 的唯一入口）。
-   *
-   * 与关注房间的区别只在「条目从哪来」：不改关注名单、不落盘。频道经
-   * services/room-channel 解析（与入口显隐共用同一份缓存），拿到后并入列表并走
-   * selectRoom 的同一条链路（小房间发现 / 频道名 / 首屏 / 轮询）。
-   * 已关注成员不建临时条目——左列本来就有它。
+   * 临时打开某成员的大房间（成员详情卡入口 → 路由 query 的唯一入口）：不改关注名单、不落盘，
+   * 频道经 services/room-channel 解析（与入口显隐、服务端共用缓存）后入列，然后走 selectRoom
+   * 同一条链路。已关注成员不建临时条目——左列本来就有它。
    */
   async function openTemporaryRoom(userId: number): Promise<{ ok: boolean, message?: string }> {
     // 必须等登录态落库：否则冷启动首帧会被误判成「未登录」而拒绝打开
@@ -1931,9 +1810,8 @@ export function usePocketRooms() {
   }
 
   /**
-   * 按当前 `viewMode` 重开频道（调用方负责先 clearChat）。
-   * 切视图与切消息范围共用这一条重开路径——范围变化只换拉取口径，不该改变看的是哪个频道。
-   * 小房间频道缺失（自愈尚未发现）时退回大房间。
+   * 按当前 `viewMode` 重开频道（调用方负责先 clearChat）。切视图与切消息范围共用这条路径：
+   * 范围变化只换拉取口径，不该改变看的是哪个频道。小房间频道缺失时退回大房间。
    */
   async function reopenActiveView() {
     const userId = selectedUserId.value
@@ -1992,14 +1870,10 @@ export function usePocketRooms() {
     }
   }
 
-  /** 轮询用：拉最新一页，只追加新消息（无新消息零开销） */
-  /** 上次轮询的时刻（ms）与所属频道：QChat 健康时据此放宽到 MESSAGE_POLL_QCHAT_MS；换频道重新起算 */
+  /** 上次轮询时刻（ms）与所属频道：QChat 健康时据此放宽到 MESSAGE_POLL_QCHAT_MS；换频道重新起算 */
   let lastMessagePollAt = 0
   let lastMessagePollChannel = ''
-  /**
-   * 当前房间是否由 QChat 推送覆盖：订阅的正是当前频道，且连接已建立。
-   * 只认 qchatChannel（enter 成功后才写入）与 qchatStatus，两者缺一都视为未覆盖。
-   */
+  /** 当前房间是否由 QChat 推送覆盖：订阅的正是当前频道且已连接（只认 qchatChannel，enter 成功后才写入） */
   function qchatCoversActiveChannel(): boolean {
     const channel = activeChannel
     const subscribed = qchatChannel
@@ -2045,12 +1919,9 @@ export function usePocketRooms() {
   }
 
   /**
-   * 打开直播分享卡对应的独立播放窗（房间页唯一的开播入口）。
-   * 分享消息可能指向实时直播，也可能指向录播/回放；liveType/开播时间缺失时按
-   * 「视频 + 现在」降级：不能把 0 传下去——播放器的「已播时长」会显示成 1970 起算的时长。
-   *
-   * 直播/回放选路对齐参考实现 yaya_msg：消息本身不带可靠标记，以当前直播列表为准——
-   * liveId 在播 → 直播窗；不在播（或消息显式标记回放）→ 回放窗。
+   * 打开直播分享卡对应的独立播放窗（房间页唯一开播入口）。消息本身不带可靠标记，
+   * 以当前直播列表为准：liveId 在播 → 直播窗，否则（或显式标记回放）→ 回放窗。
+   * liveType / 开播时间缺失时按「视频 + 现在」降级——传 0 会让播放器「已播时长」从 1970 算起。
    */
   function openSharedLive(message: PocketRoomMessageView) {
     if (!message.liveId)
@@ -2090,8 +1961,7 @@ export function usePocketRooms() {
   if (getCurrentInstance()) {
     onActivated(() => {
       pageActive.value = true
-      // 成员集合输入未变且在复用窗口内则沿用当前列表，
-      // 直播与预览由共享轮询和镜像维护。否则整表重拉，清掉陈旧的 pocketFollowError 并重建左列。
+      // 成员集合输入未变且在复用窗口内则沿用当前列表，否则整表重拉（清陈旧 pocketFollowError）
       if (listNeedsReload())
         void load()
       // 后台期间 QChat 推送会被 onRoomBatch 拦截，切回时绕过 30s 节流立即补拉
@@ -2119,8 +1989,8 @@ export function usePocketRooms() {
   })
 
   // 切换消息范围：接口按范围过滤，只能重拉当前频道最近一页（未选中时切了也无需动作）。
-  // 走 reloadMessagesForScope —— 频道没变，不必 clearChat + 重开（会连带清掉与范围无关的精华）。
-  // 小房间锁定态不拉消息（暗号层展示），只补一次题面；频道尚未打开时才回退到原重开路径。
+  // 走 reloadMessagesForScope：频道没变，不必清掉与范围无关的精华。
+  // 小房间锁定态不拉消息（暗号层展示），只补一次题面。
   watch(messageScope, () => {
     if (selectedUserId.value === null)
       return

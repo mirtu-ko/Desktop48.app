@@ -5,18 +5,15 @@ import { ref } from 'vue'
 
 /**
  * 应用配置的集中管理：下载目录的状态与读写在这里，Setting.vue 只负责模板接线。
- * FFmpeg 目录涉及「就绪状态 + 一键下载 + 校验修复」，已独立到 use-ffmpeg-setup.ts，
- * 此处不再掺入，避免同一份环境判定出现两套实现。
+ * FFmpeg 目录的就绪判定 / 下载 / 校验在 use-ffmpeg-setup.ts，避免同一份环境判定出现两套实现。
  *
- * ★ 跨进程：本文件的 getConfig / setConfig / selectDirectory / openPath 全部经
- * preload/index.ts 转到主进程（配置读写对端 main/ipc/register-database-ipc.ts，
- * 目录与文件操作对端 main/ipc/register-system-ipc.ts）。
+ * ★ 跨进程：getConfig / setConfig / selectDirectory / openPath 经 preload/index.ts 转主进程
+ * （配置读写在 main/ipc/register-database-ipc.ts，目录与文件操在 register-system-ipc.ts）。
  */
 
 /**
- * 打开目录：空值与主进程报错都要给出可见反馈。
- * 主进程 openPath 以 reject 报失败（路径越界 / 目录已不存在），
- * 直接 void 掉 Promise 会让点击毫无反应，故这里统一兜住。下载目录与 FFmpeg 目录共用。
+ * 打开目录：主进程 openPath 以 reject 报失败（路径越界 / 目录已不存在），空值与报错都要给出可见反馈——
+ * 直接 void 掉 Promise 会让点击毫无反应。下载目录与 FFmpeg 目录共用。
  */
 export async function openDirectoryWithFeedback(dir: string, label: string) {
   if (!dir) {
@@ -33,7 +30,6 @@ export async function openDirectoryWithFeedback(dir: string, label: string) {
 }
 
 export function useAppConfig() {
-  // 下载目录
   const downloadDirectory = ref('')
 
   /** 挂载时读取配置（init() 已补齐默认值，恒为生效值） */
@@ -47,7 +43,6 @@ export function useAppConfig() {
     ElMessage({ message: '设置成功', type: 'success' })
   }
 
-  /** 选择下载目录并保存 */
   async function setDownloadDirectory() {
     const dir = await window.mainAPI.selectDirectory()
     // 用户取消选择不算一次变更，不上报

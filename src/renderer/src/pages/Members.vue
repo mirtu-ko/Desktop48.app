@@ -34,7 +34,7 @@ import { computed, onActivated, onDeactivated, onMounted, ref, watch } from 'vue
 
 /** 成员库页面：分团 tab + 工具条 + 分区卡片网格 + 详情抽屉。本文件只留布局与交互 */
 
-/** 顶部 tab：5 个分团 + 末尾「成员库」与「数据」。key 一律是 groupId，与公演页共用 Constants.GroupTabs */
+/** 顶部 tab：5 个分团 + 末尾「成员库」与「数据看板」。分团项 key 为 groupId（与公演页共用 Constants.GroupTabs），后两项是自定义 key */
 const LIBRARY_KEY = 'library'
 /** 数据看板 tab：与其它 tab 不同，它不筛人，而是把成员库全量摊成图表（见 components/member/MemberStatsBoard.vue） */
 const STATS_KEY = 'stats'
@@ -82,10 +82,10 @@ function openMemberDetail(member: MemberDetail | null) {
 /** 屏蔽名单：模块级共享状态，机制见 stores/member-flags.ts */
 const { refreshBlockedMembers } = useBlockedMembersStore()
 
-/** 关注名单：模块级共享状态，机制见 stores/member-flags.ts（直播列表页共用同一份） */
+/** 关注名单：登录后读口袋关注、游客用本机收藏（见 composables/use-pocket-follow.ts），直播列表页共用同一份 */
 const { refreshFollowedMembers } = useActiveFollows()
 
-/** 关注 / 屏蔽的互斥规则集中在 use-member-actions.ts（本页卡片与三处详情抽屉共用同一份） */
+/** 关注 / 屏蔽的互斥规则集中在 use-member-actions.ts（本页卡片与各处详情抽屉共用同一份） */
 const { isBlocked, isFollowed, toggleBlockMember, toggleFollowMember } = useMemberActions()
 
 /** 成员树：全局单例（与回放页筛选器共用同一份，同步完成后由 store 统一作废重拉） */
@@ -130,9 +130,6 @@ function setCompact(value: boolean) {
   }
 }
 
-// ===== 分区派生 =====
-
-/** 过滤 → 分组 → 分区内排序 → 计数，规则见 composables/use-member-sections.ts */
 const { normalizedKeyword, sections, activeCount, inactiveCount, memberCount } = useMemberSections({
   members,
   activeKey,
@@ -255,7 +252,6 @@ async function updateMembers() {
 }
 
 // ===== 分区展示派生 =====
-
 /** 分区内联变量：队色贯穿分区底、标题药丸、人数徽章 */
 function sectionStyle(section: MemberSection) {
   return section.accent ? { '--sec-accent': section.accent } : undefined
@@ -272,7 +268,6 @@ const keyboardEnabled = ref(true)
 
 onActivated(() => {
   keyboardEnabled.value = true
-  // 页面长期驻留内存：每次重新进入都重取「今天」，生日倒计时不会停在旧日期
   today.value = new Date()
 })
 onDeactivated(() => {
@@ -306,11 +301,11 @@ useEventListener(window, 'keydown', onKeydown)
 
 <template>
   <div class="page-root">
-    <!-- 左上角浮动分团切换：5 个分团 + 成员库；双击当前 tab 刷新列表 -->
+    <!-- 左上角浮动分团切换：5 个分团 + 成员库 + 数据看板；双击当前 tab 刷新列表 -->
     <FloatingTabBar :tabs="MEMBER_TABS" :active="activeKey" @change="changeTab" @refresh="fetchMembers" />
 
-    <!-- 工具条：搜索 / 排序 / 密度 / 计数。放在滚动区之外，滚列表时不会把搜索框滚走。
-         数据看板不吃这些控件，整条隐藏（顶部让位改由看板自身的 --page-pad 承担） -->
+    <!-- 工具条：搜索 / 排序 / 密度 / 计数。放在滚动区之外，滚列表时不会把搜索框滚走；
+         数据看板不要这些控件，整条隐藏 -->
     <div v-if="!isStats" class="member-toolbar">
       <label class="search-box" :class="{ 'is-focused': searchFocused }">
         <MediaIcon name="search" :size="14" />
@@ -420,7 +415,7 @@ useEventListener(window, 'keydown', onKeydown)
             @select="openMemberDetail"
           />
 
-          <!-- 分区：一层极淡的队色底 + 同色描边，让每支队伍自成一块，整页不再是一片白 -->
+          <!-- 分区：一层极淡的队色底 + 同色描边，让每支队伍自成一块 -->
           <section
             v-for="section in sections"
             :key="section.key"
@@ -429,7 +424,6 @@ useEventListener(window, 'keydown', onKeydown)
             :style="sectionStyle(section)"
           >
             <h2 class="team-title">
-              <!-- 徽章盒子固定尺寸，保证各分区标题列起点一致 -->
               <span class="team-badge-box">
                 <img
                   v-if="badgeSrc(section)"
@@ -447,9 +441,7 @@ useEventListener(window, 'keydown', onKeydown)
               </span>
             </h2>
 
-            <!-- 卡片列表：TransitionGroup 只负责排序 / 密度 / 搜索变化时的 FLIP 位移。
-                 入场动画交给 CSS animation（见样式里的 .member-list > *）—— 见那里的注释：
-                 transition 只在元素新增时跑一次，keep-alive 切回本页不会重播 -->
+            <!-- FLIP 位移交给 TransitionGroup，入场动画见样式里的 .member-list > * -->
             <TransitionGroup name="card" tag="div" class="member-list" :class="{ 'is-compact': compact }">
               <!-- key 见 memberCardKey：兼任记录走档案主键，官网独有的补充成员走 sid 兜底 -->
               <MemberCard
@@ -486,7 +478,7 @@ useEventListener(window, 'keydown', onKeydown)
       </template>
     </el-scrollbar>
 
-    <!-- 右上角浮动操作条：更新成员数据库 -->
+    <!-- 右上角浮动操作条 -->
     <FloatingRefreshDock
       :loading="isSyncing || loading"
       title="更新成员数据库"
@@ -514,8 +506,8 @@ useEventListener(window, 'keydown', onKeydown)
 <style scoped lang="scss">
 @use '../assets/css/fluid' as *;
 
-/* 页面骨架：全局 .page-root 给了相对定位 + 裁剪，这里改成纵向两段
- * （常驻工具条 + 滚动区），浮动 tab 栏 / 工具条仍是绝对定位，不参与这两段 */
+/* 页面骨架：全局 .page-root 只管定位 + 裁剪，这里构成纵向两段（常驻工具条 + 滚动区）；
+ * 浮动 tab 栏仍是绝对定位，不参与这两段 */
 .page-root {
   display: flex;
   flex-direction: column;
@@ -715,7 +707,7 @@ useEventListener(window, 'keydown', onKeydown)
   }
 }
 
-/* 分区标题：队伍徽章 + 队名 + 人数徽章 + 队色渐隐线，兼作分区的头部色带 */
+/* 分区标题：队伍徽章 + 队名 + 人数徽章，兼作分区的头部色带 */
 .team-title {
   display: flex;
   gap: 12px;
@@ -724,7 +716,6 @@ useEventListener(window, 'keydown', onKeydown)
   margin: fluid(-8px, -10px) -14px fluid(8px, 10px);
   padding: fluid(8px, 10px) 16px;
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-  /* 比分区底色深一档，形成分区头 */
   background: color-mix(in srgb, var(--sec-accent) 11%, var(--el-bg-color));
   /* 描边跟着标题走一圈，否则分区外框的顶边会被标题条盖掉、只余下三边 */
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sec-accent) 14%, transparent);
@@ -783,11 +774,10 @@ useEventListener(window, 'keydown', onKeydown)
 /* ===== 列表过渡：卡片平滑归位（TransitionGroup 打在子组件根节点上，父级 scope 照样命中） ===== */
 
 /**
- * 入场：CSS animation 而不是 TransitionGroup 的 enter 过渡。
- * animation 在元素重新插入文档时重新开始，而本页被 keep-alive 缓存 —— 切到别的页再切回来时
- * 卡片整体脱离文档后重插，动画会重跑一遍，于是「每次进来都一个一个落位」（总选页的 rank-in 同理）；
- * transition 只在元素新增时触发一次，切页回来是同批元素复用 DOM，不会重播。
- * 节奏与总选页名次卡一致：--i 由卡片内联注入（封顶 20），步长 22ms，最晚约 0.44s 起跳。
+ * 入场用 CSS animation 而非 TransitionGroup 的 enter 过渡：本页被 keep-alive 缓存，切回来时卡片
+ * 整体离文档后重插，animation 会重跑一遍（「每次进来都一个一个落位」）；transition 只在新增时
+ * 触发一次，同批元素复用 DOM 不重播。节奏与总选页名次卡一致：--i 由卡片内联注入（封顶 20），
+ * 步长 22ms，最晚约 0.44s 起跳。
  */
 .member-list > * {
   /* backwards 而非 both：both 会让收尾值常驻，压掉 hover / FLIP 对 transform 的接管 */

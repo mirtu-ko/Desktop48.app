@@ -1,7 +1,4 @@
-/**
- * 跨会话记忆：userData/updater-memory.json。
- * 几个字段、几 KB，读写都走同步 IO；失败一律吞掉给默认值——丢记忆最坏只是再查一次更新。
- */
+/** 跨会话记忆：userData/updater-memory.json（几 KB，同步读写）；失败一律吞掉给默认值。 */
 import type { UpdaterMemory } from './types'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -10,7 +7,7 @@ import { log } from '../logger'
 
 const MEMORY_FILE = 'updater-memory.json'
 
-/** 防重启环：同一版本装失败一次后，24h 内不再自动尝试。 */
+/** 防重启环：同版本装失败一次后 24h 内不再自动尝试 */
 export const INSTALL_RETRY_COOLDOWN_MS = 24 * 60 * 60 * 1000
 
 export function defaultMemory(): UpdaterMemory {
@@ -38,7 +35,7 @@ function asTimestamp(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
 }
 
-/** 逐字段校验：文件可能是手改的、旧版本写的，或写到一半被杀掉的。 */
+/** 逐字段校验：文件可能被手改、旧版本写过或写了一半 */
 export function parseMemory(raw: unknown): UpdaterMemory {
   const source = (typeof raw === 'object' && raw !== null) ? raw as Record<string, unknown> : {}
   const attempt = (typeof source.installAttempt === 'object' && source.installAttempt !== null)
@@ -95,7 +92,7 @@ export function createMemoryStore(filePath: string): MemoryStore {
 
 let store: MemoryStore | null = null
 
-/** 路径在首次调用时解析（app.getPath 在 ready 前不可用）。 */
+/** 路径在首次调用时解析（getPath 在 ready 前不可用） */
 export function updaterMemoryStore(): MemoryStore {
   if (!store)
     store = createMemoryStore(join(app.getPath('userData'), MEMORY_FILE))

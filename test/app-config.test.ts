@@ -1,7 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { CONFIG_DEFAULTS, isConfigKey, isConfigValueAllowed, isFloatTopmost, parseConfigValue } from '../src/common/app-config'
 
-/** 配置值的运行时收窄：IPC 裸字符串与旧库脏值都走 parseConfigValue */
 describe('parseConfigValue（配置值运行时收窄）', () => {
   it('枚举型键：登记过的取值原样返回，并收窄成精确类型', () => {
     const placement = parseConfigValue('danmakuPlacement', 'left')
