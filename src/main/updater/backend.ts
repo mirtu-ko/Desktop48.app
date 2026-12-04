@@ -1,6 +1,6 @@
 /**
- * 两套更新后端：in-app（包装 electron-updater）与 manual（只查版本号）。
- * 这层只把事件式 API 压成 check/download/install 三个方法，状态机在 engine.ts。
+ * 两套更新后端：in-app（包装 electron-updater）与 manual（只查版本号），只把事件式 API 压成
+ * check/download/install 三个方法，状态机在 engine.ts。
  */
 import type { ProgressInfo, UpdateCheckResult, UpdateInfo } from 'electron-updater'
 import type { DownloadProgress, UpdateCandidate, UpdaterBackend } from './types'
@@ -11,23 +11,21 @@ import { isNewerVersion } from '../updater-version'
 import { withRetry, withTimeout } from './errors'
 import { fetchLatestManualRelease, fetchMirrorReleaseNotes, GITHUB_OWNER, GITHUB_REPO, MIRROR_BASE } from './sources'
 
-/** 镜像单次检查超时：避免镜像挂起耗尽整体 20s 预算，留足时间给 GitHub 兜底。 */
+/** 镜像单次检查超时：防止镜像挂起耗尽 20s 总预算 */
 export const MIRROR_CHECK_TIMEOUT_MS = 5_000
 
-/** electron-updater 是 CJS 包，autoUpdater 延迟到运行时取。 */
+/** electron-updater 是 CJS 包，运行时再取 autoUpdater */
 function getAutoUpdater() {
   return electronUpdater.autoUpdater
 }
 
 type Feed = Parameters<ReturnType<typeof getAutoUpdater>['setFeedURL']>[0]
 
-/** 镜像源：安装包与 latest*.yml 同源。 */
 const FEED_MIRROR: Feed = { provider: 'generic', url: MIRROR_BASE } as Feed
 
-/** GitHub 兜底：只在镜像整体不可用时用。 */
 const FEED_GITHUB: Feed = { provider: 'github', owner: GITHUB_OWNER, repo: GITHUB_REPO } as Feed
 
-/** electron-updater 的 releaseNotes 可能是字符串，也可能是按版本分段的数组。 */
+/** releaseNotes 可能是字符串，也可能是按版本分段的数组 */
 function normalizeReleaseNotes(notes: UpdateInfo['releaseNotes']): string {
   if (!notes)
     return ''
@@ -44,8 +42,8 @@ function errorText(error: unknown): string {
 }
 
 /**
- * 检查：镜像一次（独立超时）→ 失败整体切 GitHub 并退避重试。
- * 镜像挂了基本是持续性的，原地重试只是白等，重试预算全留给 GitHub。
+ * 检查：镜像一次（独立超时）→ 失败整体切 GitHub 并退避重试。镜像挂了基本是持续性的，原地重试
+ * 只是白等，重试预算全留给 GitHub。
  */
 async function checkInApp(signal?: AbortSignal): Promise<UpdateCandidate | null> {
   if (signal?.aborted)
@@ -69,11 +67,10 @@ async function checkInApp(signal?: AbortSignal): Promise<UpdateCandidate | null>
   }
 
   const version = result?.updateInfo?.version
-  // 拿不到结果或版本不比当前新，都按「已是最新」处理
   if (!version || !isNewerVersion(version, app.getVersion()))
     return null
 
-  // latest.yml 通常没有更新说明，用镜像清单补齐，与 mac 一致
+  // latest.yml 通常无更新说明，用镜像清单补齐
   const releaseNotes = normalizeReleaseNotes(result?.updateInfo?.releaseNotes)
     || (signal?.aborted ? '' : await fetchMirrorReleaseNotes(version, signal))
 
@@ -85,7 +82,7 @@ async function checkInApp(signal?: AbortSignal): Promise<UpdateCandidate | null>
   }
 }
 
-/** 进度事件转成 onProgress，取消靠 AbortSignal 驱动 CancellationToken。 */
+/** 进度事件转给 onProgress，取消靠 AbortSignal → CancellationToken */
 async function downloadInApp(
   candidate: UpdateCandidate,
   onProgress: (progress: DownloadProgress) => void,
@@ -120,7 +117,7 @@ async function downloadInApp(
   }
 }
 
-/** 应用内更新后端（Windows 安装包版）。 */
+/** 应用内后端（有 app-update.yml 的安装包版：Windows 与 AppImage） */
 export function createInAppBackend(): UpdaterBackend {
   const updater = getAutoUpdater()
   // 下载与退出时安装都交给 engine，避免出现两条安装路径
@@ -138,7 +135,6 @@ export function createInAppBackend(): UpdaterBackend {
   }
 }
 
-/** 只判断版本号，下载与安装交给用户。 */
 export function createManualBackend(): UpdaterBackend {
   return {
     mode: 'manual',

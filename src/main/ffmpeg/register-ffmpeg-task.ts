@@ -15,7 +15,6 @@ import { TaskRegistry } from './task-registry'
 interface FfmpegTaskConfig {
   /** IPC 通道名前缀，如 'downloadTask' / 'recordTask' */
   channelPrefix: TaskChannelPrefix
-  /** 日志前缀，如 'downloadTask' / 'recordTask' */
   logTag: string
   /** ffmpeg 输出参数（位于 '-c copy' 之后、输出文件之前） */
   ffmpegArgs: string[]
@@ -25,8 +24,8 @@ interface FfmpegTaskConfig {
  * 注册一组由 ffmpeg 承担的任务 IPC 通道：
  * `${prefix}Start`(invoke) / `${prefix}Progress|End|Error`(send) / `${prefix}Stop:${liveId}`(once) / `${prefix}List|Remove`(invoke)
  *
- * 编排职责划分：目录/二进制校验、并发熔断、文件冲突检测、进程生命周期在这里串起来；
- * 进程细节在 ffmpeg-process.ts，状态在 task-registry.ts，冲突序号在 output-path.ts。
+ * 目录/二进制校验、并发熔断、文件冲突与进程生命周期在这里串起来；细节分别在 ffmpeg-process.ts、
+ * task-registry.ts、output-path.ts。
  */
 export function registerFfmpegTask(config: FfmpegTaskConfig): void {
   const { channelPrefix, logTag, ffmpegArgs } = config
@@ -43,9 +42,8 @@ export function registerFfmpegTask(config: FfmpegTaskConfig): void {
     // 输入地址白名单：url 直接交给 ffmpeg（-i），不经校验会形成 netRequest 之外的安全旁路
     if (!isAllowedStreamUrl(url))
       throw new Error(`任务源地址不在允许范围内: ${url}`)
-    // 文件名校验：filename 由渲染进程直传，必须就是纯文件名本身。
-    // 含路径分隔符（含 Windows 反斜杠在跨平台语义下的变体）或 '..' 时
-    // path.join 的归一化结果会与 basename 不一致，据此拒绝，防止路径穿越下载目录
+    // 文件名校验：filename 由渲染进程直传，必须是纯文件名；含路径分隔符或 '..' 时 path.basename
+    // 的归一化结果与它不一致，据此拒绝，防路径穿越
     if (path.basename(filename) !== filename || !filename || filename === '.' || filename === '..')
       throw new Error(`任务文件名不合法: ${filename}`)
     // 保存目录与 ffmpeg 二进制校验
@@ -53,14 +51,14 @@ export function registerFfmpegTask(config: FfmpegTaskConfig): void {
     if (!fs.existsSync(saveDir))
       throw new Error('保存目录不存在')
     const ffmpegDir = ConfigStore.instance().getConfig('ffmpegDirectory')
-    // 解析含 linux 系统 ffmpeg 回落，原因分类与文案由 resolveFfmpegBinary 统一给出
+    // 含 linux 系统 ffmpeg 回落，原因与文案由 resolveFfmpegBinary 给出
     const ffmpegPath = resolveFfmpegBinary(ffmpegDir)
-    // 全局并发熔断：达到上限直接拒绝（错误经 IPC 抛回渲染端，use-tasks 会用 ElMessage 展示）
+    // 全局并发熔断：达上限直接拒绝（错误经 IPC 抛回，use-tasks 用 ElMessage 展示）
     if (!hasFfmpegSlot()) {
       throw new Error(`下载/录制任务已达并发上限（${MAX_CONCURRENT_FFMPEG_TASKS}），请先停止或等待部分任务完成`)
     }
-    // 文件冲突保护：仅"同一任务重启"允许覆盖自己上次写的文件（渲染端重启语义即为覆盖原文件）；
-    // 其余任何冲突（如同分钟内对同一成员重复发起下载）一律自动追加序号，杜绝静默覆盖已下载内容
+    // 文件冲突：仅「同一任务重启」允许覆盖自己上次的文件；其余任何冲突（如同分钟内对同一成员重复
+    // 发起下载）一律追加序号，杜绝静默覆盖已下载内容
     const intendedPath = path.join(saveDir, filename)
     const isRestartOfSameTask = registry.get(liveId)?.filePath === intendedPath
     const filePath = isRestartOfSameTask
@@ -71,15 +69,10 @@ export function registerFfmpegTask(config: FfmpegTaskConfig): void {
     // 同一 liveId 上一进程可能仍在优雅退出（写文件尾），等待其完全退出后再启动
     await registry.waitForClose(liveId)
 
-    // 任务状态事件一律**广播**给全部窗口：任务列表的镜像在「每个窗口」里各有一份
-    // （见 renderer 的 stores/tasks.ts）。在独立播放窗发起的录制 / 下载，
-    // 主窗口的下载页也必须能同步状态与进度 —— 录制全部由播放窗发起，
-    // Progress 若只回发起方，主窗口的时长会永远为空。窗口销毁后的事件由 sendIpc 忽略。
-    // Progress 是 ffmpeg 心跳级的高频事件（秒级），但并发上限 5 个任务、单条报文仅几十字节，
-    // 广播开销可接受，不做节流。
-    // 外部 stop：向 ffmpeg stdin 写 'q' 优雅退出（once 监听器在 close 时显式移除，
-    // 避免同 liveId 多次重启导致监听器无限累积）。
-    // 先于 proc 声明：onClose 回调需要引用它们做监听器清理
+    // 任务状态事件一律**广播**给全部窗口：列表镜像在各窗口各一份（见 stores/tasks.ts），Progress
+    // 若只回发起方，主窗口时长会永远为空。不节流：并发上限 5、报文几十字节。
+    // stop：向 stdin 写 'q' 优雅退出；once 监听器在 close 时移除，避免同 liveId 重启累积；
+    // 先于 proc 声明，onClose 回调需要引用它们。
     const stopChannel = `${channelPrefix}Stop:${liveId}`
     let activeProcess: FfmpegProcess | null = null
     const stopListener = () => {

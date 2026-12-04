@@ -1,7 +1,7 @@
 /**
  * 保序有界并发映射：最多 limit 个任务在途，结果按输入顺序返回。
- * 任一任务抛错即整体拒绝：在途任务不取消、照常跑完，排队中的不再开始。
- * 抛错必须 `return` 收尾——直接 await 抛错会让 worker 结束，排队条目再没人取。
+ * 任一任务抛错即整体拒绝（`Promise.all` 立即 reject）：failed 置位后其余 worker 不再取
+ * 新条目，已在途的任务不会被取消，其后续结果一并丢弃。
  */
 export async function mapWithConcurrency<T, R>(items: T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = Array.from<R>({ length: items.length })

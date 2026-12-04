@@ -1,29 +1,19 @@
 /**
- * ⚠️ 全局单例 store（模块作用域共享）
- *
- * 播放列表、播放进度与那个全局唯一的 HTML5 Audio 元素都定义在模块作用域，
- * **不随任何组件卸载而销毁**：专辑页负责入队/点播，FloatAudioBar 负责展示与移除，
- * 两边调用 useAudioPlayerStore() 拿到的是同一份状态。
+ * ⚠️ 全局单例 store（模块作用域共享）：播放列表、进度与唯一那个 HTML5 Audio 都定义在模块作用域，
+ * **不随任何组件卸载而销毁**；专辑页入队/点播、FloatAudioBar 展示与移除，两边 useAudioPlayerStore() 拿到同一份状态。
  */
 import { computed, ref, shallowRef } from 'vue'
 
-/** 播放列表条目 */
 export interface AudioTrack {
   /** 唯一键：专辑 sid + 歌曲 id */
   key: string
-  /** 歌曲 id */
   songsId: string
-  /** 所属专辑 sid */
   sid: string
-  /** 歌曲名 */
   name: string
   /** 音频直链（无音源的伴奏曲目不进入队列） */
   url: string
-  /** 封面（专辑封面，完整 URL） */
   cover: string
-  /** 所属专辑标题 */
   albumTitle: string
-  /** 歌手 */
   singer: string
 }
 
@@ -61,7 +51,6 @@ function saveStoredAudioPrefs(vol: number, isMuted: boolean) {
   }
 }
 
-// ===== 模块级单例：跨页面（keep-alive 复用）共享播放列表与播放状态 =====
 const initialPrefs = loadStoredAudioPrefs()
 const playlist = ref<AudioTrack[]>([])
 const currentIndex = ref(-1)
@@ -73,9 +62,8 @@ const muted = ref(initialPrefs.muted)
 /** 静音或归零前的最近一次可听音量，取消静音时据此恢复 */
 let lastAudibleVolume = initialPrefs.volume > 0 ? initialPrefs.volume : 1
 /**
- * 加载/播放失败的音频直链（失效 MP3 标记后不再重试）。
- * 用 shallowRef + 整体替换：Vue 3 的 ref/ref 不会深度代理 Set，
- * 原地 add() 不触发依赖更新，"失效曲目"的置灰就不会出现
+ * 加载/播放失败的音频直链（失效 MP3 标记后不再重试）。用 shallowRef + 整体替换：
+ * Vue 3 的 ref 不会深度代理 Set，原地 add() 不触发依赖更新，失效曲目的置灰就不会出现。
  */
 const brokenUrls = shallowRef(new Set<string>())
 
@@ -122,7 +110,6 @@ function ensureAudio(): HTMLAudioElement {
     const track = currentTrack.value
     if (track && audio?.src && track.url && audio.src.includes(track.url)) {
       console.error('[stores/audio-player]音频加载失败，标记失效:', track.url)
-      // 替换整个 Set 才能触发 shallowRef 的依赖更新（原地 add 不会）
       brokenUrls.value = new Set(brokenUrls.value).add(track.url)
       // 自动顺延下一首可用曲目，没有则停止
       const nextIdx = findNextPlayableIndex(currentIndex.value + 1)
@@ -137,7 +124,7 @@ function ensureAudio(): HTMLAudioElement {
   return audio
 }
 
-/** 从指定下标向后查找第一首未失效的曲目下标，找不到返回 -1 */
+/** 向后找第一首未失效曲目，找不到返回 -1 */
 function findNextPlayableIndex(fromIndex: number): number {
   for (let i = Math.max(0, fromIndex); i < playlist.value.length; i++) {
     if (!isBroken(playlist.value[i].url))
@@ -146,7 +133,7 @@ function findNextPlayableIndex(fromIndex: number): number {
   return -1
 }
 
-/** 从指定下标向前查找第一首未失效的曲目下标，找不到返回 -1 */
+/** 向前找第一首未失效曲目，找不到返回 -1 */
 function findPrevPlayableIndex(fromIndex: number): number {
   for (let i = Math.min(fromIndex, playlist.value.length - 1); i >= 0; i--) {
     if (!isBroken(playlist.value[i].url))
@@ -155,7 +142,7 @@ function findPrevPlayableIndex(fromIndex: number): number {
   return -1
 }
 
-/** 播放指定下标的曲目；再次点击当前曲目时切换播放/暂停；失效曲目直接忽略 */
+/** 播放指定下标的曲目；再次点击当前曲目时切换播放/暂停，失效曲目忽略 */
 function playAt(index: number) {
   const track = playlist.value[index]
   if (!track || isBroken(track.url)) {
@@ -173,7 +160,7 @@ function playAt(index: number) {
   void el.play().catch(error => console.error('[stores/audio-player] 播放失败:', error))
 }
 
-/** 播放/暂停切换；待播态（列表非空但未选中曲目）时自动从首首可用曲目起播 */
+/** 待播态（列表非空但未选中曲目）时自动从首首可用曲目起播 */
 function togglePlay() {
   if (!audio || !currentTrack.value) {
     const firstPlayable = findNextPlayableIndex(0)
@@ -229,7 +216,7 @@ function seek(seconds: number) {
   currentTime.value = clamped
 }
 
-/** 设置音量（0..1，取整到整数百分比）；静音态下调至正值自动解除静音，并持久化到 localStorage */
+/** 设置音量（0..1，取整到整数百分比）；静音态下调至正值自动解除静音 */
 function setVolume(next: number) {
   if (!Number.isFinite(next))
     return
@@ -278,7 +265,7 @@ function stop() {
 }
 
 /**
- * 整单替换播放列表并从指定下标起查找首首可用曲目开始播放；全单失效则停止
+ * 整单替换播放列表并从指定下标起查找首首可用曲目起播；全单失效则停止。
  */
 function playAlbum(tracks: AudioTrack[], startIndex = 0) {
   if (!tracks.length) {
@@ -297,7 +284,7 @@ function playAlbum(tracks: AudioTrack[], startIndex = 0) {
 
 /**
  * 追加曲目到播放列表（按 key 去重，不自动播放）
- * @returns 第一首新加入曲目的下标，全部已存在时返回 -1
+ * @returns 第一首新加入曲目下标，全部已存在返回 -1
  */
 function addAlbum(tracks: AudioTrack[]): number {
   let firstAddedIndex = -1
@@ -364,8 +351,7 @@ function isBroken(url: string): boolean {
 }
 
 /**
- * 全局音频播放器：HTML5 Audio 单例 + 共享播放列表。
- * 挂在布局根部的浮动条（FloatAudioBar）跨页面持续播放，
+ * 全局音频播放器：HTML5 Audio 单例 + 共享播放列表。挂在布局根部的浮动条（FloatAudioBar）跨页面持续播放，
  * 专辑页负责入队/点播，移除/清空在浮动条队列面板完成。
  */
 export function useAudioPlayerStore() {

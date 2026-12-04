@@ -270,10 +270,9 @@ describe('startLocalStreamServer / stopLocalStreamServer（端口退避与启停
     expect(getStreamServerPort()).toBe(8081)
     expect(() => assertLocalServerAvailable()).not.toThrow()
 
-    // 幂等启动返回同一实例
     expect(startLocalStreamServer(() => createFakeFfmpeg())).toBe(fakeServer)
 
-    // 停服关闭监听并复位端口状态；重复 stop 幂等
+    // 重复 stop 幂等：只关一次，端口状态复位
     stopLocalStreamServer()
     stopLocalStreamServer()
     expect(fakeServer.closeCalls).toBe(1)

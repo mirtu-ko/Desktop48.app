@@ -32,7 +32,7 @@ async function until(cond: () => boolean): Promise<void> {
 }
 
 beforeEach(() => {
-  // 失败分支会 console.error；用例只关心状态，别把错误刷到测试输出里
+  // 失败分支会 console.error；用例只关心状态
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -72,7 +72,6 @@ describe('usePagedList 分页加载', () => {
     await list.getList()
     await list.getList()
 
-    // 第二页的 'b' 与已加载的重复，只补进 'c'
     expect(list.list.value.map(i => i.id)).toEqual(['a', 'b', 'c'])
   })
 
@@ -120,7 +119,6 @@ describe('usePagedList 分页加载', () => {
     second.resolve(page(['fresh'], '9'))
     await expect(p2).resolves.toBe(true)
 
-    // 慢请求此时才回来：序号已过期，整页丢弃而不是追加
     first.resolve(page(['stale'], '1'))
     await expect(p1).resolves.toBe(false)
 
@@ -143,8 +141,7 @@ describe('usePagedList 分页加载', () => {
     const p1 = list.getList()
     await until(() => processed > 0)
 
-    // 更新请求（第二轮 loadPage）在第一条补全完成前发出并写列表：refresh 先清空再重拉，
-    // 关键是把 listRequestId 顶到最新，使第一条挂起补全的回包整体作废
+    // refresh 先清空再重拉，把 listRequestId 顶到最新：第一条挂起补全的回包整体作废
     await list.refresh()
     expect(list.list.value.map(i => i.id)).toEqual(['b'])
 
@@ -282,7 +279,6 @@ describe('usePagedList 软刷新（refreshFromTop({ keepList: true })）', () =>
     gate.resolve(page(['b', 'c'], '5'))
     await expect(pending).resolves.toBe(true)
 
-    // 第二次请求从第一页开始，结果整体替换而不是与旧列表去重追加
     expect(nexts).toEqual(['0', '0'])
     expect(list.list.value.map(i => i.id)).toEqual(['b', 'c'])
     expect(list.listNext.value).toBe('5')

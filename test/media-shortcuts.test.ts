@@ -1,6 +1,6 @@
 /**
- * 媒体快捷键分派（composables/use-media-shortcuts.ts）：测试环境是 node，
- * 媒体元素与键盘事件都用桩；断言重点是「按键是否被消费」与「是否真的改了播放状态」。
+ * 媒体快捷键分派（composables/use-media-shortcuts.ts）：node 环境无 DOM，媒体元素与键盘事件都是桩，
+ * 断言重点是「按键是否被消费」与「播放状态是否真的变了」。
  */
 import { describe, expect, it, vi } from 'vitest'
 import { dispatchMediaShortcut } from '../src/renderer/src/composables/use-media-shortcuts'

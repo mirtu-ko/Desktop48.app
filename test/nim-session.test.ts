@@ -6,9 +6,8 @@ import { decodePacket, encodeVarint, makePacket, Rc4Stream } from '../src/main/p
 import { CommonlinkSession } from '../src/main/pocket48/nim-session'
 
 /**
- * CommonlinkSession 的线上字节行为（mock node:net + 固定 RC4 密钥）：
- * 握手明文 → 登录包 RC4 → send 回执帧的 serial / 服务号 / 指令号；
- * onError 回调与登录被拒的报错文案。协议编解码本身在 nim-common 测试覆盖。
+ * CommonlinkSession 的线上字节行为（mock node:net + 固定 RC4 密钥）：握手明文 → 登录包 RC4 →
+ * send / 心跳帧的 serial、服务号、指令号，onError 与登录被拒的文案。
  */
 
 /** randomBytes 固定为 16 个 0x07：测试侧能用同一把密钥复现 RC4 流 */
@@ -139,7 +138,6 @@ describe('nim-session / CommonlinkSession 线上字节', () => {
       expect([heartbeat.serviceId, heartbeat.commandId, heartbeat.serial]).toEqual([1, 2, 2])
       expect(heartbeat.body).toHaveLength(0)
 
-      // 下一拍继续发（间隔未停），serial 递增
       await vi.advanceTimersByTimeAsync(15_000)
       expect(socket.writes).toHaveLength(4)
       const next = decodePacket(clientDecryptor.apply(socket.writes[3]))

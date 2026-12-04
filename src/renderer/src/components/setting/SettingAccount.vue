@@ -9,13 +9,11 @@ import { computed, ref } from 'vue'
 
 /**
  * 账号组：口袋48账号卡 + 登录弹窗 + 登录状态验证弹窗。
+ * 全部逻辑在 use-pocket-account；本组件只做模板接线，并把「签到」「拉取关注」交回父页
+ * （涉及其他域的状态）。
  *
- * 全部逻辑在 use-pocket-account（登录态展示 / 短信与 Token 登录 / 退出 / 登录有效性验证）；
- * 本组件负责模板，并把「签到」「拉取关注」两个动作交回父页——它们涉及其他域的状态。
- *
- * ⚠️ composable 返回的是普通对象，其内部 ref 在模板里**不会**自动解包。所以这里一律
- * 解构到 setup 顶层：顶层 ref 由模板自动解包，`loginTab` / `smsForm` 等直接用，
- * 不会出现 `account.xxx.value` 漏写导致的「渲染成 [object Object] / 布尔位恒真」问题。
+ * ⚠️ composable 返回普通对象，内部 ref 在模板里不会自动解包：一律解构到 setup 顶层，
+ * 否则漏写 `.value` 会渲染成 [object Object] / 布尔位恒真。
  */
 const props = defineProps<{
   account: ReturnType<typeof usePocketAccount>
@@ -30,7 +28,7 @@ const emit = defineEmits<{
 
 const auth = pocketAuthState
 
-/** 登录身份是固定的塞纳河48 客户端，只在弹窗副标题里说明，不再提供选择 */
+/** 登录身份固定为口袋48 客户端，只在弹窗副标题里说明 */
 const clientLabel = POCKET_CLIENT_LABEL
 
 const {
@@ -48,14 +46,17 @@ const {
   loginTab,
   areaOptions,
   smsForm,
+  passwordForm,
   tokenForm,
   smsSendable,
   smsLoginable,
+  passwordLoginable,
   tokenLoginable,
   captchaPending,
   openLoginDialog,
   sendCode,
   submitSmsLogin,
+  submitPasswordLogin,
   submitTokenLogin,
   confirmLogout,
   verifying,
@@ -87,32 +88,31 @@ function speakLabel(speak: { allowed: boolean, reason: string, commentStatus: nu
 const verifiedInfo = computed(() => (verifyResult.value?.valid ? verifyResult.value : null))
 
 /**
- * 实名认证行的三态文案。
- *
- * `verification` 是服务端 UserInfo 上的独立标记，和「能不能发言」不是一回事：
- * 原版 App 的发言闸门只看 commentStatus（99 = 正常放行，此时根本不读 verification），
- * verification 仅用于 44 分支区分「未实名」和「真禁言」。
- * 实测未实名账号服务端直接不下发该字段，所以拿不到时只能报「未返回」，
- * 真正的限制以发言闸门（commentStatus）为准。
+ * 实名认证行三态。`verification` 与「能不能发言」无关：发言闸门只看 commentStatus
+ * （99 = 放行，此时不读 verification），verification 仅用于 44 分支区分「未实名」与「真禁言」。
+ * 未实名账号服务端不下发该字段，拿不到只能报「未返回」，真正限制以 commentStatus 为准。
  */
 const realnameState = computed(() => {
   const info = verifiedInfo.value
   if (!info)
     return { label: '', desc: '', cls: '' }
   if (info.verified)
-    return { label: '已实名', desc: '发翻牌需要实名认证', cls: 'is-ok' }
-  // 未实名就是硬限制：Android 的 /memberflipcard/ask 路由拦截器直接看 verification，
-  // 未实名连提问页都进不去（弹「该功能仅对实名用户开放」）；评论/弹幕另由 commentStatus 决定
-  return { label: '未实名', desc: '发翻牌需要实名认证', cls: 'is-bad' }
+    return { label: '已实名', desc: '发翻牌需实名认证', cls: 'is-ok' }
+  // 未实名是硬限制：Android 的 /memberflipcard/ask 路由拦截器直接看 verification，
+  // 连提问页都进不去；评论/弹幕另由 commentStatus 决定
+  return { label: '未实名', desc: '发翻牌需实名认证', cls: 'is-bad' }
 })
 
-/** 发言状态行：状态未知（服务端没给 commentStatus）时用中性色，不冒充「正常」 */
+/** 发言状态行：状态未知或仅因未实名受官方端限制时用中性色；真正禁言 / 缺资料才标红 */
 const speakState = computed(() => {
   const speak = verifiedInfo.value?.speak
   if (!speak)
     return { label: '', desc: '', cls: '' }
-  if (!speak.allowed)
+  if (!speak.allowed) {
+    if (speak.reason === 'realname')
+      return { label: speakLabel(speak), desc: '此应用暂不拦房间消息 / 弹幕，但口袋48 App需实名才能发！', cls: 'is-muted' }
     return { label: speakLabel(speak), desc: speak.message, cls: 'is-bad' }
+  }
   if (speak.commentStatus === -1)
     return { label: '未知', desc: '服务端未返回发言状态，提交时以服务端返回为准', cls: 'is-muted' }
   return { label: '正常', desc: '房间消息 / 直播弹幕', cls: 'is-ok' }
@@ -121,13 +121,12 @@ const speakState = computed(() => {
 /** 短信登录手机号输入框：弹窗打开后自动聚焦，省一次点击 */
 const smsMobileRef = ref<InputInstance>()
 
-/** 统计数字：千分位；非数字原样返回 */
+/** 统计数字：千分位 */
 function formatCount(value: string): string {
   const parsed = Number(value)
   return Number.isFinite(parsed) ? parsed.toLocaleString('zh-CN') : value
 }
 
-/** 弹窗打开后聚焦手机号输入框 */
 function focusSmsMobile() {
   smsMobileRef.value?.focus()
 }
@@ -278,7 +277,7 @@ function focusSmsMobile() {
             登录口袋48账号
           </h3>
           <p class="login-head-sub">
-            以「{{ clientLabel }}」客户端身份登录 · 短信验证码或 Token 均可
+            以「{{ clientLabel }}」客户端身份登录 · 密码、短信验证码或 Token 均可
           </p>
         </div>
       </div>
@@ -361,6 +360,42 @@ function focusSmsMobile() {
           >
             登录
           </el-button>
+        </div>
+      </el-tab-pane>
+      <el-tab-pane
+        label="密码登录"
+        name="password"
+      >
+        <div class="login-form">
+          <el-input
+            v-model="passwordForm.mobile"
+            placeholder="手机号（大陆 11 位）"
+            maxlength="11"
+            autocomplete="username"
+            :disabled="passwordForm.loggingIn"
+            @keyup.enter="passwordLoginable && submitPasswordLogin()"
+          />
+          <el-input
+            v-model="passwordForm.password"
+            type="password"
+            show-password
+            placeholder="登录密码"
+            autocomplete="current-password"
+            :disabled="passwordForm.loggingIn"
+            @keyup.enter="passwordLoginable && submitPasswordLogin()"
+          />
+          <el-button
+            type="primary"
+            class="login-submit"
+            :disabled="!passwordLoginable"
+            :loading="passwordForm.loggingIn"
+            @click="submitPasswordLogin"
+          >
+            登录
+          </el-button>
+          <p class="login-password-tip">
+            密码按官方客户端同款 AES 加密后提交，不会保存在本机。
+          </p>
         </div>
       </el-tab-pane>
       <el-tab-pane
@@ -690,6 +725,13 @@ function focusSmsMobile() {
   font-weight: 500;
 }
 
+.login-password-tip {
+  margin: -6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
+}
+
 .login-token-input {
   :deep(.el-textarea__inner) {
     font-family: var(--el-font-family, monospace);
@@ -814,7 +856,6 @@ function focusSmsMobile() {
   }
 }
 
-/* 资料卡头部：大头像 + 昵称 + 等级徽标 + ID */
 .verify-head {
   display: flex;
   align-items: center;
@@ -835,7 +876,7 @@ function focusSmsMobile() {
   color: #fff;
   font-size: 24px;
 
-  /* 头像图自带圆形裁切：有图时去掉渐变底色，避免透明四角露出紫色 */
+  /* 有图时去掉渐变底色，避免透明四角露出紫色 */
   &.has-avatar {
     background: transparent;
     box-shadow: none;

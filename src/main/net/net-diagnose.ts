@@ -1,9 +1,6 @@
 /**
- * 网络诊断：探测应用实际依赖的端点，区分网络不可达、服务端拒绝和服务端异常。
- * pocketapi / h5 的根路径会被网关或 WAF 误判，因此使用真实业务端点。pocketapi
- * 分别以站点身份、App 身份、App 身份 + 登录态探测，用 403 差异定位地区策略或身份限制。
- * 4xx/5xx 的响应体摘要用于区分边缘拦截页与业务响应；端点变更需与业务地址同步。
- * 成员名单是唯一的多来源目标：按主→备顺序探测，全部来源挂掉才判该行不可用（见 net-diagnose-chain.ts）。
+ * 网络诊断：探测应用实际依赖的端点，区分不可达、服务端拒绝与服务端异常。根路径会被网关/WAF 误判，
+ * 故用真实业务端点；pocketapi 分站点身份 / App 身份 / App+登录态探测，用 403 差异定位地区或身份限制。
  */
 import type { ClientRequest } from 'electron'
 import { Buffer } from 'node:buffer'
@@ -54,9 +51,8 @@ const SERVICE_TARGETS: DiagnoseTarget[] = [
 ]
 
 /**
- * 成员名单探测链：静态快照为主、jsonp 接口为备（与 apis.ts 的 ALL_MEMBER_SOURCES 同序）。
- * 两条都是业务真在用的地址，任一条通就代表「更新成员数据库」能拿到名单，
- * 所以诊断也按主次判：主源挂、备源顶上时该行仍算正常。
+ * 成员名单探测链：静态快照为主、jsonp 接口为备（与 apis.ts 的 ALL_MEMBER_SOURCES 同序）；主源挂、
+ * 备源顶上时该行仍算正常，全部失败才判不可用。
  */
 function memberListTarget(headers?: Record<string, string>): DiagnoseTarget {
   return {
@@ -72,10 +68,7 @@ const DIAGNOSE_TIMEOUT = 8 * 1000
 const DETAIL_BYTES = 512
 const DETAIL_CHARS = 160
 
-/**
- * 组装站点对照、App 身份、成员名单与静态资源探测目标。
- * 身份头生成失败时只跳过 App 身份行，成员名单仍可回退到站点身份探测。
- */
+/** 组装站点对照、App 身份、成员名单与静态资源探测目标；身份头生成失败时只跳过 App 身份行。 */
 async function buildTargets(): Promise<DiagnoseTarget[]> {
   const targets: DiagnoseTarget[] = [{ ...POCKET_LIVE_LIST, label: '口袋48 API（站点身份对照）' }]
   let appHeaders: Record<string, string> | undefined
@@ -99,7 +92,7 @@ async function buildTargets(): Promise<DiagnoseTarget[]> {
   return [...targets, ...SERVICE_TARGETS]
 }
 
-/** 去掉 HTML 标签和多余空白，避免把整页拦截内容塞进诊断结果。 */
+/** 去掉 HTML 标签和空白，避免把整页拦截内容塞进诊断结果 */
 function clipDetail(raw: string): string {
   return raw
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
@@ -110,8 +103,8 @@ function clipDetail(raw: string): string {
 }
 
 /**
- * 探测单个目标：状态码 < 400 时收到响应头即结束；4xx/5xx 读取少量正文用于区分
- * 边缘拦截页与业务响应。超时和网络错误统一折进结果，不向上抛异常。
+ * 探测单个目标：状态码 < 400 时收到响应头即结束；4xx/5xx 读取少量正文区分边缘拦截页与业务响应；
+ * 超时和网络错误统一折进结果，不向上抛。
  */
 function probe(target: DiagnoseTarget): Promise<NetDiagnoseItem> {
   const startedAt = Date.now()
@@ -183,8 +176,8 @@ function probe(target: DiagnoseTarget): Promise<NetDiagnoseItem> {
 }
 
 /**
- * 按主→备顺序探测一条目标：任一来源拿到 < 400 即结束，全部失败才判该行不可用。
- * 结论字段与说明由 resolveSources 合成——主源可用时它就是结果本身，与单源目标无差别。
+ * 按主→备顺序探测一条目标：任一来源 < 400 即结束，全部失败才判不可用。结论字段与说明由
+ * resolveSources 合成——主源可用时它就是结果本身。
  */
 async function probeChain(target: DiagnoseTarget): Promise<NetDiagnoseItem> {
   const chain: DiagnoseTarget[] = [target, ...(target.fallbacks ?? [])]

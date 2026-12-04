@@ -11,7 +11,6 @@ describe('joinTimeKey（入团时间 → 可比较的数值键）', () => {
   })
 
   it('月日不补零的写法必须按数值分段还原（剔非数字会得到 201695，排到 20160905 之后）', () => {
-    // 同一个坑的正反两面：朴素实现剔掉非数字后 201695 > 20160915，顺序会反过来
     expect(joinTimeKey('2016-9-5')).toBe(20160905)
     expect(joinTimeKey('2016-9-5')).toBeLessThan(joinTimeKey('2016-09-15'))
     expect(joinTimeKey('2016.9.5')).toBeLessThan(joinTimeKey('2016.10.1'))

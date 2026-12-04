@@ -4,18 +4,16 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 /**
- * 样式里用了项目自定义 Sass 函数（fluid / fp）就必须 @use 对应 partial。
- *
- * 漏了 @use 时 Sass **不会报错**：不认识的函数按原生 CSS 函数原样输出，
- * 浏览器把 `width: fluid(36px, 42px)` 当非法声明整条丢掉 —— 构建照样成功，
- * 只在界面上表现为「尺寸/间距全没生效」。设置页拆分时就因此把左列头像撑成了整屏宽。
+ * 样式里用了自定义 Sass 函数（fluid / fp）就必须 @use 对应 partial：漏了 @use 时 Sass
+ * **不报错**，函数按原生 CSS 输出，浏览器把 `fluid(36px, 42px)` 当非法声明整条丢掉，
+ * 构建照样成功，界面表现为尺寸/间距全没生效（设置页拆分时头像被撑成屏宽）。
  */
 const SRC_ROOT = fileURLToPath(new URL('../src/renderer/src', import.meta.url))
 
 /** 项目自定义的 Sass 函数名（见 assets/css/_fluid.scss） */
 const PROJECT_FUNCTIONS = ['fluid', 'fp']
 
-/** 去掉注释：文档里会写到 `fluid(…)` 这种示例，不算真实调用 */
+/** 去掉注释：文档示例里的 `fluid(…)` 不算真实调用 */
 function stripComments(css: string): string {
   return css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
 }

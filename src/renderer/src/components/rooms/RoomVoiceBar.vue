@@ -69,14 +69,14 @@ function toggle() {
   })
 }
 
-/** 唯一的「停 + 让位」出口：谁停谁交还坑位，调用方不必再记得 release */
+/** 唯一的「停 + 让位」出口：谁停谁交还坑位 */
 function pause() {
   releaseVoiceSlot(pause)
   audio.pause()
   playing.value = false
 }
 
-/** 秒 → m:ss；元数据未就绪时显示 --:-- */
+/** 秒 → m:ss；未就绪显示 --:-- */
 function timeText(value: number) {
   if (!value || !Number.isFinite(value))
     return '--:--'
@@ -84,7 +84,6 @@ function timeText(value: number) {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
 }
 
-/** 进度条点击跳播 */
 function seek(event: MouseEvent) {
   if (!duration.value)
     return
@@ -95,9 +94,8 @@ function seek(event: MouseEvent) {
 }
 
 /**
- * KeepAlive 页面切走：缓存页不卸载，onUnmounted 不触发，语音会在后台继续播。
- * 激活钩子会递归到后代实例，所以挂在语音条自己身上即可，不必让 Rooms 页来通知。
- * 只停不续 —— 回来时不自动恢复（进度还停在断点，自动续播像卡住）。
+ * KeepAlive 切走不卸载、onUnmounted 不触发，不拦就会后台继续播；激活钩子会递归到后代，
+ * 挂在语音条自己身上即可。只停不续——进度还在断点，自动续播像卡住。
  */
 onDeactivated(pause)
 

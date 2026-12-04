@@ -5,10 +5,9 @@
  * - 渲染层站点请求：`renderer/src/services/api-urls.ts` → `Request`（移动端浏览器 UA）
  * - 主进程 App 域请求：`main/pocket48/pocket-auth.ts` → `postPocket`（Android 档客户端伪装头 + pa + token）
  *
- * 此前两边各写一份（`getLiveOne` 即为重复项），端点变更需同时改两处；现集中于此。
  * 边界：cgt48.com 的曲库属**其它域名**，留在渲染层 api-urls.ts；B 站链路、网易云信 lbs、
- * 主进程域名白名单（allowed-hosts.ts）各有独立域名体系，不并入本文件。
- * 成员名单（h5.48.cn）虽不在 pocketapi 域，但同步与网络诊断两地共用，一并放这里。
+ * 主进程域名白名单（allowed-hosts.ts）各有独立域名体系，不并入本文件；成员名单（h5.48.cn）
+ * 不在 pocketapi 域，但同步与网络诊断共用，一并放这里。
  */
 
 /** pocketapi 统一 origin：域名变更只需改这一处 */
@@ -67,11 +66,10 @@ export const MESSAGE_HISTORY_URL = `${ORIGIN}/message/api/v1/user/message/info`
 
 // ===== 翻牌（问答） =====
 //
-// 注意基址：翻牌走独立服务 `/idolanswer/`，不是 user 服务。Android 里这个 Retrofit 实例的
-// baseUrl 就是 `https://pocketapi.48.cn/idolanswer/`，而接口注解里的 path 自带
-// `api/idolanswer/...`，所以完整路径是 /idolanswer/api/idolanswer/...。
-// 实测：`/user/api/v1/idolanswer/...` 一律 404（Spring "No message available"），
-// `/idolanswer/api/idolanswer/...` 返回 200 + {"status":400,"message":"参数异常"}（路由存在）。
+// 注意基址：翻牌走独立服务 `/idolanswer/`（Android Retrofit 实例的 baseUrl），接口 path 自带
+// `api/idolanswer/...`，完整路径是 /idolanswer/api/idolanswer/...；
+// 实测 `/user/api/v1/idolanswer/...` 一律 404（Spring "No message available"），
+// 而 `/idolanswer/api/idolanswer/...` 返回 200 + {"status":400,"message":"参数异常"}（路由存在）。
 
 /**
  * 成员翻牌价格表：`{ memberId }` → `content.customs[]`，每项按 answerType(1 文字/2 语音/3 视频)
@@ -94,17 +92,16 @@ export const SERVER_JUMP_URL = `${ORIGIN}/im/api/v1/im/server/jump`
 export const ROOM_INFO_URL = `${ORIGIN}/im/api/v1/im/team/room/info`
 /**
  * 答案校验端点：小房间暗号唯一的真实校验入口，见 checkRoomAnswer 的实测记录。
- * 来源：塞纳河48 客户端（com.seine48.app）jadx 反编译——Retrofit 接口
- * `com.meta.module_base.network.api.ApiIM#questionAnswer`
- * `@POST("im/api/v1/team/channel/question/answer/verify")`，
- * 请求体由 `ChannelSwitchViewModel.submitQuestionAnswer` 构造：`{ answer, questionId }`。
+ * 来源：塞纳河48 客户端 jadx 反编译——Retrofit 接口 `ApiIM#questionAnswer`
+ * `@POST("im/api/v1/team/channel/question/answer/verify")`，请求体 `{ answer, questionId }`。
  */
 export const ROOM_ANSWER_VERIFY_URL = `${ORIGIN}/im/api/v1/team/channel/question/answer/verify`
 /**
  * 频道详情（seine 服务）：给定 team server 返回其下全部频道，含服务端给的 channelName。
  * 房间页「房间 / 小房间」切换要显示真实频道名，而 jump 与 lastMsgList 都不带频道名，
  * 被暗号拦下的 room/info 也拿不到 channelInfo——名称只能从这里取。
- * 参考实现 yaya_msg 同款；客户端特征统一走 client-profile（恒为塞纳河48，自带 X-Custom-Device-Type: ANDROID）。
+ * 参考实现 yaya_msg 同款；该接口只认塞纳河48 客户端特征（含 `X-Custom-Device-Type: ANDROID`），
+ * 主进程用 client-profile 的 `seineClientHeaders()` 覆盖公共头（主 App 身份为口袋48）。
  */
 export const SEINE_SERVER_DETAIL_URL = `${ORIGIN}/im/api/seine/server/detail`
 /**
@@ -122,8 +119,8 @@ export const ROOM_LAST_MESSAGE_URL = `${ORIGIN}/im/api/v1/team/classic/last/mess
  * 房间精华消息（口袋 App 房间顶部置顶展示的那批，房主 / 管理员设置）。
  * 回包 `content.essenceMessageList`，元素与普通消息同构（msgId / msgType / bodys / extInfo 一致），
  * 另带 `essenceInfo`（精华设置信息，本版本不消费）。
- * 来源：官方 pocket48 7.1.44 APK 字符串池（端点、`essenceMessageList`、`essenceInfo` 三处同现），
- * 与参考实现 yaya_msg 的请求体一致（`{ channelId, serverId, nextTime, limit }`）。
+ * 来源：官方 pocket48 7.1.44 APK 字符串池，请求体与参考实现 yaya_msg 一致
+ * （`{ channelId, serverId, nextTime, limit }`）。
  */
 export const ROOM_ESSENCE_MESSAGE_URL = `${ORIGIN}/im/api/v1/team/essence/message/list`
 /**

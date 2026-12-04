@@ -3,9 +3,7 @@ import { ref } from 'vue'
 import { trackEvent } from '../utils/umami'
 
 /**
- * 口袋48账号签到。
- *
- * 奖励文案以服务端为准：重复签到由服务端判重，本模块只负责防连点、
+ * 口袋48账号签到：奖励文案以服务端为准（重复签到由服务端判重），本模块只负责防连点、
  * 把结果拼成一句可读提示并上报一条 Umami 事件（不含任何账号信息）。
  *
  * 错误文案必须经 pocketAuthErrorMessage 转写：IPC 拒绝会把主进程的错误包成

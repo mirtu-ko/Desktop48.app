@@ -17,27 +17,25 @@ const SELF_ECHO_TTL_MS = 10_000
 
 /**
  * 直播弹幕：订阅主进程下发的 B 站弹幕与口袋48聊天室消息，统一投放到左下角气泡层。
- * 不做延迟补偿 —— 48 官方源的画面比 B 站的弹幕推送更早，弹幕到手即投放才是对齐的。
- * 失败一律静默降级：连不上只提示一次，不干扰直播播放。
+ * 不做延迟补偿 —— 48 官方源的画面比 B 站推送更早，到手即投放才对得齐；失败静默降级，只提示一次。
  */
 export function useLiveDanmaku(options: {
-  /** B 站房间号；undefined 表示该直播没有对应房间（个人直播），不订阅 */
+  /** B 站房间号；undefined = 个人直播，无此源 */
   roomId: () => number | undefined
-  /** 直播 ID（非聊天室 ID）：口袋消息扩展里的 liveId 串扰过滤要用真值 */
+  /** 真 liveId（非聊天室 ID）：消息扩展里的 liveId 串扰过滤要用它 */
   liveId?: () => string
-  /** 口袋聊天室 ID（getLiveOne 详情）；undefined/空串表示无口袋弹幕源（未登录 / 公演 / 回放） */
+  /** 口袋聊天室 ID；undefined/空串 = 无口袋源（未登录 / 公演 / 回放） */
   pocketRoomId?: () => string | undefined
-  /** 是否开启弹幕 */
   enabled: () => boolean
-  /** 互动榜单更新（LIVEUPDATE 消息）：路由到右上角榜单面板，不进气泡层；空数组 = 清空 */
+  /** 互动榜单（LIVEUPDATE）：路由到右上角面板，不进气泡层；空数组 = 清空 */
   onRank?: (users: PocketRankUser[]) => void
-  /** LIVEUPDATE 实时字段（在线人数 / 累计礼物流水）：与榜单同报文，可独立于榜单变化 */
+  /** LIVEUPDATE 实时字段（在线人数 / 累计礼物流水），与榜单同报文 */
   onLiveUpdate?: (update: { online?: number, allMoney?: number }) => void
-  /** 被禁言/拉黑（DISABLE_SPEAK）：宿主门控后按 op 动作（禁言重取详情 / 拉黑关播） */
+  /** 被禁言/拉黑（DISABLE_SPEAK）：宿主门控后按 op 动作 */
   onDisableSpeak?: (notice: PocketDisableNotice) => void
-  /** 主播下播（CLOSELIVE）：宿主立即关播（官方同构），不进气泡层 */
+  /** 主播下播（CLOSELIVE）：宿主立即关播 */
   onLiveEnd?: () => void
-  /** 连麦/PK 换流信号（INFORM_PULL_STREAM）：宿主拉详情重建流，不进气泡层 */
+  /** 连麦/PK 换流（INFORM_PULL_STREAM）：宿主拉详情重建流 */
   onLiveRestream?: () => void
 }) {
   const { items: danmakuItems, push, tick, reset } = useLiveDanmakuOverlay()
@@ -48,11 +46,11 @@ export function useLiveDanmaku(options: {
   let activeRoomId: number | undefined
   /** 当前已连接的口袋聊天室 ID；空串 = 未连接 */
   let activePocketRoomId = ''
-  /** 口袋聊天室连接状态：发送入口据此置灰，避免对未连通的会话发消息 */
+  /** 口袋连接状态：发送入口据此置灰 */
   const pocketStatus = ref<PocketChatStatus>('disconnected')
   let unsubscribe: (() => void) | null = null
-  // 口袋会话的生命周期归 service 层按聊天室在册管理（connect/disconnect 配对），
-  // 这里不持会话句柄——曾因持句柄 + 异步建立竞态出现双订阅与永驻连接
+  // 口袋会话归 service 层按聊天室在册管理（connect/disconnect 配对）；本模块不持句柄——
+  // 持句柄 + 异步建立曾出现双订阅与永驻连接
   /** 累计收到条数：与主进程的同名计数对照，两个数不一致就说明丢在 IPC 或房间过滤上 */
   let receivedCount = 0
   let pocketReceivedCount = 0
@@ -67,7 +65,6 @@ export function useLiveDanmaku(options: {
 
   /** 口袋弹幕的降级提示只弹一次：重连是常态，反复打扰没有信息量 */
   let pocketWarned = false
-  /** 本场是否已上报过口袋连上 */
   let pocketConnectedTracked = false
 
   /** 弹幕源连接结果（每场每源一条） */
@@ -76,9 +73,8 @@ export function useLiveDanmaku(options: {
   }
 
   /**
-   * 刚发出、已乐观上屏的弹幕。云信的聊天室上行只保证「服务端收下」，
-   * 是否把自己发的消息回推给发送端不由本端决定：回推到达时认领并丢弃，
-   * 免得同一条弹幕上屏两次；不回推时本地那条就是唯一展示。
+   * 刚发出、已乐观上屏的弹幕。云信上行只保证服务端收下，回推与否不由本端决定：
+   * 回推到达时认领并丢弃，免得同一条上屏两次。
    */
   const pendingSelfEcho: Array<SelfEchoClaim & { expireAt: number }> = []
 
@@ -101,32 +97,32 @@ export function useLiveDanmaku(options: {
   }
 
   function stopPocket() {
-    // 按当前房间断开：在途/已建会话都由 service 层在册管理，destroy 幂等
+    // 按当前房间断开：在册会话由 service 层管理，destroy 幂等
     if (activePocketRoomId)
       disconnectPocketChatroom(activePocketRoomId)
     activePocketRoomId = ''
     pocketStatus.value = 'disconnected'
     pocketReceivedCount = 0
-    // 换场 / 收摊后旧房间的待认领记录一律作废：正文相同不代表是同一条
+    // 换场后旧房间的待认领记录作废：正文相同不代表是同一条
     pendingSelfEcho.length = 0
     // 重新起会话时重置提示：用户手动重开值得再被告知一次
     pocketWarned = false
     pocketConnectedTracked = false
-    // 榜单跟着口袋会话走：会话停了榜单面板清空，避免换场显示上一场的榜单
+    // 会话停了榜单清空，避免换场显示上一场的榜单
     options.onRank?.([])
   }
 
   function startPocket(roomId: string) {
-    // 未登录不开口袋弹幕：IM 凭据接口在主进程必失败，先省一次无谓往返
+    // 未登录不开口袋弹幕：IM 凭据在主进程必失败，省一次往返
     if (!ensurePocketAuthState().loggedIn)
       return
     stopPocket()
     activePocketRoomId = roomId
     pocketReceivedCount = 0
-    // 同房间重建由 service 层复用在册会话（fan-out，不双订阅）；失败只走 onStatus，不抛错
+    // 同房间重建复用在册会话（不双订阅）；失败只走 onStatus，不抛错
     connectPocketChatroom({
       chatroomId: roomId,
-      // 串扰过滤锚点必须是真 liveId：传聊天室 ID 会和消息扩展里的 liveId 比对失败，整条流被丢光
+      // 锚点必须是真 liveId：传聊天室 ID 会比不过消息扩展里的 liveId，整条流被丢光
       liveId: options.liveId?.() || '',
       onStatus: (status, message) => {
         pocketStatus.value = status
@@ -144,8 +140,7 @@ export function useLiveDanmaku(options: {
         }
       },
       onMessage: (message) => {
-        // 榜单消息单独路由：右上角榜单面板，不进气泡层。
-        // 实时字段与榜单同报文但可独立变化：无榜单时也要下发在线人数
+        // 榜单与实时字段同报文，但不进气泡层；实时字段可独立变化，无榜单时也要下发
         if (message.kind === 'rank') {
           if (message.rankUsers?.length)
             options.onRank?.(message.rankUsers)
@@ -169,10 +164,10 @@ export function useLiveDanmaku(options: {
         pocketReceivedCount++
         if (import.meta.env.DEV)
           debugLog('live', `口袋弹幕: 投放 #${pocketReceivedCount} [${message.kind}] Lv${message.level ?? '?'} ${message.nick}: ${message.text}`)
-        // 自发弹幕的回推：发送成功时已乐观上屏，这里认领后丢弃，避免重复
+        // 自发回推已乐观上屏过，认领后丢弃，避免重复
         if (message.kind === 'barrage' && consumeSelfEcho(message))
           return
-        // 所有互动消息统一「作者前缀 + 动作正文」款式；礼物/系统的作者名按类型着色，等级随作者名显示
+        // 互动消息统一「作者前缀 + 动作正文」；礼物/系统的作者名按类型着色，等级随作者名显示
         push(message.text, message.nick, nowSeconds(), {
           tone: message.kind === 'gift' ? 'gift' : message.kind === 'system' ? 'system' : undefined,
           level: message.level,
@@ -182,7 +177,7 @@ export function useLiveDanmaku(options: {
   }
 
   /**
-   * 发送弹幕：交给主进程在**已建立**的会话上发（13/6），不在这里建连。
+   * 发送弹幕：交给主进程在**已建立**的会话上发（13/6），不在此建连；
    * 会话不在册（弹幕已关 / 未登录 / 换场中）直接拒绝，宿主据此提示。
    */
   async function sendBarrage(content: string): Promise<void> {
@@ -191,8 +186,7 @@ export function useLiveDanmaku(options: {
       throw new Error('互动消息未连接，请稍后再试')
     const text = content.trim()
     const result = await sendPocketBarrage(roomId, options.liveId?.() || '', text)
-    // 服务端收下即先上屏：聊天室上行不保证把自己发的消息回推，
-    // 只等 13/7 会让「已发送」变成屏幕上什么都没发生。
+    // 服务端收下即先上屏：上行不保证回推，只等 13/7 会像什么都没发生。
     // 认领依据记全（消息 ID + 本人口袋 userId）：正文相同不构成「这条是我发的」
     pendingSelfEcho.push({
       uuid: result.uuid,
@@ -236,7 +230,7 @@ export function useLiveDanmaku(options: {
           batch.items.map(item => `${item.username}: ${item.text}${item.emots ? ` [emots×${Object.keys(item.emots).length}]` : ''}`),
         )
       }
-      // 整批共用同一投放时刻（批内先后由 push 顺序保证），下一个节拍一起投放
+      // 整批共用同一投放时刻，下一个节拍一起投放
       const showAt = nowSeconds()
       for (const item of batch.items)
         push(item.text, item.username, showAt, { emots: item.emots })
@@ -271,17 +265,16 @@ export function useLiveDanmaku(options: {
       if (roomId !== undefined)
         void start(roomId)
     }
-    // 口袋弹幕源独立对齐：B 站源缺失（个人直播）时口袋会话仍要建立，故不并入 stop()。
-    // 登录态是前置条件：未登录不起会话；退出登录时停掉旧会话（watch 里 loggedIn 变化触发）
+    // 口袋源独立对齐：B 站源缺失（个人直播）时仍要建会话，故不并入 stop()。
+    // 登录态是前置条件：未登录不起会话，退出登录停掉旧会话（watch 触发）
     const pocketRoomId = enabled && pocketAuthState.value.loggedIn ? (options.pocketRoomId?.() || '') : ''
     if (pocketRoomId !== activePocketRoomId) {
       stopPocket()
       if (pocketRoomId)
         startPocket(pocketRoomId)
     }
-    // 气泡层时钟与节拍跟着「任一弹幕源是否活跃」走，不能只跟 B 站源：
-    // 个人直播没有 B 站房间，start() 不会执行——此前 tick 一直暂停、originMs 恒 0，
-    // 口袋消息全部堆在 pending 队列里永不上屏（表现为「已连接但看不到气泡」）
+    // 气泡层时钟与节拍跟「任一弹幕源活跃」走，不能只跟 B 站源：个人直播没有 B 站房间，
+    // 只跟 B 站会让 originMs 恒 0、口袋消息全堆在 pending 里永不上屏
     if (roomId !== undefined || pocketRoomId) {
       if (originMs === 0)
         originMs = Date.now()
@@ -305,11 +298,11 @@ export function useLiveDanmaku(options: {
       stopPocket()
     sync()
   })
-  // onScopeDispose 而非 onUnmounted：组件作用域与裸 effectScope 都能清理，便于直接单测
+  // onScopeDispose 而非 onUnmounted：裸 effectScope 也能清理，便于单测
   onScopeDispose(stop)
 
   sync()
 
-  // stop 额外暴露给宿主：下播进结束态时主动收摊（停订阅 + 清气泡 + 清榜单），不等卸载
+  // stop 暴露给宿主：下播进结束态时主动收摊，不等卸载
   return { danmakuItems, stop, sendBarrage, pocketStatus }
 }

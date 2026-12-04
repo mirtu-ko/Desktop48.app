@@ -127,7 +127,7 @@ function formatTime(stime: string): string {
   backdrop-filter: blur(4px);
 }
 
-/* 不可点击原因：盖在封面下半部分，只在卡片处于禁用态时由父级给出文案 */
+/* 不可点击原因：盖在封面下半部 */
 .show-hint {
   position: absolute;
   right: 0;

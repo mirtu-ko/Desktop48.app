@@ -3,9 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTaskState, startTask, stopTask } from '../src/renderer/src/services/task-runtime'
 
 /**
- * 任务启动的状态流转。
- * 不变量：startTask 一进入就是 starting，直到确认 running——这段窗口内重复发起
- * 必须被挡住（stores/tasks.ts 的 handleTask 依赖它），否则会拉起两个写同一文件的 ffmpeg。
+ * 任务启动的状态流转：startTask 一进入就是 starting，直到确认 running；窗口内重复发起必须
+ * 被挡住（stores/tasks.ts 的 handleTask 依赖它），否则会拉起两个写同一文件的 ffmpeg。
  */
 
 function stubMainAPI(getConfig: () => Promise<string> = async () => '/downloads') {
@@ -14,7 +13,7 @@ function stubMainAPI(getConfig: () => Promise<string> = async () => '/downloads'
   return { pathJoin }
 }
 
-/** 通道替身：subscribe 类通道只记录退订函数，用于断言失败/停止时清理干净 */
+/** 通道替身：subscribe 类通道只记录退订函数，用于断言清理 */
 function makeChannels(startImpl: () => Promise<unknown>) {
   const start = vi.fn(startImpl)
   const stop = vi.fn()
@@ -30,7 +29,7 @@ function makeChannels(startImpl: () => Promise<unknown>) {
 
 const payload = { url: 'https://example.com/a.m3u8', filename: '甲202611210355.mp4', liveId: 'live-1' }
 
-/** 让 startTask 跑到 channels.start 那一步（前面还有 getConfig / pathJoin 两次往返） */
+/** 让 startTask 跑到 channels.start（前面有 getConfig / pathJoin 两次往返） */
 const waitStartCalled = (start: ReturnType<typeof vi.fn>) => vi.waitFor(() => expect(start).toHaveBeenCalled())
 
 afterEach(() => {

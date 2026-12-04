@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { decodePacket, decodeProperties, encodeProperties, encodeVarint } from '../src/main/pocket48/nim-common'
 import {
   buildNimLoginPacket,
+  buildQChatLoginPacket,
   buildQChatMessageProperties,
   buildQChatSubscriptionBody,
   decodeQChatStringArray,
@@ -36,7 +37,6 @@ function readVarintAt(buffer: Buffer, offset: number): { value: number, size: nu
   throw new Error('varint 越界（测试数据损坏）')
 }
 
-/** 从 offset 处解一个属性表，返回 props 与占用长度 */
 function parsePropsAt(buffer: Buffer, offset: number): { props: Map<number, string>, size: number } {
   const count = readVarintAt(buffer, offset)
   let cursor = offset + count.size
@@ -64,7 +64,7 @@ describe('nim-qchat / sdkHumanVersion', () => {
 })
 
 describe('nim-qchat / NIM 登录属性表（2/2）', () => {
-  const nim = { sdkVersion: 92110, packageName: 'com.seine48.app' }
+  const nim = { sdkVersion: 92012, packageName: 'com.pocket.snh48.activity' }
   const base = { appKey: 'app-key', account: 'acc-1', token: 'tok-1', deviceId: 'dev-1', nim }
 
   /** 登录包是完整帧，属性表在 body 里：解帧再解属性 */
@@ -77,18 +77,38 @@ describe('nim-qchat / NIM 登录属性表（2/2）', () => {
     expect(loginProperties().get(3)?.toString()).toBe('1')
   })
 
-  it('其余属性齐全：SDK 版本 / 包名 / 设备 ID / appKey / 账号 / token', () => {
+  it('其余属性齐全：系统版本 / SDK 版本 / 包名 / 设备属性 / appKey / 账号 / token', () => {
     const props = loginProperties()
 
-    expect(props.get(6)?.toString()).toBe('92110')
-    expect(props.get(25)?.toString()).toBe('com.seine48.app')
+    expect(props.get(4)?.toString()).toBe('14')
+    expect(props.get(6)?.toString()).toBe('92012')
+    expect(props.get(25)?.toString()).toBe('com.pocket.snh48.activity')
     expect(props.get(13)?.toString()).toBe('dev-1')
+    expect(props.get(14)?.toString()).toBe('WIFI')
+    expect(props.get(16)?.toString()).toBe('4')
     expect(props.get(18)?.toString()).toBe('app-key')
     expect(props.get(19)?.toString()).toBe('acc-1')
+    expect(props.get(27)?.toString()).toBe('23013RK75C')
+    expect(props.get(28)?.toString()).toBe('Xiaomi')
+    // 人读版本、SDK 类型与带构建号的 UA 对齐 9.20.12 APK
+    expect(props.get(40)?.toString()).toBe('9.20.12')
+    expect(props.get(41)?.toString()).toBe('1')
+    expect(props.get(42)?.toString()).toBe('Native/9.20.12.13893')
     expect(props.get(1000)?.toString()).toBe('tok-1')
-    // 人读版本与 UA 由 SDK 版本换算（9.21.10）
-    expect(props.get(40)?.toString()).toBe('9.21.10')
-    expect(props.get(42)?.toString()).toBe('Native/9.21.10')
+  })
+
+  it('qChat 登录属性表（24/2）带系统版本、包名、机型与构建号 UA', () => {
+    const packet = decodePacket(buildQChatLoginPacket(base))
+    const props = decodeProperties(packet.body)
+
+    expect(props.get(11)?.toString()).toBe('Native/9.20.12.13893')
+    expect(props.get(14)?.toString()).toBe('9.20.12')
+    expect(props.get(30)?.toString()).toBe('14')
+    expect(props.get(32)?.toString()).toBe('com.pocket.snh48.activity')
+    expect(props.get(33)?.toString()).toBe('WIFI')
+    expect(props.get(35)?.toString()).toBe('4')
+    expect(props.get(37)?.toString()).toBe('23013RK75C')
+    expect(props.get(38)?.toString()).toBe('Xiaomi')
   })
 })
 
@@ -111,7 +131,6 @@ describe('nim-qchat / 发送属性表（24/10）', () => {
     expect(properties[11]).toBeUndefined()
     expect(properties[12]).toBe(base.ext)
     expect(properties[13]).toBe(base.msgIdClient)
-    // 开关位恒开（镜像参考实现）
     expect(properties[20]).toBe(0)
     expect(properties[21]).toBe('QChat')
     expect(properties[100]).toBe(1)
@@ -277,7 +296,6 @@ describe('nim-qchat / 编解码互通', () => {
 
     expect(decoded.get(1)?.toString()).toBe('999')
     expect(decoded.get(10)?.toString()).toBe('互通验证')
-    // 空值属性在编码时被跳过，与构造侧一致
     expect(decoded.has(11)).toBe(false)
   })
 })

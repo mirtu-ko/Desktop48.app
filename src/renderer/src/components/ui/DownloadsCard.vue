@@ -10,7 +10,6 @@ const emit = defineEmits<{ close: [] }>()
 
 const { downloadTasks, recordTasks, removeTask, stopTaskByLiveId, openSaveDirectory } = useTasksStore()
 
-/** 分区配置：图标与主题色引用 app.scss 的 --color-* 变量 */
 const groups = computed(() => [
   { kind: 'record' as TaskKind, title: '直播录制', icon: VideoCamera, color: 'var(--color-lives)', emptyText: '暂无录制任务', tasks: recordTasks.value },
   { kind: 'download' as TaskKind, title: '回放下载', icon: Download, color: 'var(--color-downloads)', emptyText: '暂无下载任务', tasks: downloadTasks.value },
@@ -45,7 +44,6 @@ function onVisibilityChange(value: boolean) {
       class="detail-card downloads-card"
       :style="{ '--accent': activeGroup.color }"
     >
-      <!-- 左栏：任务类型切换（骨架的布局见全局 .detail-side*） -->
       <div class="detail-side">
         <div class="side-bg" />
         <div class="detail-side-body detail-scroll">
@@ -81,7 +79,6 @@ function onVisibilityChange(value: boolean) {
         </div>
       </div>
 
-      <!-- 右栏：任务列表 -->
       <div class="detail-pane">
         <div class="detail-pane-head">
           <span class="detail-pane-title">{{ activeGroup.title }}</span>
@@ -197,14 +194,13 @@ function onVisibilityChange(value: boolean) {
   </el-dialog>
 </template>
 
-<!-- 外壳 / 卡面 / 关闭钮 / 滚动列 / 左右栏骨架与入场错峰见全局 app.scss 的「详情卡片共用」，
-     这里只留本卡独有的样式与骨架变量 -->
+<!-- 外壳 / 卡面 / 关闭钮 / 滚动列 / 左右栏骨架见全局 app.scss 的「详情卡片共用」 -->
 <style scoped lang="scss">
 .downloads-card {
   /* 亮色主题色（如录制玫红）直接当文字色对比度不够，混深后再用于文字 */
   --accent-ink: color-mix(in srgb, var(--accent) 62%, #24223a);
   /* 骨架变量：栏宽比专辑卡窄；左栏内容不足时居中、超出时退回顶端（不会像裸 center 那样裁掉顶部），
-   * 间距略大；右栏标题头左侧缩进比专辑卡少 2px */
+   * 间距略大 */
   --side-basis: clamp(200px, 26%, 260px);
   --side-gap: 14px;
   --side-justify: safe center;
@@ -213,8 +209,6 @@ function onVisibilityChange(value: boolean) {
 }
 
 /* ===== 左栏：任务类型切换 ===== */
-
-/* 主题色氛围底：跟随当前任务类型换色 */
 .side-bg {
   position: absolute;
   inset: 0;
@@ -308,7 +302,6 @@ function onVisibilityChange(value: boolean) {
   padding: 12px 16px 16px;
 }
 
-/* 空态：虚线框 */
 .empty-card {
   flex: 1;
   display: flex;
@@ -331,7 +324,6 @@ function onVisibilityChange(value: boolean) {
   }
 }
 
-/* 任务卡片：主题色磁贴 + 文件名/路径 + 状态 + 操作 */
 .task-card {
   flex: none;
   display: flex;

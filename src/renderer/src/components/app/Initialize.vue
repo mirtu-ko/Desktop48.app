@@ -6,11 +6,8 @@ import { computed, onMounted, ref } from 'vue'
 const emit = defineEmits(['initialized'])
 
 /**
- * 启动门禁的阶段机：
- * - checking：正在判定环境
- * - ready：环境可用，即将放行
- * - blocked：环境不可用（未配置 / 目录失效 / 缺二进制），停在修复页
- * - error：判定流程本身失败（IPC 未注入、配置读取中断），非环境问题
+ * 启动门禁阶段机：checking 正在判定 / ready 即将放行 /
+ * blocked 环境不可用（未配置 / 目录失效 / 缺二进制）/ error 判定流程本身失败（IPC 未注入、配置读取中断）。
  */
 type InitPhase = 'checking' | 'ready' | 'blocked' | 'error'
 
@@ -31,7 +28,6 @@ const {
 const phase = ref<InitPhase>('checking')
 /** 单次操作的即时反馈（下载失败、误选目录），显示在修复引导下方 */
 const actionError = ref('')
-/** error 阶段的文案：判定流程中断，与环境判定结果无关 */
 const fatalText = ref('')
 const fatalHint = ref('')
 
@@ -79,7 +75,6 @@ function trackGate(state: GateState) {
   trackEvent('ffmpeg:check', { state })
 }
 
-/** 修复动作埋点：动作与结果分开 */
 function trackFix(action: 'download' | 'choose' | 'skip', result: 'ok' | 'fail' | 'invalid' | 'canceled') {
   trackEvent('ffmpeg:fix', { action, result, at: 'init' })
 }
@@ -89,16 +84,15 @@ onMounted(() => {
 })
 
 /**
- * 首屏环境自检：判定的是「目录里的 ffmpeg 是否真的可用」，而不是「配置是否非空」。
- * 后者会让目录被删除/移动后的用户一路进入应用，直到发起下载或播放才撞上报错。
- *
+ * 首屏自检判定的是「目录里的 ffmpeg 是否真的可用」，而非「配置是否非空」——后者会让目录被删/移的用户
+ * 一路进入应用，直到下载或播放才撞上报错。
  * ★ 跨进程：getFfmpegStatus / setConfig 经 preload/index.ts 转到主进程，
  * 判定口径见 main/ffmpeg/ffmpeg-process.ts 的 resolveFfmpegEnvironment。
  */
 async function init() {
   phase.value = 'checking'
   actionError.value = ''
-  // preload 注入失败时（打包异常/contextBridge 未生效）整个应用不可用，这里给出可读提示
+  // preload 注入失败（打包异常 / contextBridge 未生效）时整个应用不可用，给可读提示
   if (!window.mainAPI || typeof window.mainAPI.getFfmpegStatus !== 'function') {
     fatalText.value = 'Electron API 未注入，无法获取平台信息'
     fatalHint.value = '请重启应用；如果仍然出现，说明安装包可能已损坏'
@@ -122,7 +116,6 @@ async function init() {
     emit('initialized')
     return
   }
-  // 未配置 / 已失效：停在修复页，下载与选择两个入口都给出
   phase.value = 'blocked'
   trackGate(status.problem ?? 'unset')
 }
@@ -246,7 +239,6 @@ function skipSetup() {
   animation: init-card-in 0.48s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* 品牌徽标：用 FF 标记比一个通用 loading 图标更有启动页归属感 */
 .init-badge {
   position: relative;
   display: grid;
@@ -371,12 +363,11 @@ function skipSetup() {
   color: var(--el-text-color-placeholder);
 }
 
-/* 操作失败提示复用同一行位置，仅换配色，避免卡片布局跳动 */
 .init-note.is-warning {
   color: var(--color-lives);
 }
 
-/* 待修复态的临时放行入口：弱化为主链接，不与两个修复动作争夺注意力 */
+/* 跳过入口弱化为主链接，不与两个修复动作争注意力 */
 .init-skip {
   margin-top: 12px;
   font-size: 12px;

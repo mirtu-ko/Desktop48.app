@@ -1,8 +1,7 @@
 /**
- * 两套更新后端：electron-updater 包装（in-app）与手动查版本（manual）。
- *
- * electron-updater 是事件式 API，这里验证的正是「事件如何被压成 candidate / progress」，
- * 以及镜像失败后整体切 GitHub 的行为——这条路径出错的表现是「有更新但永远查不到」。
+ * 两套更新后端：electron-updater 包装（in-app）与手动查版本（manual）。electron-updater
+ * 是事件式 API，验证「事件如何压成 candidate / progress」及镜像失败后整体切 GitHub——
+ * 这条路径出错的表现是「有更新但永远查不到」。
  */
 import type { UpdateCandidate } from '../src/main/updater/types'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'

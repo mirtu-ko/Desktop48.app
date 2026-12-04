@@ -1,10 +1,8 @@
 <script setup lang="ts">
 // 发翻牌提问弹窗：价格表、回答形式、公开范围、出价。
-// 校验顺序与文案对齐 Android（docs/android-fanpai-submit-rules.md），
-// 但真正的主判据在主进程 pocket-fanpai-api.submitFanpaiQuestion——这里只做即时反馈，
-// 避免两端文案漂移：同一条错误在两处都用同一句话。
-// 外壳（宽度 / 圆角 / 蒙版 / EP 内部盒的 padding）写在 app.scss 的 .fanpai-dialog 下：
-// el-dialog 是 Teleport 到 body 的，组件 scoped 样式够不到它的根节点。
+// 校验顺序与文案对齐 Android（docs/android-fanpai-submit-rules.md），主判据在主进程
+// pocket-fanpai-api.submitFanpaiQuestion，这里只做即时反馈以免两端文案漂移。
+// 外壳在 app.scss 的 .fanpai-dialog 下：el-dialog Teleport 到 body，scoped 样式够不到根节点。
 import type { PocketFanpaiCost } from '@preload/ipc-contract'
 import { Close, Refresh } from '@element-plus/icons-vue'
 import { pocketAuthErrorMessage } from '@renderer/stores/pocket-auth'
@@ -22,7 +20,7 @@ const emit = defineEmits<{
   'sent': []
 }>()
 
-/** Android 输入框硬上限：提问卡 Adapter 的 TextWatcher 截到 200 字（smali `const/16 0xc8`） */
+/** Android 输入框硬上限：提问卡 Adapter 的 TextWatcher 截到 200 字 */
 const MAX_LENGTH = 200
 
 const ANSWER_TYPES = [
@@ -56,7 +54,7 @@ const answerType = ref(1)
 const type = ref(1)
 const cost = ref(0)
 
-/** 价格表只保留服务端开放的 answerType（Android 同样按 costMap 决定显示哪几个单选） */
+/** 价格表只保留服务端开放的 answerType */
 const availableAnswers = computed(() =>
   ANSWER_TYPES.filter(option => costs.value.some(item => item.answerType === option.value)),
 )
@@ -122,8 +120,8 @@ async function loadCosts() {
 }
 
 /**
- * 打开弹窗即验：先过共用发言闸门（实名 / 禁言 / 青少年模式），被拦就直接展示原因，
- * 不让用户白填一遍表单。闸门接口本身失败时不拦人（价格表照常读，最终由服务端判定）。
+ * 打开弹窗即验共用发言闸门（实名 / 禁言 / 青少年模式），被拦就直接展示原因，不让用户白填一遍表单。
+ * 闸门接口本身失败时不拦人（价格表照常读，最终由服务端判定）。
  */
 async function prepare() {
   if (!props.memberId)
@@ -145,7 +143,6 @@ async function prepare() {
   catch {
     if (seq !== loadSeq || !props.modelValue)
       return
-    // 闸门查不到（接口挂了 / 字段缺失）就不挡：交给服务端最终判定
   }
   await loadCosts()
 }
@@ -190,8 +187,7 @@ function submit() {
     return
   }
 
-  // 发言闸门在打开弹窗时已经过了（prepare），这里不再重复问；
-  // 主进程提交时仍会兜底一次，防止闸门状态在填写过程中变化。
+  // 发言闸门已在 prepare 时过；主进程提交时仍兜底一次（闸门状态可能在填写中变化）。
 
   const answerLabel = ANSWER_TYPES.find(option => option.value === answerType.value)?.label ?? ''
   const visibilityLabel = VISIBILITIES.find(option => option.value === type.value)?.label ?? ''
@@ -230,7 +226,6 @@ function submit() {
 </script>
 
 <template>
-  <!-- 外壳 / 标题头复用 app.scss 的「详情卡片共用」，宽度走 .fanpai-dialog 的单栏变体 -->
   <el-dialog
     v-model="visible"
     class="detail-card-dialog fanpai-dialog"
@@ -335,7 +330,7 @@ function submit() {
 <style scoped lang="scss">
 @use '../../assets/css/fluid' as *;
 
-/* 投影跟品牌紫走（--accent 缺省即品牌色）；关闭钮落在浅色标题头上，给深色图标 */
+/* 关闭钮落在浅色标题头上，给深色图标 */
 .fanpai-card {
   --detail-close-bg: color-mix(in srgb, var(--el-text-color-primary) 8%, transparent);
   --detail-close-ink: var(--el-text-color-secondary);
@@ -347,7 +342,6 @@ function submit() {
   color: var(--el-text-color-placeholder);
 }
 
-/* 表单区自持留白，与精华弹层的列表区同一口径 */
 .fanpai-body {
   display: flex;
   flex-direction: column;
@@ -382,7 +376,6 @@ function submit() {
   color: var(--el-text-color-placeholder);
 }
 
-/* 底部按钮条：与标题头同样的内距，顶部一条细线把它和表单分开 */
 .fanpai-actions {
   display: flex;
   justify-content: flex-end;

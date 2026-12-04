@@ -1,21 +1,16 @@
 /**
  * database.json 初始数据结构与成员数据的全量字段定义。
  *
- * 字段依据 UPDATE_INFO_URL 接口的真实返回（test/data.ts，871 条成员 + 其余分节样本）
- * 逐字段建模；类型同时被 preload 契约（src/preload/ipc-contract.d.ts）引用，
- * 因此遵循与渲染端 api-types.ts 相同的宽容原则：仅各分节主键必需，其余字段可选，
- * 并保留索引签名以兼容上游后续新增字段。
- *
- * 全新安装从空开始，成员数据由渲染进程启动时检测到无成员后自动同步
- * （见 App.vue → use-member-sync.ts / Apis.syncInfo → saveMemberData）。
+ * 字段依据 UPDATE_INFO_URL 的真实返回（871 条成员 + 其余分节）逐字段建模；
+ * 类型同时被 preload 契约（src/preload/ipc-contract.d.ts）引用，故与渲染端 api-types.ts 同样宽容：
+ * 仅各分节主键必需，其余可选，并留索引签名兼容新增字段。
+ * 全新安装从空开始，成员数据由渲染进程启动时检测到无成员后自动同步（use-member-sync.ts）。
  */
 
 /** ===== starInfo：成员（艺人）记录 ===== */
 export interface StarInfoItem {
   userId: number
-  /** 真实姓名 */
   realName?: string
-  /** 艺名/昵称 */
   nickname?: string
   /** 姓名拼音缩写（如 zjm） */
   abbr?: string
@@ -32,23 +27,16 @@ export interface StarInfoItem {
   status?: number
   /** 生日（MM-dd） */
   birthday?: string
-  /** 出生地 */
   birthplace?: string
-  /** 血型 */
   bloodType?: string
-  /** 星座 */
   constellation?: string
-  /** 身高 */
   height?: string
-  /** 特长 */
   specialty?: string
-  /** 爱好 */
   hobbies?: string
   /** 星座解读文案 */
   starRegion?: string
   /** 入团时间（yyyy-MM-dd） */
   joinTime?: string
-  /** 头像地址 */
   avatar?: string
   /** 全身照 1-4 */
   fullPhoto1?: string
@@ -59,25 +47,24 @@ export interface StarInfoItem {
   wbName?: string
   /** 微博 uid */
   wbUid?: string
-  /** 创建时间（毫秒时间戳） */
+  /** 毫秒时间戳 */
   ctime?: number
-  /** 更新时间（毫秒时间戳） */
   utime?: number
   [key: string]: unknown
 }
 
-/** ===== officialInfo：官方账号（字段与成员记录一致，如 口袋48/SNH48 官方号） ===== */
+/** 官方账号（字段与成员记录一致，如 口袋48/SNH48 官方号） */
 export type OfficialInfoItem = StarInfoItem
 
+/** ===== domainInfo：站点域名配置（各分团官网域名） ===== */
 /** ===== domainInfo：站点域名配置（各分团官网域名） ===== */
 export interface DomainInfoItem {
   domainId: number
   /** 域名（如 snh48.com） */
   domainUrl?: string
   domainStatus?: number
-  /** 创建时间（毫秒时间戳） */
+  /** 毫秒时间戳 */
   createAt?: number
-  /** 更新时间（毫秒时间戳） */
   updateAt?: number
   [key: string]: unknown
 }
@@ -90,11 +77,8 @@ export interface StarAdjunctItem {
   userId?: number
   /** 关联的官方账号 userId（officialInfo.userId） */
   officialId?: number
-  /** 成员姓名 */
   starName?: string
-  /** 艺名/昵称 */
   nickname?: string
-  /** 姓名拼音缩写 */
   abbr?: string
   groupId?: number
   teamId?: number
@@ -107,16 +91,13 @@ export interface StarAdjunctItem {
   specialty?: string
   hobbies?: string
   starRegion?: string
-  /** 头像地址 */
   headImg?: string
-  /** 全身照 1-4 */
   fullPhoto1?: string
   fullPhoto2?: string
   fullPhoto3?: string
   fullPhoto4?: string
   /** 证书图片地址 */
   certificateImg?: string
-  /** 更新时间（毫秒时间戳） */
   utime?: number
   [key: string]: unknown
 }
@@ -129,7 +110,6 @@ export interface StarRepeatItem {
   groupId?: number
   teamId?: number
   status?: number
-  /** 更新时间（毫秒时间戳） */
   utime?: number
   [key: string]: unknown
 }
@@ -143,9 +123,7 @@ export interface GroupInfoItem {
   /** 排序权重（成员树按此排序） */
   groupSort?: number
   status?: number
-  /** 创建时间（毫秒时间戳） */
   ctime?: number
-  /** 更新时间（毫秒时间戳） */
   utime?: number
   [key: string]: unknown
 }
@@ -159,9 +137,7 @@ export interface PeriodInfoItem {
   periodSort?: number
   groupId?: number
   status?: number
-  /** 创建时间（毫秒时间戳） */
   ctime?: number
-  /** 更新时间（毫秒时间戳） */
   utime?: number
   [key: string]: unknown
 }
@@ -175,18 +151,14 @@ export interface TeamInfoItem {
   teamColor?: string
   /** 排序权重（成员树按此排序） */
   teamSort?: number
-  /** 队伍 logo 地址 */
   teamLogo?: string
   /** 队伍徽章（可能是相对路径，渲染端负责归一化） */
   seineTeamBadge?: string
-  /** 队伍制式 logo 地址 */
   seineTeamLogo?: string
   /** 头像背景（HEX） */
   avatarBg?: string
   status?: number
-  /** 创建时间（毫秒时间戳） */
   ctime?: number
-  /** 更新时间（毫秒时间戳） */
   utime?: number
   [key: string]: unknown
 }

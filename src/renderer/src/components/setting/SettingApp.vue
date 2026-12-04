@@ -12,18 +12,18 @@ import { computed, onActivated, onMounted, onUnmounted, ref, watch } from 'vue'
 
 /**
  * 应用组：版本 / 自动更新、网络诊断、问题反馈、缓存占用。
- * 更新状态由主进程持有（stores/use-updater），本组件只把状态映射成文案与按钮；
- * 诊断与反馈的状态只在本组内用，生命周期跟设置页（KeepAlive）一致。
+ * 更新状态由主进程持有（stores/use-updater），本组件只映射成文案与按钮；
+ * 诊断与反馈状态只在本组内用，随设置页 KeepAlive 存活。
  */
 const props = defineProps<{ updater: ReturnType<typeof useUpdater> }>()
 
-// composable 返回值是普通对象，内部 ref 不会自动解包，所以解构到 setup 顶层
+// composable 返回普通对象，内部 ref 不自动解包，解构到 setup 顶层
 // description / action 由 utils/updater-view.ts 从状态推导
 const { state, checking, version, check, retryDownload, install, description, action } = props.updater
 
 // ===== 版本行 =====
 
-/** available / ready 态切强调样式，与其余状态的中性文案区分 */
+/** available / ready 态切强调样式，区别于中性文案 */
 const updaterDescClass = computed(() =>
   state.value.phase === 'available' || state.value.phase === 'ready' ? 'is-update' : '',
 )
@@ -32,16 +32,16 @@ const updaterDescClass = computed(() =>
 const availableUpdate = computed(() =>
   state.value.phase === 'available' ? state.value.candidate : null,
 )
-/** 下载进度：仅 downloading 态非空，提示块内的进度展示取自此状态 */
+/** 下载进度：仅 downloading 态非空 */
 const downloadingUpdate = computed(() =>
   state.value.phase === 'downloading' ? state.value.download : null,
 )
-/** 已下载待安装：ready 态把更新内容摊开，Windows 用户也看得到日志 */
+/** 已下载待安装：ready 态摊开更新内容，Windows 也看得到日志 */
 const readyUpdate = computed(() =>
   state.value.phase === 'ready' ? state.value.candidate : null,
 )
 
-/** 版本对比行：已知当前版本时给出「当前 vX → 最新 vY」，否则只报最新版本 */
+/** 版本对比行：有当前版本时报「vX → vY」，否则只报最新 */
 const updateVersionLine = computed(() => {
   const next = availableUpdate.value
   if (!next)
@@ -51,7 +51,7 @@ const updateVersionLine = computed(() => {
     : `最新版本 v${next.version}`
 })
 
-/** 更新说明预览：剥掉 markdown 后按行展示，最多 4 行 */
+/** 更新说明预览：剥掉 markdown 后最多 4 行 */
 const releaseNotesPreview = computed(() =>
   previewReleaseNotes((availableUpdate.value ?? readyUpdate.value)?.releaseNotes ?? ''),
 )
@@ -64,7 +64,7 @@ const readyNotes = computed(() =>
   readyUpdate.value !== null && releaseNotesPreview.value.lines.length > 0,
 )
 
-/** 下载进度百分比（提示块内进度条与文字共用） */
+/** 下载进度百分比：进度条与文字共用 */
 const updaterPercent = computed(() => Math.min(100, downloadingUpdate.value?.percent ?? 0))
 
 /** 「重新检查」只在已经查过一次的阶段出现 */
@@ -72,14 +72,12 @@ const canRecheck = computed(() =>
   ['up-to-date', 'available', 'ready', 'error'].includes(state.value.phase),
 )
 
-/**
- * 打开下载页：经 window.open 走主进程 setWindowOpenHandler，转交系统浏览器。
- */
+/** 打开下载页：经 window.open 走主进程 setWindowOpenHandler，转交系统浏览器 */
 function openReleasePage(url: string) {
   window.open(url, '_blank', 'noopener')
 }
 
-/** 主按钮动作：语义由 updater-view 决定，这里只做分发 */
+/** 主按钮动作：语义由 updater-view 决定，这里只分发 */
 function runAction() {
   switch (action.value.kind) {
     case 'install':
@@ -98,12 +96,11 @@ function runAction() {
 }
 
 // ===== 网络诊断 =====
-// 对核心服务域名逐一探测连通性（主进程对端 main/net/net-diagnose.ts）。
-// 用于接口报错（如 HTTP 403）时让用户自助定位：不可达 / 被拒 / 服务端异常一目了然。
+// 逐一探测核心服务域名（主进程对端 main/net/net-diagnose.ts），接口报错时供用户自助定位
 
 const diagnosing = ref(false)
 const diagnoseResults = ref<Array<{ label: string, url: string, status: number | null, ms: number, error?: string, detail?: string }>>([])
-/** 诊断结果弹窗：点击即打开，先给等待态，出结果后原地替换 */
+/** 诊断弹窗：点击即打开，出结果后原地替换 */
 const diagnoseDialogVisible = ref(false)
 
 /** 发起诊断：结果整体替换而非追加，重复点击看到的是最新一轮 */
@@ -123,7 +120,7 @@ async function handleDiagnose() {
   }
 }
 
-/** 单条结果的结论徽标：按状态码分段给出结论与语义色 */
+/** 结论徽标：按状态码给出结论与语义色 */
 function diagnoseVerdict(item: typeof diagnoseResults.value[number]): { label: string, type: 'success' | 'warning' | 'danger' | 'info' } {
   if (item.status === null)
     return { label: '不可达', type: 'danger' }
@@ -136,7 +133,7 @@ function diagnoseVerdict(item: typeof diagnoseResults.value[number]): { label: s
   return { label: `HTTP ${item.status}`, type: 'danger' }
 }
 
-/** 单条结果的补充说明：解释这个状态码对排查意味着什么 */
+/** 补充说明：状态码对排查意味着什么 */
 function diagnoseNote(item: typeof diagnoseResults.value[number]): string {
   if (item.status === null)
     return item.error || '连接失败'
@@ -149,7 +146,7 @@ function diagnoseNote(item: typeof diagnoseResults.value[number]): string {
   return ''
 }
 
-/** 复制诊断结果：随应用版本一起输出，方便用户直接粘贴反馈 */
+/** 复制结果：随应用版本输出，方便粘贴反馈 */
 async function handleCopyDiagnose() {
   const lines = diagnoseResults.value.map((item) => {
     const verdict = diagnoseVerdict(item)
@@ -168,10 +165,9 @@ async function handleCopyDiagnose() {
 }
 
 // ===== 问题反馈 =====
-// 报文的采集与发送都在主进程（main/feedback.ts）：渲染层只提交用户输入，
-// 环境摘要由主进程补齐，上报地址也不经过这里。
+// 报文采集与发送都在主进程（main/feedback.ts）：渲染层只提交用户输入，其余由主进程补齐。
 
-/** 环境摘要与上报通道可用性；端点未配置时 endpointReady=false，提交按钮禁用 */
+/** 环境摘要与上报通道可用性；端点未配置时提交按钮禁用 */
 const feedbackState = ref<Awaited<ReturnType<typeof window.mainAPI.feedbackMeta>> | null>(null)
 /** 反馈弹窗：卡片只放入口，输入区在弹窗内，避免设置页被一块长表单撑开 */
 const feedbackDialogVisible = ref(false)
@@ -180,8 +176,8 @@ const feedbackContact = ref('')
 const feedbackSubmitting = ref(false)
 
 /**
- * 提交成功后的冷却：主进程持有真相（跨窗口、跨页面重载），这里只负责倒计时展示。
- * 冷却期内按钮禁用，避免连点把服务端同 IP 10 分钟 3 条的额度一次性用掉。
+ * 提交成功后的冷却：主进程持有真相（跨窗口、跨重载），这里只负责倒计时展示；
+ * 冷却期禁用按钮，避免连点耗光服务端同 IP 10 分钟 3 条的额度。
  */
 const feedbackCooldownUntil = ref(0)
 /** 倒计时心跳：只在弹窗打开时运行，关窗即停 */
@@ -192,15 +188,13 @@ const feedbackCooldownLeft = computed(() =>
 )
 
 const feedbackReady = computed(() => feedbackState.value?.endpointReady ?? false)
-/** 剩余可写字数：负数不展示（超长由主进程校验兜底并回报具体原因） */
+/** 剩余可写字数：负数不展示，超长由主进程校验兜底 */
 const feedbackRemaining = computed(() => FEEDBACK_CONTENT_MAX - feedbackContent.value.length)
 
-/** 反馈回复页：反馈提交后的答复都在这里公开可查，不需要登录 */
+/** 反馈回复页：提交后的答复在此公开可查，无需登录 */
 const FEEDBACK_REPLY_URL = 'https://48.v2ing.com/feedback'
 
-/**
- * 打开回复页：同走 window.open → setWindowOpenHandler。
- */
+/** 打开回复页：同走 window.open → setWindowOpenHandler */
 function openFeedbackReplies() {
   window.open(FEEDBACK_REPLY_URL, '_blank', 'noopener')
 }
@@ -217,7 +211,7 @@ async function loadFeedbackMeta() {
   }
 }
 
-/** 开窗时对齐冷却状态并启动心跳；关窗停表，避免设置页常驻时每秒空转 */
+/** 开窗时对齐冷却并启动心跳；关窗停表，避免常驻空转 */
 watch(feedbackDialogVisible, (visible) => {
   if (!visible) {
     if (feedbackTicker) {
@@ -266,24 +260,24 @@ async function handleSubmitFeedback() {
   }
 }
 
-/** 页面挂载时由父页调用：反馈入口的可用性依赖主进程的环境摘要 */
+/** 父页挂载时调用：反馈入口可用性依赖主进程的环境摘要 */
 defineExpose({ loadFeedbackMeta })
 
 // ===== 缓存占用 =====
 
-/** 缓存占用：onActivated 时刷新，避免切回来还显示旧数字 */
+/** 缓存占用：onActivated 时刷新，避免切回来显示旧数字 */
 const { loading: cacheLoading, clearing: cacheClearing, cacheText, limitText, otherText, refresh: refreshCache, clear: clearCacheStore } = useCacheCleanup()
 
 onActivated(() => {
   void refreshCache()
 })
 
-// 不在 keep-alive 时 onActivated 不触发，靠 onMounted 兜底；refresh 有并发守卫，不会重复发 IPC
+// 无 keep-alive 时 onActivated 不触发，靠 onMounted 兜底；refresh 有并发守卫
 onMounted(() => {
   void refreshCache()
 })
 
-/** 清理缓存：只清 Chromium 缓存，不动用户设置与登录态 */
+/** 清理缓存：只清 Chromium 缓存，不动设置与登录态 */
 async function clearCache() {
   const result = await clearCacheStore()
   if (!result) {
@@ -689,7 +683,7 @@ async function clearCache() {
   gap: 12px;
 }
 
-/* 诊断结果网格：两列，单格 = 名称 + 徽标 / 状态摘要 + 说明；窄窗自动降为单列 */
+/* 诊断结果网格：两列，窄窗单列 */
 .diagnose-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
@@ -727,14 +721,14 @@ async function clearCache() {
   display: block;
 }
 
-/* 4xx/5xx 响应体摘要：比说明再低一档颜色，长串允许任意折行 */
+/* 响应体摘要：颜色比说明再低一档，长串允许折行 */
 .diagnose-item .diagnose-note--body {
   margin-top: 2px;
   color: var(--el-text-color-placeholder);
   word-break: break-all;
 }
 
-/* 弹窗头部：图标磁贴 + 标题（骨架同设置卡片的 row-icon，尺寸缩小以适配弹窗头；两个弹窗共用） */
+/* 弹窗头部：图标磁贴 + 标题，骨架缩小自 row-icon，两弹窗共用 */
 .dialog-head {
   display: flex;
   gap: 10px;
@@ -755,14 +749,13 @@ async function clearCache() {
   color: var(--el-text-color-primary);
 }
 
-/* 问题反馈弹窗：说明、输入区、字数提示与页脚 */
 .feedback-form {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-/* 正文输入框：字数提示提到右下角，文本框底部留出内边距以免遮住末行文字 */
+/* 字数提示提到右下角，底部留内边距避免遮住末行 */
 .feedback-content-field {
   position: relative;
 }
@@ -779,7 +772,6 @@ async function clearCache() {
 }
 
 .feedback-hint {
-  /* 绝对定位到文本框右下角：不占布局，文字浮在输入区留白处 */
   position: absolute;
   right: 10px;
   bottom: 6px;
@@ -797,7 +789,6 @@ async function clearCache() {
   color: var(--el-color-warning);
 }
 
-/* 页脚：查看回复靠左，取消与提交靠右 */
 .feedback-dialog-footer {
   display: flex;
   align-items: center;
@@ -811,7 +802,7 @@ async function clearCache() {
   gap: 12px;
 }
 
-/* 新版本提示块：available 态展开版本对比与更新说明，downloading 态接棒显示进度 */
+/* 新版本提示块：available 态摊开版本对比与说明，downloading 态显示进度 */
 .update-notice {
   padding: 12px 14px;
   border: 1px solid color-mix(in srgb, var(--el-color-warning) 35%, transparent);
@@ -844,7 +835,7 @@ async function clearCache() {
   font-variant-numeric: tabular-nums;
 }
 
-/* 更新说明：剥掉 markdown 标记后的纯文本行，告警色小圆点列表 */
+/* 更新说明：剥掉 markdown 的纯文本行，告警色圆点 */
 .update-notes {
   margin: 8px 0 0;
   padding: 0;
@@ -888,7 +879,7 @@ async function clearCache() {
   margin-top: 10px;
 }
 
-/* 数字右对齐、等宽，便于比对大小；字重低于标题，避免抢走注意力 */
+/* 数字右对齐等宽便于比对，字重低于标题 */
 .cache-size {
   display: flex;
   flex-direction: column;
@@ -911,7 +902,7 @@ async function clearCache() {
   color: var(--el-text-color-secondary);
 }
 
-/* 右侧已有数字，按钮行不再需要 auto 外边距把它推到边上 */
+/* 按钮行正常靠右，无需 auto 外边距 */
 .setting-row .cache-size + .row-actions {
   margin-left: 14px;
 }

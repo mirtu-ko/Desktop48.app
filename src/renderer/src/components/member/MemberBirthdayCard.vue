@@ -17,16 +17,15 @@ import { ElMessage } from 'element-plus'
 import { computed, nextTick, onDeactivated, onUnmounted, ref, watch } from 'vue'
 
 /**
- * 生日贺卡浮层：成员页生日墙条幅的「生日贺卡」按钮打开。
- * 三层结构：半透明蒙层 → 居中弹出卡片 → 覆盖蒙层的 Canvas 撒花。
- * 卡面直接显示 renderBirthdayPoster 产出的 PNG，预览 / 复制 / 保存共用同一份，所见即所得。
- * 只承载今日寿星（入参已由页面过滤），多人时才提供左右切换；祝福语打开时随机取、按钮按词库轮换。
- * 视觉：CSS 3D 倾斜 + 镜面高光跟随鼠标；prefers-reduced-motion 下退化为静态卡面。
+ * 生日贺卡浮层：由生日墙条幅的「生日贺卡」按钮打开。
+ * 三层结构：半透明蒙层 → 居中弹卡 → 覆盖蒙层的 Canvas 撒花；卡面即 renderBirthdayPoster 的 PNG，预览 / 复制 / 保存共用同一份。
+ * 只承载今日寿星（入参已由页面过滤），多人时才可切换；祝福语打开时随机取、按钮按词库轮换。
+ * 视觉为 CSS 3D 倾斜 + 镜面高光，prefers-reduced-motion 下退化为静态卡面。
  */
 const props = defineProps<{
-  /** 今日寿星（todayBirthdays 的输出）；同一天多人时按姓名定序 */
+  /** 今日寿星（todayBirthdays 的输出） */
   entries: BirthdayEntry[]
-  /** 页面持有的「今天」，跨零点重新激活页面时会刷新 */
+  /** 页面持有的「今天」，跨零点重新激活时刷新 */
   today: Date
   /** v-model:open —— 页面据此屏蔽自己的快捷键 */
   open: boolean
@@ -37,8 +36,7 @@ const emit = defineEmits<{
   'select': [member: MemberDetail]
 }>()
 
-// ===== 撒花粒子状态 =====
-// ⚠️ 必须声明在 immediate watcher 之前：后者在 setup 期间同步读写 frame / ribbons，命中 let 暂时性死区会整页白屏。
+// ⚠️ 必须声明在 immediate watcher 之前：它在 setup 期间同步读写 frame / ribbons，命中 let 暂时性死区会整页白屏。
 
 interface Dust {
   x: number
@@ -70,15 +68,13 @@ let dust: Dust[] = []
 let ribbons: Ribbon[] = []
 let frame = 0
 
-// ===== 卡面状态 =====
-
 const activeIndex = ref(0)
 const active = computed<BirthdayEntry | null>(() => props.entries[activeIndex.value] ?? null)
-/** 每次打开（含切换寿星）随机抽一句；关闭后保留上一句，用来避免下一次打开撞同一句 */
+/** 每次打开随机抽一句；保留上一句作 avoid，避免下次撞同一句 */
 const wish = ref('')
 const decorVariant = ref(0)
 const decorName = computed(() => BIRTHDAY_PALETTES[decorVariant.value % BIRTHDAY_PALETTES.length].name)
-/** 只有同日多位寿星时才提示左右切换，避免单人时给出无效操作说明 */
+/** 仅同日多位寿星时才提示左右切换 */
 const cardTip = computed(() =>
   `1080 × 1440 PNG${props.entries.length > 1 ? ' · ← → 切换寿星' : ''} · Esc 关闭`,
 )
@@ -153,7 +149,7 @@ function viewProfile(): void {
   close()
 }
 
-// ===== 头像：只在绘制卡面时取，按 URL 缓存 =====
+// ===== 头像：按 URL 缓存，绘制时才取 =====
 
 const avatarCache = new Map<string, HTMLImageElement | null>()
 const avatarPending = new Map<string, Promise<HTMLImageElement | null>>()
@@ -169,7 +165,7 @@ async function ensureAvatar(entry: BirthdayEntry | null): Promise<void> {
     avatarEl.value = avatarCache.get(url) ?? null
     return
   }
-  // 打开贺卡与切人可能同时请求同一张头像，用 in-flight 合并掉重复请求
+  // 打开与切人并发请求同一张头像时用 in-flight 合并
   let pending = avatarPending.get(url)
   if (!pending) {
     pending = loadPosterAvatar(url)
@@ -183,7 +179,7 @@ async function ensureAvatar(entry: BirthdayEntry | null): Promise<void> {
     avatarEl.value = image
 }
 
-// ===== 卡面预览：预览 / 复制 / 保存共用同一张 PNG =====
+// ===== 卡面预览 =====
 
 const posterDataUrl = ref('')
 const posterBlob = ref<Blob | null>(null)
@@ -230,7 +226,7 @@ async function renderPreview(): Promise<void> {
   }
 }
 
-/** 同一 tick 内 open / 切人 / 换祝福 / 换装扮可能连着改，合并成一次绘制 */
+/** 同一 tick 内多处改动合并成一次绘制 */
 function scheduleRender(): void {
   if (renderScheduled)
     return
@@ -242,7 +238,7 @@ function scheduleRender(): void {
   })
 }
 
-// immediate：组件被以 open=true 直接挂载（恢复浮层状态）时也要出图，不能只等下一次变化
+// immediate：以 open=true 直接挂载（恢复浮层）时也要出图，不能只等下一次变化
 watch([() => props.open, active, wish, decorVariant], ([open]) => {
   if (open) {
     scheduleRender()
@@ -260,7 +256,7 @@ watch(() => props.entries, (entries) => {
     activeIndex.value = 0
 })
 
-// ===== 撒花粒子：绘制与动画（覆盖半透明蒙层，不吃指针事件） =====
+// ===== 撒花粒子：绘制与动画（不吃指针事件） =====
 
 function canvasSize(): { w: number, h: number } {
   const canvas = canvasRef.value
@@ -339,7 +335,7 @@ function tick(): void {
     ctx.restore()
   }
   ctx.globalAlpha = 1
-  // 彩带落完即停帧：不留下一个永不结束的 rAF 去和原生保存对话框抢重绘
+  // 彩带落完即停帧：不留永不结束的 rAF 去和原生保存对话框抢重绘
   frame = ribbons.length ? requestAnimationFrame(tick) : 0
 }
 
@@ -360,7 +356,7 @@ function pushRibbon(overrides: Partial<Ribbon>): void {
   })
 }
 
-/** 弹卡背后喷一次彩带 + 顶部天降撒花 */
+/** 弹卡喷彩带 + 顶部撒花 */
 function burst(): void {
   if (reducedMotion || !canvasRef.value)
     return
@@ -409,7 +405,7 @@ function startParticles(): void {
     frame = requestAnimationFrame(tick)
 }
 
-/** 保存对话框打开期间挂起动画，但不丢弃彩带（关闭后继续落） */
+/** 保存对话框期间挂起动画，彩带不丢弃（关闭后继续落） */
 function suspendParticles(): void {
   if (frame)
     cancelAnimationFrame(frame)
@@ -426,11 +422,11 @@ watch(() => props.open, async (open) => {
     return
   trackEvent('birthday:card_open')
   activeIndex.value = 0
-  // 同步赋值（在 await nextTick 之前）：绘制 watcher 的微任务读 wish 时必须已经抽好
+  // 同步赋值（在 await nextTick 之前）：绘制 watcher 的微任务读 wish 时须已抽好
   wish.value = randomBirthdayWish(wish.value)
   decorVariant.value = 0
   resetTilt()
-  // immediate 时组件还没挂上，nextTick 之后 canvas 才在 DOM 里
+  // immediate 时组件还没挂上，nextTick 后 canvas 才在 DOM 里
   await nextTick()
   startParticles()
   burst()
@@ -451,12 +447,12 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
-// 弹层打开时才挂全局监听：keep-alive 失活的页面不该留着窗口级回调
+// 仅打开时挂全局监听：keep-alive 失活的页面不该留着窗口级回调
 const listenerTarget = computed(() => props.open ? window : null)
 useEventListener(listenerTarget, 'resize', resizeCanvas)
 useEventListener(listenerTarget, 'keydown', onKeydown)
 
-/** 卸载与页面失活共用一份清理：粒子帧、头像缓存、当前头像 */
+/** 卸载与页面失活共用一份清理 */
 function disposeCard(): void {
   stopParticles()
   avatarCache.clear()
@@ -466,7 +462,7 @@ function disposeCard(): void {
 onUnmounted(disposeCard)
 onDeactivated(disposeCard)
 
-// ===== 分享：全部复用卡面那份预览，不重新绘制 =====
+// ===== 分享：复用卡面预览，不重绘 =====
 
 async function copyImage(): Promise<void> {
   const dataUrl = posterDataUrl.value
@@ -543,7 +539,7 @@ async function saveImage(): Promise<void> {
 
 <template>
   <Teleport to="body">
-    <!-- 半透明蒙层：页面内容仍可见，点空白处关闭 -->
+    <!-- 半透明蒙层（透出成员页，非全屏接管）：点空白处关闭 -->
     <div
       v-if="open && entries.length"
       class="bday-overlay"
@@ -676,12 +672,11 @@ async function saveImage(): Promise<void> {
 </template>
 
 <style scoped lang="scss">
-/* 贺卡是独立暖金主题：圆角 / 药丸用全局 token，其余配色集中在此便于整套调整 */
+/* 暖金主题：圆角 / 药丸用全局 token，配色集中于此便于整套调整 */
 $bday-white: #fff;
 $bday-ink: #fff3dc;
 $bday-gold: #ffd166;
 
-/* ===== 半透明蒙层：不是全屏接管，透出后面的成员页 ===== */
 .bday-overlay {
   position: fixed;
   inset: 0;
@@ -737,7 +732,7 @@ $bday-gold: #ffd166;
   animation: bday-pop-in 0.24s ease both;
 }
 
-/* 整卡只淡入，内容元素各自错峰上浮；带 key 的内容重放不会晃整张卡 */
+/* 整卡淡入，内容各自错峰上浮；内容带 key，重放不晃整卡 */
 @keyframes bday-pop-in {
   from {
     opacity: 0;

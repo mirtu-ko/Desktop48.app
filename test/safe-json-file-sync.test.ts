@@ -5,9 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { SafeJSONFileSync } from '../src/main/safe-json-file-sync'
 
 /**
- * 数据库原子写适配器的行为测试。
- * 覆盖 2026-09-05 修复 A-02 时确认的关键语义：
- * 原子写 / .bak 存上一版 / 损坏隔离与回退 / 恢复后首写不覆盖唯一好副本
+ * 数据库原子写适配器：原子写 / .bak 存上一版 / 损坏隔离与回退 / 恢复后首写不覆盖唯一好副本。
  */
 let dir: string
 
@@ -64,7 +62,7 @@ describe('safeJSONFileSync', () => {
     writeFileSync(file, '{"starInfo":[4,TRUNCATED')
     expect(adapter.read()).toEqual({ starInfo: [1, 2, 3] })
 
-    // 此时 .bak（starInfo: [1,2,3]）是唯一好副本，主文件仍是损坏内容
+    // 此时 .bak 是唯一好副本（starInfo: [1,2,3]），主文件仍损坏
     adapter.write({ starInfo: [6] })
 
     expect(JSON.parse(readFileSync(`${file}.bak`, 'utf-8'))).toEqual({ starInfo: [1, 2, 3] })
@@ -80,7 +78,7 @@ describe('safeJSONFileSync', () => {
     adapter.write({ starInfo: [4, 5] })
     writeFileSync(file, '{"broken')
     expect(adapter.read()).toEqual({ starInfo: [1, 2, 3] })
-    // 恢复后的首次写入：.bak（唯一好副本）不得被覆盖
+    // 恢复后首写：.bak（唯一好副本）不得被覆盖
     adapter.write({ starInfo: [6] })
     expect(JSON.parse(readFileSync(`${file}.bak`, 'utf-8'))).toEqual({ starInfo: [1, 2, 3] })
     // 第二次写入起恢复正常：.bak = 上一版 [6]

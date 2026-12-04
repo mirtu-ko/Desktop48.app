@@ -10,7 +10,7 @@ import { computed } from 'vue'
 
 /**
  * 成员页的分区派生：按 tab 过滤 → 按关键词过滤 → 分组 → 分区内排序 → 计数。
- * 规则全部来自 utils/member-list.ts 与 utils/member-sort.ts，这里只把它们串成响应式链路。
+ * 规则全来自 utils/member-list.ts 与 utils/member-sort.ts，这里只串成响应式链路。
  */
 
 export interface UseMemberSectionsOptions {
@@ -22,7 +22,6 @@ export interface UseMemberSectionsOptions {
   isLibrary: Ref<boolean>
   /** 搜索框原始输入（组件内自行归一化，调用方不必预处理） */
   keyword: Ref<string>
-  /** 当前排序口径 */
   sortKey: Ref<SortKey>
 }
 

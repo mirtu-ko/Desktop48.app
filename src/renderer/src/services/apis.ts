@@ -17,23 +17,20 @@ import EventBus from './event-bus'
 import Request, { HttpError } from './request'
 
 /**
- * 解析 h5.48.cn 的 jsonp 响应。真实接口返回形如 `callback({...})` 的包裹文本，
- * 需剥掉 `函数名(` 前缀与末尾 `;`、`)`；若首个非空白字符即 `{`/`[`（形如测试里的
- * 纯 JSON `{total, rows}`），则直接当 JSON 解析。调用方再按字段取 total/rows。
+ * 解析 h5.48.cn 的 jsonp 响应：真实接口返回 `callback({...})`，需剥 `函数名(` 前缀与末尾 `;`/`)`；
+ * 首个非空白字符是 `{`/`[` 时（测试里的纯 JSON）直接解析。
  */
 function parseJsonpBody<T>(raw: string): T {
   const body = raw.trim()
   const head = body[0]
-  // 纯 JSON（对象 `{` 或数组 `[`）→ 原样解析
   if (head === '{' || head === '[')
     return JSON.parse(body) as T
-  // jsonp 包裹：跳过 `函数名(`，取其后到末尾的 JSON，再剥掉收尾 `;` / `)`
   const start = body.indexOf('(') + 1
   const json = body.slice(start).trim().replace(/\);?\s*$/, '')
   return JSON.parse(json) as T
 }
 
-/** 拉取 h5.48.cn 的 jsonp 成员名单，返回其 rows 数组（解析失败/网络失败都会抛，由调用方决定降级策略） */
+/** 拉取 h5.48.cn 成员名单并返回 rows（解析/网络失败都抛，由调用方降级） */
 async function fetchAllMembers<T>(url: string): Promise<T[]> {
   const raw = await Request.get(url)
   const payload = parseJsonpBody<AllMemberEnvelope<T>>(raw)
@@ -41,19 +38,15 @@ async function fetchAllMembers<T>(url: string): Promise<T[]> {
 }
 
 /**
- * 成员名单的来源，按优先级排列：静态快照优先，jsonp 接口兜底。
- *
- * 两者是同一份发布产物：回包同构（`函数名({total, rows})`）、字段一个不差。
- * 快照是 `resource/json/` 下的静态文件，接口 502 期间它照常可用（2026-10-22 实测：接口 502、快照 200 / 941KB / 761 行），
- * 所以拿它当主源；接口只在快照尚未随发布更新时兜底。
+ * 成员名单来源，按优先级：静态快照为主，jsonp 接口兜底。
+ * 两者同一发布产物、回包同构；接口 502 期间快照照常 200（2026-10 实测），只在快照未随发布更新时用接口。
  */
 const ALL_MEMBER_SOURCES = [ApiUrls.ALL_MEMBER_SNAPSHOT_URL, ApiUrls.ALL_MEMBER_URL]
 
 /**
- * 补充源专用：按优先级逐个来源试，失败或拿到空名单就换下一个，全部失败返回 undefined（调用方据此不带该 key 上送）。
- * 空名单也算失败——接口正常时恒有 700+ 条，`[]` 只可能来自异常响应，
- * 而 saveMemberData 的 `if (content.allmembers)` 对 `[]` 判真，上送会清空已落库的名单。
- * 这条链路不走 pocketapi 的瞬时失败重试，被风控返回 HTML 时 JSON.parse 会抛，异常只能在这里收敛。
+ * 补充源专用：按优先级逐个来源试，失败或拿到空名单就换下一个，全部失败返回 undefined（调用方据此不带该 key）。
+ * 空名单也算失败：接口正常恒有 700+ 条，而 saveMemberData 的 `if (content.allmembers)` 会判 `[]` 为真、上送清空库。
+ * 这条链路不走瞬时重试，被风控返回 HTML 时 JSON.parse 会抛，异常只能在这里收敛。
  */
 async function fetchAllMembersOrSkip(): Promise<AllMemberItem[] | undefined> {
   for (const url of ALL_MEMBER_SOURCES) {
@@ -76,11 +69,9 @@ async function fetchAllMembersOrSkip(): Promise<AllMemberItem[] | undefined> {
 
 /**
  * 同步成员信息：拉取并落库（database.json 的 starInfo/teamInfo/groupInfo），
- * 同时从 h5.48.cn 拉取补充成员名单（静态快照为主、接口兜底，见 ALL_MEMBER_SOURCES）一并存库。
- * 落库成功后广播 members-updated（见 event-bus.ts），依赖成员树的页面据此作废缓存。
+ * 同时从 h5.48.cn 拉取补充成员名单（见 ALL_MEMBER_SOURCES）一并存库，成功后广播 members-updated。
  *
- * allmembers 是**次要数据源**：它返回 undefined 时只跳过本次补充，9 个主分节照常落库
- * （缺 key → saveMemberData 保留旧值），它的抖动不该把主流程拖挂。
+ * allmembers 是次要数据源：返回 undefined 时只跳过本次补充，9 个主分节照常落库（缺 key → 保留旧值）。
  */
 async function syncInfo(): Promise<SyncInfoContent> {
   debugLog('net', '开始更新成员信息')
@@ -91,8 +82,7 @@ async function syncInfo(): Promise<SyncInfoContent> {
   const allmembers = await fetchAllMembersOrSkip()
   // ★ 跨进程：preload/index.ts → main/ipc/register-database-ipc.ts（写 database.json 并重建成员树）
   await window.mainAPI.saveMemberData(allmembers ? { ...content, allmembers } : content)
-  // 广播紧贴数据变更点（而不是调用方 use-member-sync）：成员树 store 据此作废缓存重拉，
-  // 任何调用方走到这里都会通知，不必依赖「记得在封装层补一句」的约定
+  // 广播紧贴数据变更点：任何调用方走到这里都会通知，不依赖「记得在封装层补一句」的约定
   EventBus.emit('members-updated')
   return content
 }
@@ -100,7 +90,7 @@ async function syncInfo(): Promise<SyncInfoContent> {
 /**
  * 直播列表
  * @param next 翻页游标，首页传 '0'
- * @param options 空态轮询这类后台调用传 `{ silent: true }`，失败不弹全局提示
+ * @param options 见 RequestOptions，后台轮询传 `{ silent: true }`
  */
 function lives(next: string = '0', options?: RequestOptions): Promise<LiveListContent> {
   const data = {
@@ -115,9 +105,7 @@ function lives(next: string = '0', options?: RequestOptions): Promise<LiveListCo
   return list(data, options)
 }
 
-/**
- * 回放列表：requestOptions 传 `{ silent: true }` 时失败不弹全局提示（空态预告这类后台调用用）
- */
+/** 回放列表（record=true）；options 同直播列表 */
 function playbackList({
   next = '0',
   userId = '0',
@@ -141,7 +129,7 @@ function playbackList({
   return list(data, requestOptions)
 }
 
-/** 直播列表通用请求：参数原样透传（next 游标翻页 + 筛选） */
+/** 直播列表通用请求：参数原样透传 */
 function list(data: object, options?: RequestOptions): Promise<LiveListContent> {
   return request<LiveListContent>(ApiUrls.LIVE_LIST_URL, data, {}, options)
 }
@@ -149,7 +137,7 @@ function list(data: object, options?: RequestOptions): Promise<LiveListContent> 
 /**
  * 直播|回放详情
  * @param liveId 直播|回放id
- * @param options 见 RequestOptions：在线人数轮询这类后台调用传 `{ silent: true }`
+ * @param options 见 RequestOptions，在线人数轮询传 `{ silent: true }`
  */
 function live(liveId: string, options?: RequestOptions): Promise<LiveDetail> {
   const data = {
@@ -174,15 +162,13 @@ function openLive(liveId: string): Promise<OpenLiveDetail> {
 }
 
 /**
- * 下载弹幕：原文（LRC 格式文本），解析见 use-playback-danmaku / Tools.lyricsParse
+ * 下载弹幕原文（LRC 文本），解析见 use-playback-danmaku / Tools.lyricsParse
  */
 function barrage(barrageUrl: string): Promise<string> {
   return Request.get(barrageUrl)
 }
 
-/**
- * 音乐专辑列表（CDN 静态 JSON，tag：ep=EP / zj=专辑 / sg=单曲）
- */
+/** 音乐专辑列表（CDN 静态 JSON，tag：ep=EP / zj=专辑 / sg=单曲） */
 async function musicAlbums(): Promise<MusicAlbum[]> {
   let data: unknown
   try {
@@ -208,10 +194,10 @@ async function musicAlbums(): Promise<MusicAlbum[]> {
 
 /**
  * 开放公演列表
- * @param groupId 团体 id，取值见 Constants.GroupTabs，0=全部
+ * @param groupId 团体 id，见 Constants.GroupTabs，0=全部
  * @param next 翻页游标，首页传 '0'
  * @param record true=可回放的已结束公演，false=排期/进行中
- * @param options 空态预告这类后台调用传 `{ silent: true }`，失败不弹全局提示
+ * @param options 见 RequestOptions，后台轮询传 `{ silent: true }`
  */
 function openLives(groupId: number = 0, next: string = '0', record: boolean = false, options?: RequestOptions): Promise<LiveListContent<OpenLive>> {
   const data = {
@@ -224,10 +210,8 @@ function openLives(groupId: number = 0, next: string = '0', record: boolean = fa
 }
 
 /**
- * 统一错误提示（带 3 秒去重）：断流重试链路会连续失败多次，
- * 同文案短时间重复弹出只会刷屏；调用方无需各自补 ElMessage。
- *
- * 去重状态直接放模块作用域——ES 模块本身就是单例，不需要 class 静态字段。
+ * 统一错误提示（3 秒内同文案去重）：断流重试会连续失败多次，重复弹只会刷屏。
+ * 去重状态放模块作用域——ES 模块本身就是单例。
  */
 let lastToastText = ''
 let lastToastAt = 0
@@ -251,16 +235,15 @@ export interface RequestOptions {
 
 /**
  * 瞬时失败的重试：网络层异常（超时/断网/主进程拒绝）与 RETRYABLE_SERVER_STATUS 命中的业务状态码，
- * 退避 400ms → 800ms → 1200ms 再试。只重试**失败**的读接口，不会产生重复副作用。
+ * 退避 400ms → 800ms → 1200ms。只用于读接口，不会产生重复副作用。
  */
 const DEFAULT_RETRIES = 3
 const RETRY_BASE_DELAY = 400
 
 /**
  * 值得重试的服务端业务状态码。
- *
- * `1017 参数错误` 是 pocketapi 的**瞬时**失败（实测与参数 / 频率 / 并发无关），重试即可恢复。
- * 其余状态码（如 `10049 该成员直播已被删除`）是确定性结论，重试没有意义，必须原样上抛。
+ * `1017 参数错误` 是 pocketapi 的瞬时失败（实测与参数 / 频率 / 并发无关），重试即可恢复；
+ * 其余（如 `10049 直播已被删除`）是确定性结论，重试无意义，原样上抛。
  */
 const RETRYABLE_SERVER_STATUS = new Set([1017])
 
@@ -293,7 +276,7 @@ async function requestOnce<T>(url: string, data: object, headers: Record<string,
         cause: e,
       }
     }
-    // 网络层失败（超时/断网/主进程拒绝），调用方大多只静默 console，这里统一兜底提示
+    // 网络层失败（超时/断网/主进程拒绝）一律可重试；提示在 request 最终失败时统一弹
     return { ok: false, message: `网络请求失败：${e?.message || '未知错误'}`, retryable: true, cause: e }
   }
   if (typeof responseBody === 'string') {
@@ -335,11 +318,7 @@ async function request<T>(url: string, data: object, headers: Record<string, str
   }
 }
 
-/**
- * 渲染层接口层（全部无状态）。
- *
- * 接口函数全部为模块级封装，内部不依赖对象实例状态。
- */
+/** 渲染层接口层（全部无状态）：模块级封装，不依赖实例状态 */
 const Apis = {
   syncInfo,
   lives,

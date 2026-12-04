@@ -1,8 +1,8 @@
 /**
- * 公演 → B 站官方直播间号解析，三级策略：
+ * 公演 → B 站官方直播间号解析，三级策略（前两级离线，第三级在线）：
  * 1. teamList[0].groupId 查团体房间表；
- * 2. 标题/副标题文本匹配（团体名 → 队伍名，接口的 teamName 不含团体名）；
- * 3. 在线兜底：与在播官方房间的标题互配公演名，teamList 为空的公演（新生公演、生日会等）靠这层发现。
+ * 2. 标题/副标题文本匹配：团体名 → 队伍名（接口的 teamName 不含团体名）；
+ * 3. 与在播官方房间标题互配公演名——teamList 为空的公演（新生公演、生日会等）全靠这层发现。
  */
 import type { BilibiliRoomInfo } from '@common/bilibili-rooms'
 import { GROUP_ROOMS } from '@common/bilibili-rooms'
@@ -23,7 +23,6 @@ const TEAM_GROUP: Record<string, string> = {
   'TEAM Z': 'GNZ48',
   'TEAM K': 'CKG48',
 }
-/** 长名优先（TEAM NIII 必须先于 TEAM NII 参与匹配） */
 const TEAM_NAMES = Object.keys(TEAM_GROUP).sort((a, b) => b.length - a.length)
 
 /** groupId → 团体名（取值见 Constants.GroupTabs）→ 房间号 */
@@ -52,11 +51,9 @@ function roomIdOfTexts(texts: Array<string | undefined>): number | undefined {
   return undefined
 }
 
-/** 离线解析：groupId → 标题文本逐级匹配；全部落空返回 undefined（由在线兜底接手） */
+/** 离线解析（groupId → 标题逐级匹配）；全落空返回 undefined，由在线兜底接手 */
 export function resolveBilibiliRoomId(options: {
-  /** teamList[0].groupId */
   groupId?: number
-  /** 标题与副标题，groupId 未命中时参与匹配 */
   texts?: Array<string | undefined>
 }): number | undefined {
   if (options.groupId !== undefined) {
@@ -80,9 +77,8 @@ function stageSegments(texts: Array<string | undefined>): string[] {
 }
 
 /**
- * 在线兜底：与在播官方房间的标题互配公演名。
- * 房间标题形如「SNH48 《心的旅程》新生公演」，书名号段或整串文本包含即命中；
- * 拉取失败或无命中静默返回 undefined（无弹幕）。
+ * 在线兜底：与在播官方房间标题互配公演名（标题形如「SNH48 《心的旅程》新生公演」）。拉取失败或
+ * 无命中静默返回 undefined（无弹幕）。
  */
 export async function resolveBilibiliRoomIdAsync(options: {
   groupId?: number
@@ -105,7 +101,7 @@ export async function resolveBilibiliRoomIdAsync(options: {
     return undefined
   }
 
-  // 只参与在播中的房间：轮播/回放时标题与当前公演无关
+  // 只参与在播中的房间：轮播 / 回放时标题与当前公演无关
   const liveRooms = infos.filter(info => info.liveStatus === 1 && info.title)
   const segments = stageSegments(texts)
   if (!liveRooms.length)
@@ -114,7 +110,7 @@ export async function resolveBilibiliRoomIdAsync(options: {
   let best: { roomId: number, score: number } | undefined
   for (const room of liveRooms) {
     const title = room.title.toUpperCase()
-    // 命中打分：书名号段权重高，整串文本包含兜底
+    // 命中打分：书名号段权重高，整串包含兜底
     const segmentHit = segments.some(segment => title.includes(segment))
     const textHit = texts.some(text => title.includes(text.toUpperCase()))
     if (!segmentHit && !textHit)

@@ -1,13 +1,13 @@
 <script setup lang="ts">
-// 消息右键菜单：在光标处弹出，越界时回弹到视口内；点空白 / 滚动 / Esc / 缩放窗口即关闭。
-// 只负责定位与关闭，动作由父组件按 item.key 分发。
+// 消息右键菜单：光标处弹出、越界回弹到视口内，点空白 / 滚动 / Esc / 缩放窗口即关闭；
+// 动作由父组件按 item.key 分发。
 
 import type { Component } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { nextTick, onMounted, ref, watch } from 'vue'
 
 const props = defineProps<{
-  /** 视口坐标（右键时的光标位置） */
+  /** 右键时的光标视口坐标 */
   x: number
   y: number
   /** danger = 破坏性动作（删除），配色与普通动作分开 */
@@ -19,14 +19,14 @@ const emit = defineEmits<{
   close: []
 }>()
 
-/** 距视口边缘的最小留白：贴边弹出时不至于顶到窗口边上 */
+/** 贴边弹出时距视口的留白 */
 const EDGE_GAP = 8
 
 const menuRef = ref<HTMLElement | null>(null)
-/** 定位结果（相对视口）；首帧先隐藏，量到真实尺寸再显示，避免越界时闪一下 */
+/** 定位结果（相对视口）；首帧先隐藏，量到尺寸再显示，避免越界闪一下 */
 const placement = ref<{ left: number, top: number } | null>(null)
 
-/** 按菜单实际尺寸收进视口：右下越界时向左 / 上回弹，左上留出 EDGE_GAP */
+/** 按实际尺寸收进视口：右下越界向左 / 上回弹 */
 function place() {
   const el = menuRef.value
   if (!el)
@@ -44,8 +44,7 @@ onMounted(async () => {
   place()
 })
 
-// 开着菜单再右键另一条消息时组件是复用的（v-if 一直为真）：位置与尺寸都得跟着重算，
-// 否则菜单会停在上一处的坐标上
+// 再右键另一条消息时组件被复用（v-if 一直为真）：位置与尺寸都得重算，否则停在上一处坐标
 watch(() => [props.x, props.y], async () => {
   await nextTick()
   place()
@@ -97,7 +96,7 @@ useEventListener(window, 'resize', () => emit('close'))
 </template>
 
 <style scoped lang="scss">
-/* 挂在 body 下（Teleport），所以层级要自己拿：高过页面内所有内容，仍低于 EP 的弹层 */
+/* Teleport 到 body，层级要自己拿：高过页面内容，仍低于 EP 弹层 */
 .msg-menu {
   position: fixed;
   z-index: 3000;

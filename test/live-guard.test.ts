@@ -13,7 +13,6 @@ const fakeRouter = { push: pushMock } as any
 /** 就绪状态的基准值：各用例只覆盖自己关心的字段 */
 const READY: FfmpegStatus = { ok: true, problem: null, directory: '/opt/ffmpeg', binaryPath: '/opt/ffmpeg/ffmpeg', source: 'directory' }
 
-/** 不可用状态：problem 由用例指定 */
 function broken(problem: FfmpegStatus['problem'], directory = ''): FfmpegStatus {
   return { ok: false, problem, directory, binaryPath: '', source: 'directory' }
 }
@@ -56,7 +55,6 @@ describe('useLiveGuard（开播前的 FFmpeg 校验）', () => {
       message: '直播播放需要 FFmpeg，请先在「设置」中下载或选择 FFmpeg 目录',
       type: 'warning',
     })
-    // 跳转目标取常量而非硬编码字符串，改路由时这里跟着走
     expect(pushMock).toHaveBeenCalledWith(Constants.Menu.SETTING)
   })
 

@@ -28,6 +28,8 @@ describe('database 预备生本地升格', () => {
     const instance = new Database(dbPath)
     instance.init()
     instance.setMemberTeamPromotion(promotion, owner)
+    // 防抖落盘：测试里必须显式 flush() 才持久化（app.ts 的 before-quit 会替真实退出调用）
+    instance.flush()
 
     const restarted = new Database(dbPath)
     restarted.init()
@@ -62,6 +64,7 @@ describe('database 预备生本地升格', () => {
     instance.init()
     const forged = { ...promotion, ownerId: 'hacked', groupId: 10, groupName: 'SNH48' }
     instance.setMemberTeamPromotion(forged, owner)
+    instance.flush()
 
     expect(JSON.parse(readFileSync(dbPath, 'utf8')).memberTeamPromotions).toEqual([stored])
   })
@@ -73,6 +76,7 @@ describe('database 预备生本地升格', () => {
     instance.setMemberTeamPromotion(promotion, '20002')
     instance.removeMemberTeamPromotion(owner, 10001)
     instance.removeMemberTeamPromotion(owner, 99999)
+    instance.flush()
 
     expect(instance.getMemberTeamPromotions(owner)).toEqual([])
     expect(instance.getMemberTeamPromotions('20002')).toEqual([promotion])

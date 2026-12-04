@@ -7,9 +7,7 @@ import { NimQChatClient } from '../src/main/pocket48/nim-qchat'
 
 /**
  * QChat 断线重连（nim-qchat.ts 的 establish）：订阅恢复与 connected 广播的先后。
- *
- * 假会话替掉 TCP（options.sessionFactory），只保留「请求进了哪条会话」与
- * 「哪条会话断了」两件事——协议编解码不在这层的验证范围。
+ * 假会话替掉 TCP（options.sessionFactory），只验「请求进了哪条会话」「哪条会话断了」，不碰编解码。
  */
 
 vi.mock('../src/main/pocket48/client-profile', () => ({
@@ -65,7 +63,6 @@ class FakeSession implements NimSession {
     this.connected = false
   }
 
-  /** 模拟 TCP 断开：客户端据此开始退避重连 */
   simulateClose(): void {
     this.connected = false
     this.options.onClose(this)

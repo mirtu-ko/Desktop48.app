@@ -11,12 +11,12 @@ import Tools from '@renderer/utils/tools'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
-/** 成员详情卡片（两个数据源合并后的唯一详情页）：starInfo 出头像 / 写真 / 微博 / 状态，allmembers 补排名 / 经历 / Catchphrase / 公司。队色以 --accent / --ring 注入卡片根 */
+/** 成员详情卡片：starInfo 出头像 / 写真 / 微博 / 状态，allmembers 补排名 / 经历 / Catchphrase / 公司；队色由 --accent / --ring 注入 */
 const props = defineProps<{
   member: MemberDetail | null
   blocked?: boolean
   followed?: boolean
-  /** 上一个 / 下一个成员是否存在。只有成员页传，其它页不传则 ↑ / ↓ 不响应 */
+  /** 上 / 下一个成员是否存在；只有成员页传，不传则 ↑ / ↓ 不响应 */
   hasPrev?: boolean
   hasNext?: boolean
 }>()
@@ -30,17 +30,17 @@ const emit = defineEmits<{
 
 const router = useRouter()
 
-/** 成员状态元信息：使用 Constants.MemberStatusMeta（与成员页分区共用） */
+/** 状态元信息（与成员页分区共用同一份表） */
 const STATUS_META = Constants.MemberStatusMeta
 
 const statusMeta = computed(() =>
   STATUS_META[props.member?.status ?? 1] || STATUS_META[1],
 )
 
-/** 队色可能是裸 HEX（接口口径），统一补上 # 再交给 CSS；口径见 utils/tools.ts 的 toHex */
+/** 队色可能是裸 HEX，统一补 # 再交给 CSS（见 tools.ts 的 toHex） */
 const accentColor = computed(() => Tools.toHex(props.member?.teamColor) || Tools.toHex(props.member?.ringColor))
 
-/** 头像环色：兼任记录取主队色（与成员卡片同口径），其余取队色 */
+/** 头像环色：兼任记录取主队色，其余退回队色 */
 const ringColor = computed(() => Tools.toHex(props.member?.ringColor) || Tools.toHex(props.member?.teamColor))
 
 const themeStyle = computed(() => {
@@ -52,26 +52,26 @@ const themeStyle = computed(() => {
   return style
 })
 
-/** 队伍药丸的队色变量（无队色时不注入，交给 .team-badge 的默认灰兜底） */
+/** 队伍药丸的队色变量（无队色不注入，由 .team-badge 默认灰兜底） */
 const teamBadgeStyle = computed(() => Tools.colorVarStyle('--tb-color', props.member?.teamColor))
 
-/** 成员切换键：兼任记录与本人记录共用 userId，靠 adjunctId 区分，用于重放入场动画 */
+/** 成员切换键：兼任记录与本人共用 userId，靠 adjunctId 区分；驱动入场动画重放 */
 const memberKey = computed(() =>
   `${props.member?.userId ?? props.member?.sid ?? ''}-${props.member?.adjunctId ?? ''}`,
 )
 
-/** 指标卡：总选排名 / 期数 / 身高 / 下次生日，空值不占位。排名用皇冠图标（与成员卡片同一枚 MediaIcon） */
+/** 指标卡：总选排名 / 期数 / 身高 / 下次生日，空值不占位；排名配皇冠图标 */
 interface StatCell {
   key: string
   label: string
   value: string
-  /** 排名项：整块走队色并配皇冠 */
+  /** 排名项：整块走队色 */
   crown: boolean
   /** 生日恰好在今天：整块点亮 */
   highlight?: boolean
 }
 
-/** 距下次生日的天数：生日缺失 / 解析不出时为 null（该项不展示）。恒 >= 0，故「已过」不会出现 */
+/** 距下次生日的天数：缺失 / 解析不出为 null（不展示该项）；恒 >= 0，不会出现「已过」 */
 const birthdayDays = computed(() =>
   props.member ? memberDaysUntilBirthday(props.member, new Date()) : null,
 )
@@ -83,7 +83,7 @@ const stats = computed<StatCell[]>(() => {
   return [
     {
       key: 'rank',
-      // 排名取自随包的历届总选表，同一份数据里带得出年份：标上届次，避免把旧届成绩读成最新一届
+      // 排名取自随包的历届总选表，标上届次，避免把旧届成绩读成最新一届
       label: '总选排名',
       value: member.ranking
         ? `第 ${member.ranking} 名${member.rankingYear ? ` · ${member.rankingYear}` : ''}`
@@ -117,7 +117,7 @@ const profileItems = computed(() => {
   ].filter(item => item.value)
 })
 
-/** 特长 / 兴趣爱好是自由文本，按常见分隔符拆成药丸标签；解析口径见 utils/member-text.ts */
+/** 特长 / 兴趣是自由文本，按常见分隔符拆成药丸；解析见 utils/member-text.ts */
 const specialtyTags = computed(() => toTags(props.member?.specialty))
 const hobbyTags = computed(() => toTags(props.member?.hobbies))
 
@@ -127,21 +127,19 @@ const experienceLines = computed(() => toExperienceLines(props.member?.experienc
 /** 微博跳转：与房间资料卡共用解析口径，过滤空 / 0 / '-' 等无效占位 */
 const weiboLink = computed(() => resolveMemberWeibo(props.member))
 
-/** 官网独有的补充成员没有口袋 userId：屏蔽与回放入口都不可用 */
+/** 官网独有成员没有口袋 userId：关注 / 屏蔽 / 回放 / 房间入口全不可用 */
 const actionable = computed(() => typeof props.member?.userId === 'number')
 
 /**
- * 屏蔽优先：已屏蔽时关注按钮按「未关注」呈现（与 MemberCard 同一条口径）。
- * 关注与屏蔽正交、数据上可同时成立，但两个按钮一起点亮会误导；点击语义随之
- * 变成「解除屏蔽并关注」，见 composables/use-member-actions 的 toggleFollowMember。
+ * 屏蔽优先：已屏蔽时关注按钮按「未关注」呈现，否则两按钮一起点亮会误导；
+ * 此时点击先解除屏蔽（见 use-member-actions 的 toggleFollowMember）。
  */
 const followState = computed(() => followStatus(props.member?.userId))
 const followOn = computed(() => !!props.followed && !props.blocked)
 
 /**
- * ===== 大房间入口：只对「能查询到大房间」的成员展示 =====
- * 频道解析与房间页的临时条目共用同一份缓存（services/room-channel），
- * 未登录、成员没有大房间、接口故障三种情形一律不给入口，免得点进去扑空。
+ * ===== 大房间入口：只对能查询到大房间的成员展示 =====
+ * 频道解析与房间页共用 room-channel 缓存；未登录 / 无大房间 / 接口故障一律不给入口。
  */
 const hasRoom = ref(false)
 /** 探测令牌：切成员后作废旧回包，否则上一位的房间状态会被挂到下一位身上 */
@@ -157,7 +155,7 @@ watch(() => props.member?.userId, async (userId) => {
     hasRoom.value = !!channel
 }, { immediate: true })
 
-/** ===== 左栏立绘：写真轮播 + 缩略图条。无写真时退回头像，避免立绘位空掉 ===== */
+/** ===== 左栏立绘：写真轮播 + 缩略图条；无写真退回头像，立绘位不空 ===== */
 const photos = computed(() => props.member?.photos ?? [])
 const photoIndex = ref(0)
 const currentPhoto = computed(() => photos.value[photoIndex.value] ?? '')
@@ -175,16 +173,16 @@ function selectPhoto(index: number) {
   photoIndex.value = index
 }
 
-/** ===== 右栏信息：独立滚动，切成员时回到顶部 ===== */
+/** ===== 右栏信息：独立滚动 ===== */
 const infoRef = ref<HTMLElement>()
 
-/** 切换成员：回到第一张写真与信息栏顶部，避免旧索引指向不存在的照片 */
+/** 切换成员：写真与信息栏回到初始位置，避免旧索引指向不存在的照片 */
 watch(() => props.member, () => {
   photoIndex.value = 0
   infoRef.value?.scrollTo({ top: 0 })
 }, { flush: 'post' })
 
-/** ===== 关注 / 屏蔽：点击时图标回弹 + 光圈扩散 ===== 自增计数驱动 :key 重挂图标节点，动画才能反复播放；计数从 0 起，首次挂载不弹 */
+/** ===== 关注 / 屏蔽：图标回弹 + 光圈扩散 ===== 计数驱动 :key 重挂节点，动画才能反复播放 */
 const followPulse = ref(0)
 const blockPulse = ref(0)
 
@@ -202,7 +200,7 @@ function onBlock() {
   emit('toggleBlock', props.member)
 }
 
-/** ===== 键盘：← / → 切写真，↑ / ↓ 切成员（仅成员页），F 关注，B 屏蔽，Esc 关闭由 el-dialog 自带 ===== */
+/** ===== 键盘：← / → 切写真，↑ / ↓ 切成员（仅成员页），F 关注，B 屏蔽；Esc 归 el-dialog ===== */
 function onKeydown(event: KeyboardEvent) {
   if (!props.member)
     return
@@ -252,7 +250,7 @@ function openPlaybacks() {
   router.push({ path: '/lives/playbacks', query: { member: String(props.member.userId) } })
 }
 
-/** 跳转房间页并以临时条目打开该成员的大房间（不写关注名单，链路见 pages/Rooms.vue） */
+/** 跳转房间页以临时条目打开大房间（不写关注名单，见 pages/Rooms.vue） */
 function openRoom() {
   if (!props.member?.userId)
     return
@@ -273,7 +271,6 @@ function openRoom() {
   >
     <div v-if="member" :key="memberKey" class="detail-card" :style="themeStyle">
       <div class="card-main">
-        <!-- 左栏立绘：写真通铺到卡片边缘，信息浮在图上 -->
         <div class="portrait">
           <el-image class="portrait-img" :src="portraitSrc" fit="cover" :draggable="false">
             <template #placeholder>
@@ -285,7 +282,6 @@ function openRoom() {
           </el-image>
           <div class="portrait-scrim" />
 
-          <!-- 关注 / 屏蔽互斥，用 v-else-if 而非两个独立条件 -->
           <span v-if="followed" class="flag flag--follow">
             <el-icon><StarFilled /></el-icon>
             已关注
@@ -329,7 +325,6 @@ function openRoom() {
               <el-tag :type="statusMeta.tag" size="small" effect="light">
                 {{ statusMeta.label }}
               </el-tag>
-              <!-- 今天生日：立绘上直接点亮一枚蛋糕徽章，比右栏的「下次生日」更早被看到 -->
               <span v-if="birthdayDays === 0" class="bday-pill">
                 <MediaIcon name="cake" :size="12" />
                 今天生日
@@ -358,7 +353,6 @@ function openRoom() {
           </div>
         </div>
 
-        <!-- 右栏信息：卡片定高，只有这一栏滚动 -->
         <div ref="infoRef" class="info detail-scroll">
           <div v-if="stats.length" class="stats">
             <div
@@ -446,7 +440,6 @@ function openRoom() {
         </div>
       </div>
 
-      <!-- 底栏操作条：横贯整张卡片 -->
       <div v-if="actionable" class="card-actions">
         <button class="act act--primary" @click="openPlaybacks">
           <el-icon :size="15">
@@ -454,7 +447,6 @@ function openRoom() {
           </el-icon>
           <span>看 TA 的回放</span>
         </button>
-        <!-- 房间入口只对「能查询到大房间」的成员出现（探测见 script 的 hasRoom） -->
         <button v-if="hasRoom" class="act act--room" @click="openRoom">
           <el-icon :size="15">
             <ChatDotRound />
@@ -498,9 +490,9 @@ function openRoom() {
   </el-dialog>
 </template>
 
-<!-- 外壳 / 卡面 / 关闭钮 / 滚动列的样式见全局 app.scss 的「详情卡片共用」，这里只留本卡独有的部分 -->
+<!-- 外壳 / 卡面 / 关闭钮 / 滚动列见 app.scss「详情卡片共用」 -->
 <style scoped lang="scss">
-/* ===== 卡片骨架：左立绘 + 右信息 + 底操作条（.detail-card 的基础样式在全局） ===== */
+/* ===== 卡片骨架（.detail-card 基础样式在全局） ===== */
 .detail-card {
   /* 队色兜底：没有队伍色时退回品牌紫，后续所有强调色都读这两个变量 */
   --ring: var(--brand-primary);
@@ -516,7 +508,6 @@ function openRoom() {
   display: flex;
 }
 
-/* ===== 左栏立绘 ===== */
 .portrait {
   position: relative;
   /* 窄窗口时立绘收到 220px 为止，不再继续压，剩余宽度全给信息栏 */
@@ -632,7 +623,7 @@ function openRoom() {
   flex-wrap: wrap;
 }
 
-/* 今天生日徽章：立绘底部的鎏金药丸，与「已关注」的荣誉金同一套语言 */
+/* 今天生日徽章：鎏金药丸，与「已关注」同一套荣誉金语言 */
 .bday-pill {
   display: inline-flex;
   align-items: center;
@@ -697,7 +688,7 @@ function openRoom() {
   font-variant-numeric: tabular-nums;
 }
 
-/* ===== 右栏信息（滚动相关见全局 .detail-scroll） ===== */
+/* ===== 右栏信息（滚动见全局 .detail-scroll） ===== */
 .info {
   flex: 1;
   display: flex;
@@ -774,8 +765,8 @@ function openRoom() {
   }
 }
 
-/* 复用全局 .section-title（队色药丸），只改字号与间距：全局 15px/600 在卡片里仍偏重；
-   卡片自带描边分区，尾部渐隐线与其重复，隐藏 */
+/* 复用全局 .section-title（队色药丸）只改字号（15px/600 在卡片里偏重）；
+   卡片自带描边分区，尾部渐隐线重复，隐藏 */
 .sec .section-title {
   --st-accent: var(--accent);
 
@@ -974,8 +965,7 @@ function openRoom() {
     }
   }
 
-  /* 房间入口：走房间主题青（与「房间」页签同一套语义色），与两个中性档区分开。
-   * 房间青在浅底上偏浅，文字混深保证可读 */
+  /* 房间入口：走房间主题青（与「房间」页签同语义色）；浅底上偏浅，文字混深保可读 */
   &--room {
     flex: none;
     color: color-mix(in srgb, var(--color-rooms) 62%, #000);
@@ -1076,9 +1066,7 @@ function openRoom() {
   animation-delay: 0.04s;
 }
 
-/* 信息栏逐块上浮，步长与专辑卡一致。
- * 上限 6：stats / 微博 / 基础资料 / 特长·爱好 / Catchphrase / 经历 最多六块，
- * 少写一块的话最后那块会退回 delay 0，反而排在前面先出现 */
+/* 信息栏逐块上浮，步长与专辑卡一致；上限 6 — 少写一块，最后那块会退回 delay 0 先出现 */
 .info {
   @for $i from 1 through 6 {
     > *:nth-child(#{$i}) {

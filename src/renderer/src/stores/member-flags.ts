@@ -1,8 +1,6 @@
 /**
- * ⚠️ 屏蔽 / 关注名单的共享实现。
- *
- * 两类名单的状态结构、增删流程和持久化语义一致，只差 kind 与用户提示；
- * 因此共用一个模块级工厂，下面仅保留面向调用方的语义化别名。
+ * ⚠️ 屏蔽 / 关注名单的共享实现。两类名单结构一致，只差 kind 与提示文案，
+ * 故共用一个模块级工厂，下面只留语义化别名。
  */
 import type { MemberFlag, MemberFlagKind, MemberFlagTarget } from '@common/member-flags'
 import Tools from '@renderer/utils/tools'
@@ -41,9 +39,9 @@ function createMemberFlagStore(kind: MemberFlagKind) {
   const members = ref<MemberFlag[]>([])
   const idSet = computed(() => new Set(members.value.map(member => Number(member.userId))))
 
-  /** 是否已成功加载过名单：空名单也是有效状态，不该被当成"未加载"反复重拉 */
+  /** 是否已成功加载过：空名单也是有效状态，不该反复重拉 */
   let loaded = false
-  /** 进行中的首灌请求：并发调用方共用同一个 promise，只发一次 IPC */
+  /** 进行中的首灌请求：并发调用方共用，只发一次 IPC */
   let inflight: Promise<void> | null = null
 
   function createEntry(target: MemberFlagTarget, userId: number): MemberFlag {
@@ -62,11 +60,8 @@ function createMemberFlagStore(kind: MemberFlagKind) {
   }
 
   /**
-   * 幂等首灌：保证名单至少加载过一次。
-   *
-   * store 是模块级单例，一旦有消费方直接读 `has`（如列表过滤）而不先 refresh，
-   * 拿到的就是初始空名单 —— 过滤会静默失效。把保证放在这里，消费方无需记得先拉一次。
-   * 失败的 refresh 不置位，下次调用仍会重试。
+   * 幂等首灌：保证名单至少加载过一次——store 是模块级单例，消费方直接读 `has`（如列表过滤）
+   * 而不先 refresh 会拿到初始空名单、过滤静默失效。失败的 refresh 不置位，下次调用仍会重试。
    */
   function ensureLoaded(): Promise<void> {
     if (loaded)
@@ -122,10 +117,7 @@ function createMemberFlagStore(kind: MemberFlagKind) {
     }
   }
 
-  /**
-   * 幂等添加，不弹全局提示：调用方要按「已关注 / 未关注」自行给出文案
-   * （关注按钮两态各自提示），失败只记日志并返回 false。
-   */
+  /** 幂等添加，不弹全局提示：文案由调用方按「已关注 / 未关注」给，失败只记日志并返回 false */
   async function add(target: MemberFlagTarget): Promise<boolean> {
     const userId = Tools.normalizeUserId(target.userId)
     if (!Number.isFinite(userId))
@@ -165,7 +157,7 @@ export function useBlockedMembersStore() {
   return {
     blockedMembers: blocked.members,
     refreshBlockedMembers: blocked.refresh,
-    /** 过滤前调用：保证名单已加载（幂等，之后翻页零额外 IPC） */
+    /** 过滤前调用：保证名单已加载（幂等，之后零额外 IPC） */
     ensureBlockedLoaded: blocked.ensureLoaded,
     isBlocked: blocked.has,
     toggleBlock: blocked.toggle,
@@ -178,7 +170,7 @@ export function useFollowedMembersStore() {
   return {
     followedMembers: followed.members,
     refreshFollowedMembers: followed.refresh,
-    /** 过滤前调用：同 blocked，保证名单已加载（幂等） */
+    /** 同 blocked，过滤前调用 */
     ensureFollowedLoaded: followed.ensureLoaded,
     isFollowed: followed.has,
     toggleFollow: followed.toggle,

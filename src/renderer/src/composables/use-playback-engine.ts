@@ -6,15 +6,15 @@ import { nextTick, ref, watch } from 'vue'
 interface PlaybackEngineOptions {
   /** 当前播放源地址；变化时自动重新挂载 */
   sourcePath: Ref<string>
-  /** 当前应挂载播放源的媒体元素（视频/音频由组件决定），无元素时 attach 直接忽略 */
+  /** 应挂载播放源的媒体元素（音视频由组件决定）；无元素则 attach 直接忽略 */
   getMediaElement: () => HTMLMediaElement | null
-  /** 组件管理的全部媒体元素：destroy 时统一复位（电台模式切换会同时存在过 video/audio 引用） */
+  /** 组件管理的全部媒体元素：destroy 统一复位（电台切换时 video/audio 引用可能同时存在） */
   getManagedElements: () => Array<HTMLMediaElement | null>
   /** 进度更新：组件据此推进弹幕游标 */
   onTimeUpdate: (_time: number) => void
   /** 原生 seeking：小幅拖动也能识别，组件重建弹幕游标 */
   onSeeking: (_time: number) => void
-  /** 元数据就绪：组件记录时长/源尺寸、加载弹幕；引擎随后自动播放 */
+  /** 元数据就绪：组件记录时长/尺寸、加载弹幕；引擎随后自动播放 */
   onMetadataLoaded: (_media: HTMLMediaElement) => void | Promise<void>
   /** 开始播放（如获取防休眠） */
   onPlaying?: () => void
@@ -22,7 +22,7 @@ interface PlaybackEngineOptions {
   onIdle?: () => void
 }
 
-/** 判定播放地址是否为 HLS（兼容带防盗链 query / hash 参数的 .m3u8 链接） */
+/** 判定是否为 HLS 地址（兼容防盗链 query / hash 参数的 .m3u8） */
 export function isHlsSourceUrl(url: string): boolean {
   try {
     return new URL(url).pathname.toLowerCase().endsWith('.m3u8')
@@ -33,9 +33,8 @@ export function isHlsSourceUrl(url: string): boolean {
 }
 
 /**
- * 录播（VOD）播放引擎：按地址选择 HLS 或原生 MP4 播放，
- * 维护「加载中 / 缓冲中 / 出错」三态，媒体事件全部经 onXxx 回调交还组件做业务处理。
- * LivePlayer 的直播走 mpegts 低延迟链路，不经过这里。
+ * 录播（VOD）播放引擎：按地址选 HLS 或原生 MP4，维护「加载中 / 缓冲中 / 出错」三态，
+ * 媒体事件全部经 onXxx 回调交还组件；直播走 mpegts 链路，不经过这里。
  */
 export function usePlaybackEngine(options: PlaybackEngineOptions) {
   const {
@@ -138,7 +137,6 @@ export function usePlaybackEngine(options: PlaybackEngineOptions) {
     }
   }
 
-  // 录播是 VOD 场景，保留 HLS 最合适；如果是 MP4 则直接交给原生 video。
   function attach(sourcePath: string) {
     const mediaElement = getMediaElement()
     if (!mediaElement)
@@ -192,9 +190,8 @@ export function usePlaybackEngine(options: PlaybackEngineOptions) {
     attemptAutoplay(mediaElement)
   }
 
-  // 播放地址变化即挂载播放源；组件卸载时该 watch 随作用域自动停止。
-  // 电台录播会在 isRadio 切换后把 <video> 替换成 <audio>，先等一轮 DOM 更新，
-  // 确保拿到正确的媒体节点再挂载播放源。
+  // 播放地址变化即挂载；电台录播在 isRadio 切换后把 <video> 换成 <audio>，
+  // 故先等一轮 DOM 更新（nextTick）确保拿到正确节点。
   watch(
     () => sourcePath.value,
     async (newPath) => {
@@ -206,7 +203,6 @@ export function usePlaybackEngine(options: PlaybackEngineOptions) {
     { flush: 'post' },
   )
 
-  /** 出错遮罩上的「重试」：按当前地址重新挂载 */
   function retryPlayback() {
     if (!sourcePath.value)
       return

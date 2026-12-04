@@ -1,8 +1,9 @@
 import type { Buffer } from 'node:buffer'
 import type { WirePacket } from '../src/main/pocket48/nim-common'
 import type { NimSession, SessionOptions } from '../src/main/pocket48/nim-session'
+import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildChatroomMessageBody, NimChatroomClient } from '../src/main/pocket48/nim-chatroom'
+import { buildChatroomLoginBody, buildChatroomMessageBody, NimChatroomClient } from '../src/main/pocket48/nim-chatroom'
 import { decodeProperties, encodeProperties, text } from '../src/main/pocket48/nim-common'
 
 /**
@@ -161,7 +162,6 @@ describe('nim-chatroom / 会话消费', () => {
     await client.connect()
     expect(sessions).toHaveLength(1)
 
-    // 旧会话断开 → 退避后重建，当前会话换成新的
     sessions[0].simulateClose()
     await vi.advanceTimersByTimeAsync(2000)
     expect(sessions).toHaveLength(2)
@@ -212,20 +212,41 @@ describe('nim-chatroom / 发送弹幕', () => {
       teamLogo: 'https://example.com/team.png',
       badge: ['粉丝团'],
     },
-    appName: 'seine48',
-    appVersion: '1.3.4',
+    appName: 'pocket48',
+    appVersion: '7.1.44',
     deviceModel: 'PocketPhone',
     osVersion: 'Android 14',
   }
 
-  it('13/6 报文与官方同构：属性 1/2/3/4/10/11 齐备，正文只进 remoteExtension.text', () => {
-    const body = buildChatroomMessageBody({ uuid: 'uuid-1', roomId: '12345', liveId: '888', text: '晚上好', sender })
+  it('13/2 聊天室登录属性 4 与模拟机型系统版本一致', () => {
+    const body = buildChatroomLoginBody({
+      appKey: 'app-key',
+      account: 'acc-1',
+      token: 'tok-1',
+      roomId: '12345',
+      deviceId: 'dev-1',
+      nim: { sdkVersion: 92012, packageName: 'com.pocket.snh48.activity' },
+    })
+    // 认证属性表位于末尾，解出后属性 4 应为 Android 14 而非 8.0.0
+    expect(body.toString('utf8')).toContain('14')
+    expect(body.toString('utf8')).not.toContain('8.0.0')
+  })
+
+  it('13/6 报文与官方 APK 同构：文本消息(0)、正文进属性 3、扩展带 DialogConfig 与 md5', () => {
+    const body = buildChatroomMessageBody({
+      uuid: 'uuid-1',
+      roomId: '12345',
+      liveId: '888',
+      text: '晚上好',
+      sender,
+      fromAccount: 'acc-1',
+      imKey: 'secret-key',
+    })
     const props = decodeProperties(body)
 
     expect(text(props.get(1))).toBe('uuid-1')
-    expect(text(props.get(2))).toBe('100')
-    // 属性 3 存在且为空（自定义消息无附件）
-    expect(props.get(3)?.length).toBe(0)
+    expect(text(props.get(2))).toBe('0')
+    expect(text(props.get(3))).toBe('晚上好')
     expect(text(props.get(10))).toBe('1')
     expect(JSON.parse(text(props.get(11)))).toEqual({ type: '1', data: '晚上好' })
 
@@ -236,10 +257,21 @@ describe('nim-chatroom / 发送弹幕', () => {
       text: '晚上好',
       roomId: '12345',
       sourceId: '888',
-      fromApp: 'seine48',
+      fromApp: '201811',
+      sessionRole: 0,
+      bubbleId: '0',
+      inTop: false,
+      md5: createHash('md5').update('uuid-1acc-1secret-key').digest('hex'),
     })
-    expect(extension.user).toMatchObject({ userId: '10001', nickName: '测试用户', level: 12 })
-    expect(extension.config).toMatchObject({ appName: 'seine48', versionName: '1.3.4', model: 'PocketPhone' })
+    expect(extension.user).toMatchObject({ userId: 10001, nickName: '测试用户', level: 12 })
+    expect(extension.user).not.toHaveProperty('userAvatar')
+    expect(extension.config).toEqual({
+      build: '181022',
+      mobileOperators: '',
+      phoneName: 'PocketPhone',
+      phoneSystemVersion: 'Android 14',
+      version: '7.1.44',
+    })
   })
 
   it('已连接时在既有会话上发 13/6，并按回执取消息 ID 与时刻', async () => {
@@ -254,7 +286,6 @@ describe('nim-chatroom / 发送弹幕', () => {
     const request = sessions[0].requests[0]
     expect([request.serviceId, request.commandId]).toEqual([13, 6])
     const extension = JSON.parse(text(decodeProperties(request.body).get(4)))
-    // 正文去掉首尾空白后再发
     expect(extension.text).toBe('晚上好')
     expect(extension.sourceId).toBe('888')
   })

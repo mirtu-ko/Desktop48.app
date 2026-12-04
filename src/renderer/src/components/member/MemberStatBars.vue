@@ -15,11 +15,10 @@ const props = defineProps<{
   unit?: string
   /**
    * 卡内多栏。传数字固定列数（如年份两列），传 'auto' 按 300px 列宽自适应列数
-   * （给「条目数天生就多」的图：期数 84 条、队伍 31 支、出生地 36 条）。
+   * （给「条目数天生就多」的图：期数、队伍、出生地）。
    *
-   * 多栏走 **CSS 多列（multicol）** 而不是 grid 的第二套轨道，因为它天然是**列优先** ——
-   * 先填满第一列再进第二列。grid 的 auto-flow 是行优先，多栏时阅读顺序会变成
-   * 「先第一行再第二行」，15 个年份会被读成横着走的 2012 2013 / 2014 2015。
+   * 用 CSS 多列而不是 grid 的第二套轨道：多列天然列优先，先填满第一列再进第二列；
+   * grid 的 auto-flow 是行优先，多栏时会把年份读成横着走的 2012 2013 / 2014 2015。
    */
   columns?: number | 'auto'
 }>()
@@ -32,10 +31,6 @@ const multi = computed(() => props.columns !== undefined)
 /** 'auto' 下标签长短参差（「SNH48 二十二期生」vs「IDFT」），必须定宽才能让各栏条形起点对齐 */
 const fixedLabel = computed(() => props.columns === 'auto')
 
-/**
- * 多栏参数直接落成 CSS 多列：'auto' 给 column-width（列数按容器宽度自适应），
- * 数字给 column-count（固定列数）。
- */
 const listStyle = computed(() => {
   if (props.columns === 'auto')
     return { columnWidth: '300px' }
@@ -157,8 +152,6 @@ function percentOf(count: number): string {
 }
 
 /* ===== 卡内多栏（列优先） =====
- * 高度由内容自然决定，不设 max-height、不设 overflow —— 列表保持普通流，
- * 滚轮事件照常穿透到页面滚动容器。
  * 列数 / 列宽由行内 style 给（column-count / column-width）。 */
 .stat-bars__list--multi {
   display: block;

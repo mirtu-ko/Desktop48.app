@@ -1,11 +1,8 @@
 /**
- * stores/pocket-auth 的登录态写入门户（applyAuthState）与它顺带承担的一件事：
- * 账号身份一变就作废小房间暗号的解锁态（utils/small-room-unlock.ts）。
- *
- * 为什么盯这条：小房间频道 id 跨账号稳定，而消息列表接口不带暗号——
- * 解锁表若跟着上一个账号留到下一个账号，等于门禁白送。
- * 身份指纹取「脱敏手机号 + 昵称 + 凭证保存时刻」（userId 登录时才落盘、
- * 旧凭证可能缺，不进指纹）：所以同账号重复刷新（指纹不变）绝不能误清，
+ * 测 stores/pocket-auth 的登录态写入门户 applyAuthState：账号身份一变就作废小房间暗号的解锁态
+ * （utils/small-room-unlock.ts，channelId 跨账号稳定，留着等于把门禁交给下一个账号）。
+ * 指纹 pocketAccountKey = 登录态 + userId（旧凭证缺 userId 时回退脱敏手机号 + 昵称）+ 凭证保存时刻
+ * （src/common/pocket-accounts.ts:15）：同账号重复刷新指纹不变，绝不能误清，
  * 否则用户每次轮询都会被踢出小房间。
  */
 import type { PocketAuthState } from '@preload/ipc-contract'
@@ -48,7 +45,6 @@ async function setup(initial: PocketAuthState) {
       current = next
       await store.refreshPocketAuthState()
     },
-    /** 触发失效广播 */
     broadcastAuthExpired: () => authExpiredNotify?.(),
   }
 }

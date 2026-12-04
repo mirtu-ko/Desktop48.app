@@ -3,8 +3,7 @@ import { useEventListener } from '@vueuse/core'
 import { onScopeDispose } from 'vue'
 
 /**
- * 原生 title 的替身：Electron 无边框窗口下浏览器 tooltip 常不弹，
- * 这里在鼠标静止 1 秒后显示一个纯文本小浮层，行为与观感贴近原生。
+ * 原生 title 的替身：Electron 无边框窗口下浏览器 tooltip 常不弹，这里在鼠标静止 1 秒后显示纯文本小浮层。
  * 全应用只挂一次，模板里的 title 都无需改动；接管期间摘掉 title，避免双提示。
  */
 export function useNativeTitle() {

@@ -12,7 +12,7 @@ import { computed } from 'vue'
 /**
  * 播放与文件组：下载目录、FFmpeg、置顶策略。
  * 状态都在外部 composable / store，本组件只做模板接线与提示。
- * 缓存占用归「应用」组（见 SettingApp.vue）：那是应用级维护，不是播放/文件配置。
+ * 缓存占用归「应用」组（见 SettingApp.vue）：那是应用级维护。
  * ⚠️ composable 返回普通对象、内部 ref 不会自动解包，需解构到 setup 顶层。
  */
 const props = defineProps<{
@@ -21,7 +21,7 @@ const props = defineProps<{
 }>()
 
 const { downloadDirectory, setDownloadDirectory, openDownloadDirectory } = props.appConfig
-// 置顶能力：Crostini 的窗口管理器不采信置顶请求，这一行要能说明「为什么不生效」
+// 置顶能力：Crostini 的窗口管理器不采信置顶请求，这行要能说明「为什么不生效」
 void ensureTopmostSupport()
 const {
   status,
@@ -53,8 +53,8 @@ const ffmpegStateClass = computed(() => {
 })
 
 /**
- * FFmpeg 修复动作埋点：与启动门禁共用 ffmpeg:fix，用 at 区分发生在哪一侧
- * （首启被拦 vs 用户主动来设置页修），两条链路的成功率要能分开算。
+ * FFmpeg 修复动作埋点：与启动门禁共用 ffmpeg:fix，用 at 区分哪一侧，
+ * 两条链路的成功率要能分开算。
  */
 function trackFfmpegFix(action: 'download' | 'choose', result: 'ok' | 'fail' | 'invalid' | 'canceled') {
   trackEvent('ffmpeg:fix', { action, result, at: 'setting' })
@@ -71,7 +71,7 @@ async function downloadFfmpeg() {
   ElMessage.error('下载 FFmpeg 失败：请检查网络后重试，或手动选择已有目录')
 }
 
-/** 手动选择目录：校验通过才落盘，校验失败说明错在哪（目录不存在 / 目录内缺 ffmpeg） */
+/** 手动选择目录：校验通过才落盘，失败说明错在哪（目录不存在 / 缺 ffmpeg） */
 async function chooseFfmpegDir() {
   const result = await choose()
   // failed = 流程本身出错；invalid = 选中的目录不可用；canceled = 用户取消选择器
@@ -266,16 +266,15 @@ async function onPickFloatTopmost(value: string | number | boolean | undefined) 
 </template>
 
 <style scoped lang="scss">
-/* 置顶不可用时的说明：单选组仍可改（换到普通发行版会生效），但必须说清在本机不生效 */
+/* 置顶不可用时的说明：单选组仍可改（换到普通发行版会生效） */
 .topmost-unsupported {
   display: block;
   margin-top: 4px;
   color: var(--el-color-warning);
 }
 
-/* FFmpeg 就绪状态：圆点 + 结论 + 原因说明，broken 态再补一条可直接照做的修复提示。
-   行的横向骨架（.setting-row / .row-icon / .row-text / .row-control / .row-actions）
-   由设置页引入的 setting-shared 提供，这里只有本组特有的状态块。 */
+/* FFmpeg 状态：圆点 + 结论 + 原因，broken 态补一条可直接照做的修复提示。
+   行的横向骨架由 setting-shared 提供 */
 .ffmpeg-state {
   display: flex;
   align-items: center;

@@ -6,8 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ffmpegBinaryPath, findSystemFfmpeg, inspectFfmpegDir, resolveFfmpegBinary, resolveFfmpegEnvironment } from '../src/main/ffmpeg/ffmpeg-process'
 import { describeFfmpegProblem } from '../src/renderer/src/composables/use-ffmpeg-setup'
 
-// use-ffmpeg-setup 顶层引入 element-plus（提示）与 use-app-config（打开目录），
-// 被测的 describeFfmpegProblem 是纯函数，把提示替换成空实现即可
+// use-ffmpeg-setup 顶层引入 element-plus（提示）与 use-app-config（打开目录）：被测 describeFfmpegProblem 是纯函数，替换成空实现即可
 vi.mock('element-plus', () => ({ ElMessage: { warning: vi.fn(), error: vi.fn() } }))
 
 describe('inspectFfmpegDir（FFmpeg 就绪判定的唯一口径）', () => {

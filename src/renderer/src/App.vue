@@ -20,9 +20,7 @@ import { trackEvent } from '@renderer/utils/umami'
 import { computed, KeepAlive, onErrorCaptured, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-/**
- * 应用根组件：标题栏 + 初始化门 + 主界面骨架（Dock 导航 / 路由视图 / 全局浮层）。
- */
+/** 应用根组件：标题栏 + 初始化门 + 主界面骨架（Dock 导航 / 路由视图 / 全局浮层） */
 
 const router = useRouter()
 const route = useRoute()
@@ -37,7 +35,7 @@ function onInitialized() {
   isInitialized.value = true
 }
 
-// 菜单值即路由 path，两者共用同一份定义（见 utils/constants.ts 的 Menu），
+// 菜单值即路由 path，两者共用同一份定义（见 utils/constants.ts 的 Menu）
 const MENU_PATHS: string[] = Object.values(Constants.Menu)
 
 /** 解析路由所属 Dock 菜单；子页复用父菜单高亮，未知回退直播 */
@@ -107,9 +105,8 @@ function changeMenu(path: string) {
 }
 
 /**
- * 双击 Dock 当前项：页面回到顶部；直播页再刷新列表。
- * 回顶是通用 DOM 动作（复用 BackTopButton 的容器口径），刷新必须由页面自己执行 ——
- * 根组件拿不到页面实例，走事件广播，见 services/event-bus.ts 的 lives-refresh
+ * 双击 Dock 当前项：页面回到顶部；直播页再刷新列表。回顶是通用 DOM 动作（复用 BackTopButton 的容器口径）；
+ * 刷新必须由页面自己执行 —— 根组件拿不到页面实例，故走事件广播（services/event-bus.ts 的 lives-refresh）
  */
 function onDockRevisit(path: string) {
   scrollPageToTop()
@@ -117,7 +114,6 @@ function onDockRevisit(path: string) {
     EventBus.emit('lives-refresh')
 }
 
-// 路由变化时自动同步菜单高亮
 watch(
   () => route.path,
   (newPath) => {
@@ -199,8 +195,10 @@ onErrorCaptured((error, instance, info) => {
       <div v-else class="app-layout">
         <div class="app-content">
           <router-view v-slot="{ Component }">
-            <!-- key 只在页面渲染失败时递增，用来重建 keep-alive（清掉坏掉的缓存实例），平时恒为 0 -->
-            <KeepAlive :key="pageLayerKey">
+            <!-- key 只在页面渲染失败时递增，用来重建 keep-alive（清掉坏掉的缓存实例），平时恒为 0。
+                 max：LRU 上限，不设会把 9 个页面全留在内存里（房间页光消息 DOM 就有上千行）；
+                 取 5 而不用 include 白名单（它按组件名匹配，script setup 页面靠文件名推导，改名就静默全不缓存） -->
+            <KeepAlive :key="pageLayerKey" :max="5">
               <component :is="Component" />
             </KeepAlive>
           </router-view>
@@ -243,8 +241,7 @@ onErrorCaptured((error, instance, info) => {
   display: flex;
   flex-direction: column;
 
-  /* 整窗唯一的画布背景：保留轻盈通透的淡紫氛围，去掉杂乱的底部副光晕，让内容卡片与前景色彩更利落。
-   * 页面内容与底部 Dock、右上角浮层都透明地叠在这层之上，彼此之间不存在色差 */
+  /* 整窗唯一的画布背景：淡紫氛围；页面内容与底部 Dock、右上浮层都透明地叠在它之上，彼此无色差 */
   background:
     radial-gradient(1100px 520px at 88% -10%, rgba(var(--brand-rgb), 0.065), transparent 62%),
     linear-gradient(180deg, #f4f3fc 0%, var(--el-bg-color-page) 46%);
@@ -255,8 +252,7 @@ onErrorCaptured((error, instance, info) => {
   }
 }
 
-/* 内容区：撑满剩余空间 + 自身滚动 + 底部预留 Dock 空间。
- * 背景完全透明，直接透出 .app-body 的画布层 */
+/* 内容区：撑满剩余空间并自身滚动；背景透明，直接透出 .app-body 的画布层 */
 .app-content {
   flex: 1;
   min-width: 0;

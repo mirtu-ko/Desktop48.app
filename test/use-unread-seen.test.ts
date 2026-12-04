@@ -4,8 +4,8 @@ import { computed, nextTick, ref } from 'vue'
 import { useUnreadSeenGuard } from '../src/renderer/src/composables/use-unread-seen'
 
 /**
- * 贴底自愈的连线：镜像里当前房间当前频道冒出未读 → 再标一次已读。
- * 用例直接驱动 ref 与门控开关，不挂组件（等价于 Rooms.vue 里的接线方式）。
+ * 贴底自愈的连线：镜像里当前房间当前频道冒出未读 → 再标一次已读。用例直接驱动 ref 与门控开关，
+ * 不挂组件（等价于 Rooms.vue 里的接线方式）。
  */
 function setup(initial?: { userId?: number | null, viewMode?: PocketRoomViewMode }) {
   const unread = ref(0)

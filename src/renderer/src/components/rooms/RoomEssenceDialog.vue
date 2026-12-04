@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import type { PocketRoomMessageView } from '@renderer/utils/pocket-room-message'
 import { Close, StarFilled } from '@element-plus/icons-vue'
-// 房间精华消息弹层：房间置顶消息的完整列表（msgTime 倒序，父级 use-pocket-rooms 持有数据与翻页）。
-// 外壳 / 标题头 / 滚动列 / 关闭钮复用 app.scss 的「详情卡片共用」（单栏列表）；
-// 图片全屏预览与下载走 PreviewImage，与消息流同一套工具条。本组件只做展示与「加载更早」的上抛。
+// 房间精华消息弹层：置顶消息完整列表（msgTime 倒序；数据与翻页在父级 use-pocket-rooms）。
+// 外壳 / 标题头 / 滚动列复用 app.scss 的「详情卡片共用」；图片预览与下载走 PreviewImage（与消息流同一套工具条）。
+// 本组件只做展示与「加载更早」上抛。
 import PreviewImage from '@renderer/components/ui/PreviewImage.vue'
 import { isPlaceholderText } from '@renderer/utils/pocket-room-message'
 import Tools from '@renderer/utils/tools'
@@ -47,7 +47,7 @@ const essenceImageUrls = computed(() =>
     .map(item => item.imageUrl as string),
 )
 
-/** 与 essenceImageUrls 严格同序：预览左右切换后按 activeIndex 取当前这张的命名元数据 */
+/** 与 essenceImageUrls 严格同序，供预览左右切换时按 activeIndex 取名（下载命名用） */
 const essenceImageMetas = computed(() =>
   props.messages
     .filter(item => item.imageUrl)
@@ -56,7 +56,6 @@ const essenceImageMetas = computed(() =>
 </script>
 
 <template>
-  <!-- 外壳 / 标题头 / 滚动列复用 app.scss 的「详情卡片共用」，单栏列表 -->
   <el-dialog
     v-model="visible"
     class="detail-card-dialog essence-dialog"
@@ -201,7 +200,7 @@ const essenceImageMetas = computed(() =>
   box-shadow: 0 0 0 1px var(--el-border-color-extra-light);
 }
 
-/* 头像兜底：房间主题青渐变圆（与 Rooms 页头像兜底同配方，仅此一处使用故直接内联） */
+/* 头像兜底：房间主题青渐变圆（与 Rooms 页头像兜底同配方，仅此一处故内联） */
 .essence-avatar--fallback {
   display: flex;
   align-items: center;

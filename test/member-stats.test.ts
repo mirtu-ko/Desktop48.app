@@ -131,7 +131,6 @@ describe('statusMembers（按状态口径筛人）', () => {
   })
 
   it('与 scopeMembers 正交：范围 × 状态可任意组合，且必须先过 canonicalMembers', () => {
-    // 兼任镜像卡与本人共用 userId，留着会让「在团」把同一个人算两遍
     const mixed = [
       makeMember({ realName: '甲', userId: 1, groupId: 10 }),
       makeMember({ realName: '甲', userId: 1, groupId: 12, adjunctId: 77, status: 2 }),
@@ -501,7 +500,6 @@ describe('statsOverview（概览数字）', () => {
     const data = statsOverview(list)
     expect(data.active).toBe(1)
     expect(data.honorary).toBe(2)
-    // 荣誉毕业生 / 明星殿堂 不算「在团队伍」
     expect(data.teams).toBe(1)
     // 恒等式：这是「单列 honorary」而不是「抹掉」的意义所在
     expect(data.total).toBe(data.active + data.hiatus + data.left + data.honorary)

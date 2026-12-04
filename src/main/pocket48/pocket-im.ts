@@ -26,8 +26,7 @@ export interface PocketImCredentials {
 }
 
 /**
- * 云信 appKey：两个官方 APK 都硬编码同一个值（pocket 在 `NIMStrategy.getOptions()`，
- * seine 在 `e4/p.configIM()`），`im/userinfo` 不下发，故此值即真实值。
+ * 云信 appKey：`im/userinfo` 不下发，取自两个官方 APK 硬编码的同值。
  * `PhoneConfig.imKey` 不是 appKey——它是消息防伪盐 `md5(uuid + fromAccount + imKey)`。
  */
 export const IM_APP_KEY = '632feff1f4c838541ab75195d1ceb3fa'
@@ -37,13 +36,12 @@ function maskCredential(value: string): string {
   return value.length <= 8 ? `${value.slice(0, 2)}***` : `${value.slice(0, 4)}***${value.slice(-4)}`
 }
 
-/** 同一账号只报一次：换账号后会再次触发，便于对比不同账号的凭据 */
+/** 同一账号只报一次：换账号后再次触发，便于对比不同账号的凭据 */
 const credentialReports = new Set<string>()
 
 /**
- * 打印 IM 凭据来源特征，便于排查「凭据是谁签发的」：
- * `accid` 由后端按账号签发，`userId` 是口袋账号 ID，二者一起看即可确定当前连的是哪个账号。
- * userId 不打码（它是房间消息里公开的数字 ID），否则无法逐位比对。
+ * 打印 IM 凭据来源：`accid` 由后端按账号签发，`userId` 是口袋账号 ID，一起看即可定位当前账号。
+ * userId 不打码（房间消息里本就公开），否则无法逐位比对。
  */
 function reportImCredentials(accid: string, content: Record<string, unknown>): void {
   const userId = String(content.userId ?? content.userid ?? '')
@@ -70,7 +68,6 @@ export async function getImCredentials(): Promise<PocketImCredentials> {
     IM_USER_INFO_URL,
     {},
     token,
-    { 'P-Sign-Type': 'V0' },
   )
   if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
     throwAuthExpired()
@@ -86,9 +83,8 @@ export async function getImCredentials(): Promise<PocketImCredentials> {
 // ===== 房间发言（QChat 圈组） =====
 
 /**
- * 房间发言者资料快照：QChat 发送报文 ext.user 用（口袋客户端自己拼的那份）。
- * level / roleId / vip / pfUrl / teamLogo / badge 只有 user/info/reload 给，
- * 登录态基础字段（昵称 / 头像 / userId）登录时已落盘。
+ * 房间发言者资料快照：level / roleId / vip / pfUrl / teamLogo / badge 只有
+ * user/info/reload 给，登录态基础字段（昵称 / 头像 / userId）登录时已落盘。
  */
 export interface PocketRoomSenderProfile {
   userId: string
@@ -112,8 +108,7 @@ function num(value: unknown): number {
 
 /**
  * 取房间发言者资料：优先内存缓存；缺失时打一次 user/info/reload 补全字段
- * （verifyLogin 只在设置页手动触发，不能依赖它预热），失败时用登录态基础字段兜底——
- * 等级 / 徽章显示为默认值，不影响发言本身。
+ * （verifyLogin 只在设置页手动触发，不能依赖它预热），失败时用登录态基础字段兜底。
  */
 export async function getRoomSenderProfile(): Promise<PocketRoomSenderProfile> {
   if (roomSenderProfile)
@@ -157,12 +152,11 @@ export async function getRoomSenderProfile(): Promise<PocketRoomSenderProfile> {
       debug('[pocket-auth] 房间发言资料补全失败，使用基础字段', error)
     }
   }
-  // 补全失败不写缓存：瞬时失败若缓存了 base，等级 / 徽章 / vip 会整个登录会话都是降级值；
-  // 不缓存则下一次发言重新补全（base 的四个字段本就来自本地凭证，重试无副作用）
+  // 补全失败不写缓存：否则整个会话都是降级值；下次发言重新补全无副作用（base 字段来自本地凭证）
   return base
 }
 
-/** 登录态变更（登出 / 失效）时作废资料缓存：换号后不能沿用上一个账号的资料 */
+/** 登录态变更时作废资料缓存：换号后不能沿用上一个账号的资料 */
 export function resetRoomSenderProfile(): void {
   roomSenderProfile = null
 }

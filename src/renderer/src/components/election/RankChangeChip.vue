@@ -4,8 +4,8 @@ import { formatRankChange } from '@renderer/utils/election'
 import { computed } from 'vue'
 
 /**
- * 名次变动小药丸：▲上升（绿）/ ▼下降（红）/ — 持平（灰）/ NEW 首次入选（品牌紫）/ 回归（总选红）。
- * 名次卡、领奖台、履历弹窗共用。
+ * 名次变动小药丸：▲上升 / ▼下降 / — 持平 / NEW 首次入选 / 回归，各自配色见下方 .is-*。
+ * 名次卡、领奖台、履历弹窗共用：上升必绿、下降必红。
  */
 const props = defineProps<{
   change: RankChange

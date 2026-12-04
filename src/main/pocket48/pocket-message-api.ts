@@ -37,9 +37,8 @@ function mediaUrl(value: unknown, base = 'https://mp4.48.cn'): URL | undefined {
 }
 
 /**
- * 翻牌回答的载体：1 文字 / 2 语音 / 3 视频。
- * 来源：口袋48 7.1.44 `BoxQaIncomingMediaMsgVH`——answerType 为 2 时切语音条，为 3 时切视频播放面。
- * 服务端据此声明载体，URL 是否带音频/视频扩展名不作判据（CDN 会给出签名路径或错扩展名）。
+ * 翻牌回答的载体：1 文字 / 2 语音 / 3 视频（answerType 2/3 切语音条 / 视频播放面）。
+ * 服务端据此声明载体，URL 扩展名不作判据（CDN 会给出签名路径或错扩展名）。
  */
 const FLIP_ANSWER_AUDIO = 2
 const FLIP_ANSWER_VIDEO = 3
@@ -164,7 +163,6 @@ export async function getConversationMessages(targetUserId: string, lastTime = 0
     const flipLabel = type === 'FLIPCARD_QUESTION' ? '翻牌提问' : type === 'FLIPCARD_ANSWER' ? '翻牌回答' : ''
     const flipAnswer = type === 'FLIPCARD_ANSWER'
     const answerType = natural(content.answerType)
-    // 翻牌回答的载体由 answerType 决定（与 Android 一致），不靠扩展名猜测
     const typedAudio = type === 'AUDIO' || (flipAnswer && answerType === FLIP_ANSWER_AUDIO)
     const typedVideo = type === 'VIDEO' || (flipAnswer && answerType === FLIP_ANSWER_VIDEO)
     const media = mediaRecord(content.text)

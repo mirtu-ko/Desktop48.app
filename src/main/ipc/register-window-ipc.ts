@@ -3,7 +3,6 @@
  *
  * 窗口控制一律作用于「发起请求的窗口」（BrowserWindow.fromWebContents(event.sender)），
  * 主窗口与独立播放窗共用同一组通道。休眠阻止状态（sleepBlockers）归 app.ts 管理，这里只做接线。
- * 通道清单与 preload/index.ts 的 mainAPI 契约一一对应，两边改动请同步。
  */
 import type { IpcMainInvokeEvent } from 'electron'
 import { BrowserWindow } from 'electron'
@@ -16,7 +15,7 @@ function senderWindow(event: IpcMainInvokeEvent) {
 }
 
 export function registerWindowIPC(): void {
-  // 自定义标题栏窗口控制
+  // 自定义标题栏控制
   handleTraced('windowMinimize', (event) => {
     senderWindow(event)?.minimize()
   })
@@ -38,8 +37,7 @@ export function registerWindowIPC(): void {
   // 置顶能力与具体窗口无关，只看平台：Crostini 的 Ash 不采信置顶请求
   handleTraced('windowTopmostSupported', () => isTopmostSupported())
 
-  // 阻止/允许系统休眠：id 由主进程按 webContents 维护，
-  // 渲染进程刷新或崩溃时无法回传 id，只能以 event.sender 为准
+  // 阻止/允许系统休眠：id 由主进程按 webContents 维护，渲染进程刷新/崩溃无法回传 id
   handleTraced('preventSleep', event => preventSleepForSender(event.sender))
   handleTraced('allowSleep', (event, _id: number) => {
     allowSleepForSender(event.sender)

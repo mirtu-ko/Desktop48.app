@@ -10,13 +10,12 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
  * 纯展示组件：成员条目由 useFollowedMemberEntries 提供，选中态由父级持有
  * （与右上角级联筛选共用同一个筛选轴，见 pages/Playbacks.vue）。
  *
- * 版式：贴在右上角筛选器左侧（同一组），自身也是一枚磨砂胶囊（与它共用 .frosted-surface），
- * 整页不额外占纵向空间。宽度自适应：内容短时贴合内容，内容长了先压缩自己（轨道横向滚动 +
- * 两端渐隐），不去挤右侧的筛选控件。折叠入口固定在最左端，不随轨道滚动。
- * 条目只留头像不带姓名：姓名放进 title / aria-label，一条能放下的人数是带姓名时的两倍多。
+ * 版式：与右侧筛选 / 刷新控件同组贴右，自身也是一枚磨砂胶囊（共用 .frosted-surface）；
+ * 宽度自适应：内容短时贴合内容，长了先压缩自己（轨道横向滚动 + 两端渐隐）。
+ * 折叠入口在轨道右端、不随轨道滚动；条目只留头像，姓名放进 title / aria-label。
  *
- * 条目取舍：默认只放在役成员，暂休 / 退团 / 荣誉毕业生收进「+N」折叠区。
- * 关注名单是长期累积的，绝大多数历史关注已无回放可筛，铺开会把在役成员挤到裁切外。
+ * 条目取舍：默认只放在役成员，暂休 / 退团 / 荣誉毕业生收进「+N」折叠区——
+ * 关注名单长期累积，绝大多数历史关注已无回放可筛，铺开会把在役成员挤到裁切外。
  */
 const props = withDefaults(defineProps<{
   members: FollowedMemberEntry[]
@@ -40,8 +39,8 @@ const restMembers = computed(() => props.members.filter(member => !member.active
 const collapsible = computed(() => activeMembers.value.length > 0 && restMembers.value.length > 0)
 
 /**
- * 折叠时仍然要露出的非现役成员：正被筛中的那一位。
- * 从成员页跳到暂休成员时，选中项不能因为折叠而消失（否则看不到筛选来自谁）。
+ * 折叠时仍要露出的非现役成员：正被筛中的那一位。
+ * 从成员页跳到暂休成员时，选中项不能因为折叠而消失。
  */
 const pinnedMembers = computed(() =>
   restMembers.value.filter(member => member.userId === props.activeUserId),
@@ -54,7 +53,6 @@ const items = computed(() => {
     : [...activeMembers.value, ...pinnedMembers.value]
   return list.map((member, index) => ({
     member,
-    // 在役与非现役之间加一道细分隔线，展开后一眼看出分组
     divider: index > 0 && !member.active && !!list[index - 1]?.active,
   }))
 })
@@ -185,9 +183,7 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
       </template>
     </div>
 
-    <!-- 折叠入口：默认收起暂休 / 退团 / 荣誉毕业生，只留一个计数。
-         放右端紧接头像排（读完一排再给「还有一批」），且在轨道外 ——
-         条目横向溢出时它不跟着一起被滚出去 -->
+    <!-- 折叠入口在轨道外：条目横向溢出时它不跟着被滚出去 -->
     <button
       v-if="collapsible"
       type="button"
@@ -214,7 +210,7 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
   --rail-accent: var(--color-follow);
 
   /* 与筛选器同组贴右：内容短时贴合内容，长了先压缩自己（轨道横向滚动），
-   * 不去挤左侧的 tab 栏与右侧的筛选控件 */
+   * 不挤左侧的 tab 栏与右侧的筛选 / 刷新控件 */
   flex: 0 1 auto;
   min-width: 0;
   display: flex;
@@ -226,7 +222,7 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
   /* 玻璃底由全局 .frosted-surface 提供，与左上 tab 栏 / 右上工具条同一套 token */
 }
 
-/* 语义锚点：一枚鎏金星标，不带文案 —— 整条只有头像，没有标记就只剩一排人脸 */
+/* 语义锚点：鎏金星标，整条只有头像，没标记就只剩一排人脸（文案见模板） */
 .follow-strip__mark {
   flex: none;
   display: inline-flex;
@@ -356,7 +352,7 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
   background: color-mix(in srgb, var(--chip-color, var(--brand-primary)) 14%, var(--el-bg-color));
 }
 
-/* 选中角标：压在头像右下角，金色小圆 + 白叉，落在头像块留白内不占额外宽度 */
+/* 选中角标：压在头像块右下角（-2px 外溢），金色小圆 + 白叉，不占额外宽度 */
 .follow-chip__clear {
   position: absolute;
   right: -2px;
@@ -372,7 +368,7 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--el-bg-color) 92%, transparent);
 }
 
-/* 折叠入口：与头像块同高的一半左右，虚线环表示「还有一批」 */
+/* 折叠入口：26px 高（与头像块近似同高），内描边环表示「还有一批」 */
 .follow-toggle {
   flex: none;
   display: inline-flex;
@@ -405,7 +401,7 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
   }
 }
 
-/* 紧凑档：内距与头像块收到 34，与同排 tab 栏、刷新浮层等高 */
+/* 无障碍：跟随系统「减少动态效果」关掉全部过渡 */
 @media (prefers-reduced-motion: reduce) {
   .follow-chip,
   .follow-chip__img,

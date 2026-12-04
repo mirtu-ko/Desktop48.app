@@ -5,8 +5,7 @@ import { debug, error, log } from './logger'
 import { isAllowedStreamUrl } from './net/allowed-hosts'
 import { assertLocalServerAvailable, getStreamServerPort, STREAM_SERVER_HOST } from './stream-server-state'
 
-// 直播播放只在这里维护“会话”和“活跃转流进程”的状态。
-// IPC 负责注册直播地址，HTTP 端点真正触发 FFmpeg 拉流并输出 HTTP-FLV。
+// 直播播放只在这里维护「会话」与「活跃转流进程」的状态；拉流本身由 http-server.ts 触发。
 interface StreamSession {
   sessionId: string
   liveId: string
@@ -20,15 +19,14 @@ function getSafeLiveId(liveId: string) {
   return liveId.replace(/[^\w-]/g, '_') || 'live'
 }
 
-// 对外暴露的直播地址统一走本地 HTTP-FLV 路由，渲染进程不感知底层 FFmpeg 细节。
+// 对外直播地址统一走本地 HTTP-FLV 路由，渲染层不感知 FFmpeg。
 function getStreamRoute(liveId: string) {
   return `/live/${encodeURIComponent(getSafeLiveId(liveId))}.flv`
 }
 
 /**
- * 播放和录制都复用用户配置的 FFmpeg（linux 上配置不可用时回落到系统安装的 ffmpeg），
- * 可避免在项目里额外捆绑二进制。判定与文案来自 resolveFfmpegBinary，此处只补一句修复引导：
- * 这条链路的错误会经 IPC 抛到渲染层直接展示，必须是用户能照着做的说法。
+ * 播放和录制都复用用户配置的 FFmpeg（linux 上配置不可用时回落系统 ffmpeg），不在项目里捆绑二进制。
+ * 判定与文案来自 resolveFfmpegBinary，此处只补修复引导：错误会经 IPC 直达渲染层，必须是用户能照做的说法。
  */
 function getFfmpegPath() {
   const ffmpegDir = ConfigStore.instance().getConfig('ffmpegDirectory')
@@ -58,8 +56,7 @@ function unregisterActiveProcess(sessionId: string, process: ReturnType<typeof s
     activeStreamProcesses.delete(sessionId)
 }
 
-// 优雅退出（写 'q'）后等待进程自行收尾的期限；超时视为进程卡死，强杀兜底。
-// 正常情况下 ffmpeg 写完文件尾毫秒级退出，2 秒足够宽裕。
+// 优雅退出（写 'q'）后等待自收尾的期限；正常毫秒级退出，2 秒足够宽裕。
 const GRACEFUL_STOP_TIMEOUT_MS = 2000
 
 function stopProcess(process: ReturnType<typeof spawn>) {
@@ -70,8 +67,8 @@ function stopProcess(process: ReturnType<typeof spawn>) {
     if (process.stdin && !process.stdin.destroyed) {
       process.stdin.write('q')
       process.stdin.end()
-      // 写 'q' 成功不代表进程会退出：网络栈 hang 等场景下 ffmpeg 可能永不收尾，
-      // 挂超时强杀兜底，避免直播转流进程泄漏（持续占用带宽直到应用退出）
+      // 写 'q' 成功不代表会退出：网络栈 hang 时 ffmpeg 可能永不收尾，挂超时强杀兜底，
+      // 否则转流进程会泄漏并持续占用带宽。
       const timer = setTimeout(() => {
         if (process.exitCode !== null || process.killed)
           return
@@ -79,7 +76,6 @@ function stopProcess(process: ReturnType<typeof spawn>) {
         forceKill(process)
       }, GRACEFUL_STOP_TIMEOUT_MS)
       timer.unref()
-      // 进程如期退出则取消强杀定时器
       process.once('close', () => clearTimeout(timer))
       return
     }
@@ -178,16 +174,15 @@ export function createFlvStreamProcess(liveId: string) {
   return ffmpeg
 }
 
-// 渲染进程只需要知道“这个直播可从哪个本地地址播放”，不直接管理 FFmpeg 进程。
-// IPC 通道注册在 ipc/register-stream-ipc.ts，这里只导出纯业务函数（可测试、无副作用）。
+// 这里只导出纯业务函数（可测试、无副作用）；IPC 通道在 ipc/register-stream-ipc.ts。
 export async function handleCreateLiveStream(rtmpUrl: string, liveId: string) {
   // 端口耗尽时本地 HTTP 服务不存在，返回 URL 只会让播放器静默连接失败——显式拒绝并说明原因
   assertLocalServerAvailable()
   // rtmpUrl 直接交给 ffmpeg 拉流，必须过白名单，否则渲染层被攻破即可诱导主进程连任意地址
   if (!isAllowedStreamUrl(rtmpUrl))
     throw new Error(`直播流地址不在允许范围内: ${rtmpUrl}`)
-  // FFmpeg 缺失在此提前失败：真正 spawn 发生在播放器 GET 本地地址时（http-server.ts），
-  // 不提前拦截的话渲染层只会看到播放器静默连不上，拿不到「去设置里修复」的引导
+  // FFmpeg 缺失在此提前失败（真正 spawn 在播放器 GET 时，见 http-server.ts），
+  // 否则渲染层只会看到播放器静默连不上，拿不到「去设置里修复」的引导
   getFfmpegPath()
   const sessionId = getSafeLiveId(liveId)
   const existingSession = streamSessions.get(sessionId)
@@ -203,7 +198,7 @@ export async function handleCreateLiveStream(rtmpUrl: string, liveId: string) {
     }
   }
 
-  // 同 liveId 换新推流地址时，顺手停掉旧地址对应的残留转流进程
+  // 同 liveId 换新推流地址时，顺手停掉旧地址的残留转流进程
   if (existingSession)
     stopActiveProcesses(sessionId)
 

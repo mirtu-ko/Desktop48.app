@@ -1,6 +1,5 @@
 /**
- * 更新策略：何时静默装、何时提示、何时忘掉记录。
- * 全写成纯函数（状态 + 记忆 + 时间 → 结论），engine 只执行副作用。
+ * 更新策略：何时静默装、何时提示、何时忘掉记录。全写成纯函数（状态 + 记忆 + 时间 → 结论）。
  */
 import type { UpdateNotice, UpdaterMemory, UpdaterState } from './types'
 import { isNewerVersion } from '../updater-version'
@@ -8,7 +7,6 @@ import { INSTALL_RETRY_COOLDOWN_MS } from './memory'
 
 /** 启动后多久做那次静默检查：先让窗口画出来再联网。 */
 export const STARTUP_CHECK_DELAY_MS = 3000
-/** 抖动区间：别让同时开机的一批用户一起打到镜像上。 */
 export const STARTUP_CHECK_JITTER_MS = 7000
 
 /** 「稍后」的冷却期：过了还没升级就再提示，不做永久忽略。 */
@@ -35,8 +33,7 @@ export function shouldInstallOnLaunch(
 }
 
 /**
- * 只有「已下好待安装」和「只能手动下载」值得打扰。
- * 点过「稍后」的版本在 `NOTICE_SNOOZE_MS` 内不再提示，过期后会重新出现。
+ * 只有「已下好待安装」和「只能手动下载」值得打扰；点过「稍后」的版本在 NOTICE_SNOOZE_MS 内不再提示。
  */
 export function resolveNotice(state: UpdaterState, memory: UpdaterMemory, now = Date.now()): UpdateNotice | null {
   const version = state.candidate?.version ?? memory.downloadedVersion
@@ -70,7 +67,6 @@ export function reconcileMemory(memory: UpdaterMemory, currentVersion: string): 
   return next
 }
 
-/** 3s 打底 + 0~7s 抖动；抽成函数是为让测试能固定随机数。 */
 export function startupCheckDelay(random: () => number = Math.random): number {
   return STARTUP_CHECK_DELAY_MS + Math.floor(random() * STARTUP_CHECK_JITTER_MS)
 }

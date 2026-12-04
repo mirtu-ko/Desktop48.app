@@ -2,11 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { usePocketCheckIn } from '../src/renderer/src/composables/use-pocket-checkin'
 
 /**
- * 签到 composable：防连点、奖励文案拼装、错误文案转写。
- *
- * 重点是错误提示必须经 pocketAuthErrorMessage 转写，而不是把 error.message 直接甩给用户：
- * 主进程 reject 会被 Electron 包成 `Error invoking remote method 'pocketCheckIn': Error: 今日已领取，
- * 明天再来`，设置页曾因此在拆分后回归成显示这串包装。
+ * 签到 composable：防连点、奖励文案拼装、错误文案转写。重点是错误提示必须经
+ * pocketAuthErrorMessage 转写，而不是把 error.message 直接甩给用户：主进程 reject 会被
+ * Electron 包成 `Error invoking remote method '...': Error: 今日已领取，明天再来`，
+ * 设置页曾因此在拆分后回归成显示这串包装。
  */
 
 const { authMock, trackMock } = vi.hoisted(() => ({
@@ -65,7 +64,6 @@ describe('usePocketCheckIn', () => {
     const first = checkIn()
     const second = await checkIn()
 
-    // 第二次直接返回空提示，不再发请求
     expect(second).toEqual({ ok: false, message: '' })
     expect(authMock.checkInPocket).toHaveBeenCalledTimes(1)
     expect(checkingIn.value).toBe(true)

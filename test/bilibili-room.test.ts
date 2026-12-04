@@ -3,8 +3,8 @@ import { resolveBilibiliRoomId } from '../src/renderer/src/utils/bilibili-room'
 import Constants from '../src/renderer/src/utils/constants'
 
 /**
- * 房间号是人工确认后写死的，映射本身即契约，按字面量独立表达：
- * 改动 utils/bilibili-room.ts 的表时这些用例应当失败，提醒「改的是线上房间」。
+ * 测 utils/bilibili-room.ts 的离线解析：groupId 优先于标题，标题按团体名 → 队伍名兜底，全落空返回 undefined。
+ * 房间号表在 common/bilibili-rooms.ts，是人工确认的线上房间，改表即应让这里失败。
  */
 const EXPECTED: Record<string, number> = {
   SNH48: 63727,
@@ -14,7 +14,7 @@ const EXPECTED: Record<string, number> = {
   CGT48: 27848865,
 }
 
-/** 接口返回的真实 teamList 片段（2026-10-02 实测）：只有队伍名，没有团体名 */
+/** 真实 teamList 片段（2026-10-02 实测）：只有队伍名，没有团体名 */
 const TEAM_SII = { groupId: 10, teamName: 'TEAM SII' }
 const TEAM_E = { groupId: 11, teamName: 'TEAM E' }
 const TEAM_G = { groupId: 12, teamName: 'TEAM G' }

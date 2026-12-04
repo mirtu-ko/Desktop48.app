@@ -1,14 +1,12 @@
 /**
- * API 响应模型：
- * 所有在用接口的 content 结构在这里建模，apis.ts 的方法签名与各消费组件
- * 共同引用本文件——上游字段变更从此在编译期暴露，而不是运行时 undefined。
+ * API 响应模型：apis.ts 的方法签名与各消费组件共同引用本文件，
+ * 上游字段变更从此在编译期暴露，而不是运行时 undefined。
  *
- * 建模依据：代码中的实际字段访问 + database.json 真实数据（syncInfo）。
- * 宽容原则：只用到的字段才声明为必需，其余保持可选，避免过度承诺。
+ * 建模依据：代码实际字段访问 + database.json（syncInfo）；用到的字段才设必需，其余可选。
  */
 import type { MemberInfo } from '@preload/ipc-contract'
 
-/** ===== 接口信封（request 解析层使用，不直接暴露给消费方） ===== */
+/** ===== 接口信封（request 解析层使用） ===== */
 export interface ApiEnvelope<T> {
   success?: boolean
   /** 业务状态码：1017=参数错误（瞬时，见 apis.ts 的重试规则）、10049=直播已删除 等 */
@@ -57,15 +55,15 @@ export interface SyncInfoContent {
   groupInfo: GroupInfoItem[]
 }
 
-/** ===== h5.48.cn jsonp 成员名单（同步成员数据库时的补充数据源） ===== */
+/** ===== h5.48.cn jsonp 成员名单（同步成员库的补充源） ===== */
 
-/** allmembers.php 的响应信封（jsonp 剥壳后即此结构） */
+/** allmembers.php 的响应信封（jsonp 剥壳后的结构） */
 export interface AllMemberEnvelope<T> {
   total?: string
   rows?: T[]
 }
 
-/** allmembers.php 单条记录（全量字段，沿用原始蛇形命名）：渲染端接口视图，落库侧同名片见 main/data.ts，改动请同步 */
+/** allmembers.php 单条记录（沿用原始蛇形命名）；落库侧同名类型见 main/data.ts，改动请同步 */
 export interface AllMemberItem {
   sid: string
   sname?: string
@@ -79,7 +77,7 @@ export interface AllMemberItem {
   [key: string]: unknown
 }
 
-/** ===== 直播 / 回放列表（LIVE_LIST_URL，翻页游标结构） ===== */
+/** ===== 直播 / 回放列表（LIVE_LIST_URL） ===== */
 
 export interface LiveUserInfo {
   userId: string
@@ -90,7 +88,7 @@ export interface LiveUserInfo {
 export interface LiveListItem {
   liveId: string
   coverPath: string
-  /** 开播/开播时间戳（毫秒字符串，parseInt 取值） */
+  /** 开播时间戳（毫秒字符串，parseInt 取值） */
   ctime: string
   userInfo: LiveUserInfo
   title?: string
@@ -100,7 +98,7 @@ export interface LiveListItem {
   liveMode?: number
   /** 时长显示串（上游已格式化，如 '2:02:05'）：直接渲染，勿再经 formatMediaTime */
   duration?: string
-  /** 列表接口自带的人气快照（仅进行中直播有；回放列表无此字段） */
+  /** 人气快照，仅进行中直播有，回放列表无此字段 */
   onlineUserNum?: number
   [key: string]: unknown
 }
@@ -111,9 +109,8 @@ export interface LiveListContent<T = LiveListItem> {
 }
 
 /**
- * 列表条目经 enrichLiveItem 补全后的展示形态：接口原字段 + 派生字段。
- * 与 LiveListItem 分开建模，使「哪些是接口给的、哪些是我们算的」在类型上可见——
- * 也让 enrichLiveItem 可以返回新对象而不必原地改写入参。
+ * enrichLiveItem 补全后的展示形态：接口原字段 + 派生字段。
+ * 分开建模以便区分「接口给的」与「我们算的」，并让 enrichLiveItem 返回新对象而非原地改写。
  */
 export interface LiveListItemView extends LiveListItem {
   /** coverPath 归一化后的图片 URL 列表（首张为封面） */
@@ -134,7 +131,7 @@ export interface LiveCarousels {
 export interface LiveDetailUser {
   userName: string
   userAvatar: string
-  /** 主播 userId：禁言/拉黑通知门控比对管理员操作者用（官方 LiveDetailBean$User 同名字段） */
+  /** 主播 userId：禁言/拉黑通知门控比对管理员操作者用 */
   userId?: string
 }
 
@@ -144,9 +141,8 @@ export interface LiveDetail {
   user: LiveDetailUser
   liveId?: string
   onlineNum?: number
-  /** 是否可回放（PlaybackPlayer 用） */
+  /** 是否可回放 */
   review?: number | boolean
-  /** 1=视频直播 2=电台 */
   liveType?: number
   /** 电台轮播图（liveType !== 1 时接口返回） */
   carousels?: LiveCarousels
@@ -155,7 +151,7 @@ export interface LiveDetail {
   [key: string]: unknown
 }
 
-/** ===== 开放公演 ===== */
+/** ===== 开放公演（列表与详情） ===== */
 
 export interface OpenLiveTeam {
   teamId: number
@@ -191,14 +187,12 @@ export interface OpenLiveDetail {
   subTitle?: string
   coverPath?: string
   playStreams?: OpenLiveStream[]
-  /** 回放弹幕文件地址 */
   msgFilePath?: string
   [key: string]: unknown
 }
 
-/** ===== 音乐专辑（MUSIC_LIST_URL，CDN 静态 JSON） ===== */
+/** ===== 音乐专辑（CDN 静态 JSON） ===== */
 
-/** CDN JSON 中的歌曲条目 */
 export interface AlbumSong {
   songs_id: string
   songs_name: string

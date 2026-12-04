@@ -29,7 +29,7 @@ const emit = defineEmits<{
 /** 官网独有的补充成员没有口袋 userId：屏蔽与关注都不可用，快捷操作整块不渲染 */
 const actionable = computed(() => typeof props.member.userId === 'number')
 
-/** 卡片内联变量：--avatar-accent 供头像光环 / 皇冠取色，--i 是入场错峰的序号（封顶 20，与总选名次卡同节奏） */
+/** 卡片内联变量：--avatar-accent 供头像光环 / 皇冠取色 */
 const cardStyle = computed(() => {
   const style: Record<string, string | number> = { '--i': Math.min(props.index, 20) }
   const color = Tools.toHex(props.member.ringColor || props.member.teamColor)
@@ -51,10 +51,8 @@ const topRank = computed(() => {
 
 /**
  * 屏蔽优先：已屏蔽时关注按钮按「未关注」呈现。
- *
- * 关注与屏蔽正交（见 composables/use-member-actions），数据上可以同时成立；
- * 但两个按钮一起点亮会让人以为「既关注又屏蔽」。屏蔽是更强的负面状态，让它盖过关注态，
- * 点击语义随之变成「解除屏蔽并关注」，与 toggleFollowMember 的接线一致。
+ * 关注与屏蔽正交（见 composables/use-member-actions），数据上可并存；但两钮同亮会读成「既关注又屏蔽」，
+ * 故让更强的负面态盖过关注态，点击语义随之变成「解除屏蔽并关注」。
  */
 const followState = computed(() => followStatus(props.member?.userId))
 const followOn = computed(() => !!props.followed && !props.blocked)
@@ -89,7 +87,6 @@ const subSegments = computed(() => segments(sub.value, props.keyword || ''))
   >
     <div class="avatar-slot">
       <div class="avatar-wrap">
-        <!-- 悬浮流光环：常驻的静态队色环由 .avatar-wrap::before 画，这层只在悬浮时淡入并旋转 -->
         <span class="avatar-flow" />
         <el-image class="avatar" :src="member.avatar" fit="cover" lazy>
           <template #placeholder>
@@ -104,13 +101,12 @@ const subSegments = computed(() => segments(sub.value, props.keyword || ''))
           </template>
         </el-image>
 
-        <!-- 排名徽章：总选排名非 0 的成员在头像左上角显示皇冠，数字内嵌皇冠中 -->
         <span v-if="member.ranking" class="rank-crown">
           <MediaIcon name="crownFilled" :size="crownSize" />
           <span class="rank-crown__num">{{ member.ranking }}</span>
         </span>
 
-        <!-- 关注 / 屏蔽：头像右上角竖排。图标尺寸由 .quick-btn 的 font-size 控制，不写 :size -->
+        <!-- 图标尺寸由 .quick-btn 的 font-size 控制，不要写 :size -->
         <div v-if="actionable" class="quick-actions">
           <el-tooltip :content="followTitle" placement="top" :show-after="300">
             <button
@@ -173,7 +169,7 @@ const subSegments = computed(() => segments(sub.value, props.keyword || ''))
   cursor: pointer;
 }
 
-/* 排名皇冠徽章：头像左上角，队色皇冠（MediaIcon 实心壳）+ 内嵌数字；屏蔽后隐藏 */
+/* 排名皇冠：队色皇冠（MediaIcon 实心壳）+ 内嵌数字 */
 .rank-crown {
   position: absolute;
   top: 0;
@@ -189,7 +185,6 @@ const subSegments = computed(() => segments(sub.value, props.keyword || ''))
     filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
   }
 
-  /* 排名数字：叠加在皇冠图形内部偏下的位置 */
   &__num {
     position: absolute;
     left: 50%;
@@ -223,7 +218,7 @@ const subSegments = computed(() => segments(sub.value, props.keyword || ''))
   }
 }
 
-/* 关注 / 屏蔽：头像右上角竖排。关注钮恒为第一个，位置不随屏蔽钮显隐而变 */
+/* 关注钮恒为第一个，位置不随屏蔽钮显隐而变 */
 .quick-actions {
   position: absolute;
   top: 0;
@@ -245,7 +240,7 @@ const subSegments = computed(() => segments(sub.value, props.keyword || ''))
   border: none;
   border-radius: 50%;
   font-family: inherit;
-  /* 图标尺寸：el-icon 是 font-size: inherit，改这里即可连按钮带图标一起收放 */
+  /* el-icon 是 font-size: inherit，图标随按钮一起收放 */
   font-size: 13px;
   color: var(--el-text-color-regular);
   background: rgba(255, 255, 255, 0.94);
@@ -280,7 +275,6 @@ const subSegments = computed(() => segments(sub.value, props.keyword || ''))
     transform: scale(1.1);
   }
 
-  /* 已启用：图标转白压在语义色实底上 */
   &.is-on {
     color: #fff;
   }
@@ -316,7 +310,7 @@ const subSegments = computed(() => segments(sub.value, props.keyword || ''))
   color: var(--el-text-color-primary);
 }
 
-/* 第二行：昵称 · 期数（常驻显示） */
+/* 第二行：昵称 · 期数 */
 .member-sub {
   width: 100%;
   font-size: 11px;
@@ -346,7 +340,7 @@ const subSegments = computed(() => segments(sub.value, props.keyword || ''))
 
 /* 头像环始终是队色，不承担「已关注」—— 该状态由右上角常驻的金星表达 */
 
-/* ===== 紧凑档：头像与文案同步收小 ===== */
+/* ===== 紧凑档 ===== */
 .member-card.is-compact {
   .avatar-wrap {
     width: 60px;

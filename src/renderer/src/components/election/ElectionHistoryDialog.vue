@@ -20,7 +20,6 @@ import { computed, ref, watch } from 'vue'
  * 成员总选履历弹窗：点名次卡 / 领奖台头像打开。
  * 上半是历届名次走势（SVG 折线，名次越高越靠上，未入选的届次断线），
  * 下半是入选过的届次明细（名次、分组、票数、较上届变动、新人榜），点某一行跳到那一届。
- * 外壳 / 卡面 / 关闭钮 / 滚动列复用 app.scss 的「详情卡片共用」。
  */
 const props = defineProps<{
   /** 当前查看的成员；null 时关闭 */
@@ -94,7 +93,7 @@ const avatarSrc = computed(() => avatarUrl(props.member?.sid) || directoryAvatar
 
 /* ===== 走势图几何：viewBox 坐标，宽度随容器缩放 ===== */
 const CHART = { width: 560, height: 210, left: 40, right: 18, top: 24, bottom: 30 }
-/** 纵轴刻度取分组边界：名次落在哪个分组，纵轴就拉到哪 */
+/** 纵轴刻度取分组边界 TOP16/32/48/66（同 utils/election.ts 的 SECTION_RULES）：名次落在哪个分组，纵轴就拉到哪 */
 const RANK_BOUNDARIES = [16, 32, 48, 66]
 
 const yMax = computed(() => {
@@ -193,7 +192,6 @@ function onVisibilityChange(visible: boolean) {
         <MediaIcon name="close" :size="14" />
       </button>
 
-      <!-- 头部：头像 + 姓名 / 团体 + 概览 -->
       <header class="history-head">
         <MemberAvatar class="history-avatar" :src="avatarSrc" :alt="member.name">
           <span class="avatar-fallback">{{ member.name.slice(0, 1) }}</span>
@@ -325,7 +323,7 @@ function onVisibilityChange(visible: boolean) {
 
 <style scoped lang="scss">
 .history-card {
-  /* 团体色的可读文字版（同领奖台口径） */
+  /* 团体色的可读文字版：与领奖台 / 名次卡同一公式 */
   --gc-ink: color-mix(in srgb, var(--gc, var(--el-text-color-secondary)) 50%, #000);
   --accent: var(--color-elections);
   /* 卡面是浅底，关闭钮改用浅灰底深色图标 */

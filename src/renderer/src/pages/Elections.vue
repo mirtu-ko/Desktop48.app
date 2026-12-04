@@ -22,8 +22,7 @@ import { computed, ref } from 'vue'
 /**
  * 总选页：按年份查看 SNH48 GROUP 历届年度总选的最终名次。
  * 御三家（前三名）在页顶做成加冕领奖台，其余名次按官网口径切成星光 / 高飞 / 梦想 / 未来组；
- * 总选排名与新人榜是并列的两份榜单，用页内 tab 切换查看。
- * 总选排名的每个名次标出较上届的变动；点任一成员打开她的历届总选履历。
+ * 总选排名与新人榜并列、用页内 tab 切换；名次标出较上届变动，点成员打开历届履历。
  */
 
 /** 年份切换 tab：倒序，最新一届在最左，首屏不必横向滚动 */
@@ -79,7 +78,6 @@ function spotStyle(member: ElectionMember): Record<string, string> {
   return style
 }
 
-/** 团体色注入 --gc：冠军的团体文字与头像兜底取它 */
 const championStyle = computed(() => {
   const color = champion.value ? groupColor(champion.value.group) : ''
   return color ? { '--gc': color } : undefined
@@ -119,7 +117,7 @@ function jumpToYear(target: number) {
     <el-scrollbar class="scrollbar-wrapper">
       <!-- 整块按年份重建，切年份时名次卡重新错峰入场 -->
       <div :key="election.year" class="elections-container">
-        <!-- 加冕领奖台：御三家 + 当届信息 -->
+        <!-- 领奖台：御三家 + 当届信息 -->
         <section class="podium" :style="championStyle">
           <div class="podium-head">
             <p class="podium-theme">
@@ -150,7 +148,6 @@ function jumpToYear(target: number) {
               </span>
 
               <div class="spot-figure">
-                <!-- 加冕：皇冠压在头像顶沿，头像背后一圈金色光环 -->
                 <MediaIcon v-if="spot.role === 'champion'" name="crownFilled" :size="36" class="spot-crown" />
                 <span class="spot-halo" aria-hidden="true" />
                 <!-- 官网头像偶发失败：MemberAvatar 自带一次自动重试，重试仍失败才显示姓氏占位 -->
@@ -176,7 +173,6 @@ function jumpToYear(target: number) {
           </div>
         </section>
 
-        <!-- 总选排名 / 新人榜：并列榜单，tab 切换 -->
         <div class="list-tabs" role="tablist">
           <button
             type="button"
@@ -203,7 +199,6 @@ function jumpToYear(target: number) {
           </button>
         </div>
 
-        <!-- 星光 / 高飞 / 梦想 / 未来组：某届没有的名次段不产出 -->
         <template v-if="activeTab === 'main'">
           <template v-for="section in sections" :key="section.title">
             <h2 class="section-title section-title--elections">
@@ -393,7 +388,6 @@ function jumpToYear(target: number) {
 }
 
 .is-champion .spot-figure {
-  /* 皇冠的预留位 */
   padding-top: var(--crown-space);
 }
 
@@ -419,7 +413,7 @@ function jumpToYear(target: number) {
   }
 }
 
-/* 金色光环：只给冠军，头像背后的柔光晕，撑出「聚光灯下」的加冕氛围 */
+/* 金色光环：只给冠军，撑出「聚光灯下」的加冕氛围 */
 .is-champion .spot-halo {
   position: absolute;
   inset: 12px -22px -14px;
@@ -573,8 +567,8 @@ function jumpToYear(target: number) {
   background: rgb(255 255 255 / 0.2);
 }
 
-/* 名次卡网格：与成员页同构（卡片皮肤 / 头像环复用 card-item / avatar-wrap），
- * 头像比成员卡大一档（92 → 112px），经共享的 --avatar-size 注入 */
+/* 名次卡网格：皮肤 / 头像环复用共享 card-item、avatar-wrap；
+ * 头像比成员卡大一档（共享 --avatar-size 默认 92px，这里注入 112px） */
 .rank-grid {
   --avatar-size: #{fluid(100px, 112px)};
 

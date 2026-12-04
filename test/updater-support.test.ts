@@ -1,7 +1,4 @@
-/**
- * 更新通道判定（resolveUpdaterSupport）：按打包态、平台与 AppImage 环境区分
- * in-app / manual / unsupported。
- */
+/** 更新通道判定（resolveUpdaterSupport）：按打包态、平台与 AppImage 环境区分 in-app / manual / unsupported。 */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const { appMock, existsSyncMock } = vi.hoisted(() => ({

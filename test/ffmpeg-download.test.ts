@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { pickFfmpegSource } from '../src/main/ffmpeg/ffmpeg-download'
 
-// ffmpeg-download 顶层引入 electron（app/net）与 ipc/trace（ipcMain），
-// 纯 Node 测试环境用空实现替换；被测的 pickFfmpegSource 是纯函数，不依赖它们
+// 顶层引入 electron（app/net）与 ipc/trace（ipcMain）：纯 Node 测试环境用空实现替换，被测 pickFfmpegSource 是纯函数
 vi.mock('electron', () => ({ app: {}, net: {}, ipcMain: {} }))
 
 describe('ffmpeg-download.pickFfmpegSource', () => {

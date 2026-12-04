@@ -38,7 +38,6 @@ describe('configStore 配置读写', () => {
     for (const key of Object.keys(CONFIG_DEFAULTS) as ConfigKey[])
       expect(store.getConfig(key)).toBe(CONFIG_DEFAULTS[key])
 
-    // 内存与落盘都要对
     expect(readConfigFile(configPath)).toEqual(CONFIG_DEFAULTS)
   })
 

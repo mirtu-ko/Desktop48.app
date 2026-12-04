@@ -33,5 +33,29 @@ export default defineConfig({
       alias,
     },
     plugins: [vue()],
+    build: {
+      // electron-vite 的默认值是 minify:false（面向调试），产物会保留注释与原始模块头，
+      // 入口 chunk 曾因此达到 3.2 MB（element-plus 1.36 MB + hls.js 1.18 MB 全在里面）。
+      // 打包产物走 file:// 本地读取，压不压缩只影响解析/编译时间，不影响调试（dev 仍是未压缩的按需编译）。
+      // 必须用 'oxc'：本仓是 rolldown 版 Vite 8，esbuild 已不是直接依赖（minify:'esbuild' 会直接报错）。
+      minify: 'oxc',
+      // 入口 chunk 压缩后仍有数百 KB，默认 500 KB 的告警阈值只会常驻刷屏
+      chunkSizeWarningLimit: 1_500,
+      rollupOptions: {
+        output: {
+          // 播放器库只有独立播放窗用得到（FloatingWindowApp 是动态 import 的），
+          // 单独立块既能让主窗口完全不下载，也让两处代码互不失效缓存。
+          // 其余依赖不强行分包：手工切 element-plus / vue 容易切出循环 chunk 与 CSS 顺序问题，
+          // 收益（同属两窗共用）也接近于零。
+          manualChunks(id: string) {
+            if (id.includes('node_modules/hls.js'))
+              return 'vendor-hls'
+            if (id.includes('node_modules/mpegts.js'))
+              return 'vendor-mpegts'
+            return undefined
+          },
+        },
+      },
+    },
   },
 })

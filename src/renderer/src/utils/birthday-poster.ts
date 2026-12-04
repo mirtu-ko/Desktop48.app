@@ -1,6 +1,6 @@
 /**
  * 生日贺卡卡面 / 分享图（纯 Canvas 2D）：预览、复制、保存共用同一张 1080×1440 PNG。
- * 顶部是可脱离 DOM 单测的纯函数（祝福语 / 日期 / 文件名 / 配色 / data URL 转 Blob），底部才碰 document。
+ * 顶部是可脱离 DOM 单测的纯函数，底部才碰 document。
  *
  * 头像必须走 `loadPosterAvatar`（主进程取回 data URL）再画进画布：
  * 直接画跨域 <img> 会污染 canvas，toDataURL 会抛 SecurityError。
@@ -14,16 +14,13 @@ export interface BirthdayPosterOptions {
   entry: BirthdayEntry
   today: Date
   wish: string
-  /** 已转成 data URL 的头像；为空时降级为姓名首字 */
   avatar?: HTMLImageElement | null
   /** 装扮变体：只切换装饰配色，不改文案；「换装扮」按钮切换 */
   decor?: number
 }
 
 export interface BirthdayPosterResult {
-  /** PNG data URL：卡面预览、写剪贴板、存盘共用这一份 */
   dataUrl: string
-  /** 同内容的 Blob：渲染层 clipboard API 的兜底载荷 */
   blob: Blob
 }
 
@@ -34,7 +31,6 @@ const CN_FONT = '"PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-seri
 const EN_FONT = '"Arial", "Helvetica Neue", sans-serif'
 const TAU = Math.PI * 2
 
-/** 每次打开贺卡随机取一句；「换一句」按此顺序轮换。星点等装饰另按姓名稳定散列 */
 export const BIRTHDAY_WISHES: readonly string[] = [
   '愿新的一岁，所遇皆温柔，所行皆坦途。',
   '愿每一束光都为你而亮，每一个舞台都因你闪耀。',
@@ -45,7 +41,6 @@ export const BIRTHDAY_WISHES: readonly string[] = [
 ]
 
 export interface BirthdayPalette {
-  /** 装扮名，按钮上展示 */
   name: string
   gold: string
   goldSoft: string
@@ -112,15 +107,12 @@ export function pad2(value: number): string {
   return String(value).padStart(2, '0')
 }
 
-/** 卡面中央的生辰日期：11.13 */
 export function birthdayStamp(entry: BirthdayEntry): string {
   return `${pad2(entry.month)}.${pad2(entry.day)}`
 }
 
-/** 卡面身份标签：贺卡只承载今日寿星 */
 const BADGE_LABEL = '今日生辰'
 
-/** 保存对话框的建议文件名：中文姓名保留，非法字符与空白按共用规则去掉 */
 export function posterFileName(entry: BirthdayEntry, today: Date): string {
   const name = sanitizeFileName(entry.member.realName, '').replace(/\s+/g, '') || 'member'
   return `Desktop48-生日贺卡-${name}-${dayjs(today).format('YYYYMMDD')}.png`
@@ -139,8 +131,7 @@ export function pngDataUrlToBlob(dataUrl: string): Blob {
 }
 
 /**
- * 每次打开贺卡时随机取一句祝福。avoid 传上一次展示的句子，避免连续两次打开撞到同一句；
- * 词库只有一句时无法避开。只影响文案，卡面装饰仍按成员姓名稳定散列。
+ * 每次打开贺卡随机取一句祝福。avoid 传上一次展示的句子，避免连续两次撞句（词库只有一句时无法避开）。
  */
 export function randomBirthdayWish(avoid = ''): string {
   const size = BIRTHDAY_WISHES.length

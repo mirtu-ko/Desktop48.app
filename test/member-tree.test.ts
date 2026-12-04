@@ -39,7 +39,7 @@ describe('buildMemberTree（database.ts 抽出的纯函数）', () => {
     const tree = buildMemberTree(members, teams, groups)
     const sii = tree.find(g => g.groupName === 'SNH48')!.children.find(t => t.teamName === 'TEAM SII')!
     expect(sii.teamBadge).toBe('badge-sii.png')
-    // 队伍节点也带队色：升格选项与徽标共用同一份 teamInfo，不再另抄名单
+    // 队伍节点也带队色：升格选项与徽标共用同一份 teamInfo
     expect(sii.teamColor).toBe('#f00')
     expect(tree.find(g => g.groupName === 'SNH48')!.children.find(t => t.teamName === 'TEAM NII')!.teamColor).toBe('#0f0')
     // 有队伍色的成员：覆盖旧色
@@ -57,7 +57,6 @@ describe('buildMemberTree（database.ts 抽出的纯函数）', () => {
     const snh = tree.find(g => g.groupName === 'SNH48')!
     expect(snh.value).toBe('10')
     expect(snh.children[0].value).toBe('101')
-    // 成员节点展开原始字段
     expect(snh.children.find(t => t.teamName === 'TEAM SII')!.children[0].realName).toBe('成员一')
   })
   it('团体别名：「明星殿堂」(groupId 19) 归入 SNH48，与同 teamId 队友并成一队', () => {
@@ -77,7 +76,6 @@ describe('buildMemberTree（database.ts 抽出的纯函数）', () => {
     // 叶子上的 groupId/groupName 跟着分组走，不与所在团体矛盾
     expect(tree[0].children[0].children[0].groupId).toBe(10)
     expect(tree[0].children[0].children[0].groupName).toBe('SNH48')
-    // 原始数据零改动
     expect(aliased[0].groupId).toBe(19)
     // 兜底：groupInfo 查不到归属团体名时用成员自带的 groupName，成员不会丢
     const noGroupInfo = buildMemberTree([aliased[0]], [], [])

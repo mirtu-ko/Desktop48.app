@@ -1,8 +1,6 @@
 /**
  * 远程图片落盘（渲染层链路）：fetch → blob → `<a download>` → Chromium 下载到系统下载目录。
- *
- * 走渲染层 fetch：主进程 netRequest 按 utf8 解码会毁掉二进制；依赖图片域的 CORS 头，
- * 若接口改发到不带 CORS 头的域会 reject，由调用方提示。代价：无「另存为」对话框。
+ * 走渲染层 fetch：主进程 netRequest 按 utf8 解码会毁掉二进制；代价是没有「另存为」对话框。
  */
 import type { ImageNameMeta } from '@common/image-download'
 import { pickDownloadFileName } from '@common/image-download'
@@ -41,9 +39,8 @@ export function saveBlobImage(blob: Blob, filename: string): void {
 }
 
 /**
- * 下载一张远程图片，返回最终落盘用的文件名（供提示文案）。
- * 传入 meta（昵称 / 消息时间）时按可读名落盘，否则保留 URL 原名。
- * 失败（网络、CORS、非 2xx）一律 reject，由调用方决定怎么告诉用户。
+ * 下载一张远程图片，返回落盘用的文件名（供提示文案）。传 meta 时按可读名落盘，否则保留 URL 原名；
+ * 失败（网络 / CORS / 非 2xx）一律 reject，由调用方决定怎么告诉用户。
  */
 export async function downloadImage(url: string, meta?: ImageNameMeta): Promise<string> {
   const image = await fetchImage(url, meta)

@@ -3,11 +3,9 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-// 模板里的 el-* 与 plugins/element-plus.ts 的注册清单必须一一对应：
-// 少注册只会在运行时冒「Failed to resolve component」并渲染成空标签，
-// 而 el-* 不走 strictTemplates，typecheck 拦不住，只能靠这里守。
-// 清单从源码文本里读，不 import 那个模块——它带一串 element-plus 的 .css 副作用，
-// 在 node 环境下加载会直接抛 Unknown file extension。
+// 模板里的 el-* 与 plugins/element-plus.ts 的注册清单必须一一对应：少注册只在运行时冒
+// 「Failed to resolve component」并渲染成空标签，el-* 又不走 strictTemplates，typecheck 拦不住。
+// 清单从源码文本里读、不 import 那个模块：它带 element-plus 的 .css 副作用，node 下直接抛 Unknown file extension。
 
 const PLUGIN_FILE = fileURLToPath(new URL('../src/renderer/src/plugins/element-plus.ts', import.meta.url))
 const SRC_ROOT = fileURLToPath(new URL('../src/renderer/src', import.meta.url))

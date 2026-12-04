@@ -2,8 +2,8 @@
 import { computed, ref, watch } from 'vue'
 
 /**
- * 成员头像：首次失败先切占位，延迟后用新地址重试一次；仍失败直接兜底。
- * 请求固定 no-referrer：官网 WAF 会按 Referer 拦截 file:// 来源。
+ * 成员头像：首次失败先切占位，延迟后用新地址重试一次，仍失败兜底。
+ * 固定 no-referrer：官网 WAF 按 Referer 拦 file:// 来源。
  */
 const props = defineProps<{
   src: string
@@ -15,7 +15,7 @@ const props = defineProps<{
 }>()
 
 const failed = ref(false)
-/** 已重试次数：最多 1 次 */
+/** 最多重试 1 次 */
 const retryCount = ref(0)
 let retryTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -26,7 +26,6 @@ function clearRetryTimer() {
   }
 }
 
-// 换地址时复位
 watch(() => props.src, () => {
   clearRetryTimer()
   failed.value = false
@@ -78,8 +77,8 @@ defineExpose({ failed, retryCount })
 
 <style scoped>
 /*
- * 原生 img 不会自己裁切：官网头像是 300×400 竖图，塞进方形容器会被拉扁。
- * 与原先 el-image 的 fit="cover" 等价；各页面只负责尺寸与圆角。
+ * 原生 img 不会自己裁切：官网头像 300×400 竖图，塞进方形容器会拉扁，故取 cover；
+ * 各页面只管尺寸与圆角。
  */
 .member-avatar {
   display: block;

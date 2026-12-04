@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 /**
  * 升格 store：登录态是唯一身份源，主进程只回当前账号的记录。
- * 覆盖首灌并发、未登录拒绝、换号自动重拉、订阅不随宿主组件卸载，以及「已正式升格不再覆盖」。
+ * 覆盖首灌并发、未登录拒绝、换号自动重拉、订阅不随宿主组件卸载。
  */
 vi.mock('element-plus', () => ({
   ElMessage: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn(), warning: vi.fn() }),
@@ -72,7 +72,6 @@ describe('member-team-promotion store', () => {
     expect(calls.set[0]).not.toHaveProperty('ownerId')
     expect(store.displayTeamOf(10001, '预备生', 'a7b0ba'))
       .toEqual({ teamName: 'TEAM SII', teamColor: '90CCEA' })
-    // 她已正式升格：本地记录不再改写展示
     expect(store.displayTeamOf(10001, 'TEAM NII', 'AD85BA'))
       .toEqual({ teamName: 'TEAM NII', teamColor: 'AD85BA' })
 

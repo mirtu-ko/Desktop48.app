@@ -21,17 +21,15 @@ import { usePocketCheckIn } from '../composables/use-pocket-checkin'
 
 /**
  * 设置页外壳：左侧分组导航 + 滚动联动，内容按 5 个分组拆成组件。
- *
- * 拆分口径（组件 → 数据来源）：
+ * 拆分组件的状态来源：
  * - SettingAccount  账号：use-pocket-account（登录态 / 登录 / 验证）
  * - SettingMedia    播放与文件：use-app-config、use-ffmpeg-setup、stores/float-topmost
  * - SettingContent  内容与可见性：stores/member-flags
- * - SettingApp      应用：use-updater（stores）、网络诊断、问题反馈、use-cache-cleanup（缓存占用）
+ * - SettingApp      应用：use-updater、网络诊断、问题反馈、use-cache-cleanup
  * - SettingAbout    关于：data/setting-links 的静态清单
  *
- * 页面只持有「跨分组共享」的东西：分组标题（导航滚动锚点必须由页面自己渲染）、
- * 签到与关注同步（跨账号卡与验证弹窗两个入口），以及挂载时的一次性初始化。
- * 分组标题保留 `data-setting-group`，所以滚动联动逻辑与拆分组件的数量无关。
+ * 页面只持有跨分组共享的东西：分组标题（导航滚动锚点必须由页面渲染）、
+ * 签到与关注同步、挂载时的一次性初始化；标题带 `data-setting-group`，滚动联动与组件数量无关。
  */
 
 const router = useRouter()
@@ -39,13 +37,10 @@ const route = useRoute()
 
 // ===== 跨分组共享的状态 =====
 
-/** 下载目录（SettingMedia 使用） */
 const appConfig = useAppConfig()
-/** FFmpeg 环境（SettingMedia 使用；启动门禁 Initialize 用同一判定口径） */
+/** FFmpeg 环境；启动门禁 Initialize 用同一判定口径 */
 const ffmpeg = useFfmpegSetup()
-/** 屏蔽名单（SettingContent 使用） */
 const { blockedMembers, refreshBlockedMembers, unblockMember, clearBlockedMembers } = useBlockedMembersStore()
-/** 自动更新（SettingApp 使用） */
 const updater = useUpdater()
 /** 口袋关注同步：启动时静默拉取一次，验证弹窗里也能手动拉 */
 const {
@@ -60,7 +55,6 @@ const {
 const account = usePocketAccount(() => {
   void syncPocketFollow()
 })
-/** 签到（SettingAccount 的签到按钮使用） */
 const checkIn = usePocketCheckIn()
 
 /**
@@ -87,18 +81,14 @@ async function handleCheckIn() {
     ElMessage.warning(message)
 }
 
-/** 屏蔽成员入口在成员页 */
 function goMembers() {
   router.push('/members')
 }
 
 /**
- * 设置页的两个屏蔽名单出口（解除单个 / 清空）。
- *
- * 与卡片、详情抽屉共用 `member:block` 口径，`from: 'setting'` 标记入口：
- * 设置页是用户主动清理名单的唯一地方，「屏蔽了又清掉」的比例正是判断该功能是否有害的关键，
- * 而这条路径此前完全无数据。count 只报分桶（清空的绝对条数不是产品问题）。失败分支也要记，
- * 否则「点了没反应」会被当成「没人点」。
+ * 设置页的两个屏蔽名单出口（解除单个 / 清空）共用 `member:block` 与 `from: 'setting'`：
+ * 这里是用户主动清理名单的唯一入口，「屏蔽了又清掉」的比例能判断该功能是否有害。
+ * count 只报分桶；失败分支也要记，否则「点了没反应」会被当成「没人点」。
  */
 async function handleUnblock(userId: number) {
   const ok = await unblockMember(userId)
@@ -202,7 +192,7 @@ function onSettingScroll() {
     syncActiveGroup(wrap)
 }
 
-/** 滚到指定元素并同步左侧导航高亮；平滑滚动期间用 navTargetId 锁住途经分组 */
+/** 滚到指定元素并同步左侧导航高亮 */
 function scrollToElement(target: HTMLElement, group: string) {
   const wrap = settingScrollRef.value?.wrapRef as HTMLElement | undefined
   if (!wrap)

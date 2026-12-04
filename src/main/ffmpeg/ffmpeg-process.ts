@@ -5,21 +5,15 @@ import path from 'node:path'
 import { error } from '../logger'
 
 /**
- * 全局并发上限（下载 + 录制两组任务共用）：
- * ffmpeg 转封装/录制很吃 CPU、磁盘与带宽，无上限时用户连点 N 个回放就会
- * 同时跑 N 个进程拖垮机器。同 liveId 的串行保护在 TaskRegistry（closePromise），
- * 这里做跨任务全局熔断
+ * 全局并发上限（下载 + 录制共用）：转封装很吃 CPU、磁盘与带宽，无上限时连点 N 个回放会同时跑
+ * N 个进程；同 liveId 的串行保护在 TaskRegistry（closePromise），这里做全局熔断。
  */
 export const MAX_CONCURRENT_FFMPEG_TASKS = 5
 
-/** 所有运行中的 ffmpeg 任务进程（跨任务实例共享），供应用退出时统一优雅收尾 */
+/** 运行中的任务进程（跨实例共享），供退出时统一收尾 */
 const activeProcesses = new Set<FfmpegProcess>()
 
-/**
- * 应用退出时对所有 ffmpeg 写 'q' 优雅收尾；
- * 子进程会独立完成文件尾写入后自行退出，避免残留孤儿进程。
- * gracefulStop 内含超时强杀兜底，网络栈 hang 等场景下不会永久卡住
- */
+/** 退出时对所有 ffmpeg 写 'q' 优雅收尾，避免残留孤儿进程；超时强杀兜底在 gracefulStop 内。 */
 export function stopAllFfmpegTasks(): void {
   for (const proc of activeProcesses) {
     try {
@@ -31,7 +25,7 @@ export function stopAllFfmpegTasks(): void {
   }
 }
 
-/** 是否还有并发余量（达到上限时调用方应拒绝新任务并提示） */
+/** 是否还有并发余量 */
 export function hasFfmpegSlot(): boolean {
   return activeProcesses.size < MAX_CONCURRENT_FFMPEG_TASKS
 }
@@ -39,13 +33,12 @@ export function hasFfmpegSlot(): boolean {
 /** FFmpeg 不可用的原因分类：渲染层据此外化不同的修复引导，不要用错误文案反向判断 */
 export type FfmpegProblem = 'unset' | 'missing-dir' | 'missing-binary'
 
-/** 生效来源：显式目录（用户配置或一键下载） / 系统安装（Linux 包管理器） */
+/** 生效来源：显式目录（用户配置或下载产物） / 系统安装 */
 export type FfmpegSource = 'directory' | 'system'
 
 /**
- * FFmpeg 就绪状态：主进程是唯一判定方。
- * 渲染层（启动门禁 / 设置页 / 下载前校验）只消费该结构，不再各自 existsSync 一遍，
- * 避免「启动认为就绪、使用时才发现二进制缺失」这类口径分歧。
+ * FFmpeg 就绪状态：主进程唯一判定，渲染层（启动门禁 / 设置页 / 下载前校验）只消费该结构，
+ * 不再各自 existsSync，避免「启动认为就绪、用时才发现缺失」。
  */
 export interface FfmpegStatus {
   ok: boolean
@@ -53,11 +46,10 @@ export interface FfmpegStatus {
   problem: FfmpegProblem | null
   /** 当前生效的目录；未配置时为空串 */
   directory: string
-  /** 校验通过时的可执行文件完整路径；未通过时为空串 */
+  /** 校验通过时的完整路径；未通过时为空串 */
   binaryPath: string
-  /** 本次判定对应的来源 */
   source: FfmpegSource
-  /** 当前平台是否支持一键下载（Linux 静态构建有 glibc DNS 缺陷，不支持一键下载） */
+  /** 当前平台是否支持一键下载（Linux 的静态构建缺陷见 findSystemFfmpeg） */
   canDownload?: boolean
 }
 
@@ -80,10 +72,7 @@ export function inspectFfmpegDir(ffmpegDir: string): FfmpegStatus {
   return { ok: true, problem: null, directory, binaryPath, source: 'directory', canDownload }
 }
 
-/**
- * 系统 ffmpeg 的兜底搜索位置：PATH 之外再试两个常见安装点。
- * 从 .desktop 启动时拿到的 PATH 可能不含 /usr/local/bin，只靠 PATH 会漏。
- */
+/** 系统 ffmpeg 兜底搜索位置：从 .desktop 启动时的 PATH 可能不含 /usr/local/bin */
 const SYSTEM_FFMPEG_FALLBACK_DIRS = ['/usr/local/bin', '/usr/bin']
 
 /** 存在 + 普通文件 + 有执行位；断链或权限不足一律视为不可用 */
@@ -98,24 +87,15 @@ function isExecutableFile(candidate: string): boolean {
 }
 
 export interface SystemFfmpegProbeOptions {
-  /** 被测平台，默认 process.platform */
   platform?: NodeJS.Platform
-  /** 搜索路径串，默认 process.env.PATH */
   pathValue?: string
-  /** 可执行判定，默认查 X_OK（单测注入） */
   isExecutable?: (candidate: string) => boolean
 }
 
 /**
- * 探测 Linux 包管理器安装的 ffmpeg（deb 的 depends 保证它存在）。
- *
- * 只在 linux 上探测：macOS / Windows 的下载产物没有下文的静态 glibc 缺陷，
- * 多一条来源只会让「用的是哪个 ffmpeg」变得不可预测。
- *
- * 为什么需要它：下载产物是 glibc 静态链接，域名解析要 dlopen libnss_dns.so.2，
- * 而静态程序没有动态加载器 —— 普通发行版上 getaddrinfo 返回 EAI_SYSTEM，
- * ChromeOS Crostini 容器里直接 SIGSEGV（详见 docs/live-playback-pipeline.md）。
- * 系统版是动态链接，与容器 ABI 一致，不存在这条路径。
+ * 探测包管理器安装的 ffmpeg，只在 linux 上做：下载产物是 glibc 静态链接，域名解析要 dlopen
+ * libnss_dns.so.2 而静态程序没有动态加载器 —— 普通发行版 getaddrinfo 返回 EAI_SYSTEM，
+ * Crostini 里直接 SIGSEGV；系统版动态链接，与容器 ABI 一致。
  */
 export function findSystemFfmpeg(options: SystemFfmpegProbeOptions = {}): string | null {
   if ((options.platform ?? process.platform) !== 'linux')
@@ -132,11 +112,8 @@ export function findSystemFfmpeg(options: SystemFfmpegProbeOptions = {}): string
 }
 
 /**
- * 实际生效的 FFmpeg 环境：显式目录可用就用它；否则 linux 回落到系统 ffmpeg；
- * 两者都没有时原样返回显式目录的判定，让渲染层展示具体原因（不掩盖用户配错的路径）。
- *
- * 优先级刻意如此：用户显式指定 > 系统安装。下载目录不参与这里 —— 它下载后会被写进
- * ffmpegDirectory，本身就是一个「显式目录」，不另开来源，避免判定口径分裂。
+ * 实际生效的环境：显式目录可用就用它，否则 linux 回落系统 ffmpeg；都没有时原样返回显式目录的
+ * 判定，让渲染层展示具体原因。下载目录不另开来源——下载后会写进 ffmpegDirectory，本身就是显式目录。
  */
 export function resolveFfmpegEnvironment(
   configuredDir: string,
@@ -169,9 +146,8 @@ export function resolveFfmpegBinary(configuredDir: string, probe: () => string |
 const TIME_REGEX = /time=(\d+:\d+:\d+\.\d+)/
 
 /**
- * 写 'q' 后等待进程自行收尾（写文件尾）的期限；超时视为进程卡死，强杀兜底。
- * 正常情况下 ffmpeg 写完文件尾毫秒级退出；任务要写 MP4 moov 等文件尾，
- * 比 stream.ts 的纯管道转流耗时略长，给到 5 秒宽裕期限。
+ * 写 'q' 后等进程收尾的期限；超时视为卡死强杀。任务要写 MP4 moov 等文件尾，比纯管道转流慢，
+ * 给到 5 秒。
  */
 const GRACEFUL_STOP_TIMEOUT_MS = 5000
 
@@ -192,10 +168,8 @@ export interface FfmpegProcessHandlers {
 }
 
 /**
- * 单个 ffmpeg 子进程的封装：spawn、stderr 解析、优雅退出、退出 Promise。
- * 进程创建即进入全局 activeProcesses 表（供并发计数与应用退出收尾），
- * close/error 时自动移出——spawn 失败可能不触发 close，error 也一并清理，
- * 否则并发计数与同任务重启会永久挂起。
+ * 单个 ffmpeg 子进程的封装：spawn、stderr 解析、优雅退出、退出 Promise。创建即进入全局
+ * activeProcesses（供并发计数与退出收尾），close/error 都移出——spawn 失败可能不触发 close。
  */
 export class FfmpegProcess {
   readonly child: ChildProcess
@@ -229,8 +203,7 @@ export class FfmpegProcess {
       this.child.once('close', () => resolve())
     })
 
-    // 解析 stderr 中的进度信息；Windows 上 kill('SIGINT') 是强杀、来不及写文件尾，
-    // 优雅退出统一走 writeQuit()（写 'q' 让 ffmpeg 自己收尾）
+    // 解析 stderr 进度；Windows 上 kill('SIGINT') 是强杀、来不及写文件尾，优雅退出统一走 writeQuit()
     this.child.stderr?.on('data', (chunk) => {
       const message = chunk.toString()
       const time = parseProgressTime(message)
@@ -249,17 +222,14 @@ export class FfmpegProcess {
     })
   }
 
-  /** 进程是否仍在运行 */
   get running(): boolean {
     return !this.child.killed && this.child.exitCode === null
   }
 
   /**
-   * 优雅退出：向 stdin 写 'q'，ffmpeg 独立完成文件尾写入（MP4 moov atom /
-   * FLV onMetaData）后自行退出。返回是否走了优雅路径；写失败时回退 SIGINT 强杀。
-   * 写 'q' 成功不代表进程会退出：网络栈 hang 等场景下 ffmpeg 可能永不收尾，
-   * 必须挂超时强杀兜底（与 stream.ts 的直播转流进程同一失败模式），
-   * 否则挂死进程会永久占用并发槽、同任务重启挂起、应用退出时残留孤儿进程。
+   * 优雅退出：向 stdin 写 'q'，让 ffmpeg 自己写完文件尾（MP4 moov / FLV onMetaData）后退出；
+   * 返回是否走了优雅路径。写 'q' 成功不代表会退出——网络栈 hang 时 ffmpeg 可能永不收尾，
+   * 必须挂超时强杀，否则挂死进程永久占槽、让同任务重启与应用退出一起挂住。
    */
   gracefulStop(): boolean {
     if (!this.running)
@@ -270,8 +240,7 @@ export class FfmpegProcess {
       return true
     }
     catch (e) {
-      // 写 q 失败（stdin 已关闭 / 管道断开）只能回退到信号终止；
-      // 不打日志的话，上层只会看到「停止失败已强杀」，看不到真正的原因
+      // 写 q 失败（stdin 已关闭 / 管道断开）只能回退到信号终止；不打日志，上层只看到「已强杀」
       error('[ffmpeg-process] 写 q 失败，回退 SIGINT:', e)
       this.child.kill('SIGINT')
       return false

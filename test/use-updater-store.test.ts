@@ -1,8 +1,7 @@
 /**
- * 渲染端更新单例（stores/use-updater.ts）。
- *
- * 钉住三件事：只订阅一次（设置页与横幅共用同一份状态）、订阅先于快照（否则漏掉首次广播）、
- * 以及「广播是唯一写入口」——IPC 回包不得回写状态，否则晚到的回包会把界面倒退。
+ * 渲染端更新单例（stores/use-updater.ts）。钉住：只订阅一次（设置页与横幅共用一份状态）、
+ * 订阅先于快照（否则漏掉首次广播）、「广播是唯一写入口」—— IPC 回包不得回写状态，
+ * 否则晚到的回包会把界面倒退。
  */
 import type { UpdaterState } from '../src/preload/ipc-contract'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -55,7 +54,7 @@ beforeEach(() => {
       }),
       updaterGetState: vi.fn(async () => baseState()),
       getAppVersion: vi.fn(async () => '1.0.0'),
-      // 回包故意可控：用来复现「回包晚于广播到达」
+      // 回包故意可控：复现「回包晚于广播到达」
       updaterCheck: vi.fn(() => new Promise<UpdaterState>((resolve) => { resolveCheck = resolve })),
       updaterDownload: vi.fn(async () => downloadingState),
       updaterInstall: vi.fn(async () => {}),
@@ -105,7 +104,7 @@ describe('useUpdater', () => {
     const store = useUpdater()
 
     const pending = store.check()
-    // 下载很快：完成广播先到，随后「检查」的回包才带着 downloading 中间态落地
+    // 下载很快：完成广播先到，「检查」的回包才带着 downloading 中间态落地
     broadcast(readyState)
     resolveCheck(downloadingState)
     await pending

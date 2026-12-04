@@ -8,12 +8,9 @@ import { memberCardKey } from '@renderer/utils/member-list'
 import { computed, ref } from 'vue'
 
 /**
- * 生日墙：成员页顶部的生日提醒横幅。
- * 折叠态一句话说清「今天谁生日 / 本月还有谁」，展开是本月的寿星日历（按日期升序）。
- * 入参是当前 tab 范围内的本月寿星（含已过完的），口径见 utils/member-birthday.ts。
- *
- * 条幅右侧的「生日贺卡」按钮是本功能的唯一入口（emit('card')），仅在今天有寿星时出现：
- * 贺卡只承载今日寿星，无人过生日时不提供空壳入口。
+ * 生日墙：成员页顶部的生日提醒横幅。折叠态一句话说清「今天谁生日 / 本月还有谁」，展开是本月的寿星日历。
+ * 入参是当前 tab 范围内的本月寿星（含已过完的，按日期升序），口径见 utils/member-birthday.ts。
+ * 右侧「生日贺卡」按钮是唯一入口（emit('card')），仅今天有寿星时出现：贺卡只承载今日寿星，不给空壳入口。
  * 两个按钮并列而非嵌套 —— button 内嵌 button 是非法 HTML，点击行为会被浏览器改写。
  */
 const props = defineProps<{
@@ -36,7 +33,7 @@ const next = computed(() => nextUpcomingBirthday(props.entries))
 
 const month = computed(() => props.entries[0]?.month ?? 0)
 
-/** 折叠态文案：今天有人就以「今天生日 + 姓名」为主语，否则说本月总人数与下一位 */
+/** 折叠态文案：今天有人报姓名，否则报本月人数与下一位 */
 const summary = computed(() => {
   const today = todayList.value
   if (today.length) {
@@ -81,7 +78,6 @@ const summary = computed(() => {
         </span>
       </button>
 
-      <!-- 贺卡入口就在条幅里：仅今天有寿星时出现，固定为鎏金流光态 -->
       <button
         v-if="todayList.length"
         class="bday__card"
@@ -155,14 +151,12 @@ const summary = computed(() => {
 .bday.is-today {
   --bday-accent: var(--color-follow);
 
-  /* 今天有人生日：整条点亮，左上聚光 + 金色描边 */
   background:
     radial-gradient(420px 90px at 0% 0%, color-mix(in srgb, var(--color-follow) 22%, transparent), transparent 72%),
     color-mix(in srgb, var(--color-follow) 8%, var(--el-bg-color));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-follow) 42%, transparent);
 }
 
-/* ===== 折叠态的一行：左边展开、右边开贺卡，两个按钮并列 ===== */
 .bday__head {
   display: flex;
   align-items: center;
@@ -254,7 +248,6 @@ const summary = computed(() => {
   }
 }
 
-/* 贺卡入口：只在今天有寿星时出现，固定为鎏金流光态 */
 .bday__card {
   position: relative;
   flex: none;
@@ -363,7 +356,7 @@ const summary = computed(() => {
       var(--shadow-sm);
   }
 
-  /* 今天生日：金色描边 + 柔光，墙里最亮的一块 */
+  /* 今天生日：墙里最亮的一块 */
   &.is-today {
     background: color-mix(in srgb, var(--color-follow) 10%, var(--el-bg-color));
     box-shadow:

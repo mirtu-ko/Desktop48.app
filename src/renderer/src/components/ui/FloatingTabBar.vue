@@ -5,17 +5,14 @@ export interface FloatingTabItem {
   label: string
   key: string
   color?: string
-  /** 选项左侧图标（Element Plus 图标组件，可选） */
+  /** 左侧图标（Element Plus 图标组件） */
   icon?: any
 }
 
 const props = withDefaults(defineProps<{
   tabs: FloatingTabItem[]
   active: string
-  /**
-   * 是否脱离文档流自行定位（默认 true = 左上角浮层）。
-   * 置 false 时改为「普通流内的胶囊」，用于与其它浮层并排组成一整条页首工具行。
-   */
+  /** 是否脱离文档流自行定位（默认 true = 左上角浮层）；false 时为普通流内胶囊，与其它浮层并排成页首工具行 */
   floating?: boolean
 }>(), {
   floating: true,
@@ -23,7 +20,6 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ change: [key: string], refresh: [] }>()
 
-/** 激活 tab 的主题渐变：有主题色用之，否则回退品牌渐变 */
 const activeColor = computed(
   () => props.tabs.find(tab => tab.key === props.active)?.color || '',
 )
@@ -44,12 +40,12 @@ function tabStyle(key: string) {
 
 const barRef = ref<HTMLElement>()
 
-/** 是否横向溢出（未溢出时不介入任何滚动/拖拽行为） */
+/** 是否横向溢出（未溢出不介入滚动 / 拖拽） */
 function overflowing(el?: HTMLElement): el is HTMLElement {
   return !!el && el.scrollWidth > el.clientWidth + 1
 }
 
-/** 鼠标滚轮：纵向增量转横向滚动，触控板横扫的 deltaX 同样计入 */
+/** 滚轮：纵向增量转横向滚动，触控板横扫的 deltaX 同样计入 */
 function onWheel(event: WheelEvent) {
   const el = barRef.value
   const delta = event.deltaY + event.deltaX
@@ -90,8 +86,8 @@ function onPointerUp() {
   if (!dragging.value)
     return
   dragging.value = false
-  // click 跟随 pointerup 同步派发，延迟一拍复位既能照常抑制拖拽尾随的点击，
-  // 也兜住了 pointercancel、落点在空白处等「没有 click 跟进」的场景，避免误吞下一次点击
+  // click 跟随 pointerup 同步派发，延迟一拍复位既能抑制拖拽尾随的点击，
+  // 也兜住 pointercancel、落点在空白处等「没有 click 跟进」的场景
   setTimeout(() => {
     dragged = false
   })
@@ -113,7 +109,7 @@ watch(() => props.active, async () => {
   })
 }, { immediate: true })
 
-/** 双击当前 tab：通知父组件刷新该 tab 对应的内容 */
+/** 双击当前 tab：通知父组件刷新对应内容 */
 function dblClick(tab: FloatingTabItem) {
   if (tab.key === props.active)
     emit('refresh')
@@ -167,7 +163,7 @@ function dblClick(tab: FloatingTabItem) {
   overscroll-behavior-x: contain;
   touch-action: pan-x;
 
-  /* 并排组成页首工具行时不再自行定位：宽度交给外层 flex 分配，标签多了自己横向滚动 */
+  /* 并排成页首工具行时不再自行定位：宽度交给外层 flex，标签多了自己横向滚动 */
   &.is-flow {
     position: static;
     flex: none;
@@ -209,8 +205,8 @@ function dblClick(tab: FloatingTabItem) {
     color 0.2s ease,
     box-shadow 0.2s ease;
 
-  /* 悬浮片：品牌紫淡染 + 同色环。条压在白底上已接近全白、亮度没有余量，
-   * 暗底与亮底只能靠色相取可见度；淡染 20% 是上限，再深会压掉深底上的文字对比 */
+  /* 悬浮片：品牌紫淡染 + 同色环。条压在白底上已接近全白、亮度没有余量；
+   * 淡染 20% 是上限，再深会压掉深底上的文字对比 */
   &:hover {
     background: rgba(var(--brand-rgb), 0.2);
     box-shadow:
@@ -226,12 +222,11 @@ function dblClick(tab: FloatingTabItem) {
   &.is-active {
     color: #fff;
     font-weight: 600;
-    /* 激活态背景由内联主题渐变提供，见 tabStyle */
+    /* 激活态背景由内联 tabStyle 提供 */
     box-shadow: var(--shadow-glow);
   }
 }
 
-/* 条目高度 = 2 * padding-block + 字号（line-height 1），整条 = 条目 + 2 * 内距；
- * 三者都走 fluid，栏高才是连续值——--tabbar-offset-top 与 --float-top 依赖这个高度，
- * 单让某一段连续，页首工具行的对齐就会随窗口高漂移 */
+/* 条目高度 = 2 * padding-block + 字号（line-height 1），整条再加 2 * 内距。
+ * 三者都走 fluid 栏高才连续（--tabbar-offset-top / --float-top 依赖它），单段不连续会随窗口高漂移 */
 </style>

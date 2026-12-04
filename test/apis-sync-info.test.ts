@@ -5,12 +5,9 @@ import EventBus from '@renderer/services/event-bus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
- * syncInfo 里次要数据源（h5.48.cn 的 allmembers）的降级行为。
- *
- * 这条 jsonp 链路不走 pocketapi 的瞬时失败重试，抽风时后果被放大：
- * - 抛异常会连带 9 个主分节一条都不落库（整次同步报失败）；
- * - 软返回空 rows 更隐蔽：saveMemberData 的 `if (content.allmembers)` 对 `[]` 判真，会清空库里已有名单。
- * 所以失败与空名单都必须表现为「不带该 key 上送」，让 saveMemberData 保留旧值。
+ * apis.syncInfo 次要数据源（h5.48.cn 的 allmembers）的降级：失败或空名单都「不带该 key 上送」，保留库里旧值。
+ * 两个坑：抛异常会连带 9 个主分节一条都不落库；空 rows 会让 saveMemberData 的
+ * `if (content.allmembers)` 判真、清空已有名单。该链路不走瞬时失败重试，异常只能就地收敛。
  */
 const { messageMock } = vi.hoisted(() => ({ messageMock: vi.fn() }))
 vi.mock('element-plus', () => ({ ElMessage: { error: messageMock } }))
@@ -27,13 +24,12 @@ const updateOkBody = JSON.stringify({
 const wafHtml = '<!DOCTYPE html><html><head><meta charset="utf-8"></head></html>'
 
 function stubNet(options: { update?: string, snapshot?: string, snapshotError?: Error, allMembers?: string, allMembersError?: Error } = {}) {
-  // 形参类型对齐真实契约（preload 的 saveMemberData）：否则 mock.calls 是空元组，
-  // 取第 0 个实参在类型上不成立
+  // 形参对齐 preload 的 saveMemberData 契约：否则 mock.calls 是空元组，取第 0 个实参在类型上不成立
   const saveMemberData = vi.fn(async (_content: Partial<MemberDataContent>) => ({ ok: true }))
   // 回包形状对齐 preload 契约：状态码与正文分开（非 2xx 由 request.ts 判成 HttpError）
   const ok = (body: string) => ({ status: 200, body, headers: {} })
   const netRequest = vi.fn(async (payload: { url: string }) => {
-    // 主源是静态快照：不显式给内容时按「快照挂了」处理，老用例因此专测兜底路径
+    // 主源是静态快照：不给内容即按「快照挂了」处理，旧用例因此专测兜底
     if (payload.url === ApiUrls.ALL_MEMBER_SNAPSHOT_URL) {
       if (options.snapshot !== undefined)
         return ok(options.snapshot)
@@ -127,9 +123,8 @@ describe('apis.syncInfo 的补充源降级', () => {
 })
 
 /**
- * 补充源有两级：h5.48.cn 的静态快照（resource/json/allmembers_0.jsonp，主）→ jsonp 接口（备）。
- * 两者回包同构，区别只在可用性——接口在 2026-10 长时间 502，快照照常 200。
- * 这里锁定的是「主源能用就别打备源」与「主源任何形式的失败都要退到备源」。
+ * 补充源两级：静态快照（resource/json/allmembers_0.jsonp，主）→ jsonp 接口（备），回包同构，区别只在
+ * 可用性（接口 2026-10 长时间 502，快照照常 200）。锁定「主源可用就不打备源」与「主源失败必退备源」。
  */
 describe('apis.syncInfo 的补充源优先级', () => {
   const snapshotBody = 'get_members_success({"total":"2","rows":[{"sid":"10337","sname":"曹可甜"},{"sid":"30001","sname":"乙"}]})'
@@ -179,9 +174,8 @@ describe('apis.syncInfo 的补充源优先级', () => {
 })
 
 /**
- * 落库成功即广播 members-updated（消费方 stores/member-tree.ts）。
- * 广播点选在这里而不是调用方 use-member-sync：走到落库这一步的任何调用方都会通知到，
- * 不依赖「记得在封装层补一句」的约定；反过来，没落库就不能广播，否则下游白白重拉一遍。
+ * 落库成功即广播 members-updated（消费方 stores/member-tree.ts）。广播点选在落库处而非调用方
+ * use-member-sync：任何走到的调用方都会通知，不靠「记得补一句」；反之没落库就不能广播。
  */
 describe('apis.syncInfo 的变更广播', () => {
   it('落库成功后广播一次 members-updated', async () => {

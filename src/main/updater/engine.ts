@@ -203,7 +203,6 @@ export class UpdaterEngine {
     }
   }
 
-  /** 立即安装：只有包已下好（ready）时可用。 */
   install(): void {
     const install = this.backend?.install
     if (this.state.phase !== 'ready' || !install)
@@ -227,9 +226,7 @@ export class UpdaterEngine {
     return this.publish()
   }
 
-  /**
-   * 启动时安装上次已下好的包；返回 true 表示已交给安装器（不要继续建窗口）。
-   */
+  /** 启动时安装上次已下好的包；返回 true 表示已交给安装器（不要继续建窗口）。 */
   async startPendingInstall(): Promise<boolean> {
     const backend = this.backend
     if (!backend?.download || !backend.install)
@@ -237,7 +234,6 @@ export class UpdaterEngine {
     if (!shouldInstallOnLaunch(this.memory.read(), this.state.currentVersion, Date.now()))
       return false
 
-    // 磁盘上那个包的版本：本次启动只装它
     const pendingVersion = this.memory.read().downloadedVersion
     const controller = new AbortController()
 
@@ -247,7 +243,6 @@ export class UpdaterEngine {
       // 重走一次检查：确认版本还有效，也让 electron-updater 复用磁盘上的包
       const candidate = await withTimeout(backend.check(controller.signal), STARTUP_INSTALL_TIMEOUT_MS, '启动安装前检查超时')
       if (!candidate) {
-        // 版本已撤回或已是最新：清掉记录，正常启动
         this.memory.write({ downloadedVersion: null, installAttempt: null })
         return this.abandonInstall()
       }
@@ -284,7 +279,6 @@ export class UpdaterEngine {
     }
   }
 
-  /** 放弃本次启动安装：回到 idle，让正常启动流程继续。 */
   private abandonInstall(): false {
     this.publish({ phase: 'idle', download: null })
     return false

@@ -100,8 +100,8 @@ function onEmoteError(item: DanmakuOverlayItem, index: number) {
 }
 
 /* 弹幕气泡：实色深底，不拦截点击（让鼠标穿过看到播放器）。
-   垂直内边距写死 3px：全屏字号涨到 20px 时框不跟着变胖；水平仍随字号收放。
-   无 backdrop-filter：气泡悬在视频上，每窗多条气泡的逐块模糊是线性叠加的每帧成本 */
+   垂直内边距写死 4px：字号放大时框不跟着变胖；水平仍随字号收放。
+   无 backdrop-filter：气泡悬在视频上，逐块模糊的每帧成本线性叠加 */
 .danmaku-bubble {
   display: flex;
   /* 顶对齐：名字/正文行框等高（1em×1.35），顶对齐即基线重合，正文换成两行时徽章和名字也不动。
@@ -121,7 +121,6 @@ function onEmoteError(item: DanmakuOverlayItem, index: number) {
   user-select: none;
 }
 
-/* 正文：表情图与文字在同一行流内混排，长文本按词换行 */
 .danmaku-text {
   word-break: break-word;
 }
@@ -135,7 +134,6 @@ function onEmoteError(item: DanmakuOverlayItem, index: number) {
   vertical-align: -0.25em;
 }
 
-/* 入场：从下方轻浮入位；离场：继续向上飘出 + 淡出；被挤动：平滑上移 */
 .danmaku-enter-active {
   animation: danmaku-rise 0.28s ease both;
 }
@@ -168,7 +166,6 @@ function onEmoteError(item: DanmakuOverlayItem, index: number) {
   box-shadow: none;
 }
 
-/* 迷你窗：气泡更紧凑 */
 .danmaku-bubbles.is-compact {
   gap: 0.4em;
   padding: 3px 0.6em;
@@ -184,10 +181,8 @@ function onEmoteError(item: DanmakuOverlayItem, index: number) {
   color: var(--brand-primary-light);
 }
 
-/* 等级徽章：作者名旁的小号圆角片；字号略小于正文，避免抢戏。
- * 对齐靠外层 flex-start 顶对齐（理由见 .danmaku-bubble）；顶对齐后胶囊中心仍比名字墨迹
- * 中心高 ~1px——PingFang 类字体墨迹偏上（实测墨迹中心在基线上 0.36em，顶对齐胶囊中心
- * 在 0.43em），下移 0.09em 让胶囊对准墨迹中心 */
+/* 等级徽章：字号略小于正文，避免抢戏。
+ * 顶对齐后胶囊中心仍比名字墨迹中心高 ~1px（PingFang 类字体墨迹偏上），下移 0.09em 对齐 */
 .danmaku-level {
   position: relative;
   top: 0.09em;
@@ -208,7 +203,6 @@ function onEmoteError(item: DanmakuOverlayItem, index: number) {
   border-radius: 1em;
 }
 
-/* 新弹幕入场：从下方轻浮入位 */
 @keyframes danmaku-rise {
   from {
     opacity: 0;

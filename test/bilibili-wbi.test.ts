@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { buildWbiKey, buildWbiQuery } from '../src/main/bilibili/wbi'
 
 /**
- * 取自 bilibili-API-collect 文档的实测样本：同一对 wbi_img 必须始终推出同一口令，
- * 一旦重排表被改动，这里立刻失败（协议未公开，没有别的地方能兜住）。
+ * 样本取自 bilibili-API-collect：同一对 wbi_img 必须恒等推出同一口令，重排表一改这里立刻失败
+ * （协议未公开，没有别处能兜住）。
  */
 const SAMPLE_IMG_URL = 'https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png'
 const SAMPLE_SUB_URL = 'https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png'

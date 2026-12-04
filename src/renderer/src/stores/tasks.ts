@@ -1,13 +1,7 @@
 /**
- * ⚠️ 全局单例 store（原 composables/tasks/use-tasks.ts）
- *
- * 下载 / 录制任务的状态定义在模块作用域，**不随任何组件卸载而销毁**：
- * 任何页面调用 useTasksStore() 拿到的都是同一份任务列表。
- * 因此这里不叫 use-tasks 那种"组合式函数"名字——它不是组件私有状态。
- *
- * 本文件只负责「响应式 + 列表 + 用户提示」；任务的生命周期动作
- * （启动 / 恢复 / 停止 / 打开目录）都在 services/task-runtime.ts，那里是
- * 纯普通对象操作，不依赖 Vue。
+ * ⚠️ 全局单例 store（不是组件私有状态）：任何页面调 useTasksStore() 拿到的都是同一份任务列表，
+ * **不随任何组件卸载而销毁**。本文件只管「响应式 + 列表 + 用户提示」——启动 / 恢复 / 停止 / 打开目录
+ * 在 services/task-runtime.ts，那里是纯普通对象操作，不依赖 Vue。
  */
 
 import type { TaskSnapshot } from '@preload/ipc-contract'
@@ -23,7 +17,7 @@ export type TaskKind = 'download' | 'record'
 
 interface TaskKindConfig {
   channels: TaskChannelAdapter
-  /** 主进程广播的「任务已登记」订阅：其它窗口据此把任务补进本地镜像列表 */
+  /** 主进程「任务已登记」广播：其它窗口据此把任务补进本地镜像列表 */
   started: (_callback: (_snapshot: TaskSnapshot) => void) => () => void
   list: Ref<TaskState[]>
   listApi: () => Promise<TaskSnapshot[]>
@@ -36,9 +30,9 @@ interface TaskKindConfig {
   logTag: string
 }
 
-// 任务通道是双向的：invoke 发起任务，主进程经 ipcRenderer.on 回推状态。
-// store 是单个渲染进程内的单例；独立播放窗是另一个进程，每个窗口都要
-// installTasks() 各自镜像主进程注册表，由广播事件保持同步。
+// 任务通道双向：invoke 发起任务，主进程经 ipcRenderer.on 回推状态。
+// store 是单个渲染进程内的单例；独立播放窗是另一个进程，每个窗口各自 installTasks()
+// 镜像主进程注册表，由广播事件保持同步。
 const downloadTasks = ref<TaskState[]>([])
 const recordTasks = ref<TaskState[]>([])
 
@@ -82,10 +76,7 @@ const taskConfigs: Record<TaskKind, TaskKindConfig> = {
   },
 }
 
-/**
- * 新建任务：普通对象直接放进 reactive 即成响应式，
- * 之后 task.status / task.filePath 的每次赋值都会自动刷新下载页卡片与播放器按钮。
- */
+/** 新建任务：放进 reactive 即成响应式；之后 status/filePath 的每次赋值都会自动刷新卡片与播放器按钮 */
 function newTask(payload: TaskPayload): TaskState {
   return reactive(createTaskState(payload))
 }
@@ -96,8 +87,7 @@ function onTaskEnd(config: TaskKindConfig) {
 }
 
 /**
- * Electron invoke 的失败会把原始异常包装成
- * `Error invoking remote method 'xxx': Error: ...`；这里剥掉包装，只给用户业务原因。
+ * Electron invoke 的失败包成 `Error invoking remote method 'xxx': Error: ...`，这里剥掉包装只给业务原因。
  */
 function extractIpcErrorMessage(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error)
@@ -105,7 +95,7 @@ function extractIpcErrorMessage(error: unknown): string {
   return match?.[1] ?? text.replace(/^Error:\s*/, '')
 }
 
-/** 常见启动失败映射成可操作文案；未知错误仍保留主进程原因，便于排查。 */
+/** 常见启动失败映射成可操作文案；未知错误保留主进程原因 */
 function startTaskErrorMessage(error: unknown): string {
   const message = extractIpcErrorMessage(error)
   if (message.includes('保存目录为空') || message.includes('保存目录不存在'))
@@ -116,11 +106,8 @@ function startTaskErrorMessage(error: unknown): string {
 }
 
 /**
- * 入列 + 启动 + 提示。
- *
- * 先同步入列再异步启动：handleTask 查重与 isTaskRunning 都依赖列表，
- * 若等 start（多次串行 IPC 往返，数百毫秒）完成后再入列，窗口期内的
- * 重复触发会查不到任务，进而创建同 liveId 的重复任务。
+ * 入列 + 启动 + 提示。先同步入列再异步启动：handleTask 查重与 isTaskRunning 都依赖列表，等 start
+ * （多次串行 IPC，数百毫秒）返回再入列的话，窗口期的重复触发会查不到任务、创建同 liveId 的重复任务。
  */
 async function launchTask(task: TaskState, config: TaskKindConfig, message: string) {
   const existedBefore = config.list.value.includes(task)
@@ -131,8 +118,7 @@ async function launchTask(task: TaskState, config: TaskKindConfig, message: stri
     ElMessage({ message, type: 'success' })
   }
   catch (error) {
-    // 新任务启动失败则移除占位，避免留下永不运行的卡片；
-    // 重启路径的任务本就在列表中，维持原状（保留其原状态展示）
+    // 新任务启动失败则移除占位（否则留下永不运行的卡片）；重启路径的任务本就在列表里，维持原状
     if (!existedBefore) {
       const index = config.list.value.indexOf(task)
       if (index !== -1)
@@ -147,8 +133,8 @@ async function handleTask(payload: TaskPayload, kind: TaskKind) {
   const config = taskConfigs[kind]
   const exists = config.list.value.find(item => item.liveId === payload.liveId)
   if (exists) {
-    // starting 也算进行中：启动要经多次 IPC 往返（录制还先拉一次详情），
-    // 这段窗口内的重复点击若走下面的「重启」分支，会拉起第二个写同一文件的 ffmpeg
+    // starting 也算进行中：启动要多次 IPC 往返（录制还先拉详情），此窗口内重复点击若走「重启」分支
+    // 会拉起第二个写同一文件的 ffmpeg
     if (exists.status !== 'finished') {
       debugLog('tasks', kind, payload.liveId, `任务状态为 ${exists.status}，忽略本次发起`)
       ElMessage({ message: exists.status === 'starting' ? '任务正在启动，请稍候' : config.runningMessage, type: 'warning' })
@@ -166,11 +152,10 @@ async function handleTask(payload: TaskPayload, kind: TaskKind) {
 }
 
 /**
- * 移除任务卡片，并同步删除主进程快照（否则刷新后任务会再次出现）。
- * ⚠️ 删除不广播（TaskEventMap 无 Removed 通道）：目前只有主窗口能删除，故无可见影响；
- * 将来若在播放窗也加删除入口，必须先补 Removed 广播，否则两窗镜像会分叉。
- *
- * 先删主进程快照再改本地列表：反过来做的话，后端失败时卡片已消失、刷新后又会回来。
+ * 移除任务卡片并同步删除主进程快照（否则刷新后任务会再次出现）。先删快照再改本地列表：
+ * 反过来做的话，后端失败时卡片已消失、刷新后又会回来。
+ * ⚠️ 删除不广播（TaskEventMap 无 Removed 通道），目前只有主窗口能删除；将来若在播放窗
+ * 也加删除入口，必须先补 Removed 广播，否则两窗镜像会分叉。
  */
 async function removeTask(task: TaskState, kind: TaskKind) {
   const config = taskConfigs[kind]
@@ -188,8 +173,8 @@ async function removeTask(task: TaskState, kind: TaskKind) {
 }
 
 /**
- * 把主进程广播的「任务已登记」快照并入本地列表（判据见 task-runtime.ts 的 decideTaskMerge）。
- * 镜像一律不挂完成提示：提示只由发起窗口给，避免两个窗口各弹一次。
+ * 把「任务已登记」快照并入本地列表（判据见 task-runtime.ts 的 decideTaskMerge）。
+ * 镜像不挂完成提示：只由发起窗口给，避免两窗各弹一次。
  */
 function mergeStartedTask(snapshot: TaskSnapshot, config: TaskKindConfig) {
   const decision = decideTaskMerge(config.list.value, snapshot)
@@ -208,9 +193,7 @@ function mergeStartedTask(snapshot: TaskSnapshot, config: TaskKindConfig) {
 }
 
 /**
- * 从主进程快照恢复任务列表。
- * 刷新不会清空主进程实际运行的 ffmpeg，任务状态仍以主进程为准。
- * silent 用于播放窗：它只做静默镜像，不重复弹完成提示。
+ * 从主进程快照恢复列表：刷新不会清空主进程实际运行的 ffmpeg，状态仍以主进程为准；silent 供播放窗静默镜像。
  */
 async function restoreTasks(kind: TaskKind, silent: boolean) {
   const config = taskConfigs[kind]
@@ -226,15 +209,12 @@ async function restoreTasks(kind: TaskKind, silent: boolean) {
   }
 }
 
-/** 该直播/回放的任务是否正在运行：供播放器按钮展示状态 */
+/** 该任务是否正在运行：供播放器按钮展示状态 */
 function isTaskRunning(kind: TaskKind, liveId: string): boolean {
   return taskConfigs[kind].list.value.some(task => task.liveId === liveId && task.status === 'running')
 }
 
-/**
- * 按 liveId 停止任务：下载页卡片与播放器按钮共用这一个入口。
- * 优先走列表里的任务对象，让状态与卡片展示共用同一份真相。
- */
+/** 按 liveId 停止任务：下载页卡片与播放器按钮共用；优先走列表任务对象，状态与卡片同一份真相 */
 function stopTaskByLiveId(kind: TaskKind, liveId: string) {
   const config = taskConfigs[kind]
   const task = config.list.value.find(item => item.liveId === liveId)
@@ -242,14 +222,14 @@ function stopTaskByLiveId(kind: TaskKind, liveId: string) {
     stopTask(task, config.channels, config.logTag)
     return
   }
-  // 快照尚未恢复等情况下本地没有任务对象，退回 IPC，保证停止指令一定送达主进程
+  // 快照未恢复等情况下本地没有任务对象，退回 IPC 保证停止指令送达主进程
   config.channels.stop(liveId)
 }
 
 let restored = false
 let installed = false
 
-/** 首次调用时从主进程恢复一次任务快照（幂等） */
+/** 首次调用时从主进程恢复一次快照（幂等） */
 async function ensureRestored(silent: boolean) {
   if (restored)
     return
@@ -262,17 +242,16 @@ export function installTasks(options: { silent?: boolean } = {}) {
   if (installed)
     return
   installed = true
-  // 订阅「任务已登记」广播：把其它窗口发起的任务补进本窗口列表
+  // 订阅「任务已登记」广播：其它窗口发起的任务补进本窗口
   for (const config of Object.values(taskConfigs))
     config.started(snapshot => mergeStartedTask(snapshot, config))
-  // 应用启动即恢复一次：播放器可能在下载页从未挂载过的情况下进入，
-  // 此时也要能正确显示「录制中」并能停止
+  // 应用启动即恢复一次：播放器可能在下载页从未挂载时进入，也要能显示「录制中」并能停止
   void ensureRestored(options.silent ?? false).catch((error: any) => {
     console.error('[stores/tasks] 恢复任务列表失败:', error)
   })
 }
 
-/** 任务 store：下载 / 录制任务的全局状态与操作（模块级单例，见文件头说明） */
+/** 任务 store：下载 / 录制任务的状态与操作（模块级单例） */
 export function useTasksStore() {
   return {
     downloadTasks,

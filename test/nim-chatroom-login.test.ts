@@ -15,8 +15,7 @@ vi.mock('../src/main/logger', () => ({
 }))
 
 /**
- * 聊天室进房身份：属性 6（SDK 版本）与 25（包名）必须来自传入的云信身份，
- * 且成对取自同一个 APK。这层直接断言二进制的属性表，防止身份来源被隐式写死。
+ * 进房身份：认证属性 6（SDK 版本）/ 25（包名）必须成对取自传入的云信身份，直接断言二进制属性表以防写死。
  */
 
 function readVarint(buffer: Buffer, offset: number): { value: number, size: number } {
@@ -68,10 +67,11 @@ function build(nim: { sdkVersion: number, packageName: string }) {
 }
 
 describe('nim-chatroom / 进房身份', () => {
-  it('属性 6/25 为塞纳河48 APK 的 SDK 版本与包名（与 HTTP 同源）', () => {
+  it('属性 4/6/25 为口袋48 APK 的系统版本、SDK 版本与包名（与 HTTP 同源）', () => {
     const { room, auth } = build(nimIdentity())
-    expect(auth.get(6)).toBe('92110')
-    expect(auth.get(25)).toBe('com.seine48.app')
+    expect(auth.get(4)).toBe('14')
+    expect(auth.get(6)).toBe('92012')
+    expect(auth.get(25)).toBe('com.pocket.snh48.activity')
     // 房间属性与凭据照旧
     expect(room.get(1)).toBe('app-key')
     expect(room.get(2)).toBe('accid-1')

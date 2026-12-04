@@ -7,7 +7,7 @@ describe('pickBuvid', () => {
   })
 
   it('b_3 缺失 / 空串 / 非字符串一律返回 null，交给调用方回落', () => {
-    // 反向验证：把 b_3 读成 b_4、或空串也照收，这三条就会转红
+    // 反向验证：读成 b_4 或空串照收，这三条即转红
     expect(pickBuvid({ code: 0, data: { b_4: 'DEF-456' } })).toBeNull()
     expect(pickBuvid({ code: 0, data: { b_3: '' } })).toBeNull()
     expect(pickBuvid({ code: 0, data: { b_3: 42 } })).toBeNull()

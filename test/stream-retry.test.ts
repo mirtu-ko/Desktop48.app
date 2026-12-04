@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { useStreamRetry } from '../src/renderer/src/composables/use-stream-retry'
 
-// ElMessage 在 Node 环境没有可挂载的 DOM，且用例只关心"有没有提示"
+// Node 环境没有可挂载 DOM，mock 只为断言有没有提示
 const { warningMock } = vi.hoisted(() => ({ warningMock: vi.fn() }))
 vi.mock('element-plus', () => ({ ElMessage: { warning: warningMock } }))
 
@@ -78,7 +78,7 @@ describe('useStreamRetry 重试节奏', () => {
     const { retry, attempt } = setup()
     attempt.mockRejectedValueOnce(new Error('boom'))
 
-    retry.schedule() // → 1
+    retry.schedule()
     await vi.advanceTimersByTimeAsync(RETRY_DELAY) // 第 1 次失败 → 自动安排下一次
     expect(retry.retryCount.value).toBe(2)
     expect(retry.isRecoveringStream.value).toBe(true)
@@ -92,7 +92,7 @@ describe('useStreamRetry 重试节奏', () => {
     const { retry, attempt } = setup()
     attempt.mockRejectedValueOnce(new Error('boom'))
 
-    retry.schedule() // → 1
+    retry.schedule()
     await vi.advanceTimersByTimeAsync(RETRY_DELAY) // 失败 → 自动排上第 2 次
 
     // 重排后守卫立刻置回：等待期内的新错误事件进不来
@@ -101,7 +101,7 @@ describe('useStreamRetry 重试节奏', () => {
     await vi.advanceTimersByTimeAsync(RETRY_DELAY)
 
     expect(attempt).toHaveBeenCalledTimes(2)
-    // 两次外部事件都没能挤进等待期：计数只被内部重排推进到 2，而不是 4
+    // 外部事件没挤进等待期：计数只被内部重排推进到 2
     expect(retry.retryCount.value).toBe(2)
   })
 })
@@ -131,7 +131,7 @@ describe('useStreamRetry 恢复态复位', () => {
     await vi.advanceTimersByTimeAsync(RETRY_DELAY)
     expect(retry.isRecoveringStream.value).toBe(true)
 
-    retry.schedule() // 被守卫拦下
+    retry.schedule()
     await vi.advanceTimersByTimeAsync(RETRY_DELAY)
     expect(attempt).toHaveBeenCalledTimes(1)
   })
@@ -169,7 +169,7 @@ describe('useStreamRetry 重试耗尽', () => {
     const { retry, attempt, mediaLoading, onExhausted } = setup()
     attempt.mockRejectedValue(new Error('boom'))
 
-    retry.schedule() // → 1
+    retry.schedule()
     await vi.advanceTimersByTimeAsync(RETRY_DELAY)
     await vi.advanceTimersByTimeAsync(RETRY_DELAY)
     expect(retry.retryCount.value).toBe(3)

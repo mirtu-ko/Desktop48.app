@@ -1,7 +1,6 @@
 /**
  * 网易云信 commonlink 单 TCP 会话：握手（RSA 交换 RC4 密钥）→ 登录 → 请求/响应 + 心跳。
- * 聊天室（nim-chatroom.ts，服务号 13）与圈组 QChat（nim-qchat.ts，服务号 24/25）共用；
- * 差别只在调用方传入的登录包 / 服务号 / 帧语义（onPacket 分发）。
+ * 聊天室（服务号 13）与圈组 QChat（24/25）共用，差别只在登录包 / 服务号 / onPacket 分发。
  * 帧 / 属性表 / RC4 / 握手原语见 nim-common.ts。
  */
 import type { WirePacket } from './nim-common'
@@ -29,7 +28,7 @@ const CONNECT_TIMEOUT_MS = 20_000
 export const LBS_TIMEOUT_MS = 15_000
 const IDLE_TIMEOUT_MS = 45_000
 const HEARTBEAT_INTERVAL_MS = 15_000
-/** 单请求超时（参考实现同值）：超时即失败，不无限等 */
+/** 单请求超时：超时即失败，不无限等 */
 const REQUEST_TIMEOUT_MS = 12_000
 export const RECONNECT_MAX_DELAY_MS = 30_000
 
@@ -47,8 +46,8 @@ export function protocolError(message: string, code: number): Error {
 }
 
 /**
- * 登录被拒（服务端回了非 200 结果码）。label 区分是哪次登录（NIM 2/2 还是
- * QChat 24/2）；响应体是属性表，带上摘要便于定位拒绝原因（如 417=禁止多端登录）。
+ * 登录被拒（服务端回非 200）。label 区分哪次登录（NIM 2/2 或 QChat 24/2）；
+ * 响应体是属性表，带上摘要便于定位原因（如 417=禁止多端登录）。
  */
 function loginRejectedError(label: string, code: number, body?: Buffer): Error {
   const detail = describeLoginBody(body)
@@ -85,7 +84,7 @@ export function parseTcpAddress(address: string): TcpAddress {
   return { host, port }
 }
 
-// ===== 单条 commonlink 会话（一条 TCP：握手 → 登录 → 请求/响应 + 心跳） =====
+// ===== 单条 commonlink 会话 =====
 
 export interface SessionOptions {
   address: TcpAddress
@@ -114,7 +113,7 @@ export interface NimSession {
 }
 
 interface PendingRequest {
-  /** 登记时的服务号 / 指令号：命中 serial 只是必要条件，s/c 对得上才是这条请求的应答 */
+  /** 登记时的 s/c：命中 serial 只是必要条件 */
   serviceId: number
   commandId: number
   resolve: (packet: WirePacket) => void
@@ -123,7 +122,7 @@ interface PendingRequest {
 }
 
 /**
- * 应答与请求是否对应：serial 命中只是必要条件，服务号/指令号一致才算这条请求的应答。
+ * 应答与请求是否对应：serial 命中只是必要条件，s/c 一致才算这条请求的应答。
  * 实测服务端应答回填请求自己的 s/c（24/10 发送、25/9 订阅均如此），据此可把同 serial 的 24/11 推送排除在外。
  */
 export function isRequestResponse(
@@ -220,14 +219,13 @@ export class CommonlinkSession implements NimSession {
               settle()
               return
             }
-            // 请求/响应按 serial + 服务号/指令号匹配（心跳应答也会落这里，无匹配即忽略）：
-            // 只比 serial 的话，服务端主动推送（24/11）撞上在途请求的 serial 会被当成应答，
-            // 真正的 ACK 到达时 pending 已摘而被静默丢弃
+            // 只比 serial 的话，服务端推送（24/11）撞上在途请求的 serial 会被当成应答，
+            // 真正 ACK 到达时 pending 已摘而被静默丢弃
             const pending = this.pending.get(packet.serial)
             if (pending && isRequestResponse(pending, packet)) {
               this.pending.delete(packet.serial)
               clearTimeout(pending.timer)
-              // 正常路径也留一条：一次成功发送就能看到 ACK 的 s/c，用来确认「应答与请求同 s/c」这个前提
+              // 正常路径也留一条：用来确认「应答与请求同 s/c」这个前提
               debug(`[nim-session] 应答 s=${packet.serviceId} c=${packet.commandId} serial=${packet.serial} code=${packet.resultCode}`)
               if (packet.resultCode === 200)
                 pending.resolve(packet)
@@ -236,8 +234,7 @@ export class CommonlinkSession implements NimSession {
               return
             }
             if (pending) {
-              // 这行日志是「服务端应答的 s/c 是否与请求一致」的实测依据：
-              // 若发送一直超时，先看这里打出的实收 s/c
+              // 发送一直超时时，先看这里打出的实收 s/c
               debug(`[nim-session] serial ${packet.serial} 命中在途请求但 s/c 不符`
                 + `（期望 ${pending.serviceId}/${pending.commandId}，实收 ${packet.serviceId}/${packet.commandId}），按推送处理`)
             }

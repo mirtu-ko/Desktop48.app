@@ -10,8 +10,7 @@ import {
 import Constants from '../src/renderer/src/utils/constants'
 
 /**
- * useLiveIdle 空态时钟与上次检查同步测试：
- * 覆盖每 30 秒推进「已等待 N 分钟」以及同步共享 store 的 lastFetchedAt。
+ * useLiveIdle 空态时钟：每 30 秒推进「已等待 N 分钟」，并同步共享 store 的 lastFetchedAt。
  */
 
 const { lifecycleHooks, storeMock, apisMock, blockedIds } = vi.hoisted(() => ({
@@ -178,7 +177,7 @@ describe('useLiveIdle（空态时钟与上次检查同步）', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(onLiveFound).not.toHaveBeenCalled()
 
-    // 共享 store 推送也只含被屏蔽主播 → 依然不唤醒
+    // store 推送只有被屏蔽主播 → 不唤醒
     storeMock.liveItems.value = [blockedLive]
     await nextTick()
     await vi.advanceTimersByTimeAsync(0)

@@ -4,7 +4,7 @@ import { nextTick, ref } from 'vue'
 
 export interface UseLoadMoreOptions {
   /**
-   * 触底加载回调：内部负责追加数据并维护 loading / noMore 状态。
+   * 触底加载回调：内部负责追加数据并维护 loading / noMore。
    * 返回 false 表示本次加载失败（供自动补拉递归终止）；返回 void/true 视为成功
    */
   load: () => Promise<void | boolean> | void | boolean
@@ -18,8 +18,7 @@ export interface UseLoadMoreOptions {
 
 /**
  * 直播 / 回放 / 公演三个列表页共用的"加载更多"交互逻辑。
- * 依赖 el-scrollbar 的 end-reached 事件触发，同时手动校验滚动位置与禁用态，
- * 避免加载中 / 已无更多数据时重复请求导致分页数据错乱。
+ * end-reached 触发后仍手动校验滚动位置与禁用态，避免加载中 / 已无更多数据时重复请求导致分页数据错乱。
  */
 export function useLoadMore({
   load,
@@ -30,7 +29,6 @@ export function useLoadMore({
   const isDisabled = (): boolean =>
     typeof disabled === 'function' ? disabled() : disabled.value
 
-  /** 补拉前的守卫：load 返回 false 表示本次加载失败，终止“不足一屏自动补拉”的递归 */
   async function onInfiniteScroll(): Promise<void> {
     if (isDisabled())
       return

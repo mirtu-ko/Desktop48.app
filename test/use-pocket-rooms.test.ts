@@ -7,12 +7,9 @@ import { normalizePocketRoomMessage } from '../src/renderer/src/utils/pocket-roo
 import { parseRoomListSnapshot, ROOM_LIST_SNAPSHOT_KEY, serializeRoomListSnapshot } from '../src/renderer/src/utils/room-list-snapshot'
 
 /**
- * use-pocket-rooms 编排层：关注名单合并、房间遍历（过滤无房间）、
- * 左列最新消息预览、消息拉取/轮询/翻历史、切人与降级；
- * 房间发言（QChat 发送 / 删除 / 实时推送）。
- *
- * 真实接入 pocket-room-message（归一）与 member-flags（本地关注 store），
- * 仅 mock 四个边界：成员目录、直播列表接口、口袋登录态、主进程房间接口。
+ * use-pocket-rooms 编排层：关注名单合并、房间遍历（过滤无房间）、左列预览、消息拉取 / 轮询 /
+ * 翻历史、切人与降级、房间发言（QChat 发送 / 删除 / 实时推送）。真实接入 pocket-room-message
+ * （归一）与 member-flags；仅 mock 成员目录、直播列表、口袋登录态、主进程房间接口。
  */
 
 const { directoryMock, apisMock, authMock, roomMock, roomBatchHandlers } = vi.hoisted(() => ({
@@ -39,7 +36,7 @@ const { directoryMock, apisMock, authMock, roomMock, roomBatchHandlers } = vi.ho
     /** channelId → 「频道不存在」（房主更新/删除小房间后旧频道失效） */
     channelMissing: new Set<string>(),
   },
-  /** 主进程 QChat 事件推送的订阅 handler（每个 composable 实例注册一个；广播给全部） */
+  /** 主进程 QChat 推送 handler（每个实例注册一个；广播给全部） */
   roomBatchHandlers: [] as Array<(batch: PocketRoomBatch) => void>,
 }))
 
@@ -153,15 +150,11 @@ function sendEcho(overrides: { body?: string, msgIdClient?: string, time?: numbe
 }
 
 /**
- * setup() 创建的 effectScope：afterEach 必须停掉。
- * 停不掉的实例（watch(loggedIn) → load）会在下个用例翻登录态时被唤醒，
- * 那时全局 stub 已卸载，打出 window is not defined 噪音。
+ * setup() 创建的 effectScope：afterEach 必须停掉。停不掉的实例（watch(loggedIn) → load）
+ * 会在下个用例翻登录态时被唤醒，那时全局 stub 已卸载，打出 window is not defined 噪音。
  */
 let activeScope: ReturnType<typeof effectScope> | null = null
-/**
- * 同一个假主进程下临时多开的 composable 实例（模拟 <KeepAlive :key> 重建后 Rooms 重挂载）：
- * 同样要在 afterEach 停掉，理由同上。
- */
+/** 临时多开的 composable 实例（<KeepAlive :key> 重建后 Rooms 重挂载）：同样要停掉，理由同上 */
 const extraScopes: Array<ReturnType<typeof effectScope>> = []
 
 interface SetupOptions {
@@ -185,30 +178,29 @@ interface SetupOptions {
   messageFailScope?: 'member' | 'all'
   /** 按范围分开配置的回包（用来验证换口径后列表以新一页为准）；优先于 roomPages */
   roomPagesByScope?: Record<'member' | 'all', Record<string, Record<number, { nextTime: number, messages: ReturnType<typeof roomMsg>[] }>>>
-  /** channelId → { 请求 nextTime: 响应页 }；精华消息（与 roomPages 分开配置：与消息范围无关） */
+  /** channelId → { 请求 nextTime: 响应页 }；精华消息（与 roomPages 分开，与范围无关） */
   essencePages?: Record<string, Record<number, { nextTime: number, messages: ReturnType<typeof roomMsg>[] }>>
-  /** serverId → 最新一条消息（team/classic/last/message/get 的 lastMsgList 条目） */
+  /** serverId → 最新一条消息（lastMsgList 条目） */
   lastMessages?: Array<{ channelId: string, serverId?: string, starName?: string, msgContent: string, msgTime?: number }>
-  /** serverId → 该 server 下的频道（seine 频道详情，页签显示真实频道名用） */
+  /** serverId → 该 server 下的频道（seine 频道详情，页签显示频道名） */
   serverChannels?: Record<string, Array<{ channelId: string, channelName: string }>>
   /** userId → 已发现的小房间频道；未设置 = 未发现（页签只有大房间） */
   smallChannels?: Record<number, { serverId: string, channelId: string }>
   /** userId → 重新发现时返回的频道（房主换上新频道）；未设置 = 与 smallChannels 相同 */
   refreshSmallChannels?: Record<number, { serverId: string, channelId: string } | null>
-  /** channelId → 暗号问题；未设置 = room/info 未被拦（无门禁，切进去直接拉消息） */
+  /** channelId → 暗号问题；未设置 = 无门禁，切进去直接拉消息 */
   roomQuestions?: Record<string, { questionId: string, question: string }>
   /** channelId → 正确暗号；不设置则该频道的提交一律判错 */
   roomAnswers?: Record<string, string>
   /** channelId → room/info 报错文案（关闭中的旧频道 / 已删除频道） */
   roomPermissionErrors?: Record<string, string>
-  /** channelId → 发言权限；未设置 = 未知（null，不禁用输入，仍由服务端兜底） */
+  /** channelId → 发言权限；未设置 = 未知（null，不禁用输入） */
   roomPermissions?: Record<string, PocketRoomPermission>
 }
 
 async function setup(options: SetupOptions = {}) {
-  // 同一用例内可能重复 setup（换一套回包重跑）：先停掉上一个实例。
-  // 否则 activeScope 被覆盖后旧实例的 watch(loggedIn) 会一直存活，
-  // 到下一个用例翻登录态时被唤醒，那时 window stub 已经不在了
+  // 同一用例内可能重复 setup（换一套回包重跑）：先停掉上一个实例，否则旧实例的
+  // watch(loggedIn) 会存活到下一个用例翻登录态时被唤醒，那时 window stub 已经不在了
   activeScope?.stop()
   activeScope = null
 
@@ -772,7 +764,6 @@ describe('use-pocket-rooms / 左列排序', () => {
   it('「正在直播」压过未读排最前；未读只在非直播档内优先，再按昵称', async () => {
     const { api, setUnread } = await setup(sortFixture())
     await api.load()
-    // 无未读：在直播的排前，其余按昵称
     expect(api.rooms.value.map(room => room.userId)).toEqual([10001, 10002, 10003])
 
     setUnread({ 10003: 5 })
@@ -1089,9 +1080,9 @@ describe('use-pocket-rooms / 左列最新消息预览', () => {
     expect(api.rooms.value[0].previewTime).toBe(200)
   })
 
-  // 回归：本页曾只剩「重进页面 / 手动刷新」两条预览更新路径（60s 定时器在抽出共享直播
-  // store 时被一并删掉），表现为未读角标照涨、左列文案不动。60s 预览定时器现已彻底删除：
-  // 日常更新走主进程检测轮的镜像广播（applyMirrorPreviews），本函数由手动刷新（refreshRoomStatus）驱动。
+  // 回归：本页曾只剩「重进页面 / 手动刷新」两条预览更新路径（60s 定时器抽共享直播 store
+  // 时被删），表现为未读角标照涨、左列文案不动。现日常更新走主进程镜像广播
+  // （applyMirrorPreviews），本函数只由手动刷新（refreshRoomStatus）驱动。
   it('refreshRoomPreviews：刷新非选中房间的预览，且不碰直播刷新态、不重复拉直播', async () => {
     const { api, calls } = await setup({
       pocketIds: [10001, 10002],
@@ -1114,13 +1105,12 @@ describe('use-pocket-rooms / 左列最新消息预览', () => {
     // 刷新按钮（loading = loading || liveRefreshing）在无人操作时自己转圈
     expect(api.liveRefreshing.value).toBe(false)
     expect(calls.livePages).toHaveLength(1)
-    // 一次刷新 = 一次批量请求（首灌一次 + 本次一次）
     expect(window.mainAPI.pocketGetRoomLastMessages).toHaveBeenCalledTimes(2)
   })
 
-  // 选中房间的预览归 5s 轮询：批量接口有延迟，回写会把用户正看着的房间退回上一条。
-  // 注意这里用 msgTime=0（真实回包形状）而不是更旧的 msgTime——后者该接口永远不会给，
-  // 拿它做载荷只会为一层不存在的保护背书。
+  // 选中房间的预览归 5s 轮询：批量接口有延迟，回写会把用户正看着的房间退回上一条。这里用
+  // msgTime=0（真实回包形状）而非更旧的 msgTime：后者该接口永远不会给，拿它做载荷只是为
+  // 一层不存在的保护背书。
   it('refreshRoomPreviews：选中房间的预览由 5s 轮询维护，批量回包不回写', async () => {
     const { api } = await setup({
       pocketIds: [10001],
@@ -1148,9 +1138,9 @@ describe('use-pocket-rooms / 左列最新消息预览', () => {
     expect(api.rooms.value[0].previewTime).toBe(200)
   })
 
-  // 回归：批量预览接口拿不到真实 msgTime（恒为 0，见 pa-sign 的降级回包说明），
-  // 时间守卫在这条链路上无从建立。旧守卫 `0 >= previewTime` 对「曾被 5s 轮询推高过水位」
-  // 的房间永远不成立，表现为选中过一次之后该房文案冻结 —— 切走之后也不再更新。
+  // 回归：批量接口拿不到真实 msgTime（恒为 0），时间守卫在这条链路上无从建立。旧守卫
+  // `0 >= previewTime` 对「曾被 5s 轮询推高过水位」的房间永不成立，表现为选中过一次之后
+  // 该房文案冻结，切走也不再更新。
   it('refreshRoomPreviews：msgTime=0 时仍更新「曾被轮询推高过水位」的非选中房间', async () => {
     const { api } = await setup({
       pocketIds: [10001, 10002],
@@ -1225,10 +1215,10 @@ describe('use-pocket-rooms / 选中连房与消息流', () => {
     await api.selectRoom(10001)
     expect(api.historyExhausted.value).toBe(false)
 
-    // 第一次零新增：只是 miss，游标归零转兑底探测
+    // 第一次零新增：只是 miss，游标归零转兜底探测
     await api.loadMoreHistory()
     expect(api.historyExhausted.value).toBe(false)
-    // 第二次（兑底游标 = 最早持有 msgTime 100）仍零新增 → 到头
+    // 第二次（兜底游标 = 最早持有 msgTime 100）仍零新增 → 到头
     await api.loadMoreHistory()
     expect(api.historyExhausted.value).toBe(true)
     const afterFirst = calls.messageFetched.length
@@ -1706,7 +1696,6 @@ describe('use-pocket-rooms / 选中连房与消息流', () => {
 
     // 作废后强制重新发现：拿到新频道就直接切进去，不退回大房间
     expect(calls.smallChannelInvalidated).toEqual([10001])
-    // 选中时一次（非强制），失效后一次（force）
     expect(calls.smallChannelRefreshed).toEqual([
       { userId: 10001, force: false },
       { userId: 10001, force: true },
@@ -2101,7 +2090,7 @@ describe('use-pocket-rooms / 刷新与卸载', () => {
     expect(api.rooms.value.map(room => room.userId)).toEqual([10002, 10001])
     expect(digest()).toEqual([['粉丝甲', 'keep me', 100]])
     expect(api.selectedRoom.value?.userId).toBe(10001)
-    // 预览按 channelId 更新：10002 有新预览，10001 无更早快照不覆盖（空快照不进 map 的逻辑由 fetchLastMessageMap 兜底）
+    // 预览按 channelId 更新：10002 有新预览，10001 无更早快照不覆盖
     expect(api.rooms.value.find(room => room.userId === 10002)?.preview).toBe('乙的最新消息')
   })
 
@@ -3138,8 +3127,7 @@ describe('use-pocket-rooms / 预览镜像广播（替代 60s 轮询）', () => {
     setPreviews([{ channelId: 'ch-10001', msgContent: '滞后的快照' }])
     await nextTick()
 
-    // 镜像不回写选中房间：预览保持广播前的值（进房 replace 不写预览，仍是首灌后的空串），
-    // 「滞后的快照」不得出现在左列——选中房间的预览归 5s 消息轮询即时维护
+    // 镜像不回写选中房间：预览保持广播前的值（进房 replace 不写预览），滞后的快照不得上左列
     expect(api.rooms.value[0].preview).toBe('')
   })
 

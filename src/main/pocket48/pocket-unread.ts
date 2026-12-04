@@ -4,37 +4,16 @@ import type { TrayUnreadRoom } from '../tray'
 import type { PocketRoomLastMessage, PocketRoomMessage } from './pocket-auth'
 import type { ChannelAccessGate, ChannelAccessGateKind } from './pocket-room-api'
 /**
- * 房间未读检测服务（主进程唯一真相）。
- *
- * 检测与未读状态都归主进程（页面没开 / 窗口最小化时未读照样积累）；
- * 渲染层（stores/pocket-unread.ts）只做镜像，经 pocketUnreadBatch 全量广播保持一致。
- *
- * 成员范围 = 口袋关注（friends/id）∪ 本地关注 − 本地屏蔽（口径与渲染层房间页一致）：
- * 屏蔽与关注正交，被屏蔽成员不计未读、不占解析名额，
- * 其频道缓存与未读按「取关清理」同一条路径一并清掉。
- *
- * 计数链路分两步（60s 一轮）：
- * 1. **触发**：批量预览接口 im/team/classic/last/message/get 一次覆盖全部关注房间，
- *    回包只有「每个频道的最新一条消息」。它的身份键（msgKey）与上一轮不同即视为
- *    「该频道有新消息」——注意它只作触发判据，不参与计数；
- * 2. **计数**：对触发的频道拉一页消息列表（im/team/message/list/homeowner，取
- *    ROOM_MESSAGE_LIMIT 条），数出「比已读水位更新」的条数。口径与渲染层成员视图一致
- *    （只看房主/成员发言 + 剔除官方系统账号），与服务端角标同源。
- *
- * 预览接口的 `unreadCount` 实测恒为 null（服务端只回 4 个字段）。
- *
- * 上限与代价：每轮最多探测 MAX_MESSAGE_PROBES 个房间（一轮页几十 KB），超出的留到
- * 下一轮（按上次探测时刻轮转，不会饿死）；单频道最多数到 ROOM_MESSAGE_LIMIT 条，
- * 触顶即「至少这么多」，渲染层的角标按同一条数收敛为 50+。
- *
- * 水位（readMarks）只在两处推进：**首见锚定**（历史不算未读）与 **markRead**（读到此刻）；
- * 检测轮里绝不推进——否则未读会退化成「本轮增量」，无人阅读时角标自己消失。
- *
- * 持久化（userData/pocket48-unread.json，原子写 + 坏档回退复用 SafeJSONFileSync）：
- * 频道解析结果（server/jump，开销最大的一段）随水位/未读快照一并落盘，重启不重解析、不丢未读；
- * 有效频道也不会永久复用——检测轮按 CHANNEL_RECHECK_TTL 定期复核归属（成员换房自愈）。
- * token 失效 / 网络异常：本轮静默跳过、registry 冻结（未读不丢），恢复后下一轮续跑；
- * 未登录（凭证文件不存在）：清空未读与账号相关水位/计数并广播，重登按首见重新锚定。
+ * 房间未读检测服务（主进程唯一真相）：未读在页面没开 / 窗口最小化时照样积累，渲染层
+ * （stores/pocket-unread.ts）只做镜像，经 pocketUnreadBatch 全量广播一致。成员范围 = 口袋关注 ∪
+ * 本地关注 − 本地屏蔽（与渲染层房间页同口径，被屏蔽成员不计未读、不占解析名额，缓存与未读按
+ * 「取关清理」同一条路径清掉）。
+ * 每轮 60s：预览接口 im/team/classic/last/message/get 的 msgKey 与上轮不同即触发（只作判据），
+ * 再拉一页 im/team/message/list/homeowner 数出比水位新的条数（口径同渲染层成员视图，剔除官方
+ * 系统账号，故与服务端角标同源）。水位只在首见锚定与 markRead 推进，检测轮绝不推进——否则未读
+ * 退化成「本轮增量」，无人阅读时角标自己消失。
+ * 持久化 userData/pocket48-unread.json（频道解析随水位落盘，重启不重解析，按 CHANNEL_RECHECK_TTL
+ * 复核换房）；token 失效 / 断网跳过一轮。
  */
 import path from 'node:path'
 import { mapWithConcurrency } from '@common/concurrency'
@@ -62,20 +41,20 @@ const POLL_MS = 60_000
 const RESOLVE_CONCURRENCY = 4
 /** 无房间占位 / 归属反查失败的默认重试间隔：占位成员日后可能开通房间，过期后重试一次 */
 const EMPTY_CHANNEL_TTL = 30 * 60 * 1000
-/** 每轮最多拉取的房间消息列表数：一页几十 KB，关注多时按轮转摊平（见 pickProbes） */
-const MAX_MESSAGE_PROBES = 9
-/** 消息列表并发上限：一轮最多 9 个房间，分 3 路拉完 */
+/** 常态轮最多拉取的房间消息列表数：一页几十 KB，关注多时按 lastProbeAt 轮转摊平（见 tick） */
+const MAX_MESSAGE_PROBES = 12
+/**
+ * 首轮名额：lastProbeAt 只在本进程内，重启后全空，按常态名额排队会让排在后面的房间等上好几分钟
+ * （关注 60 人 ≈ 6 轮 ≈ 6 分钟）。首轮一次拉够，之后照常按 12 个轮转。
+ */
+const BOOT_MAX_MESSAGE_PROBES = 60
+/** 消息列表并发上限：一轮最多 12 个房间，分 3 路拉完 */
 const PROBE_CONCURRENCY = 3
-/**
- * 小房间未读探测的轮次间隔：小房间消息少、频道 ID 变化少，不必与大房间同频。
- * 每 N 轮（POLL_MS 为一轮，即约 5 分钟）才探测一次小房间；大房间每轮照常。
- * 跳过的小房间不推进 seenKey / lastProbeAt，下一个小房间轮次会补上，新消息不会丢。
- */
+/** 首轮并发：名额放宽后仍要限速，避免开屏瞬间打出几十个列表请求 */
+const BOOT_PROBE_CONCURRENCY = 6
+/** 小房间探测的轮次间隔（每 N 轮≈5 分钟，大房间每轮照常）：跳过的不推进 seenKey，下轮补上 */
 const SMALL_PROBE_EVERY_ROUNDS = 5
-/**
- * 小房间主动发现的间隔：每个成员 server 两次「拉频道列表 + 试暗号」之间的最小间隔。
- * 小房间频道 ID 变化很少，30 分钟足够；房主换房由 invalidateSmallChannel 立即纠正，不依赖这个间隔。
- */
+/** 每个 server 两次「拉频道列表 + 试门禁」的最小间隔；换房由 invalidateSmallChannel 立即纠正 */
 const SMALL_DISCOVER_TTL = 30 * 60 * 1000
 /** 小房间主动发现的并发上限：按成员 server 分组，一次最多查 3 个 server */
 const SMALL_DISCOVER_CONCURRENCY = 3
@@ -83,10 +62,7 @@ const SMALL_DISCOVER_CONCURRENCY = 3
 const CHANNEL_FAIL_LIMIT = 3
 /** 暂无权限 / 门禁拒绝探测时的冷却时长：频道活着但当前账号进不去，拉长重试避免每轮打接口 */
 const ACCESS_DENIED_COOLDOWN_MS = 30 * 60 * 1000
-/**
- * 有未读却超过这么久没探测过的频道强制补探一次。
- * 触发锚只在预览键变化时推进，频道停更后它就冻住了——未读会永久挂在旧计数上。
- */
+/** 有未读却超过这么久没探测的频道强制补探一次：触发锚在频道停更后会冻住，未读会挂在旧计数上 */
 const STALE_UNREAD_PROBE_MS = 30 * 60 * 1000
 /** 有效频道的归属复核间隔：换房后零未读的成员只能靠它自愈（stale 补探只覆盖有未读的频道） */
 const CHANNEL_RECHECK_TTL = 60 * 60 * 1000
@@ -122,11 +98,7 @@ interface ChannelUnread {
   latestTime: number
 }
 
-/**
- * 已读水位（channelId 为键，消息列表空间）：未读 = 列表中比它更新的条数。
- * 记录消息 id 与时刻两者：优先按 id 定位水位那条（同一毫秒多条也不会错位），
- * id 缺失（老消息）时退回时刻比较。
- */
+/** 已读水位（channelId 为键）：优先按 id 定位水位那条（同毫秒多条不会错位），id 缺失时退回时刻比较 */
 interface ReadMark {
   msgTime: number
   msgIdServer: string
@@ -135,9 +107,8 @@ interface ReadMark {
 /** pocket48-unread.json 持久化结构（userId 十进制字符串键，与接口返回一致） */
 interface StoredUnread {
   /**
-   * 预览接口的消息身份键锚（**channelId 为键**——一个成员有大房间和小房间两个频道）：
-   * 只作「该频道有新消息」的触发判据，**探测成功后才推进**——本轮被名额挤掉的频道
-   * 下一轮仍是「有更新」，不会被漏掉。键值一律来自 lastMsgList 检测侧，渲染层不写此字段。
+   * 预览接口的身份键锚（**channelId 为键**，一个成员有小房间 + 大房间两个频道）：只作触发判据且
+   * **探测成功后才推进**——被名额挤掉的下一轮仍是「有更新」。渲染层不写此字段。
    */
   seenKeys: Record<string, string>
   /** 各频道的未读数（由消息列表数出，markRead 归零） */
@@ -147,15 +118,12 @@ interface StoredUnread {
   /** 大房间频道缓存（userId 为键）；channelId 为空串 = 解析过但无房间（或解析失败）的占位 */
   channels: Record<string, StoredChannel>
   /**
-   * 小房间缓存（userId 为键）：room/info 被「暗号 / 赠送鸡腿」等门禁拦下的频道。
-   * 与大房间同 server，按「同 server 唯一关注成员」归属；大房间不存在时无从归属。
-   * `gate` 记拦下它的门禁种类，供渲染层说明「为什么进不去」（读不到内容不等于房间是空的）。
+   * 小房间缓存（userId 为键）：room/info 被门禁拦下的频道，与大房间同 server，按
+   * 「同 server 唯一关注成员」归属（大房间不存在时无从归属）。`gate` 记门禁种类，供渲染层
+   * 说明「为什么进不去」——读不到内容不等于房间是空的。
    */
   smallChannels: Record<string, StoredChannel & { gate?: ChannelAccessGateKind }>
-  /**
-   * 未归属频道的房主反查缓存（channelId 为键）：ownerId = 0 表示非成员房间
-   * （翻牌/礼物回复等），按 TTL 重试；> 0 的归属终身复用。
-   */
+  /** 未归属频道的房主反查缓存（channelId 为键）：0 = 非成员房间（按 TTL 重试），> 0 终身复用 */
   roomOwners: Record<string, { ownerId: number, resolvedAt: number }>
   /** 未读快照（只有 count>0 的条目），重启不丢 */
   unread: Record<string, UnreadRoomState>
@@ -170,40 +138,22 @@ let ticking = false
 let probeRound = 0
 /** start 时上一轮还没结束：等它释放护栏后立即补跑，而不是落到下一个 60s 定时器 */
 let startRequested = false
-/** 清空账号状态时作废上一账号尚未完成的轮询和水位写回。 */
+/** 清空账号状态时作废上一账号在途的轮询与水位写回 */
 let accountRevision = 0
-/**
- * 各频道上一次探测时刻（仅本进程内）：房间数超过每轮名额时按它轮转，先挑最久没查的。
- * 重启后为空 = 全部视为最久没查，先来先服务。
- */
+/** 各频道上次探测时刻（仅本进程内）：超过每轮名额时按它轮转，先挑最久没查的；重启后全视为最久没查 */
 const lastProbeAt = new Map<string, number>()
-/**
- * 暂无权限 / 门禁拒绝的频道冷却截止时刻（仅本进程内）：冷却期内跳过探测，
- * 到期后自动重试一次；探测成功、取关、清账号或频道失效时清理。
- */
+/** 门禁拒绝 / 暂无权限访问的频道冷却截止时刻（仅本进程内）：冷却期跳过探测，到期自动重试一次 */
 const accessDeniedUntil = new Map<string, number>()
-/**
- * 待对齐水位的频道（仅本进程内）：markRead 拉列表对齐失败时挂起，下一轮检测先对齐再计数，
- * 免得刚读过的消息被当成未读复活。挂起期间该频道不计数。
- */
+/** 待对齐水位的频道（仅本进程内）：markRead 对齐失败时挂起，下一轮先对齐再计数（期间不计数） */
 const alignPending = new Set<string>()
 /** 频道 markRead 世代号：递增后使在途的 probeChannels 回包作废，防止已读角标复活 */
 const markEpoch = new Map<string, number>()
-/**
- * 各 server 上一次主动发现小房间的时刻（仅本进程内）：按 server 节流，
- * 渲染层选中成员与检测轮共用同一份，避免两边各打一次频道列表。
- */
+/** 各 server 上次主动发现小房间的时刻（仅本进程内）：按 server 节流，渲染层与检测轮共用同一份 */
 const smallDiscoverAt = new Map<string, number>()
-/**
- * 已判定「房间关闭中」的旧留言频道（channelId → serverId + 复核时刻）。
- * room/info 反查的错误分类之一，随未读快照广播给渲染层；只存内存，重启由启动那轮检测重建。
- */
+/** 已判定「房间关闭中」的旧留言频道（→ serverId + 复核时刻）：只存内存，随快照广播 */
 const closedChannels = new Map<string, { serverId: string, rank: number, resolvedAt: number }>()
 
-/**
- * 最近一轮检测的 lastMsgList（仅本进程内）：随快照广播给渲染层做左列预览镜像，
- * 替代房间页自有的 60s 预览轮询。重启后为空，由首轮检测重建。
- */
+/** 最近一轮检测的 lastMsgList（仅本进程内）：随快照广播给渲染层做左列预览，替代房间页自有轮询 */
 let latestPreviews: PocketRoomLastMessage[] = []
 
 /** 预览身份键签名（channelId → msgKey）：变了才广播，未变不额外打扰渲染层 */
@@ -255,8 +205,8 @@ function snapshot(): PocketUnreadBatch {
   return {
     rooms,
     total,
-    // 同一 server 可能有多个已关闭频道（成员换过大房间）。lastMsgList 按最后消息时间倒序，
-    // 这里按它在回包里的序号排，渲染层取首个即最新的那个；不能依赖探测完成顺序。
+    // 同一 server 可能有多个已关闭频道（成员换过大房间）：按 lastMsgList 回包序号排，
+    // 渲染层取首个即最新那个；不能依赖探测完成顺序。
     closedChannels: [...closedChannels.entries()]
       .sort((a, b) => a[1].rank - b[1].rank)
       .map(([channelId, info]) => ({ channelId, serverId: info.serverId })),
@@ -324,9 +274,8 @@ function missingChannelIds(userIds: number[]): number[] {
 }
 
 /**
- * 并发补解析缺失频道并写回缓存（**只解析，不做取关清理**——清理会删掉名单外成员
- * 的缓存，只能由拿着完整关注名单的检测轮做）。token 失效上抛；其余失败记空占位
- * 按 TTL 重试。touched = 是否写过缓存（调用方据此落盘）。
+ * 并发补解析缺失频道并写回缓存（**只解析，不做取关清理**——那会删名单外成员的缓存，只有拿着
+ * 完整关注名单的检测轮能做）。token 失效上抛，其余失败记空占位按 TTL 重试。
  */
 async function resolveMissingChannels(missing: number[]): Promise<{ failed: number, firstError: unknown, touched: boolean }> {
   const revision = accountRevision
@@ -367,10 +316,8 @@ async function resolveMissingChannels(missing: number[]): Promise<{ failed: numb
 }
 
 /**
- * 确保关注成员的房间频道都已解析（server/jump，需登录）。
- * 只解析缺失 / 无房间占位过期的条目，有效频道不必每轮重解析（其归属由检测轮按
- * CHANNEL_RECHECK_TTL 定期复核）；
- * 返回是否有结构变化（调用方据此决定是否落盘）。
+ * 确保关注成员的房间频道都已解析（server/jump）：只解析缺失 / 空占位过期的条目，有效频道的归属
+ * 由检测轮按 CHANNEL_RECHECK_TTL 复核。返回是否有结构变化（决定落盘）。
  */
 
 async function ensureChannels(followedIds: number[]): Promise<{ dirty: boolean, unreadChanged: boolean }> {
@@ -379,9 +326,8 @@ async function ensureChannels(followedIds: number[]): Promise<{ dirty: boolean, 
   let dirty = false
   let unreadChanged = false
 
-  // 已取关的成员：频道缓存与未读/水位状态一并清掉——房间已不在列表，markRead 无从触发，
-  // 残留的未读会永远计入 Dock 总数（广播后左列与角标同步消失）。
-  // 注意 seenKeys/unreadChannels/readMarks 都以 channelId 为键，须按频道 id 逐个删
+  // 已取关成员：频道缓存与未读/水位一并清掉——房间已不在列表，markRead 无从触发，
+  // 残留未读会永远计入 Dock 总数。注意后三者都以 channelId 为键，须按频道 id 逐个删
   for (const key of known) {
     if (!followedIds.includes(Number(key))) {
       debug('[pocket-unread] 成员已取关，清理频道缓存与未读状态', key)
@@ -427,11 +373,10 @@ async function ensureChannels(followedIds: number[]): Promise<{ dirty: boolean, 
 }
 
 /**
- * 未归属频道自愈：lastMsgList 回包里会出现同 server 下未登记的频道
- * （可能是「频道解析失败的关注成员」的房间，也可能是互动频道/未关注成员房间）。
- * 用 room/info 反查房主：ownerId 命中关注名单就把频道补进归属表（下一轮生效）；
- * 未命中/无房主记负缓存按 TTL 重试。返回结构变化，以及关闭频道集合是否变化
- * （后者与未读计数无关，需单独触发快照广播）。
+ * 未归属频道自愈：lastMsgList 里同 server 下未登记的频道（可能是解析失败的关注成员房间，也可能是
+ * 互动 / 未关注成员频道）用 room/info 反查房主：命中关注名单就补进归属表；ownerId>0 记正向缓存终身复用，
+ * ownerId=0（无房主 / 频道不存在 / 归属不唯一）才记负缓存按 TTL 重试。
+ * 返回结构变化，以及关闭频道集合是否变化（后者需单独触发广播）。
  */
 async function healChannelOwners(
   lastMessages: PocketRoomLastMessage[],
@@ -452,8 +397,8 @@ async function healChannelOwners(
     // 正向归属终身复用；负缓存（非房间频道）按 TTL 重试
     return cached.ownerId === 0 && now - cached.resolvedAt > EMPTY_CHANNEL_TTL
   })
-  // 已关闭频道到期也要复核：房间重开后旧频道会从 lastMsgList 消失，不再进 unknown，
-  // 只等「出现在未知列表里」就永远轮不到它，渲染层的「已关闭」标记会永久残留。
+  // 已关闭频道到期也要复核：房间重开后旧频道从 lastMsgList 消失就不再进 unknown，
+  // 干等它出现便永远轮不到，渲染层的「已关闭」标记会永久残留。
   for (const [channelId, info] of closedChannels) {
     if (now - info.resolvedAt > EMPTY_CHANNEL_TTL && !toResolve.includes(channelId))
       toResolve.push(channelId)
@@ -522,8 +467,8 @@ async function healChannelOwners(
         dirty = true
       }
       else if (message.includes('关闭')) {
-        // 房间关闭中：旧留言频道仍可读历史，登记后供渲染层恢复按日期查看。复核时频道
-        // 可能已不在回包里，沿用上次的 serverId / rank；rank 决定同 server 多候选的优先级。
+        // 房间关闭中：旧留言频道仍可读历史，登记后供渲染层按日期查看。复核时频道可能已不在
+        // 回包里，沿用上次的 serverId / rank（rank 决定同 server 多候选的优先级）。
         const index = lastMessages.findIndex(item => item.channelId === channelId)
         const previous = closedChannels.get(channelId)
         const serverId = (index >= 0 ? lastMessages[index].serverId : '') || previous?.serverId || ''
@@ -536,8 +481,8 @@ async function healChannelOwners(
         debug('[pocket-unread] 房间已关闭，登记历史频道', channelId, serverId, `rank=${rank}`)
       }
       else if (message.includes('频道不存在')) {
-        // 翻牌/礼物回复等非成员房间：记负缓存按 TTL 重试，避免每轮重打必失败请求。
-        // 已关闭的旧频道被删掉（房间重开换新频道）也走这里，标记一并作废。
+        // 翻牌/礼物回复等非成员房间：记负缓存按 TTL 重试，避免每轮重打必失败请求；已关闭的
+        // 旧频道被删（房间重开换新频道）也走这里，标记一并作废。
         if (closedChannels.delete(channelId))
           closedChanged = true
         data.roomOwners[channelId] = { ownerId: 0, resolvedAt: Date.now() }
@@ -554,13 +499,9 @@ async function healChannelOwners(
 }
 
 /**
- * 主动发现小房间：拉成员 server 的频道列表，对「大房间之外」的频道试 `room/info`，
- * 被 `questionId` 拦下的即小房间。
- * lastMsgList 只在频道有新消息时回条，新建 / 换新的小房间在没人说话前根本不会出现；
- * 频道列表是唯一能做到「无消息也看得见」的入口。列表里也有公告等普通频道
- * （`room/info` 正常回包），一律不算小房间。
- * 归属按「server → 唯一关注成员」确定；同一 server 挂着多个成员时不猜。
- * 返回是否有结构变化。
+ * 主动发现小房间：拉成员 server 的频道列表，对「大房间之外」的频道试 `room/info`，被
+ * `questionId` 或赠送鸡腿门槛拦下的即小房间（公告等普通频道正常回包，一律不算）。lastMsgList 只在有新消息时
+ * 回条，没人说话的新建小房间只能靠这个入口看见。归属按「server → 唯一关注成员」确定，多个成员时不猜。
  */
 async function discoverSmallChannels(targets?: number[], force = false): Promise<boolean> {
   const revision = accountRevision
@@ -713,18 +654,14 @@ async function discoverSmallChannels(targets?: number[], force = false): Promise
   return dirty
 }
 
-/**
- * 计数口径与渲染层成员视图一致：homeowner 接口会混入官方系统账号的发言，
- * 渲染层把它剔除，这里也不计入——否则角标会多出用户在房间里看不到的未读。
- */
+/** 计数口径同渲染层成员视图：homeowner 接口混入的官方系统账号发言不计入，否则角标会多出看不见的未读 */
 function countableMessages(messages: PocketRoomMessage[]): PocketRoomMessage[] {
   return messages.filter(message => message.userId !== OFFICIAL_POCKET_USER_ID)
 }
 
 /**
- * 数出比已读水位更新的条数（列表按 msgTime 倒序，最新在前）。
- * 优先按消息 id 定位水位那条：找到了它，它前面的就是未读；找不到说明水位那条
- * 已经沉到本页之外，整页都比它新——条数封顶在 ROOM_MESSAGE_LIMIT（渲染层据此显示 50+）。
+ * 数出比已读水位更新的条数（列表按 msgTime 倒序）：按 id 找到水位那条，它前面的就是未读；找不到
+ * 说明它已沉到本页之外、整页都比它新，条数封顶 ROOM_MESSAGE_LIMIT（渲染层显示 50+）。
  */
 function countNewer(messages: PocketRoomMessage[], mark: ReadMark): number {
   if (!messages.length)
@@ -744,10 +681,7 @@ function isChannelGone(error: unknown): boolean {
   return error instanceof Error && error.message.includes('频道不存在')
 }
 
-/**
- * 取回 room/info 失败的定性结果（`getRoomChannelOwner` 挂在 `cause` 上）；
- * 拿不到 = 真网络异常，那才是「下轮重试」的失败。判据见 `classifyChannelGate`。
- */
+/** 取回 room/info 失败的定性结果（`getRoomChannelOwner` 挂在 `cause` 上）；拿不到 = 真网络异常 */
 function readRoomGate(error: unknown): ChannelAccessGate | null {
   const cause = error instanceof Error ? (error as Error & { cause?: unknown }).cause : undefined
   if (!cause || typeof cause !== 'object')
@@ -756,34 +690,22 @@ function readRoomGate(error: unknown): ChannelAccessGate | null {
   return typeof gate.kind === 'string' ? gate as ChannelAccessGate : null
 }
 
-/**
- * 该门禁是否可能是成员的小房间：只认暗号与赠送鸡腿（已实测）。
- * 贡献 / 守护与 unknown 不并入——认错会把别人的频道记成某位成员的小房间，比漏认糟。
- */
+/** 只认暗号与赠送鸡腿（已实测）：贡献 / 守护与 unknown 不并入——认错会把别人的频道记成他的小房间 */
 function isSmallRoomGate(gate: ChannelAccessGate): boolean {
   return gate.kind === 'question' || gate.kind === 'chicken-leg'
 }
 
-/**
- * 频道本身活着、只是本账号被门禁挡在外面（赠送鸡腿 / 贡献 / 守护等）：
- * 探测该跳过，但不记失败——见 `probeChannels` 的失败分支。
- */
+/** 频道活着、只是被门禁挡在外面（鸡腿 / 贡献 / 守护等）：跳过探测但不记失败，见 `probeChannels` */
 function isAccessGate(error: unknown): boolean {
   return readRoomGate(error) !== null
 }
 
-/**
- * 暂无权限或被门禁拦下：频道本身活着、只是当前账号无权访问，不计入连续失败作废，
- * 改走冷却重试（见 ACCESS_DENIED_COOLDOWN_MS）。
- */
+/** 频道活着只是本账号无权访问：不计入连续失败作废，改走冷却重试（ACCESS_DENIED_COOLDOWN_MS） */
 function isPermissionDenied(error: unknown): boolean {
   return isAccessGate(error) || (error instanceof Error && /暂无权限|无权限|没有权限/.test(error.message))
 }
 
-/**
- * 按 channelId 作废小房间归属（房主更新小房间后旧频道失效）。返回是否命中小房间。
- * 大房间不走这条：它的失效与重解析另属一摊（空占位 + TTL），这里只清小房间。
- */
+/** 按 channelId 作废小房间归属（房主更新后旧频道失效），返回是否命中；大房间的失效另属一摊 */
 function dropSmallChannelByChannelId(channelId: string): boolean {
   const hit = Object.entries(store().smallChannels)
     .find(([, channel]) => channel.channelId === channelId)
@@ -794,8 +716,8 @@ function dropSmallChannelByChannelId(channelId: string): boolean {
 }
 
 /**
- * 作废成员的大房间频道归属（连续探测失败：成员换房 / 关房）。
- * 置空占位且 resolvedAt=0，下一轮 ensureChannels 立即重解析，不必等占位 TTL。
+ * 作废成员的大房间频道归属（连续探测失败：换房 / 关房）：置空占位且 resolvedAt=0，
+ * 下一轮 ensureChannels 立即重解析，不必等 TTL。
  */
 function invalidateBigChannel(userId: number): void {
   const data = store()
@@ -812,13 +734,10 @@ function invalidateBigChannel(userId: number): void {
 }
 
 /**
- * 用实时解析结果校正大房间频道缓存。
- *
- * `server/jump` 才是权威，缓存只为省掉每轮重解析。成员换房 / 房间重建后 channelId 会变，
- * 而缓存对非空频道只在 CHANNEL_RECHECK_TTL 内复用——旧频道还能读到历史消息，探测不会失败，
- * 未读就一直算在它头上（角标挂着旧计数，房间里却是新频道的空页）。两个调用方：渲染层进房解析频道
- * （IPC），以及检测轮的定期复核与补探（见 tick）——后者保证用户不点房间也能自愈。
- * 解析回空 = 房间已关闭，同样按失效处理（未读再也读不到对应内容）。
+ * 用实时解析结果校正大房间频道缓存：`server/jump` 才是权威，缓存只为省掉每轮重解析。
+ * 成员换房 / 房间重建后 channelId 会变，而旧频道还能读到历史消息、探测不会失败，未读就一直算在
+ * 它头上（角标挂着旧计数、房间里却是空页）。调用方：渲染层进房解析（IPC）与检测轮的定期复核 /
+ * 补探（见 tick，不点房间也能自愈）。解析回空 = 房间已关闭，同样按失效处理。
  */
 export function reconcileRoomChannel(
   userId: number,
@@ -857,10 +776,7 @@ export function reconcileRoomChannel(
   log('[pocket-unread] 房间频道已变更，未读改挂新频道', key, stored?.channelId || '-', '->', channelId)
 }
 
-/**
- * 探测失败累计：大房间连续失败达上限即作废（旧频道不再终身复用）。
- * 小房间另有「频道不存在」判据与自己的重发现路径，不在此列。
- */
+/** 探测失败累计：大房间连续失败达上限即作废重解析；小房间另有「频道不存在」判据与重发现路径 */
 function noteChannelFailure(channelId: string): boolean {
   const data = store()
   const hit = Object.entries(data.channels).find(([, channel]) => channel.channelId === channelId)
@@ -893,18 +809,16 @@ interface ProbeCandidate {
   channelId: string
   serverId: string
   previewKey: string
+  /** 预览里的最新消息时刻：首轮没有 lastProbeAt 可轮转，按它从新到旧排（对齐/补探填 0） */
+  previewTime: number
 }
 
-/**
- * 挑出本轮要探测的房间并拉取消息列表计数。返回是否有状态变化。
- * 名额（MAX_MESSAGE_PROBES）按「上次探测时刻」排序轮转，最久没查的先查，
- * 被挤掉的频道本轮不推进触发锚，下一轮仍是「有更新」，不会漏。
- */
-async function probeChannels(candidates: ProbeCandidate[]): Promise<boolean> {
+/** 拉取消息列表计数；常态名额（MAX_MESSAGE_PROBES）按「上次探测时刻」轮转，被挤掉的本轮不推进触发锚 */
+async function probeChannels(candidates: ProbeCandidate[], concurrency = PROBE_CONCURRENCY): Promise<boolean> {
   const revision = accountRevision
   const data = store()
   let dirty = false
-  await mapWithConcurrency(candidates, PROBE_CONCURRENCY, async ({ channelId, serverId, previewKey }) => {
+  await mapWithConcurrency(candidates, concurrency, async ({ channelId, serverId, previewKey }) => {
     if (revision !== accountRevision)
       return
     const epoch = markEpoch.get(channelId) ?? 0
@@ -949,9 +863,8 @@ async function probeChannels(candidates: ProbeCandidate[]): Promise<boolean> {
       // 否则每轮都要对着死频道重打一次请求
       if (isChannelGone(error) && dropSmallChannelByChannelId(channelId))
         return
-      // 门禁类拒绝（赠送鸡腿 / 贡献 / 守护…）或「暂无权限访问该频道」不是「频道坏了」：
-      // 频道本身是活的，只是本账号进不去，作废重解析也换不来能读的频道。不吃失败额度，
-      // 并进入冷却期，避免每轮重复打接口
+      // 门禁拒绝（鸡腿 / 贡献 / 守护…）或「暂无权限访问该频道」不是「频道坏了」：频道活着只是
+      // 本账号进不去，作废重解析也换不来能读的频道。不吃失败额度，改进入冷却期
       if (isPermissionDenied(error)) {
         accessDeniedUntil.set(channelId, Date.now() + ACCESS_DENIED_COOLDOWN_MS)
         debug('[pocket-unread] 暂无权限访问频道，进入冷却', channelId, error)
@@ -1014,11 +927,7 @@ function sameSnapshot(a: Record<string, UnreadRoomState>, b: Record<string, Unre
   })
 }
 
-/**
- * 清空账号相关未读（未读/水位/触发锚），有变化则落盘 + 广播归零。
- * 切号、登出与 token 失效即刻调用；频道缓存与账号无关，保留。
- * 重登后无旧锚，走首见锚定不补登出前消息。
- */
+/** 清空账号相关未读（未读 / 水位 / 触发锚）：有变化时落盘，有未读或预览时广播归零；频道缓存与账号无关，保留 */
 export function clearAccountUnread(): void {
   accountRevision++
   const data = store()
@@ -1038,6 +947,8 @@ export function clearAccountUnread(): void {
   accessDeniedUntil.clear()
   markEpoch.clear()
   smallDiscoverAt.clear()
+  // 轮次计数归零：新账号的首轮同样享受首轮名额与并发（lastProbeAt 刚清空，轮转也没依据了）
+  probeRound = 0
   if (hadAccountState)
     persist()
   // 预览不持久化（重启由首轮检测重建），但渲染层镜像必须收到清空广播；
@@ -1061,17 +972,16 @@ async function tick(): Promise<void> {
       clearAccountUnread()
       return
     }
-    // 屏蔽优先：屏蔽是本地可见性偏好（与关注正交，接线见 renderer 的 use-member-actions），
-    // 未读检测按同一条口径把被屏蔽成员从关注名单里剔除 —— 它们既不该计数，也不该占频道解析名额。
-    // 剔除后 ensureChannels 会顺带清掉它们的频道缓存与未读，走的正是「取关清理」那条路径。
+    // 屏蔽优先（本地可见性偏好，与关注正交）：被屏蔽成员从关注名单剔除——既不该计数，也不该占
+    // 解析名额；剔除后 ensureChannels 顺带清掉它们的缓存与未读，走的正是「取关清理」那条路径。
     const blockedIds = new Set(Database.instance().getMemberFlagIds('blocked'))
     const pocketIds = await getFollowedIds()
     if (revision !== accountRevision)
       return
     const localIds = Database.instance().getMemberFlagIds('followed')
     const followedIds = mergeFollowedIds(pocketIds, localIds, id => blockedIds.has(id)).ids
-    // 口袋关注与本地关注不是同一份名单：渲染层房间页按两者并集建，这里必须同口径，
-    // 否则只在本地关注的成员「房间页看得到、未读和小房间却永远没有」。
+    // 渲染层房间页按两者并集建，这里必须同口径，否则只在本地关注的成员「房间页看得到、
+    // 未读与小房间却永远没有」。
     const pocketSet = new Set(pocketIds)
     const localOnly = localIds.filter(id => !pocketSet.has(id) && !blockedIds.has(id))
     debug(
@@ -1128,8 +1038,7 @@ async function tick(): Promise<void> {
       return
     }
 
-    // 批量预览：一次请求覆盖全部关注房间，只为判断「哪个频道有新消息」。
-    // 首见（还没有触发锚）/ 身份键变化 / 上次 markRead 对齐失败 → 进本轮探测队列
+    // 批量预览只为判断「哪个频道有新消息」：首见（无触发锚）/ 身份键变化 → 进本轮探测队列
     const lastMessages = await getRoomLastMessages([...serverIds])
     if (revision !== accountRevision)
       return
@@ -1148,7 +1057,7 @@ async function tick(): Promise<void> {
         continue
       const seenKey = data.seenKeys[item.channelId]
       if (seenKey === undefined || seenKey !== msgKey) {
-        pending.set(item.channelId, { channelId: item.channelId, serverId, previewKey: msgKey })
+        pending.set(item.channelId, { channelId: item.channelId, serverId, previewKey: msgKey, previewTime: item.msgTime })
       }
     }
     // 对齐挂起的频道即使预览没回条也要探测（水位还欠着）
@@ -1157,12 +1066,11 @@ async function tick(): Promise<void> {
         continue
       const serverId = channelServer.get(channelId)
       if (serverId)
-        pending.set(channelId, { channelId, serverId, previewKey: '' })
+        pending.set(channelId, { channelId, serverId, previewKey: '', previewTime: 0 })
     }
 
-    // 补探：频道停更后预览键不再变化，触发锚与计数一起冻住，未读会永久挂在旧值上。
-    // 有未读又久未探测的一律重探一次——频道已无内容时这一探会把计数自然归零。
-    // 同时记下这些频道：停更的另一种成因是成员换了房，只有 server/jump 看得出来（见下）。
+    // 补探：频道停更后预览键不再变化，计数会冻在旧值上，有未读又久未探测的一律重探一次
+    // （频道已无内容时这一探会把计数归零）。同时记下这些频道——停更也可能是成员换房（见下）。
     const staleBefore = Date.now() - STALE_UNREAD_PROBE_MS
     const staleChannels: string[] = []
     for (const [channelId, entry] of Object.entries(data.unreadChannels)) {
@@ -1173,14 +1081,15 @@ async function tick(): Promise<void> {
       const serverId = channelServer.get(channelId)
       // previewKey 留空：补探不推进触发锚，只重算计数
       if (serverId) {
-        pending.set(channelId, { channelId, serverId, previewKey: '' })
+        pending.set(channelId, { channelId, serverId, previewKey: '', previewTime: 0 })
         staleChannels.push(channelId)
       }
     }
 
-    // 小房间降频：非小房间轮次把小房间从本轮探测队列里摘掉（大房间不受影响）。
-    // 摘掉的频道不推进 seenKey / lastProbeAt，留给下一个小房间轮次，新消息不会丢。
+    // 小房间降频：非小房间轮次把已探过的小房间从队列摘掉（不推进 seenKey，留给下一轮）
     const smallRound = probeRound % SMALL_PROBE_EVERY_ROUNDS === 0
+    // 本进程内的首轮（lastProbeAt 全空、轮转没有依据）：名额与并发放宽，一次拉够
+    const bootRound = probeRound === 0
     probeRound++
     const smallChannelIds = new Set(Object.values(data.smallChannels).map(channel => channel.channelId))
     // 从未探测过（刚发现）或已读对齐挂起（alignPending）的小房间不降频：都要尽快锚定 / 补对齐
@@ -1203,19 +1112,23 @@ async function tick(): Promise<void> {
         accessDeniedUntil.delete(channelId)
     }
 
+    const probeLimit = bootRound ? BOOT_MAX_MESSAGE_PROBES : MAX_MESSAGE_PROBES
     const probes = [...pending.values()]
-      .sort((a, b) => (lastProbeAt.get(a.channelId) ?? 0) - (lastProbeAt.get(b.channelId) ?? 0))
-      .slice(0, MAX_MESSAGE_PROBES)
+      // 首轮没有 lastProbeAt 可轮转：按预览时间从新到旧，先点亮房间里最上面那几行
+      .sort(bootRound
+        ? (a, b) => b.previewTime - a.previewTime
+        : (a, b) => (lastProbeAt.get(a.channelId) ?? 0) - (lastProbeAt.get(b.channelId) ?? 0))
+      .slice(0, probeLimit)
     if (pending.size > probes.length)
       debug('[pocket-unread] 本轮房间超出名额，顺延下一轮：', pending.size, '->', probes.length)
-    if (probes.length && await probeChannels(probes))
+    const probeConcurrency = bootRound ? BOOT_PROBE_CONCURRENCY : PROBE_CONCURRENCY
+    if (probes.length && await probeChannels(probes, probeConcurrency))
       dirty = true
     if (revision !== accountRevision)
       return
 
-    // 校对归属：旧频道只要还能读历史消息，探测就不会失败，失败自愈永远等不到。
-    // 补探本就是低频路径（多数轮次 0~1 个频道），一次 jump 换掉永久错挂的角标很划算。
-    // 必须排在 probe 之后：probe 会把旧频道重新写成「有未读」，校验晚一步才清得干净。
+    // 校对归属：旧频道只要还能读历史消息，探测就不会失败、失败自愈永远等不到。必须排在 probe
+    // 之后——probe 会把旧频道重新写成「有未读」，校验晚一步才清得干净。
     const staleToCheck = smallRound
       ? staleChannels
       : staleChannels.filter(channelId => !smallChannelIds.has(channelId))
@@ -1242,8 +1155,8 @@ async function tick(): Promise<void> {
     if (revision !== accountRevision)
       return
 
-    // 有效频道定期复核归属：成员换房后旧频道若没有未读，stale 补探永远轮不到它，缓存终生不校正。
-    // 每轮只复核最久未复核的几个，失败保留缓存并把 resolvedAt 顺延到 TTL 之后，不形成重试风暴。
+    // 有效频道定期复核：成员换房后旧频道若没有未读，补探永远轮不到它。每轮只复核最久未复核的
+    // 几个，失败保留缓存并把 resolvedAt 顺延，不形成重试风暴。
     const recheckBefore = Date.now() - CHANNEL_RECHECK_TTL
     const rechecks = Object.entries(data.channels)
       .filter(([, channel]) => !!channel.channelId && channel.resolvedAt <= recheckBefore)
@@ -1267,8 +1180,8 @@ async function tick(): Promise<void> {
     if (revision !== accountRevision)
       return
 
-    // 归属补全先于聚合：heal 处理 lastMsgList 里出现的未登记频道；discover 枚举频道列表，
-    // 补上「还没人说话、所以不在 lastMsgList 里」的新建小房间。两者都可能改变成员→频道归属
+    // 归属补全先于聚合：heal 处理 lastMsgList 里的未登记频道，discover 枚举频道列表补上
+    // 「还没人说话、不在 lastMsgList 里」的新建小房间。两者都可能改变成员→频道归属
     const healed = await healChannelOwners(lastMessages, new Set(channelOwner.keys()), followedIds)
     if (revision !== accountRevision)
       return
@@ -1281,6 +1194,26 @@ async function tick(): Promise<void> {
     if (revision !== accountRevision)
       return
 
+    // 首轮收尾：本轮才被发现 / 自愈出来的频道还没探过（小房间通常没有预览条目，触发锚永远等不到），
+    // 而下一轮探测要等满 POLL_MS。趁首轮名额宽裕一并锚定，否则「首次打开要等第二轮才数到小房间」。
+    if (bootRound) {
+      const knownAtStart = new Set(channelServer.keys())
+      const tail: ProbeCandidate[] = []
+      for (const channel of [...Object.values(data.channels), ...Object.values(data.smallChannels)]) {
+        if (!channel.channelId || knownAtStart.has(channel.channelId))
+          continue
+        const until = accessDeniedUntil.get(channel.channelId)
+        if (until !== undefined && until > Date.now())
+          continue
+        tail.push({ channelId: channel.channelId, serverId: channel.serverId, previewKey: '', previewTime: 0 })
+      }
+      debug('[pocket-unread] 首轮收尾探测新发现的频道', tail.length, '个')
+      if (tail.length && await probeChannels(tail.slice(0, BOOT_MAX_MESSAGE_PROBES), BOOT_PROBE_CONCURRENCY))
+        dirty = true
+      if (revision !== accountRevision)
+        return
+    }
+
     // 按成员聚合（大房间 + 小房间都记在成员头上）并与旧快照比对
     let unreadChanged = false
     const aggregated = aggregate()
@@ -1290,7 +1223,7 @@ async function tick(): Promise<void> {
     }
 
     // 未读累加也必须落盘：dirty 只覆盖频道解析/触发锚，不含计数路径，漏了会「重启丢未读」；
-    // 取关清理（unfollowChanged）同属「registry 结构变化」，一并落盘并广播
+    // 取关清理同属结构变化，一并落盘并广播
     if (dirty || unreadChanged || unfollowChanged)
       persist()
     const previewChanged = previewSignature(lastMessages) !== previewSignature(latestPreviews)
@@ -1329,11 +1262,9 @@ export function getState(): PocketUnreadBatch {
 }
 
 /**
- * 批量取成员房间频道（渲染层房间页首灌一次 IPC，替代逐成员 server/jump）：
- * 命中持久化缓存直接回，缺失/空占位过期的并发补解析并落盘。
- * 与检测轮共用 resolveMissingChannels，但**不做取关清理**（子集调用不得删他人缓存）。
- * 待解析全部失败**且**名单内没有任何有效频道才上抛（接口故障 ≠ 真的都没房间）；
- * token 失效原样上抛。
+ * 批量取成员房间频道（渲染层房间页首灌一次 IPC）：命中缓存直接回，缺失 / 空占位过期的并发补解析。
+ * 与检测轮共用 resolveMissingChannels，但**不做取关清理**（子集调用不得删他人缓存）。待解析全失败
+ * **且**名单内没有任何有效频道才上抛（接口故障 ≠ 真的都没房间）；token 失效原样上抛。
  */
 export async function getRoomChannelsBatch(userIds: number[]): Promise<Array<{ userId: number, channel: PocketRoomChannel }>> {
   const ids = [...new Set(userIds.filter(id => Number.isFinite(id) && id > 0))]
@@ -1354,9 +1285,8 @@ export async function getRoomChannelsBatch(userIds: number[]): Promise<Array<{ u
 }
 
 /**
- * 把某频道的已读水位推到「当下」：拉一页最新消息，取其中最新一条为水位。
- * 失败不回滚已清零的结果，改为挂起——下一轮检测先对齐水位再计数，
- * 免得刚读过的消息被当成未读复活（挂起期间该频道不计数，最多损失一轮的消息）。
+ * 把某频道的已读水位推到「当下」（拉一页最新消息取最新一条）。失败不回滚已清零的结果，改为挂起
+ * ——下一轮先对齐再计数，免得刚读过的消息被当未读复活（挂起期间不计数）。
  */
 async function alignReadMark(channel: StoredChannel): Promise<void> {
   const revision = accountRevision
@@ -1390,13 +1320,10 @@ async function alignReadMark(channel: StoredChannel): Promise<void> {
 }
 
 /**
- * 标记房间已读（target 指定大房间或小房间）：返回**清零前**的已读水位（分割线锚点），
- * 随后清零该频道并广播，水位推到「此刻」——下一轮数出的就是读了之后的新消息。
- * 截锚点与推水位同一次调用完成，调用方不必打两次 IPC（中间可能被并行清零推进）。
- * 大房间与小房间是两个独立频道、各有入口，进哪个清哪个；另一路按频道沿用。
- *
- * 不接收渲染层的消息键——那套 id 来自渲染层自己的分页列表，与检测侧水位不是同一次取数，
- * 混写会让已读复活。
+ * 标记房间已读（target 指定大房间或小房间）：返回**清零前**的已读水位（分割线锚点），再清零该频道、
+ * 把水位推到「此刻」并广播。截锚点与推水位同一次调用完成，调用方不必打两次 IPC。大小房间是独立
+ * 频道、各有入口，进哪个清哪个。不接收渲染层的消息键：那套 id 来自渲染层分页列表，与检测侧水位
+ * 不是同一次取数，混写会让已读复活。
  */
 export async function markRead(userId: number, target: 'room' | 'small' = 'room'): Promise<PocketRoomReadMark | null> {
   const data = store()
@@ -1411,13 +1338,12 @@ export async function markRead(userId: number, target: 'room' | 'small' = 'room'
   const prev: PocketRoomReadMark | null = mark ? { msgTime: mark.msgTime, msgIdServer: toMessageId(mark.msgIdServer) } : null
   if (!channelId)
     return prev
-  // 无论当前快照里是否已有未读，先递增世代号：若此刻正好有一轮 probeChannels 在途，
-  // 其基于旧水位算出的回包落地后应作废，避免刚标完已读又被旧探测复活
+  // 无论有无未读都先递增世代号：在途的 probeChannels 基于旧水位算出的回包须作废，避免已读复活
   markEpoch.set(channelId, (markEpoch.get(channelId) ?? 0) + 1)
   if (!entry)
     return prev
-  // 清零只抹掉目标通道的计数，另一路原样保留；清完立即重建快照并广播，
-  // 与渲染层的乐观清零值一致，避免「角标整块消失、对齐后小房间未读又冒回来」的闪烁
+  // 只抹目标通道的计数（另一路原样保留），清完立即重建快照并广播，与渲染层乐观清零值一致，
+  // 避免「角标整块消失、对齐后小房间未读又冒回来」的闪烁
   const hadUnread = (data.unreadChannels[channelId]?.count ?? 0) > 0
   delete data.unreadChannels[channelId]
   data.unread = aggregate()
@@ -1429,18 +1355,14 @@ export async function markRead(userId: number, target: 'room' | 'small' = 'room'
   return prev
 }
 
-/**
- * 成员当前的小房间（暗号频道）频道；null = 尚未发现。
- * 发现由 `discoverSmallChannels` 主动枚举成员 server 的频道完成（选成员时或检测轮触发）。
- */
+/** 成员当前的小房间频道；null = 尚未发现（由 discoverSmallChannels 枚举成员 server 发现） */
 export function getSmallChannel(userId: number): { serverId: string, channelId: string } | null {
   const channel = store().smallChannels[String(userId)]
   return channel?.channelId ? { serverId: channel.serverId, channelId: channel.channelId } : null
 }
 
 /**
- * 重新发现成员的小房间（渲染层选中成员 / 打开旧频道失败时调用）。
- * force=false 走 server 级间隔，反复选中同一成员不会反复打接口；
+ * 重新发现成员的小房间（选中成员 / 打开旧频道失败时调用）：force=false 走 server 级间隔；
  * force=true 用于频道刚失效——立刻枚举，不等检测轮。
  */
 export async function refreshSmallChannel(userId: number, force = false): Promise<{ serverId: string, channelId: string } | null> {
@@ -1462,11 +1384,7 @@ function clearChannelRuntimeState(channelId: string): void {
   markEpoch.delete(channelId)
 }
 
-/**
- * 作废成员的小房间归属（房主更新小房间后旧频道会失效）：
- * 清掉该频道的未读 / 水位 / 触发锚，并让下一轮检测立即重新枚举该 server；大房间不动。
- * 触发方有两处：检测轮探测到「频道不存在」，或渲染层打开该频道失败（IPC）。
- */
+/** 作废小房间归属：清该频道的未读 / 水位 / 触发锚，并让下一轮检测立即重枚举该 server（不占间隔） */
 export function invalidateSmallChannel(userId: number): void {
   const data = store()
   const key = String(userId)

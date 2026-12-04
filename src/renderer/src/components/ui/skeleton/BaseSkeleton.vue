@@ -1,16 +1,13 @@
 <script setup lang="ts">
-/**
- * 骨架基础块：统一波光动画与占位底色。
- * 页面只决定块的形状与尺寸，加载动效在这里收敛。
- */
+// 骨架基础块：统一波光动画与底色，页面只决定形状与尺寸。
 withDefaults(defineProps<{
   /** 固定高度，如 16px；媒体位建议用 aspectRatio */
   height?: string
-  /** 固定宽度，如 72%；不传时占满父级 */
+  /** 宽度（如 72%）；不传时占满父级 */
   width?: string
-  /** 媒体占位比例，如 1 或 16 / 9 */
+  /** 占位比例（如 1 或 16/9） */
   aspectRatio?: string
-  /** 圆角大小，默认与全局 radius-sm 一致 */
+  /** 圆角，缺省与全局 radius-sm 一致 */
   radius?: string
 }>(), {
   height: undefined,

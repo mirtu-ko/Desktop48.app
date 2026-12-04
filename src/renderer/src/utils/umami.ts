@@ -1,13 +1,12 @@
 // Umami 手动上报。
 //
 // 页面以 file:// 加载，自动采集会把本机安装路径当作 URL 上报，故统一由这里清洗后发送。
-// 计费口径：pageview、自定义事件、每条事件属性各算 1 条配额。
-// 因此不带数字 ID（撑爆维度）与恒定属性，高频事件只带低基数枚举 / 分桶。
-// 带名称（starName：房主名 / 成员名）的事件只此几类：player:error 与 live:stall 是低频排障；
-// danmaku:send 是「谁家弹幕有人发」的唯一业务维度（只出现在个人直播，公演没有可写通道）；
-// member:detail_open 用来看「谁被点开」；image:view 用来看「谁家的图被看」——
-// 名称即业务维度，故与 rooms:enter 的 starName 同口径。
-// rooms:enter 每日按房间去重，保留 starName 与 from（左列点击 / 深链）作为业务维度。
+// 计费口径：pageview、自定义事件、每条事件属性各算 1 条配额，因此不带数字 ID（撑爆维度）与
+// 恒定属性，高频事件只带低基数枚举 / 分桶。
+// 带 starName（房主名 / 成员名）的事件只有这几类，名称本身即业务维度：player:error 与 live:stall
+// 是低频排障；danmaku:send 是「谁家弹幕有人发」的唯一维度（只出现在个人直播，公演没有可写通道）；
+// member:detail_open 看「谁被点开」；image:view 看「谁家的图被看」。
+// rooms:enter 每日按房间去重，保留 starName 与 from（左列点击 / 深链）。
 import { debugLog } from '@renderer/utils/debug'
 
 interface UmamiTrackProps {
@@ -37,7 +36,6 @@ function isTrackingContext(): boolean {
   return typeof window !== 'undefined' && !!window.location
 }
 
-// URL 里只保留低基数、可读的枚举值；liveId / member 等 ID 会撑爆 Pages 维度
 const PAGE_QUERY_ALLOWLIST = ['kind']
 
 function sanitizePagePath(rawPath: string): string {
@@ -53,15 +51,13 @@ function sanitizePagePath(rawPath: string): string {
   return kept ? `${pathname}?${kept}` : pathname
 }
 
-/** 当前窗口的 hash 路由（不含 '#'） */
 function currentHashPath(): string {
   return sanitizePagePath(window.location.hash.slice(1) || '/')
 }
 
-/** 播放会话从未出画时的时长分桶：与「出画后不足 1 分钟」区分开 */
+/** 播放会话从未出画时的时长分桶：与「出画后不足 1 分钟」区分 */
 export const DURATION_BUCKET_FAILED = 'failed'
 
-/** 一条待发送的上报 */
 interface PendingPayload {
   name?: string
   data?: Record<string, string | number>
@@ -119,7 +115,7 @@ function enqueue(payload: PendingPayload): void {
   scheduleFlush()
 }
 
-/** 唯一出口：开发构建只打日志（确认埋点有没有触发），不发送；生产按脚本是否就绪发送或入队 */
+/** 唯一出口：开发构建只打日志，不发送；生产按脚本是否就绪发送或入队 */
 function dispatch(payload: PendingPayload): void {
   if (import.meta.env.DEV) {
     debugLog('umami', payload.name ?? 'pageview', payload.data ?? payload.url)
@@ -157,7 +153,6 @@ export function trackEvent(name: string, data?: Record<string, string | number>)
   })
 }
 
-/** 数量类属性只上报分桶：原始条数会随单次操作波动，分桶足够回答规模分布 */
 export function countBucket(count: number): string {
   // 0 单独成桶：批量保存可能一张都没成功，归到 '1' 会把空操作算成有结果
   if (!Number.isFinite(count) || count <= 0)

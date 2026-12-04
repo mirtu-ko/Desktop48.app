@@ -26,7 +26,7 @@ describe('classifyChannelGate（room/info 失败回包定性）', () => {
 
   it('码值兜底：2002 归 contribution（贡献与守护同码，分不出是哪一种）', () => {
     expect(classifyChannelGate({ status: 2002, message: '需要贡献' }).kind).toBe('contribution')
-    // 2003 照 2002 处理：两者都归 contribution，界面按「未通过准入」说话
+    // 2003 照 2002 处理：两者都归 contribution
     expect(classifyChannelGate({ status: 2003, message: '需要守护' }).kind).toBe('contribution')
   })
 

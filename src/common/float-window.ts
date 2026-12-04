@@ -39,7 +39,7 @@ export function floatBarHeight(windowWidth: number): number {
 
 /**
  * 视频元数据未就绪时的兜底宽高比（多数个人直播为竖屏）；
- * 电台窗（liveType===2）无视频轨、永不上报 aspect，恒用此比例，随工作区按比例缩放。
+ * 电台窗（liveType===2）无视频轨、永不上报 aspect，恒用此比例，建窗时按工作区比例算尺寸。
  */
 export const FLOAT_DEFAULT_ASPECT = 9 / 16
 
@@ -54,6 +54,14 @@ export function resolveInitialFloatAspect(source?: string): number {
 /** 窗口最小尺寸：再小控制条会挤爆，且比例内接需要有效输入 */
 export const FLOAT_MIN_WIDTH = 240
 export const FLOAT_MIN_HEIGHT = 160
+
+/**
+ * 同时打开的独立播放窗上限。
+ * 每个直播窗背后是一条 ffmpeg 转流 + 一条弹幕长连接 + 一个完整渲染进程，
+ * 转流进程不在 ffmpeg 任务池（MAX_CONCURRENT_FFMPEG_TASKS 只统计录制 / 下载）里，没有天然闸门。
+ * 6 路 1080p 已是普通机器的上限，再多只会互相拖累。
+ */
+export const MAX_FLOAT_WINDOWS = 6
 
 /** 在 box 内为给定宽高比内接出最大矩形（宽优先，超高再回缩），即窗口视频区尺寸 */
 export function fitAspectInBox(aspect: number, boxW: number, boxH: number): WindowSize {

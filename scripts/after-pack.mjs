@@ -11,12 +11,11 @@ const CROSTINI_CHECK = '[ -n "$SOMMELIER_VERSION" ] || [ -n "$SOMMELIER_VM_IDENT
  * 生成同名 shell 包装脚本。
  *
  * 参数必须在命令行上：Chromium 在 main 脚本执行前就解析完 ozone 后端，
- * `appendSwitch` / `relaunch` 都改不动它。
- *
- * `--no-sandbox` 同理必须在脚本里补：legacy AppImage 工具集的 AppRun 会无条件追加，
- * 但静态 runtime 工具集（toolsets.appimage >= 1.0.0）完全不加，而 Chrome 沙箱依赖
- * user namespace（Ubuntu 23.10+ 的 AppArmor 限制）、SUID helper 或无 SUID 挂载三种路径，
- * 构建期无法判定。这里按运行时探测结果决定，探测不到就退回无沙箱启动（可用性优先）。
+ * `appendSwitch` / `relaunch` 都改不动它。`--no-sandbox` 同理必须在脚本里补：
+ * legacy AppImage 工具集的 AppRun 会无条件追加，但静态 runtime 工具集
+ * （toolsets.appimage >= 1.0.0）完全不加，而 Chrome 沙箱依赖 user namespace
+ * （Ubuntu 23.10+ 的 AppArmor 限制）、SUID helper 或无 SUID 挂载三种路径，构建期无法判定。
+ * 这里按运行时探测结果决定，探测不到就退回无沙箱启动（可用性优先）。
  *
  * DESKTOP48_TEST_SANDBOX 仅供测试注入，产物运行时不会设置。
  */

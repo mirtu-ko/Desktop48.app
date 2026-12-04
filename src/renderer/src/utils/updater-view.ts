@@ -1,9 +1,7 @@
-/**
- * 更新界面的文案与按钮推导（纯函数）：主进程只管状态，说什么话由这里决定。
- */
+/** 更新界面的文案与按钮推导（纯函数）：主进程只管状态，说什么话由这里决定 */
 import type { UpdaterProgress, UpdaterState } from '@preload/ipc-contract'
 
-/** 官网下载页：manual 态的落地页，也是下载失败时的逃生门。 */
+/** 官网下载页：manual 态的落地页，也是下载失败时的逃生门 */
 export const DOWNLOAD_PAGE_URL = 'https://48.v2ing.com/'
 
 export interface UpdaterAction {
@@ -14,7 +12,6 @@ export interface UpdaterAction {
   loading?: boolean
 }
 
-/** 设置页「版本」行的一句话状态。 */
 export function describeUpdater(state: UpdaterState, now = Date.now()): string {
   const version = state.candidate?.version ?? state.currentVersion
 
@@ -40,7 +37,7 @@ export function describeUpdater(state: UpdaterState, now = Date.now()): string {
   }
 }
 
-/** 主按钮：每个阶段只一个主要动作，次要的「重新检查」由卡片自己加。 */
+/** 主按钮：每个阶段只一个主要动作，次要的「重新检查」由卡片自己加 */
 export function resolveUpdaterAction(state: UpdaterState): UpdaterAction {
   switch (state.phase) {
     case 'checking':
@@ -54,7 +51,7 @@ export function resolveUpdaterAction(state: UpdaterState): UpdaterAction {
     case 'available':
       return { label: '去下载', kind: 'open-page', url: state.candidate?.url ?? DOWNLOAD_PAGE_URL }
     case 'error':
-      // 自动下载失败多为网络抖动，「重试」比再查一次直接
+      // 自动下载失败多为网络抖动，直接「重试」比再查一次更对症
       return state.candidate?.delivery === 'in-app'
         ? { label: '重试下载', kind: 'download' }
         : { label: '重新检查', kind: 'check' }
@@ -75,7 +72,7 @@ export interface BannerContent {
   url?: string
 }
 
-/** 顶部横幅：主进程算出 notice 时才出现，一版一次。 */
+/** 顶部横幅：主进程算出 notice 时才出现，一版一次 */
 export function bannerContent(state: UpdaterState): BannerContent | null {
   const notice = state.notice
   if (!notice)
@@ -93,14 +90,13 @@ export function bannerContent(state: UpdaterState): BannerContent | null {
   }
 }
 
-/** 下载进度下方的「已传 / 总量 · 速率」。 */
+/** 下载进度下方的「已传 / 总量 · 速率」 */
 export function downloadSizeText(progress: UpdaterProgress | null): string {
   if (!progress || progress.total <= 0)
     return ''
   return `${formatBytes(progress.transferred)} / ${formatBytes(progress.total)} · ${formatBytes(progress.bytesPerSecond)}/s`
 }
 
-/** 字节数 → 人类可读。 */
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0)
     return '0 B'
@@ -110,7 +106,6 @@ export function formatBytes(bytes: number): string {
   return `${exponent === 0 || value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[exponent]}`
 }
 
-/** 上次检查的相对时间；没查过就不显示后缀。 */
 export function relativeCheckedAt(checkedAt: number | null, now = Date.now()): string {
   if (!checkedAt)
     return ''

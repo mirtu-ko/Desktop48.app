@@ -6,9 +6,8 @@ import { ElMessageBox } from 'element-plus'
 
 /**
  * 内容与可见性组：屏蔽成员名单。
- *
- * 名单是 stores/member-flags 的模块级共享状态（成员页也会改它），
- * 这里只做展示，并给出「清空」「去成员页操作」「解除单个屏蔽」三个出口。
+ * 名单是 stores/member-flags 的模块级共享状态（成员页也会改），
+ * 这里只做展示，并提供清空 / 去成员页 / 解除单个屏蔽三个出口。
  */
 const props = defineProps<{ blockedMembers: MemberFlag[] }>()
 const emit = defineEmits<{
@@ -114,6 +113,4 @@ async function onClear(): Promise<void> {
 }
 
 /* 屏蔽名单空态：样式见全局 .empty-hint */
-
-/* 权利声明：小字号次要色，低调呈现；两类声明做成响应式双栏卡片 */
 </style>

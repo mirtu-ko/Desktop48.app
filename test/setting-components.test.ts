@@ -2,14 +2,12 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 /**
- * 设置页拆分后的两条结构性约束，两者都真实踩过，且 typecheck 拦不住。
- *
- * 1. composable 返回的是普通对象，里面的 ref / computed **不会**被模板自动解包
- *    （只有 setup 顶层绑定才会）。所以必须整体解构到顶层 —— 一旦退回 `account.xxx`
- *    写法，就会出现：插值渲染 [object Object]、布尔位恒真（发送验证码按钮永久禁用）、
- *    `v-model` 直接把这个 ref 属性替换成裸值、响应式当场丢失。
- * 2. 跨分组共用的样式必须由**非 scoped** 的 style 块引入。写进 `<style scoped>` 会被
- *    Vue 给整块规则加上页面 data-v，子组件里的元素匹配不上 —— 标题行会退化成块级堆叠。
+ * 设置页拆分后的两条结构性约束（typecheck 拦不住）：
+ * 1. composable 返回普通对象，里面的 ref / computed 不会被模板自动解包（只有 setup 顶层绑定会），
+ *    必须整体解构到顶层——退回 `account.xxx` 会出现 [object Object]、布尔位恒真、v-model 把
+ *    ref 属性替换成裸值、响应式丢失。
+ * 2. 跨分组共用样式必须由非 scoped 的 style 块引入；写进 `<style scoped>` 会被加上页面 data-v，
+ *    子组件元素匹配不上，标题行退化成块级堆叠。
  */
 const SRC = new URL('../src/renderer/src/', import.meta.url)
 
@@ -18,9 +16,8 @@ function read(relativePath: string): string {
 }
 
 /**
- * 取 SFC 的模板段：必须按**最后一个** </template> 截断。
- * 模板里有 <template #header> 这类具名插槽，用第一个 </template> 会把扫描范围截在开头，
- * 后面的绑定全部漏检（这个坑让守卫测试一度形同虚设）。
+ * 取模板段：按**最后一个** </template> 截断。模板里有 <template #header> 具名插槽，
+ * 用第一个会把扫描截在开头，后面的绑定全部漏检（守卫测试曾因此形同虚设）。
  */
 function templateOf(source: string): string {
   const open = source.indexOf('<template>')
@@ -30,7 +27,7 @@ function templateOf(source: string): string {
   return source.slice(open + '<template>'.length, close)
 }
 
-/** composable 返回的成员里，哪些是 ref / computed（模板顶层绑定会自动解包它们） */
+/** composable 返回成员里哪些是 ref / computed（顶层绑定自动解包） */
 function refMembers(source: string): Set<string> {
   const names = new Set<string>()
   for (const match of source.matchAll(/const (\w+) = (?:ref|computed)(?:<[^>]*>)?\(/g))
@@ -101,7 +98,7 @@ describe('设置页共享样式：必须从非 scoped 块引入', () => {
 
   it('组间留白挂在结构关系上，而不是「第一个子元素」这类位置假设', () => {
     const scss = read('components/setting/setting-shared.scss')
-    // 分组由 5 个组件各自渲染：谁先谁后、前面有没有别的节点都不该影响首组贴顶
+    // 5 个组件各渲染一组：顺序与前后节点都不该影响首组贴顶
     expect(scss).toContain('.setting-card + .setting-group-label')
     expect(scss).not.toMatch(/:first-child/)
   })

@@ -1,9 +1,9 @@
 /**
- * 成员数据看板的统计口径（纯函数：无状态、无 IO，可脱离 Electron 直接单测）。
- * 页面只负责把结果铺成图表，分组 / 归一化 / 排序的规则全部收在这里。
+ * 成员数据看板的统计口径（纯函数：无状态、无 IO，可脱离 Electron 单测）。
+ * 页面只负责把结果铺成图表，分组 / 归一化 / 排序规则全在这里。
  *
- * 所有统计函数都要求传入「一人一条」的规范列表 —— 先过 canonicalMembers，
- * 否则兼任记录会把同一个人算两遍（成员库 tab 的原始列表含兼任镜像卡）。
+ * 所有统计函数都要求「一人一条」的规范列表 —— 先过 canonicalMembers，否则兼任记录
+ * 会把同一个人算两遍（成员库 tab 的原始列表含兼任镜像卡）。
  */
 import type { MemberDetail } from '@renderer/utils/member-merge'
 import Constants from '@renderer/utils/constants'
@@ -50,24 +50,19 @@ export interface StatsOverview {
 }
 
 /*
- * 两张纯数据表写成「空白分隔的字符串 + split」而不是数组字面量：
- * 本项目启用 antfu/consistent-list-newline，跨行数组会被强制一项一行，
- * 40 多个单字条目排成 40 多行会把文件的正文挤没；这里用空白分隔既过 lint 又能按地域/顺序分组。
+ * 两张纯数据表写成「空白分隔字符串 + split」而非数组字面量：antfu/consistent-list-newline 会
+ * 把跨行数组强制一项一行，40 多个单字条目会把文件正文挤没；空白分隔既过 lint 又能分组。
  */
 
 /** 12 星座的规范名（去「座」后缀）：用来过滤接口里混进来的脏值，保证星座图恒为 12 项之内 */
 const CONSTELLATIONS = '白羊 金牛 双子 巨蟹 狮子 处女 天秤 天蝎 射手 摩羯 水瓶 双鱼'.split(' ')
 
-/**
- * 星座别名 → 规范名：上游同时下发「摩羯座」与「魔羯座」两种写法，实为同一星座
- * （「摩羯」是 Capricornus 中文正名，「魔羯」是常见笔误）。
- */
+/** 星座别名 → 规范名：上游「摩羯座」「魔羯座」两种写法实为同一星座（后者是常见笔误） */
 const CONSTELLATION_ALIASES: Record<string, string> = { 魔羯: '摩羯' }
 
 /**
- * 省级行政区（含直辖市与特别行政区）。命中方式是在归一化后的字符串里找首个匹配项，
- * 所以「湖南 长沙」「湖南省长沙市」都会归到「湖南」，而「内蒙古」不会被更短的规则切碎。
- * 顺序按地域分组，也顺带保证多字项排在前面（includes 兜底时先命中更具体的名字）。
+ * 省级行政区（含直辖市与特别行政区）。在归一化字符串里找首个匹配项，故「湖南 长沙」
+ * 「湖南省长沙市」都归到「湖南」；顺序按地域分组，多字项在前，避免被更短的规则切碎。
  */
 const PROVINCES = `
 内蒙古 黑龙江 香港 澳门
@@ -108,14 +103,13 @@ export interface StatsScope {
 }
 
 /**
- * 「全部」范围的 key：直接沿用 Constants.GroupTabs 第一项的 key('0')。
- * groupId 是自增主键、从 1 起，'0' 不会与任何真实分团撞车，所以能安全地当哨兵值。
+ * 「全部」范围的 key：沿用 Constants.GroupTabs 第一项的 key('0')。groupId 自增从 1 起，
+ * '0' 不会与真实分团撞车，可安全当哨兵值。
  */
 export const STATS_ALL_SCOPE = '0'
 
 /**
- * 按范围筛成员：'0' / 空串表示全库，其余按 groupId 精确匹配。
- * 传进来的列表应已过 canonicalMembers —— 兼任镜像卡会被并进本人所属的分团，
+ * 按范围筛成员：'0' / 空串表示全库，其余按 groupId 精确匹配。入参应已过 canonicalMembers ——
  * 先筛后去重会让「本人算 A 团、兼任卡算 B 团」这类重复计数漏网。
  */
 export function scopeMembers(members: MemberDetail[], scope: string): MemberDetail[] {
@@ -124,10 +118,7 @@ export function scopeMembers(members: MemberDetail[], scope: string): MemberDeta
   return members.filter(member => String(member.groupId) === scope)
 }
 
-/**
- * 状态口径：`all` 含在团 / 暂休 / 退团，`active` 只看现役在团（口径见 statusMembers）。
- * 与「范围」是两个正交维度，可任意组合（「GNZ48 在团成员的血型分布」）。
- */
+/** 状态口径：`all` 含在团 / 暂休 / 退团，`active` 只看现役在团（口径见 statusMembers）；与范围正交，可任意组合 */
 export type StatsStatus = 'all' | 'active'
 
 export const STATS_STATUS_ALL: StatsStatus = 'all'
@@ -138,14 +129,11 @@ export const STATS_STATUS_OPTIONS: Array<{ key: StatsStatus, label: string, titl
 ]
 
 /**
- * 荣誉毕业生 / 明星殿堂：已毕业、升堂的成员，上游仍以 `status = 1`（在团）挂在名册上。
- *
- * 实测 42 人（SNH48 荣誉毕业生 27 + 明星殿堂 4、GNZ48 荣誉毕业生 11），**全部 status = 1**，
+ * 荣誉毕业生 / 明星殿堂：已毕业、升堂的成员，上游仍以 `status = 1` 挂在名册上（实测 42 人），
  * 于是「在团」口径会把她们一并算进去 —— 而她们早已不参加公演与总选。
  *
- * ⚠️ **判据只能落在 `teamName`**：成员树把 groupId 19（明星殿堂）别名归并进 SNH48，
- * 合并结果里没有任何成员的 `groupName` 是「明星殿堂」（实测 0 条），按团体名判一条都拦不住；
- * `MemberDetail` 也没有 teamId 字段，做不了「id + 名称」双判据（对比 member-exclude 的团体排除）。
+ * ⚠️ 判据只能落在 `teamName`：成员树把 groupId 19（明星殿堂）别名归并进 SNH48，合并结果里
+ * 没有任何成员的 `groupName` 是「明星殿堂」（实测 0 条），`MemberDetail` 也没有 teamId 可做双判据。
  */
 const HONORARY_TEAM_NAMES = ['荣誉毕业生', '明星殿堂']
 
@@ -157,11 +145,10 @@ export function isHonoraryMember(member: MemberDetail): boolean {
 /**
  * 按状态口径筛成员。
  *
- * **「在团」= 现役在团**：除 `status === 1` 外还要排掉荣誉毕业生 / 明星殿堂 ——
- * 她们在上游同样是 status = 1，但已不参加公演与总选，算进来会让在团人数虚高 42 人。
+ * 「在团」= 现役在团：除 `status === 1` 外还要排掉荣誉毕业生 / 明星殿堂 —— 她们同样是 status = 1，
+ * 但已不参加公演与总选，算进来会让在团人数虚高 42 人。
  *
- * **与 scopeMembers 一样，必须排在 canonicalMembers 之后**：
- * 兼任镜像卡的状态跟着本人走，先去重再筛才不会把同一个人数两遍。
+ * 与 scopeMembers 一样必须排在 canonicalMembers 之后：兼任镜像卡的状态跟着本人走。
  */
 export function statusMembers(members: MemberDetail[], status: StatsStatus): MemberDetail[] {
   if (status === STATS_STATUS_ALL)
@@ -204,9 +191,8 @@ export function constellationStats(members: MemberDetail[]): StatItem[] {
 }
 
 /**
- * 入团年份分布：按年份升序（时间轴读法，不按人数排）。
- * 复用 member-sort 的 joinTimeKey 拿到 YYYYMMDD，取其万位以上即年份；
- * 缺失或只有脏值时该成员不计入。
+ * 入团年份分布：按年份升序（时间轴读法，不按人数排）。用 member-sort 的 joinTimeKey 取 YYYYMMDD
+ * 的万位以上即年份；缺失或只有脏值时不计入。
  */
 export function joinYearStats(members: MemberDetail[]): StatItem[] {
   const years: string[] = []
@@ -267,9 +253,9 @@ export function periodOrder(name: string): number {
 }
 
 /**
- * 「团体 + 期数」按首个空白拆成两段；没有空白（如「四期生」）则整串当名称。
- * 用 search + slice 而不是 /^(\S+)\s+(.+)$/：那个正则的两个量词能吃同一批字符，
- * 会被 lint 的 regexp/no-super-linear-backtracking 判为可被恶意输入拖慢（成员库文本来自接口，不可信）。
+ * 「团体 + 期数」按首个空白拆两段；没有空白（如「四期生」）则整串当名称。
+ * 用 search + slice 而非 /^(\S+)\s+(.+)$/：该正则的两个量词能吃同一批字符，会被 lint 的
+ * regexp/no-super-linear-backtracking 判为可被恶意输入拖慢（成员库文本来自接口，不可信）。
  */
 export function parsePeriod(value: string | undefined): PeriodInfo {
   const raw = (value || '').trim()
@@ -283,13 +269,12 @@ export function parsePeriod(value: string | undefined): PeriodInfo {
 }
 
 /**
- * 期数分布。三个要点：
+ * 期数分布，三个要点：
  *
- * - **跨团范围保留团体前缀**（「SNH48 一期生」），单团范围内剥掉前缀只留「一期生」——
- *   各团的「一期生」是不同年代的不同批人，糊成一条会误导；但单团范围里前缀纯属重复信息。
- * - **按期数序号升序**（先按团体聚拢）：期数是时间轴，按人数排会把一期生和十六期生插在一起。
- * - **团体之间按人数降序**（人数相同时按团名）：跨团时十几二十条柱子，把主团排在最前面
- *   比按团名字母序排更符合阅读预期 —— 字母序会把 SNH48 沉到最底下。
+ * - 跨团范围保留团体前缀（「SNH48 一期生」），单团范围剥掉：各团「一期生」是不同年代的人，
+ *   糊成一条会误导；单团里前缀纯属重复信息。
+ * - 按期数序号升序（先按团体聚拢）：期数是时间轴，按人数排会把一期生和十六期生插在一起。
+ * - 团体之间按人数降序：跨团十几二十条柱子时把主团排最前，比字母序更符合阅读预期。
  */
 export function periodStats(members: MemberDetail[]): StatItem[] {
   const parsed = members.map(member => parsePeriod(member.periodName))
@@ -312,7 +297,7 @@ export function periodStats(members: MemberDetail[]): StatItem[] {
     merged.set(label, { label, group: item.group, order: item.order, count: 1 })
   }
 
-  // 团名 → 名次。没有团体前缀的条目拿不到名次（-1），排在最前，与单团范围的旧行为一致。
+  // 团名 → 名次。没有团体前缀的条目拿不到名次（-1），排在最前
   const groupRank = new Map<string, number>()
   ;[...groupSize.keys()]
     .sort((a, b) => (groupSize.get(b) ?? 0) - (groupSize.get(a) ?? 0) || a.localeCompare(b))
@@ -357,8 +342,7 @@ export function bloodTypeStats(members: MemberDetail[]): StatItem[] {
 }
 
 /**
- * 生日月份分布：1-12 月全列，无人过生日的月份也留一条空条 ——
- * 日历读法要的正是「哪个月空着」。单团范围常有空月，跨团基本填满。
+ * 生日月份分布：1-12 月全列，无人过生日的月份也留空条 —— 日历读法要的正是「哪个月空着」。
  */
 export function birthMonthStats(members: MemberDetail[]): StatItem[] {
   const months = countBy(
@@ -374,14 +358,12 @@ export function birthMonthStats(members: MemberDetail[]): StatItem[] {
 }
 
 /**
- * 出生地 → 省级行政区。三步：
+ * 出生地 → 省级行政区，三步：
  *
- * 1. **归一**：去掉空白与分隔符，并剥掉开头的「中国」/「中华人民共和国」——
- *    上游大量使用「中国 四川」这种写法（实测占多数），还有「中国成都」。
- * 2. **匹配省份表**（先 startsWith 再 includes），命中即归到该省。
- * 3. **认不出时只在它像地名时才保留原文**（2-4 个纯汉字，如「成都」「温州」），否则判为无效。
- *    上游用 `-` 当占位符（实测 37 人），还有「滢112」这种脏值 ——
- *    放行它们会在图表里长出一根叫「-」的柱子。
+ * 1. 归一：去掉空白与分隔符，剥掉开头的「中国」/「中华人民共和国」（上游大量「中国 四川」）。
+ * 2. 匹配省份表（先 startsWith 再 includes），命中即归到该省。
+ * 3. 认不出时只在它像地名时（2-4 个纯汉字，如「成都」）保留原文，否则判无效 ——
+ *    上游用 `-` 当占位符（实测 37 人），还有「滢112」这类脏值，放行会在图里长出一根叫「-」的柱子。
  */
 export function birthplaceRegion(value: string | undefined): string {
   const raw = (value || '')
@@ -402,10 +384,8 @@ export function birthplaceRegion(value: string | undefined): string {
 /**
  * 出生地分布：按人数降序，可选截断到前 limit 个省级行政区。
  *
- * **默认不截断**。早先固定取 TOP8，但条形图的「合计」只能加总传进来的条目 ——
- * 榜内 8 条加起来是 480 人，而实际有籍贯的是 862 人，等于把 862 显示成 480；
- * 百分比也跟着按榜内算（四川 23% 而非真实的 13%）。要看榜单就由调用方显式传 limit，
- * 并把「合计」理解为榜内之和。
+ * 默认不截断：条形图的「合计」只能加总传进来的条目，固定取 TOP8 会把 862 人显示成 480，
+ * 百分比也按榜内算（四川 23% 而非真实的 13%）。要榜单就由调用方显式传 limit。
  */
 export function birthplaceStats(members: MemberDetail[], limit?: number): StatItem[] {
   const regions = members.map(member => birthplaceRegion(member.birthplace)).filter(Boolean)
@@ -449,11 +429,10 @@ const HEIGHT_BUCKETS: Array<{ label: string, min: number, max: number }> = [
 ]
 
 /**
- * 身高分布：按 5cm 分档，档位从矮到高（身体数据的读法是数轴，不按人数排）。
+ * 身高分布：按 5cm 分档，档位从矮到高（身体数据是数轴，不按人数排）。
  *
- * **空档不渲染** —— 与生日月份刻意保留 0 人月份不同：月份是固定 12 格的日历，
- * 「哪个月空着」本身是信息；身高档位是连续量的任意切分，尾部的空档只说明数据范围到此为止，
- * 摆一根 0 人的柱子在图上只是噪音（实测最高 176，`180 以上` 恒为空）。
+ * 空档不渲染 —— 与生日月份保留 0 人月份不同：月份是固定 12 格的日历，「哪个月空着」本身是信息；
+ * 身高档位是连续量的任意切分，尾部空档只说明数据范围到此为止（实测最高 176，`180 以上` 恒空）。
  */
 export function heightBucketStats(members: MemberDetail[]): StatItem[] {
   const heights = members.map(member => parseHeight(member.height)).filter(height => height > 0)
@@ -468,10 +447,9 @@ export function heightBucketStats(members: MemberDetail[]): StatItem[] {
 /**
  * 概览数字：总数 / 三态人数 + 荣誉毕业 / 在团队伍数 / 平均身高。
  *
- * ⚠️ **`active` 与 `honorary` 必须成对看**：二者都取自 `status === 1` 的人，
- * `active` 排掉荣誉毕业生 / 明星殿堂后，把它们**单列**进 `honorary` —— 于是
- * `total = active + hiatus + left + honorary` 仍然成立，磁贴相加不会凭空少掉一块。
- * 若只是把 42 人从 `active` 里抹掉而不单列，它们在四个桶里就哪都不算了。
+ * ⚠️ `active` 与 `honorary` 必须成对看：二者都取自 `status === 1`，`active` 排掉荣誉毕业生后
+ * 把它们单列进 `honorary`，于是 `total = active + hiatus + left + honorary` 仍成立；
+ * 若只是把 42 人从 `active` 抹掉而不单列，它们在四个桶里就哪都不算了。
  */
 export function statsOverview(members: MemberDetail[]): StatsOverview {
   const countStatus = (status: number) => members.filter(member => member.status === status).length
@@ -487,8 +465,7 @@ export function statsOverview(members: MemberDetail[]): StatsOverview {
   // 平均身高与 heightRanking 同口径：只认 100-250 区间内的有效值
   const heights = members.map(member => parseHeight(member.height)).filter(height => height > 0)
 
-  // 荣誉毕业 = 「status 为在团」减去「现役在团」。写成减法而不是再 filter 一遍，
-  // 是为了让 total = active + hiatus + left + honorary 这条恒等式由构造方式保证，不靠两处口径对齐。
+  // 荣誉毕业 = 「status 为在团」减去「现役在团」：写成减法让 total = active + hiatus + left + honorary 由构造保证
   const activeByStatus = countStatus(Constants.MemberStatus.Active)
 
   return {

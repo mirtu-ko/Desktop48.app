@@ -1,13 +1,11 @@
 /**
- * 更新状态机（UpdaterEngine）的行为。
- *
- * 被测模块只依赖三样外部东西：electron 的 app（取版本号）、IPC 广播、更新后端。
- * 三者全部替身化——这里验证的是「状态怎么走」，不碰真实网络、也不写真实磁盘。
+ * 更新状态机（UpdaterEngine）：只依赖 app.getVersion、IPC 广播、更新后端三样，
+ * 三者全部替身化——验证「状态怎么走」，不碰真实网络、不写真实磁盘。
  */
 import type { UpdateCandidate, UpdaterBackend, UpdaterMemory } from '../src/main/updater/types'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-// app.getVersion 是状态的 currentVersion 来源；其余 Electron 能力用不到
+// app.getVersion 提供 currentVersion；其余 Electron 能力用不到
 vi.mock('electron', () => ({ app: { getVersion: () => '1.0.0', isPackaged: true } }))
 
 // 广播是副作用:收成 spy,顺带验证状态确实发出去了
@@ -58,7 +56,7 @@ function createBackend(overrides: Partial<UpdaterBackend> = {}): UpdaterBackend 
   }
 }
 
-/** 把「检查 → 自动下载」推到底（download 是 fire-and-forget 起的） */
+/** 把「检查 → 自动下载」推到底（download 是 fire-and-forget） */
 async function settle(engine: InstanceType<typeof UpdaterEngine>): Promise<void> {
   await engine.download()
 }
@@ -106,7 +104,7 @@ describe('updaterEngine 检查', () => {
     const engine = new UpdaterEngine({ backend, memory: memory.store })
 
     const state = await engine.check()
-    // 检查返回时已经在下载（不经过 available，用户不需要先点一次）
+    // 检查返回时已在下载，不经过 available
     expect(state.phase).toBe('downloading')
     expect(state.notice).toBeNull()
 

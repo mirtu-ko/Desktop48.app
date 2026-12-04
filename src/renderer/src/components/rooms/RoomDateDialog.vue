@@ -55,7 +55,6 @@ const scopeLabel = computed(() => props.scope === 'member' ? '只看房主' : '�
 const fromJoin = computed(() => props.archiveStart !== ROOM_ARCHIVE_START)
 const archiveHint = computed(() => `可查 ${props.archiveStart} 起`)
 const archiveReason = computed(() => fromJoin.value ? '入团日' : '更早已归档')
-/** 空态把起点原因展开成一句，日期条上已标出日期与来源 */
 const emptyHint = computed(() => fromJoin.value
   ? '入团前没有房间消息，更早的日期不可选'
   : '更早的消息已归档，不可查询')
@@ -65,14 +64,14 @@ const fallbackDate = computed(() => {
 })
 const imageUrls = computed(() => messages.value.filter(item => item.imageUrl).map(item => item.imageUrl))
 
-/** 与 imageUrls 严格同序：预览左右切换后按 activeIndex 取当前这张的命名元数据 */
+/** 与 imageUrls 严格同序：预览左右切换后按 activeIndex 取命名元数据 */
 const imageMetas = computed(() =>
   messages.value
     .filter(item => item.imageUrl)
     .map(item => ({ nickname: item.nick, timestamp: item.msgTime })),
 )
 
-/** 空态主文案：没有可查频道时优先说明原因，避免「请选择日期」把用户引到无效操作上 */
+/** 空态主文案：没有可查频道时优先说明原因，别把用户引到无效操作上 */
 const emptyText = computed(() => {
   if (loading.value)
     return '正在加载该日期附近的消息…'
@@ -105,7 +104,7 @@ function normalizeViews(raw: unknown[]): PocketRoomMessageView[] {
     : views
 }
 
-/** 按指定日期重新跳一页（整页替换）；date 显式传入，不依赖 v-model 的更新时序 */
+/** 按指定日期重新跳一页（整页替换）；date 显式传入，不依赖 v-model 时序 */
 async function jump(date: Date = selectedDate.value): Promise<void> {
   if (!isRoomDateQueryable(date, Date.now(), props.archiveStart))
     return
@@ -374,7 +373,6 @@ watch(
 </template>
 
 <style scoped lang="scss">
-/* 卡片主题青与关闭钮沿用精华弹层口径 */
 .date-card {
   --accent: var(--color-rooms);
   --detail-close-bg: color-mix(in srgb, var(--el-text-color-primary) 8%, transparent);
@@ -387,7 +385,6 @@ watch(
   color: var(--el-text-color-placeholder);
 }
 
-/* 日期条：选择器在左，口径与条数靠右，固定在标题头与列表之间 */
 .date-bar {
   flex: none;
   display: flex;
@@ -408,7 +405,6 @@ watch(
   white-space: nowrap;
 }
 
-/* 起点来源做成小标签：让「为什么只能查到这里」在日期条上一眼可见 */
 .date-reason {
   flex: none;
   padding: 1px 6px;
@@ -423,7 +419,6 @@ watch(
   font-variant-numeric: tabular-nums;
 }
 
-/* 回落 / 错误提示：同一条浅底横幅，错误态换语义色 */
 .date-notice {
   flex: none;
   display: flex;
@@ -585,7 +580,6 @@ watch(
   color: var(--el-text-color-placeholder);
 }
 
-/* 上翻入口随消息流一起滚：滚到顶部才看得见，不占固定栏 */
 .date-more {
   display: flex;
   align-items: center;

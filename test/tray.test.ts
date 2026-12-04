@@ -1,4 +1,4 @@
-/** 托盘 / 菜单栏（main/tray.ts）契约单测：平台闸门、模板图、未读房间菜单 */
+/** main/tray.ts 契约单测：平台闸门、模板图、未读房间菜单 */
 
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -29,7 +29,7 @@ const { trayInstances, images, templates } = vi.hoisted(() => ({
   templates: [] as MenuItemMock[][],
 }))
 
-// vi.mock 会被 vitest 提升到所有 import 之前，故静态 import 可放在其上方
+// vi.mock 会被提升到 import 之前，静态 import 可放上方
 vi.mock('electron', () => ({
   app: { quit: vi.fn() },
   Menu: {
@@ -38,7 +38,7 @@ vi.mock('electron', () => ({
       return { menu: true }
     }),
   },
-  // 必须用函数表达式而非箭头函数：`new Tray(...)` 要求可构造
+  // 不能用箭头函数：`new Tray(...)` 要求可构造
   // eslint-disable-next-line prefer-arrow-callback
   Tray: vi.fn(function TrayCtorMock() {
     const instance: TrayMock = {
@@ -83,7 +83,7 @@ const ICON = '/fake/trayTemplate.png'
 const UNREAD = '/fake/trayUnread.png'
 const MAC_ICONS = { icon: ICON, unread: UNREAD }
 
-/** 造未读房间；默认按 userId 递增给 latestTime，顺序即传入顺序 */
+/** 造未读房间：userId 递增、latestTime 递减，顺序即传入顺序 */
 function rooms(count: number) {
   return Array.from({ length: count }, (_, i) => ({
     userId: i + 1,
@@ -153,7 +153,7 @@ describe('tray / 菜单栏', () => {
     expect(images[0]?.setTemplateImage).toHaveBeenCalledWith(true)
 
     const tray = trayInstances[0] as TrayMock
-    // 不挂常驻菜单：设置后系统会把左右键都接管成弹菜单，右键就分不出来
+    // 不挂常驻菜单：系统会把左右键都接管成弹菜单，右键就分不出来
     expect(tray.setContextMenu).not.toHaveBeenCalled()
     expect(tray.setIgnoreDoubleClickEvents).toHaveBeenCalledWith(true)
 
@@ -207,7 +207,7 @@ describe('tray / 菜单栏', () => {
       'separator',
       '退出 Desktop48',
     ])
-    // 「更多」是悬停展开的二级菜单，只补顶层没列到的房间，不重复前 4 个
+    // 「更多」二级菜单只补顶层没列到的房间
     const more = menu.find(item => item.label === '更多')
     expect(labels(more?.submenu ?? [])).toEqual(['成员5（5）', '成员6（6）'])
 
@@ -215,7 +215,7 @@ describe('tray / 菜单栏', () => {
     expect(openRoom).toHaveBeenCalledWith(2)
     more?.submenu?.[1]?.click?.()
     expect(openRoom).toHaveBeenLastCalledWith(6)
-    // 顶层房间项不超过 4 个（label 里带「（」的即房间项）
+    // 顶层房间项不超过 4 个（带「（」的即房间项）
     expect(menu.filter(item => item.label?.includes('（'))).toHaveLength(5) // 含「未读消息（21）」
     // 恰好 5 个时「更多」只补第 5 个
     setTrayUnread(rooms(5))

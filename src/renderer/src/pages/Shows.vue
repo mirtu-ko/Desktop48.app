@@ -112,7 +112,7 @@ onMounted(async () => {
   await loadFirstScreen()
 })
 
-/** 刷新/切换团体共用：重置两份列表的翻页游标后重新拉取，并回到列表顶部 */
+/** 刷新/切换团体：重置两份游标后重拉，回顶在 loadFirstScreen 内 */
 async function reload() {
   resetShows()
   resetHistory()
@@ -121,10 +121,8 @@ async function reload() {
 
 const refresh = reload
 
-/** 切换团体：重置分页后重新拉取该团体公演 */
 watch(groupId, reload)
 
-/** 分组：当日开演 → “即将开始”，其余 → “最近公演” */
 const todayShows = computed(() => showList.value.filter(show => isTodayShow(show)))
 const recentShows = computed(() => showList.value.filter(show => !isTodayShow(show)))
 

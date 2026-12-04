@@ -1,9 +1,6 @@
 /**
  * 剪贴板写入（utils/clipboard.ts）：主路径 navigator.clipboard、
  * 权限被拒 / 环境不支持时退回 textarea + execCommand。
- *
- * 测试环境是 node（无 DOM），document / navigator 全部用桩：
- * 断言的重点不是「真的复制成功」，而是「失败时是否退回」与「是否静默吞掉异常」。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { copyText } from '../src/renderer/src/utils/clipboard'

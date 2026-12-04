@@ -3,7 +3,7 @@ import { Document } from '@element-plus/icons-vue'
 import { friendLinks, linkHost, referenceProjects } from '@renderer/data/setting-links'
 
 /**
- * 关于组：低频静态内容默认折叠，展开后按「相关链接 / 权利声明 / 致谢」三段呈现。
+ * 关于组：相关链接 / 权利声明 / 致谢三段，静态内容。
  * 链接与致谢清单在 data/setting-links.ts，改链接不用碰模板。
  */
 
@@ -109,8 +109,7 @@ function hideLogo(event: Event) {
 </template>
 
 <style scoped lang="scss">
-/* 关于组：低频静态内容默认折叠；原生 details 免维护一份展开状态。
-   折叠头部的骨架（图标磁贴尺寸、虚线分隔）由 setting-shared 的 .row-icon / .row-body 提供 */
+/* 原生 details 免维护展开状态；骨架由 setting-shared 的 .row-icon / .row-body 提供 */
 .setting-about-summary {
   display: flex;
   align-items: center;
@@ -262,7 +261,7 @@ function hideLogo(event: Event) {
     }
   }
 
-  /* 主题色首字磁贴：渐变骨架见全局 .icon-tile；logo 加载失败 / 无 logo 时兜底展示 */
+  /* 首字磁贴：渐变骨架见全局 .icon-tile；无 logo / 加载失败时兜底 */
   .link-logo {
     position: relative;
     display: flex;
@@ -280,7 +279,7 @@ function hideLogo(event: Event) {
       white-space: nowrap;
     }
 
-    /* 内联品牌图标：白色剪影叠在主题色磁贴上，自带轻微投影更像官方 logo */
+    /* 内联品牌图标：白色剪影叠主题色磁贴，自带投影更像官方 logo */
     .link-glyph {
       width: 22px;
       height: 22px;
@@ -318,7 +317,7 @@ function hideLogo(event: Event) {
   }
 }
 
-/* 参考项目致谢：轻量文字卡，避免和右侧声明区抢视觉 */
+/* 致谢：轻量文字卡，避免和右侧声明区抢视觉 */
 .credits-grid {
   display: grid;
   gap: 10px;

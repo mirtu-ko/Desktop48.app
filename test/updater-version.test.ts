@@ -2,9 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { isNewerVersion } from '../src/main/updater-version'
 
 /**
- * macOS 手动检查的版本判定（main/updater-version.ts）。
- * 必须与 electron-updater 的 semver 同口径：否则同一台机器上
- * Windows 会提示升级、macOS 却显示「已是最新」。
+ * macOS 手动检查的版本判定（main/updater-version.ts）。必须与 electron-updater 的 semver 同口径，
+ * 否则同一台机器上 Windows 提示升级、macOS 却显示「已是最新」。
  */
 describe('isNewerVersion（更新版本比较）', () => {
   it('正式版大于同号 prerelease', () => {

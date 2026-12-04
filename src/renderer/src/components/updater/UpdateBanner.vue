@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 顶部更新横幅：只在主进程算出 notice 时出现（一版一次）。
+ * 顶部更新横幅：只在主进程算出 notice 时出现（「稍后」后同一版本不再提示）。
  * 常驻状态在设置页版本行，这里只在需要用户动手时出现。
  */
 import { Download } from '@element-plus/icons-vue'

@@ -14,7 +14,7 @@ import {
 
 /**
  * 直播双源弹幕会话层（bilibili/danmaku-session.ts & pocket48/pocket-danmaku.ts）：
- * 聚焦订阅者 destroyed 监听摘除、并发握手防重连覆盖与会话清理边界。
+ * 覆盖 destroyed 监听摘除、并发握手复用会话与清理边界。
  */
 
 const { wsMock, nimMock, authMock, sendMock } = vi.hoisted(() => ({
@@ -115,7 +115,7 @@ vi.mock('../src/main/pocket48/pocket-auth', () => ({
 }))
 
 vi.mock('../src/main/pocket48/client-profile', () => ({
-  nimIdentity: () => ({ sdkVersion: 92110, packageName: 'com.seine48.app' }),
+  nimIdentity: () => ({ sdkVersion: 92012, packageName: 'com.pocket.snh48.activity' }),
   POCKET_CLIENT: { appInfo: () => ({}) },
   pocketDeviceId: () => 'dev-1',
 }))
@@ -302,7 +302,6 @@ describe('pocket48/pocket-danmaku', () => {
     await vi.waitFor(() => expect(sender.listenerCount()).toBe(0))
     expect(nimMock.instances[0].destroyCalls).toBe(1)
 
-    // 同窗口重试会新建会话；旧监听已摘，只挂新会话这一个
     nimMock.connectImpl = null
     expect(await handlePocketDanmakuStart('10086', 'live-1', sender)).toBe(true)
     expect(nimMock.instances).toHaveLength(2)

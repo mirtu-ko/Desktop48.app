@@ -1,6 +1,5 @@
 /**
- * 人数 / 人气格式化（官方 App formatViewNum 同款）：
- * <10000 原样输出；≥10000 归一为 X.YW（小数位末尾的 .0 去掉）。
+ * 人数 / 人气格式化：<10000 原样输出；≥10000 归一为 X.YW（小数位末尾的 .0 去掉）。
  * 直播卡片、播放器在线人数、累计礼物流水共用。
  */
 export function formatViewNum(value: number): string {

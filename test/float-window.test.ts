@@ -7,17 +7,14 @@ const HD = { x: 0, y: 0, width: 1920, height: 1080 }
 
 describe('fitAspectInBox', () => {
   it('宽屏比例受宽度约束时贴满宽度', () => {
-    // 16:9 视频放进 800x450：800/1.7778 = 450，恰好铺满
     expect(fitAspectInBox(16 / 9, 800, 450)).toEqual({ w: 800, h: 450 })
   })
 
   it('竖屏比例受高度约束时贴满高度', () => {
-    // 0.5（竖向）放进 800x450：w=800 → h=1600 超出 → h=450, w=225
     expect(fitAspectInBox(0.5, 800, 450)).toEqual({ w: 225, h: 450 })
   })
 
   it('结果四舍五入到整数像素', () => {
-    // 100/1.7778 = 56.25 → 56
     expect(fitAspectInBox(16 / 9, 100, 100)).toEqual({ w: 100, h: 56 })
   })
 })
@@ -29,12 +26,12 @@ describe('computeInitialWindowSize', () => {
   })
 
   it('竖屏视频：受高度比例约束，回缩宽度以贴合 70% 高度上限', () => {
-    // maxW = 864，但 9:16 下高度会到 1536 > 1080*0.7-31 = 725 → 回缩到 408x725
+    // maxW = 864，9:16 下高度会到 1536 > 1080*0.7-31 = 725 → 回缩到 408x725
     expect(computeInitialWindowSize(9 / 16, HD)).toEqual({ w: 408, h: 725 + floatBarHeight(408) })
   })
 
   it('横屏视频不会被竖屏兜底比例压成窄窗', () => {
-    // 回归：兜底 9:16 的宽度是 405，真实 16:9 若只保宽度就会得到 405x264 的小窗
+    // 回归：只按兜底 9:16 的窄宽反推 16:9，会把横屏压成远窄于 864 的小窗
     const portrait = computeInitialWindowSize(9 / 16, HD)
     const landscape = computeInitialWindowSize(16 / 9, HD)
     expect(portrait.w).toBe(408)
@@ -78,24 +75,23 @@ describe('computeInitialWindowSize', () => {
   })
 
   it('下限只抬小屏，大屏仍按工作区比例', () => {
-    // 1920 上竖屏 405 / 横屏 864，均高于下限，数值不受两个常量影响
+    // 1920 上竖屏 408 / 横屏 864，均高于下限，不受两个常量影响
     expect(computeInitialWindowSize(9 / 16, HD).w).toBe(408)
     expect(computeInitialWindowSize(16 / 9, HD).w).toBe(864)
   })
 
   it('工作区装不下下限时按可容纳范围回缩', () => {
-    // 800x480：竖屏撑到下限需要更高，只留得下 480-30-48=402 → 高度封顶、宽度退回最小尺寸
+    // 800x480：撑到下限需要更高，只留得下 480-30-48=402 → 高度封顶、宽度退回最小
     const tiny = { x: 0, y: 0, width: 800, height: 480 }
     const portrait = computeInitialWindowSize(9 / 16, tiny)
     expect(portrait.h).toBe(402 + floatBarHeight(FLOAT_MIN_WIDTH))
     expect(portrait.w).toBe(FLOAT_MIN_WIDTH)
-    // 含 32px 边距也不出工作区
     expect(portrait.h + 32).toBeLessThanOrEqual(tiny.height)
   })
 
   it('分辨率翻倍时窗口同步翻倍，占屏比保持一致', () => {
     const uhd = computeInitialWindowSize(9 / 16, { x: 0, y: 0, width: 3840, height: 2160 })
-    // 视频区 1477 + 栏高 35，正好是 HD 竖屏（725 + 31）的两倍
+    // 视频区 1477 + 栏高 35 = HD 竖屏（725 + 31）的两倍
     expect(uhd.h).toBe(2 * 756)
     // 宽度取整会带来零点几个百分点的偏差，占屏比应当基本重合
     const hdRatio = 405 / HD.width
@@ -214,7 +210,6 @@ describe('decideAutoFit', () => {
 })
 
 describe('resolveFloatWindowPosition', () => {
-  // 1080p 上 16:9 视频窗的初始尺寸（864x486 + 36 标题栏）
   const size = { w: 864, h: 522 }
   const first = resolveFloatWindowPosition(HD, size, 0)
 

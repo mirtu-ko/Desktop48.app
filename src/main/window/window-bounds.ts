@@ -1,4 +1,4 @@
-/** 主窗口几何：基准 1400×900，按工作区等比放大、夹住小屏长宽比、居中，显示器变化后收回可见区。 */
+/** 主窗口几何：基准 1400×900，按工作区等比放大、夹住小屏长宽比、居中，显示器变化后收回。 */
 
 export interface WorkAreaSize {
   width: number
@@ -30,19 +30,19 @@ export const WINDOW_PREFERRED: WindowSizeSpec = {
   minHeight: 560,
 }
 
-/** 大屏放大判定：窗口最多占工作区任一轴的 65%，两轴各自换算倍率后取小者 */
+/** 大屏放大判定：最多占工作区任一轴 65%，两轴倍率取小 */
 export const WIDE_SCREEN_RATIO = 0.65
 
-/** 相对基准尺寸的最大放大倍率；宽高共用同一倍率，保持基准长宽比 */
+/** 相对基准的最大放大倍率；宽高共用倍率，保持长宽比 */
 export const WIDE_SCREEN_MAX_SCALE = 1.2
 
-/** 窗口四边与工作区之间的留白 */
+/** 四边与工作区的留白 */
 export const WINDOW_EDGE_GAP = 32
 
-/** 高度被工作区压低时，窗口宽不超过这个长宽比；宽屏按比例放大的尺寸不受约束 */
+/** 高度被压低时宽不超过此比例；按比例放大的宽屏不受约束 */
 export const WINDOW_MAX_ASPECT = 1.7
 
-/** 单边收敛：按工作区放大（倍率封顶）→ 让出留白 → 夹到 [下限, 工作区]；工作区小于下限时放弃留白 */
+/** 单边收敛：放大（封顶）→ 留白 → 夹到 [下限, 工作区]；工作区小于下限时放弃留白 */
 function fitEdge(area: number, preferred: number, min: number): number {
   const threshold = preferred / WIDE_SCREEN_RATIO
   const scale = Math.min(WIDE_SCREEN_MAX_SCALE, area / threshold)
@@ -51,7 +51,7 @@ function fitEdge(area: number, preferred: number, min: number): number {
   return Math.min(wanted, Math.min(area, Math.max(withGap, min)))
 }
 
-/** 大屏等比放大：两轴倍率取小者并封顶，宽高共用，长宽比恒为基准；未超过基准时返回 null 交给收敛路径 */
+/** 大屏等比放大：两轴倍率取小并封顶，长宽比恒为基准；未超基准返回 null */
 function fitWideScreen(workArea: WorkAreaSize, preferred: WindowSizeSpec): WindowSizeSpec | null {
   const scale = Math.min(
     workArea.width / (preferred.width / WIDE_SCREEN_RATIO),
@@ -70,7 +70,7 @@ function fitWideScreen(workArea: WorkAreaSize, preferred: WindowSizeSpec): Windo
   }
 }
 
-/** 下限必须跟着收敛：Electron 会把小于下限的初始尺寸强行抻大 */
+/** 下限要跟着收敛：Electron 会把小于下限的尺寸抻大 */
 export function computeWindowBounds(
   workArea: WorkAreaSize,
   preferred: WindowSizeSpec = WINDOW_PREFERRED,
@@ -90,7 +90,7 @@ export function computeWindowBounds(
   }
 }
 
-/** 显式给坐标：不传 x/y 时 Windows 从左上角层叠，各平台行为不一致 */
+/** 显式给坐标：不传 x/y 时 Windows 从左上角层叠 */
 export function centerWindow(
   workArea: WorkArea,
   size: Pick<WindowSizeSpec, 'width' | 'height'>,
@@ -101,7 +101,7 @@ export function centerWindow(
   }
 }
 
-/** 显示器参数变化后把窗口收回新工作区；只在越界时动，不覆盖用户手动调过的尺寸 */
+/** 显示器变化后把窗口收回新工作区；只在越界时动 */
 export function fitWindowToWorkArea(bounds: WindowRect, area: WorkArea): WindowRect {
   const width = Math.min(bounds.width, area.width)
   const height = Math.min(bounds.height, area.height)

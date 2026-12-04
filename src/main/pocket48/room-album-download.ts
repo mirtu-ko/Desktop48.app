@@ -10,7 +10,7 @@ import { handleTraced } from '../ipc/trace'
 import { log, warn } from '../logger'
 import { isAllowedUrl } from '../net/allowed-hosts'
 
-/** 单张图片上限与请求超时：防止异常响应无限占内存 / 卡住整批任务 */
+/** 单张图片上限与请求超时：防止异常响应占内存 / 卡住整批 */
 const MAX_IMAGE_BYTES = 40 * 1024 * 1024
 const REQUEST_TIMEOUT_MS = 30 * 1000
 const MAX_IMAGES = 1000
@@ -44,7 +44,7 @@ async function fetchImage(url: string): Promise<FetchedImage> {
   return { data, contentType }
 }
 
-/** 主进程用 Electron 自带解码器读取图片尺寸；格式不受支持时按未知处理，不误过滤 */
+/** 用 Electron 自带解码器读尺寸；格式不支持按未知处理，不误过滤 */
 function imageSize(data: Buffer): { width: number, height: number } {
   try {
     return nativeImage.createFromBuffer(data).getSize()
@@ -54,7 +54,7 @@ function imageSize(data: Buffer): { width: number, height: number } {
   }
 }
 
-/** 以 wx 模式写入并自动避让重名；返回最终文件路径 */
+/** 以 wx 模式写入并自动避让重名；返回最终路径 */
 async function writeUniqueFile(directory: string, preferredName: string, data: Buffer): Promise<string> {
   const parsed = path.parse(preferredName)
   for (let index = 0; index < 10_000; index += 1) {
@@ -153,8 +153,8 @@ async function runDownload(
 }
 
 /**
- * 房间相册批量下载：目录选择只在主进程弹一次，随后逐张请求并写盘。
- * 不经过 Chromium 的 `<a download>`：系统「另存为」弹窗不会为每张图重复出现。
+ * 房间相册批量下载：目录只弹一次，随后逐张请求写盘。
+ * 不走 Chromium 的 `<a download>`，免得每张图弹一次「另存为」。
  */
 export function registerRoomAlbumDownloadIPC(): void {
   handleTraced('roomAlbumDownload', (

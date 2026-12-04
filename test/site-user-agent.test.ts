@@ -6,11 +6,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ANDROID_DEVICE } from '../src/common/android-device'
 
 /**
- * 站点请求（`Apis.*`）的 UA。
- *
- * 这条链路是匿名请求，但打的域名与 App 档重叠（同为 pocketapi），所以「机型」必须与 App 档
- * 同源：两处各写各的机型时，同一出口 IP 在服务端看就是「App 来自 A 机、浏览器来自 B 机」
- * 两台设备。机型事实的唯一来源是 `common/android-device.ts`（2026-10-16 统一）。
+ * 站点请求（`Apis.*`）的 UA：链路匿名，但域名与 App 档重叠（同为 pocketapi），机型必须与
+ * App 档同源——各写各的会让服务端在同一出口 IP 上看到两台设备。机型唯一来源是
+ * `common/android-device.ts`。
  */
 vi.mock('element-plus', () => ({ ElMessage: { error: vi.fn() } }))
 vi.mock('@renderer/utils/debug', () => ({ debugLog: vi.fn() }))

@@ -7,14 +7,13 @@ import {
   nimIdentity,
   POCKET_CLIENT,
   pocketDeviceId,
+  seineClientHeaders,
 } from '../src/main/pocket48/client-profile'
 
 /**
- * 客户端身份唯一来源：字段值是与真实客户端对齐过的契约（换值 = 换伪装身份，需重跑
- * D:/DEV/48/probe-profile.mjs 的多接口 A/B），故这里按精确值断言，不做模糊匹配。
- *
- * 设备 ID 现在落盘（userData/pocket48-device.json），落盘目录指向临时目录；
- * 「跨会话复用」用 vi.resetModules 重新加载模块模拟重启。
+ * client-profile.ts 的客户端身份：字段值对齐真实客户端（换值 = 换伪装身份，需重跑
+ * D:/DEV/48/probe-profile.mjs 的多接口 A/B），故按精确值断言。
+ * 设备 ID 落盘 userData/pocket48-device.json（此处指向临时目录），重启用 resetModules 模拟。
  */
 let tmpUserData = ''
 
@@ -35,7 +34,7 @@ afterEach(() => {
   fs.rmSync(tmpUserData, { recursive: true, force: true })
 })
 
-/** 设备 ID 的持久化文件（与 client-profile.ts 里的文件名一致） */
+/** 持久化文件（文件名须与 client-profile.ts 一致） */
 function deviceFilePath(): string {
   return path.join(tmpUserData, 'pocket48-device.json')
 }
@@ -85,28 +84,38 @@ describe('client-profile / 设备 ID 持久化', () => {
 })
 
 describe('client-profile / 公共头', () => {
-  it('唯一身份为塞纳河48 Android 档：UA / Content-Type / 专属头与真实客户端一致', () => {
+  it('主身份为口袋48 Android 档：UA / Content-Type / source_from / appInfo 与真实客户端一致', () => {
     const headers = clientHeaders()
     expect(headers['User-Agent'])
-      .toBe('PocketFans201807/1.3.4_26092001 (23013RK75C:Android 14;Xiaomi UKQ1.231003.002 release-keys)')
+      .toBe('PocketFans201807/7.1.44_26092001 (23013RK75C:Android 14;Xiaomi UKQ1.231003.002 release-keys)')
     // Android 档的写法带空格且 UTF-8 大写，勿「顺手统一」成 iOS 档的紧写形式
     expect(headers['Content-Type']).toBe('application/json; charset=UTF-8')
-    expect(headers['Accept-Language']).toBe('zh-Hans-CN;q=1')
-    expect(headers['X-Custom-Device-Type']).toBe('ANDROID')
+    expect(headers.source_from).toBe('pocket')
+    // pocket48 Android OkHttp 不附带 iOS 风格的 Accept-Language，也不带 seine 专属头
+    expect(headers).not.toHaveProperty('Accept-Language')
+    expect(headers).not.toHaveProperty('X-Custom-Device-Type')
     // 键顺序与实测回包一致，故整体断言
     expect(headers.appInfo).toBe(JSON.stringify({
-      appVersion: '1.3.4',
-      appBuild: 26092001,
-      osType: 'android',
-      appName: 'seine48',
+      IMEI: pocketDeviceId(),
+      appBuild: '26092001',
+      appName: 'pocket48',
+      appVersion: '7.1.44',
       deviceId: pocketDeviceId(),
       deviceName: '23013RK75C',
+      osType: 'android',
       osVersion: '14',
-      vendor: 'Xiaomi',
-      IMEI: pocketDeviceId(),
       phoneName: '23013RK75C',
       phoneSystemVersion: '14',
+      vendor: 'Xiaomi',
     }))
+  })
+
+  it('seine 接口单独用塞纳河48 档头（专属 Device-Type + 1.3.4 指纹）', () => {
+    const headers = seineClientHeaders()
+    expect(headers['User-Agent'])
+      .toBe('PocketFans201807/1.3.4_26092001 (23013RK75C:Android 14;Xiaomi UKQ1.231003.002 release-keys)')
+    expect(headers['X-Custom-Device-Type']).toBe('ANDROID')
+    expect(JSON.parse(headers.appInfo)).toMatchObject({ appName: 'seine48', appVersion: '1.3.4' })
   })
 
   it('hTTP 与云信共用同一台设备（同一设备 ID），公共头不自带 token / pa', () => {
@@ -120,11 +129,11 @@ describe('client-profile / 公共头', () => {
 })
 
 describe('client-profile / 云信聊天室身份', () => {
-  it('包名与 SDK 版本取自塞纳河48 官方 APK（Web SDK 被服务端拒）', () => {
-    // 塞纳河48 1.3.4 APK：包名 com.seine48.app + 云信 SDK 9.21.10
+  it('包名与 SDK 版本取自口袋48 官方 APK（Web SDK 被服务端拒）', () => {
+    // 口袋48 7.1.44 APK：包名 com.pocket.snh48.activity + 云信 SDK 9.20.12
     expect(nimIdentity()).toEqual({
-      sdkVersion: 92110,
-      packageName: 'com.seine48.app',
+      sdkVersion: 92012,
+      packageName: 'com.pocket.snh48.activity',
     })
     // 与 HTTP 请求同源：TCP 与 HTTP 报的是同一家客户端
     expect(nimIdentity()).toBe(POCKET_CLIENT.nim)

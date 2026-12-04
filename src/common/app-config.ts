@@ -75,10 +75,8 @@ export function isConfigValueAllowed(key: ConfigKey, value: string): boolean {
 }
 
 /**
- * 运行时收窄：未知键 / 非字符串 / 未登记的枚举取值一律抛错，返回该键的生效值类型。
- *
- * 这是配置值的唯一收窄口：IPC 传来的裸字符串与旧库里的脏值都走这里，
- * 通过后即可安全赋值给 `AppConfig[K]`，调用方不需要再断言。
+ * 运行时收窄：未知键 / 非字符串 / 未登记的枚举取值一律抛错。配置值的唯一收窄口——
+ * IPC 传来的裸字符串与旧库脏值都走这里，通过后可直接赋值给 `AppConfig[K]`，调用方无需断言。
  */
 export function parseConfigValue<K extends ConfigKey>(key: K, raw: unknown): AppConfig[K] {
   assertConfigKey(key)

@@ -2,10 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { mergeAppIdentity, needsAppIdentity } from '../src/main/net/net-request-headers'
 
 /**
- * 主进程 netRequest 的身份收口：哪些域名报 App 身份、覆盖时谁优先。
- *
- * 背景见 src/main/net/net-request-headers.ts——境外线路下站点身份打 pocketapi 恒 403，
- * 只有 App 身份（UA + appInfo + pa）才被服务端认同；纯 CDN / 静态资源则刻意不报。
+ * 主进程 netRequest 的身份收口：哪些域名报 App 身份、覆盖时谁优先（依据见 src/main/net/net-request-headers.ts）。
+ * 境外线路下站点身份打 pocketapi 恒 403，只有 App 身份（UA + appInfo + pa）才被认同；纯 CDN / 静态资源刻意不报。
  */
 describe('netRequest 身份收口', () => {
   it('只有业务接口报 App 身份，纯 CDN 与静态资源不报', () => {
@@ -15,7 +13,6 @@ describe('netRequest 身份收口', () => {
     // hostname 大小写不敏感
     expect(needsAppIdentity('https://POCKETAPI.48.cn/x')).toBe(true)
 
-    // 纯静态资源 / 媒体 CDN / 站点页面 / 曲库
     expect(needsAppIdentity('https://source.48.cn/mediasource/avatar/1.jpg')).toBe(false)
     expect(needsAppIdentity('https://mp4.48.cn/mediasource/live/1.m3u8')).toBe(false)
     expect(needsAppIdentity('https://live.48.cn/')).toBe(false)

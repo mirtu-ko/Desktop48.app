@@ -43,7 +43,7 @@ describe('isExcludedMember（非 48 系衍生团体不纳入成员页）', () =>
   })
 
   it('团体名与队伍名同名时只按团体判：SNH48 下名为「明星殿堂」的队伍成员要保留', () => {
-    // 明星殿堂既是 SNH48 的一支队伍，也是独立的 groupId 19；只有后者才该被特殊对待（且未被点名排除）
+    // 判据只看 groupName，不看 teamName：明星殿堂既是 SNH48 的队伍也是独立的 groupId 19，两处都未被点名排除
     expect(isExcludedMember(makeMember({ realName: '甲', groupId: 10, groupName: 'SNH48', teamName: '明星殿堂' }))).toBe(false)
     expect(isExcludedMember(makeMember({ realName: '甲', groupId: 19, groupName: '明星殿堂', teamName: '明星殿堂' }))).toBe(false)
   })

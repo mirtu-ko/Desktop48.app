@@ -9,14 +9,14 @@ import {
 } from '../src/main/pocket48/pocket-room-qchat'
 
 /**
- * 房间发言会话层（pocket-room-qchat.ts）：订阅登记与失败摘除、发送冷却与
- * 回显合成、退订销毁。协议客户端（NimQChatClient）与口袋接口整体 mock，
- * 只验会话表的状态机——真正的 TCP 行为不在这层。
+ * 房间发言会话层（pocket-room-qchat.ts）：订阅登记与失败摘除、发送冷却、
+ * 回显合成、退订销毁。协议客户端与口袋接口整体 mock，只验会话表状态机
+ * （TCP 行为不在这层）。
  */
 
 const { clientMock, authMock, sendMock, expireAuthMock } = vi.hoisted(() => ({
   clientMock: {
-    /** 构造出的客户端实例（按序） */
+    /** 构造出的实例（按序） */
     instances: [] as Array<{
       connected: boolean
       options: Record<string, unknown>
@@ -30,7 +30,7 @@ const { clientMock, authMock, sendMock, expireAuthMock } = vi.hoisted(() => ({
     connectImpl: null as null | (() => Promise<void>),
     /** subscribeChannel 行为覆写 */
     subscribeImpl: null as null | (() => Promise<void>),
-    /** sendMessage 行为覆写：默认回成功 ACK */
+    /** sendMessage 覆写；默认回成功 ACK */
     sendImpl: null as null | (() => Promise<{ msgIdClient: string, msgIdServer: string, time: number }>),
   },
   authMock: {
@@ -48,7 +48,7 @@ const { clientMock, authMock, sendMock, expireAuthMock } = vi.hoisted(() => ({
     },
     /** getImCredentials 抛错（凭据失效） */
     credentialsImpl: null as null | (() => Promise<{ accid: string, token: string }>),
-    /** channelId → 服务端发言权限（cdTime 决定真实冷却；未设置 = 未知，按本地下限） */
+    /** channelId → 服务端发言权限（cdTime 即真实冷却）；未设置 = 未知，按本地下限 */
     permissions: {} as Record<string, { cdTime: number }>,
   },
   sendMock: { calls: [] as unknown[][] },
@@ -118,7 +118,7 @@ vi.mock('../src/main/pocket48/pocket-auth', () => ({
 }))
 
 vi.mock('../src/main/pocket48/client-profile', () => ({
-  nimIdentity: () => ({ sdkVersion: 92110, packageName: 'com.seine48.app' }),
+  nimIdentity: () => ({ sdkVersion: 92012, packageName: 'com.pocket.snh48.activity' }),
 }))
 
 vi.mock('../src/main/ipc/send', () => ({
@@ -127,7 +127,7 @@ vi.mock('../src/main/ipc/send', () => ({
   },
 }))
 
-/** 假 WebContents：只实现 destroyed 事件相关的三件套，另暴露监听计数与触发 */
+/** 假 WebContents：只实现 destroyed 事件三件套，另暴露监听计数与触发 */
 type FakeSender = WebContents & { listenerCount: () => number, emitDestroyed: () => void }
 
 function fakeSender(): FakeSender {
@@ -173,7 +173,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
-  // 会话表是模块级单例：每个用例后清空，免得上个用例的订阅漏到本次
+  // 会话表是模块级单例：每个用例后清空，防止订阅漏到下一个用例
   cleanupRoomQChatSessions()
 })
 
@@ -186,7 +186,7 @@ describe('pocket-room-qchat / 进房订阅', () => {
     expect(clientMock.instances).toHaveLength(1)
     expect(clientMock.instances[0].connectCalls).toBe(1)
     expect(clientMock.instances[0].subscribeCalls).toEqual([{ serverId: '111', channelId: '222' }])
-    // 建连用内置常量 appKey（两个 APK 硬编码同值）
+    // 建连用内置常量 appKey（后端不下发）
     expect(clientMock.instances[0].options.appKey).toBe('fixed-app-key')
     // 连接过程的状态事件送到订阅窗口
     expect(sendMock.calls.some(([, channel]) => channel === 'pocketRoomBatch')).toBe(true)
@@ -214,7 +214,7 @@ describe('pocket-room-qchat / 进房订阅', () => {
 
     expect(result.ok).toBe(false)
     expect(result.message).toBe('连接超时')
-    // 刚建且已无频道的会话连同连接一并销毁
+    // 空频道会话连同连接一并销毁
     expect(clientMock.instances[0].destroyCalls).toBe(1)
 
     // 恢复连接后再进同一频道：订阅必须重新发生（幽灵订阅会让它跳过）
@@ -332,7 +332,6 @@ describe('pocket-room-qchat / 订阅簿记', () => {
   it('多窗口：已有频道连不上时，失败窗口不留在订阅表（收不到推送）', async () => {
     const first = fakeSender()
     await handleRoomQChatEnter('111', '222', first)
-    // 连接掉了（重连中），同一频道的第二个窗口进来也连不上
     clientMock.instances[0].connected = false
     clientMock.connectImpl = async () => {
       throw new Error('重连失败')
@@ -350,7 +349,7 @@ describe('pocket-room-qchat / 订阅簿记', () => {
   })
 
   it('订阅失败：连接已建立也要回收（不留占着账号在线态的空转连接）', async () => {
-    // 订阅这一步失败时连接已经是通的：留下它就是一条空转连接，手机端已被顶下线
+    // 连接已通时空转连接会把手机端顶下线
     let connectedWhenSubscribing = false
     clientMock.subscribeImpl = async () => {
       connectedWhenSubscribing = clientMock.instances[0].connected
@@ -394,7 +393,6 @@ describe('pocket-room-qchat / 发送', () => {
 
     const result = await sendRoomMessage('111', '222', '大家晚安')
 
-    // ACK 只回 ID 与时刻，回显原样沿用
     expect(result.msgIdClient).toBe('ack-client-1')
     expect(result.message).toMatchObject({
       serverId: '111',
@@ -408,9 +406,9 @@ describe('pocket-room-qchat / 发送', () => {
       msgIdServer: 'ack-server-1',
       time: 1728000009,
     })
-    // ext 是真实构造的发言者快照（不是空壳）
-    expect(JSON.parse(result.message.ext).user).toMatchObject({ userId: '999', nickName: '我' })
-    // 发出去的入参：type=text、正文在 body、客户端 ID 是 32 位 hex
+    // ext 是真实构造的发言者快照，不是空壳
+    expect(JSON.parse(result.message.ext).user).toMatchObject({ userId: 999, nickName: '我' })
+    // 入参：type=text、正文在 body、msgIdClient 为 32 位 hex
     expect(clientMock.instances[0].sendCalls[0]).toMatchObject({
       type: 'text',
       body: '大家晚安',
@@ -446,7 +444,7 @@ describe('pocket-room-qchat / 发送', () => {
   })
 
   it('服务端 cdTime 才是真实窗口：1.5s 后仍拒发，满 10s 才放行', async () => {
-    // 实测口径：常规房间 userFunction.cdTime=10，只按本地 1.5s 放行等于把拒绝全留给服务端
+    // 实测：常规房间 userFunction.cdTime=10，只按本地 1.5s 放行等于把拒绝留给服务端
     authMock.permissions['222'] = { cdTime: 10 }
     await enter()
     // 进房预热是后台任务：先让权限回包落地，再发第一条
@@ -469,7 +467,6 @@ describe('pocket-room-qchat / 发送', () => {
     await expect(sendRoomMessage('111', '222', '失败一条')).rejects.toThrow('发送被拒')
 
     clientMock.sendImpl = null
-    // 冷却已清零：立刻可重发
     await expect(sendRoomMessage('111', '222', '重发')).resolves.toBeTruthy()
   })
 
@@ -490,7 +487,7 @@ describe('pocket-room-qchat / 广播去重与并发订阅', () => {
     const instance = clientMock.instances[0]
     ;(instance.options.onReconnecting as ((attempt: number) => void))(1)
 
-    // winA 同时在两个频道下，状态事件去重后只推一次；winB 也只推一次
+    // winA 同时在两个频道下，去重后只推一次；winB 同样一次
     expect(sendMock.calls.filter(call => call[0] === winA)).toHaveLength(1)
     expect(sendMock.calls.filter(call => call[0] === winB)).toHaveLength(1)
 
@@ -510,7 +507,7 @@ describe('pocket-room-qchat / 广播去重与并发订阅', () => {
       time: 1728000010,
     })
 
-    // 频道 222 的消息只推给订阅了 222 的 winA，不推给只订 333 的 winB
+    // 222 的消息不推给只订 333 的 winB
     expect(sendMock.calls.filter(call => call[0] === winA)).toHaveLength(1)
     expect(sendMock.calls.filter(call => call[0] === winB)).toHaveLength(0)
   })

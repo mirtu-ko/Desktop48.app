@@ -2,33 +2,29 @@ import type { ComputedRef, Ref } from 'vue'
 import { useFullscreen, useResizeObserver } from '@vueuse/core'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
-/** 浮窗播放器音量与静音记忆的 localStorage 键 */
+/** 音量与静音记忆的 localStorage 键 */
 export const FLOAT_PLAYER_VOLUME_KEY = 'desktop48:float-player:volume'
 
 interface UseVideoRotationOptions {
   /** 视频容器（全屏作用在它上面，浮层才不会丢） */
   videoBoxRef: Ref<HTMLElement | null>
-  /** 当前媒体元素（video/audio 二选一，随电台模式切换） */
+  /** 当前媒体元素（随电台模式切换） */
   getMedia: () => HTMLMediaElement | null
   /** 当前媒体 video 元素（仅监听其尺寸变化） */
   getVideo: () => HTMLVideoElement | null
   /** 电台模式：旋转/缩放/aspect 上报均跳过 */
   isRadio: Ref<boolean> | ComputedRef<boolean>
-  /** 画面实际显示宽高比变化时上报（含旋转后的宽高交换），浮窗据此自动定形 */
+  /** 画面实际显示宽高比变化时上报（含旋转后宽高交换），浮窗据此自动定形 */
   onAspect: (_aspect: number) => void
 }
 
-/**
- * 画面旋转 + 容器全屏 + 迷你控制条状态，供 LivePlayer / PlaybackPlayer 共用。
- * 旋转作用于 video wrapper，不参与旋转的浮层（弹幕等）由组件自己保证同级不旋转。
- */
+/** 画面旋转 + 容器全屏 + 迷你控制条状态，供 LivePlayer / PlaybackPlayer 共用；旋转只作用于 video wrapper，不参与旋转的浮层由组件保证同级不旋转 */
 export function useVideoRotation(options: UseVideoRotationOptions) {
   const { videoBoxRef, getMedia, getVideo, isRadio, onAspect } = options
 
   const rotationAngle = ref(0)
-  // 渲染角度：与 rotationAngle 语义一致（0° = 原方向），但允许跨 0° 连续累加，
-  // 专用于 transform，让动画永远走 [-180°, 180°) 内的最短路径，
-  // 避免「0° 左转」先归一化到 270° 再让 CSS 绕 270° 一大圈。
+  // 渲染角度：语义同 rotationAngle，但允许跨 0° 连续累加，专用于 transform，
+  // 让动画永远走 [-180°, 180°) 最短路径（否则「0° 左转」会先归一化到 270° 再绕一大圈）。
   const renderAngle = ref(0)
   const videoWidth = ref(0)
   const videoHeight = ref(0)
@@ -39,9 +35,8 @@ export function useVideoRotation(options: UseVideoRotationOptions) {
     return normalizedAngle === 90 || normalizedAngle === 270
   })
 
-  // 视频实际渲染区（object-fit: contain 的 letterbox 结果）在容器内的矩形：
-  // 竖屏视频放进宽屏全屏容器时左右有黑边，弹幕锚在本矩形左下角才不会离画面太远。
-  // bottom 为相对容器底边的偏移，便于自下而上堆叠的弹幕条定位。
+  // 视频实际渲染区（object-fit: contain 的 letterbox 结果）在容器内的矩形：竖屏视频放进宽屏全屏
+  // 容器时左右有黑边，弹幕锚在本矩形左下角才不会离画面太远。bottom 为相对容器底边的偏移。
   const videoRect = computed(() => {
     const boxW = boxDimensions.value.width || videoBoxRef.value?.clientWidth || 0
     const boxH = boxDimensions.value.height || videoBoxRef.value?.clientHeight || 0
@@ -59,7 +54,6 @@ export function useVideoRotation(options: UseVideoRotationOptions) {
     const [width, height] = ratio < boxW / boxH
       ? [boxH * ratio, boxH]
       : [boxW, boxW / ratio]
-    // 矩形两轴都居中，故 left/right 与 top/bottom 各自对称
     return {
       left: (boxW - width) / 2,
       top: (boxH - height) / 2,
@@ -69,8 +63,7 @@ export function useVideoRotation(options: UseVideoRotationOptions) {
     }
   })
 
-  // 旋转 90/270 度时，视频显示宽高会交换，这里单独计算一个缩放系数，
-  // 保证旋转后的画面仍然完整落在容器内。
+  // 旋转 90/270 度时宽高交换，单独算一个缩放系数，保证旋转后画面完整落在容器内
   function calculateRotationScale() {
     if (!isVerticalRotation.value)
       return 1
@@ -122,8 +115,7 @@ export function useVideoRotation(options: UseVideoRotationOptions) {
     return {}
   })
 
-  // 旋转是一组连续状态，界面上只暴露一个控件，所以每次变更都给一条短暂提示，
-  // 避免用户转完就忘了自己停在第几个 90°
+  // 旋转是一组连续状态，界面只暴露一个控件，故每次变更都给一条短暂提示
   const rotateHint = ref('')
   let rotateHintTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -170,7 +162,6 @@ export function useVideoRotation(options: UseVideoRotationOptions) {
     notifyRotation()
   }
 
-  /** 双击：无论是否旋转都切换容器全屏（全屏作用在视频容器上，旋转随 wrapper 一并保留） */
   function onBoxDblClick(event: MouseEvent) {
     if ((event.target as HTMLElement).closest('.player-actions, .mini-controls'))
       return
@@ -178,10 +169,8 @@ export function useVideoRotation(options: UseVideoRotationOptions) {
     void toggleFullscreen()
   }
 
-  // 全屏作用在容器而非 media 元素：原生全屏只放大 video 本身，
-  // 会让 LIVE 徽标、旋转、录制这些浮层在全屏下集体消失。
-  // 传入 videoBoxRef，isFullscreen 的语义即「当前全屏元素是否为本容器」——
-  // 与其他浮窗全屏互不干扰，正好是多播放器共存的判定口径。
+  // 全屏作用在容器而非 media：原生全屏只放大 video，LIVE 徽标、旋转、录制这些浮层会集体消失。
+  // isFullscreen 的语义即「当前全屏元素是否为本容器」，与其他浮窗全屏互不干扰。
   const { isFullscreen, toggle: toggleFullscreenRaw } = useFullscreen(videoBoxRef)
 
   async function toggleFullscreen() {
@@ -271,17 +260,16 @@ export function useVideoRotation(options: UseVideoRotationOptions) {
       el.pause()
   }
 
-  // 每次按键的音量步进
   const VOLUME_STEP = 0.05
   const volume = ref(savedVolume.volume)
   /**
-   * 静音前的音量，取消静音 / 静音态按 ↑ 时恢复到这里。
-   * 只在进入静音那一次快照；静音与归零同时发生时 volume 已是 0，用 lastAudibleVolume 兜底。
+   * 静音前的音量：取消静音 / 静音态按 ↑ 时恢复到此。只在进入静音那一次快照；
+   * 静音与归零同时发生时 volume 已是 0，用 lastAudibleVolume 兜底。
    */
   let volumeBeforeMute = savedVolume.volume > 0 ? savedVolume.volume : 1
   let lastAudibleVolume = savedVolume.volume > 0 ? savedVolume.volume : 1
 
-  /** 将当前记忆的音量与静音态同步到媒体元素（新开浮窗或切换音视频元素时调用） */
+  /** 把记忆的音量与静音态同步到媒体元素（新开浮窗或切换音视频元素时调用） */
   function applySavedVolume(target?: HTMLMediaElement | null) {
     const el = target ?? getMedia()
     if (!el)
@@ -305,7 +293,7 @@ export function useVideoRotation(options: UseVideoRotationOptions) {
     notifyVolume()
   }
 
-  /** 改音量；静音态不动静音开关，由调用方决定是否解除 */
+  /** 改音量；静音态不动静音开关，由调用方决定是否取消 */
   function setVolume(next: number) {
     const el = getMedia()
     const clamped = Math.min(1, Math.max(0, next))
@@ -315,8 +303,8 @@ export function useVideoRotation(options: UseVideoRotationOptions) {
   }
 
   /**
-   * 音量滑块（入参 0..1）：拖到 0 视为静音，拖回正值退出静音并落在当前位置；
-   * 静音态拖到 0 不覆盖 volumeBeforeMute，之后按 ↑ / 点喇叭仍回到原来的音量。
+   * 音量滑块（入参 0..1）：拖到 0 视为静音，拖回正值退出静音并落在当前位置；静音态拖到 0 不覆盖
+   * volumeBeforeMute，之后按 ↑ / 点喇叭仍回到原来的音量。
    */
   function onVolumeSliderInput(value: number) {
     if (!Number.isFinite(value))
@@ -343,8 +331,7 @@ export function useVideoRotation(options: UseVideoRotationOptions) {
     saveVolumeState(next, muted.value)
   }
 
-  // 键盘调音量 / 快进快退 / 倍速的提示：焦点常在按钮/空白处，靠它即时确认。
-  // 带自增 id，方便宿主按 id 去重
+  // 键盘调音量 / 快进快退 / 倍速的提示（焦点常在按钮或空白处）；带自增 id 方便宿主去重
   const shortcutHint = ref<{ id: number, text: string } | null>(null)
   let shortcutHintTimer: ReturnType<typeof setTimeout> | null = null
   let shortcutHintSeq = 0
@@ -403,7 +390,7 @@ export function useVideoRotation(options: UseVideoRotationOptions) {
     saveVolumeState(volume.value, muted.value)
   }
 
-  // 计算画面实际显示宽高比（90/270° 旋转会交换源宽高），上报给浮窗自动定形
+  // 计算实际显示宽高比（90/270° 交换源宽高），上报浮窗定形
   function reportAspect() {
     if (isRadio.value)
       return
@@ -427,11 +414,9 @@ export function useVideoRotation(options: UseVideoRotationOptions) {
     updateVideoDimensions()
   }
 
-  // 旋转后画面宽高比随之交换，重新上报给浮窗调整窗口形状
   watch(rotationAngle, () => reportAspect())
 
-  // 容器尺寸观察：电台无视频轨不观察（元素置 null）；ResizeObserver 挂上后
-  // 首帧必回调一次，不需要额外做挂载时的初始快照
+  // 容器尺寸观察：电台无视频轨不观察（元素置 null）；ResizeObserver 首次回调即快照
   useResizeObserver(computed(() => (isRadio.value ? null : videoBoxRef.value)), (entries) => {
     for (const entry of entries) {
       boxDimensions.value = {

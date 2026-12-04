@@ -1,8 +1,6 @@
 /**
- * 任务注册表：单一职责地管理两类状态——
- * 1. 任务快照表：渲染端刷新后通过 List 通道恢复列表，直到显式 Remove 才删除
- * 2. closePromise 表：同一 liveId 的上一进程必须完全退出（含写文件尾收尾）后
- *    才能重启，避免两个 ffmpeg 同时写同一文件
+ * 任务注册表，两类状态：快照表（渲染端刷新后经 List 恢复，直到显式 Remove 才删）与 closePromise 表
+ * （同一 liveId 上一进程须完全退出并写完文件尾后才能重启，避免两个 ffmpeg 同写一个文件）。
  */
 
 export interface TaskSnapshot {

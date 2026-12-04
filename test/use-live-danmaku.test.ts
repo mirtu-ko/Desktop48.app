@@ -5,14 +5,14 @@ import { effectScope, nextTick, ref } from 'vue'
 import { useLiveDanmaku } from '../src/renderer/src/composables/use-live-danmaku'
 import { pocketAuthState, refreshPocketAuthState } from '../src/renderer/src/stores/pocket-auth'
 
-// ElMessage 在 Node 环境没有可挂载的 DOM，且用例只关心「有没有提示」
+// Node 环境没有可挂载 DOM，mock 只为断言有没有提示
 const { warningMock } = vi.hoisted(() => ({ warningMock: vi.fn() }))
 vi.mock('element-plus', () => ({ ElMessage: { warning: warningMock } }))
 vi.mock('@renderer/utils/debug', () => ({ debugLog: vi.fn() }))
 
 /**
- * 口袋聊天室 service 打了桩：真实实现要经 IPC 建 TCP 会话，用例只关心
- * 「会话回调把消息交回 composable」与「发送回执的 uuid」这两段契约。
+ * 口袋聊天室 service 打桩：真实实现要经 IPC 建 TCP 会话，用例只关心
+ * 「会话回调交回消息」与「发送回执 uuid」两段契约。
  */
 const { pocketStub } = vi.hoisted(() => ({
   pocketStub: {
@@ -30,7 +30,7 @@ vi.mock('@renderer/services/pocket-chatroom', () => ({
   sendPocketBarrage: pocketStub.send,
 }))
 
-/** 主进程下发的批次（与 preload 的 DanmakuBatch 同形，此处独立表达以便断言） */
+/** 主进程下发的批次（与 preload 的 DanmakuBatch 同形，独立定义便于断言） */
 interface Batch {
   roomId: number
   items: LiveDanmaku[]
@@ -38,7 +38,7 @@ interface Batch {
 
 type BatchHandler = (batch: Batch) => void
 
-/** 假的 mainAPI：订阅关系、起停调用与握手回包都留痕，供用例断言 */
+/** 假 mainAPI：订阅、起停与握手回包都留痕，供断言 */
 function createMainApi() {
   const handlers = new Set<BatchHandler>()
   const started: number[] = []
@@ -49,9 +49,9 @@ function createMainApi() {
     started,
     stopped,
     handlerCount: () => handlers.size,
-    /** 回包握手结果（真实链路里是三个网络请求的结果） */
+    /** 握手结果（真实链路是三个网络请求） */
     finishHandshake: (ok: boolean) => resolveHandshake(ok),
-    /** 模拟主进程推送一批弹幕 */
+    /** 模拟主进程推送批次 */
     emit: (batch: Batch) => {
       for (const handler of [...handlers])
         handler(batch)
@@ -84,7 +84,7 @@ function setup(options: { roomId?: number, pocketRoomId?: string, liveId?: strin
   vi.stubGlobal('window', {
     mainAPI: {
       ...api.mainAPI,
-      // 登录态 store 启动时会拉一次快照：返回用例预设的身份，别让它覆盖成未登录
+      // 登录态 store 启动会拉快照：返回预设身份，别被覆盖成未登录
       pocketGetAuthState: async () => ({ ...pocketAuthState.value }),
     },
   })
@@ -108,7 +108,7 @@ function setup(options: { roomId?: number, pocketRoomId?: string, liveId?: strin
   }
 }
 
-/** 让已排队的 await 链跑完（不推进假时钟，避免顺手触发回收节拍） */
+/** 让已排队的 await 链跑完（不推进假时钟，免触发回收节拍） */
 async function flushMicrotasks() {
   await Promise.resolve()
   await Promise.resolve()
@@ -116,8 +116,7 @@ async function flushMicrotasks() {
 
 describe('useLiveDanmaku / 订阅生命周期', () => {
   beforeEach(() => {
-    // Date 一起 fake：投放时刻与回收时刻都取自 Date.now()；
-    // setInterval 也要 fake —— 投放与回收节拍走的是 useIntervalFn
+    // Date 与 setInterval 都要 fake：投放/回收时刻取 Date.now()，节拍走 useIntervalFn
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
   })
 
@@ -227,7 +226,7 @@ describe('useLiveDanmaku / 订阅生命周期', () => {
   it('握手期间关掉开关：握手成功回包后把会话还回去，不留没人收的连接', async () => {
     const { enabled, api } = setup({ roomId: 48 })
 
-    // 此刻主进程还没登记会话，这次 stop 是空转
+    // 主进程还没登记会话，stop 空转
     enabled.value = false
     await nextTick()
     expect(api.stopped).toEqual([48])
@@ -235,7 +234,7 @@ describe('useLiveDanmaku / 订阅生命周期', () => {
     api.finishHandshake(true)
     await flushMicrotasks()
 
-    // 会话是握手成功后才登记的，必须再补一次 stop 才收得回来
+    // 会话握手成功才登记，必须再补一次 stop
     expect(api.stopped).toEqual([48, 48])
     expect(api.handlerCount()).toBe(0)
     expect(warningMock).not.toHaveBeenCalled()
@@ -290,7 +289,7 @@ describe('useLiveDanmaku / 投放节拍与回收', () => {
     vi.advanceTimersByTime(250)
     expect(danmakuItems.value).toHaveLength(1)
 
-    // 到期时刻（投放 + 6 秒）上仍保留，越过才回收
+    // 到期时刻（投放 + 6 秒）仍保留，越过才回收
     vi.advanceTimersByTime(6000)
     expect(danmakuItems.value).toHaveLength(1)
 
@@ -364,7 +363,7 @@ describe('useLiveDanmaku / 表情片段', () => {
 })
 
 describe('useLiveDanmaku / 自发弹幕回推认领', () => {
-  /** 每个用例自己收摊：泄漏的实例会留着 watch 与轮询节拍，后续用例的登录态变化会把它们唤醒 */
+  /** 每个用例自己收摊：泄漏实例会留着 watch 与节拍，后被登录态变化唤醒 */
   const stops: Array<() => void> = []
 
   function setupPocket() {
@@ -378,12 +377,11 @@ describe('useLiveDanmaku / 自发弹幕回推认领', () => {
     pocketStub.handlers.length = 0
     pocketStub.send.mockClear()
     pocketStub.send.mockImplementation(async () => ({ uuid: 'sent-1', time: 0 }))
-    // 发送与认领都以登录态里的口袋 userId 为身份锚点
+    // 发送与认领都用登录态里的口袋 userId
     pocketAuthState.value = { ...pocketAuthState.value, loggedIn: true, userId: '711741', nickname: '我' }
-    // 先把登录态 store 推到「已初始化」：否则 composable 起会话时会再拉一次快照，
-    // 快照晚到会翻动 loggedIn 触发一轮 stop/start，把在途的待认领记录和投放队列一起清掉
-    // 桩要覆盖全套 danmaku API：前面用例泄漏的实例仍挂着 watch，
-    // 登录态一变它们会被唤醒并去 start()，缺方法就成了未捕获异常
+    // 先把登录态推到「已初始化」：否则起会话时再拉一次快照，晚到的快照翻动 loggedIn
+    // 触发 stop/start，会清掉在途待认领记录与投放队列。桩要覆盖全套 danmaku API——
+    // 前面用例泄漏的实例仍挂着 watch，登录态一变会唤醒并 start()，缺方法成未捕获异常
     const stubApi = createMainApi()
     vi.stubGlobal('window', {
       mainAPI: {
@@ -395,7 +393,7 @@ describe('useLiveDanmaku / 自发弹幕回推认领', () => {
   })
 
   afterEach(() => {
-    // 先收摊再拆 window：stop() 会走 danmakuStop / disconnect，晚一步就打到空桩上
+    // 先收摊再拆 window：stop() 会走 danmakuStop / disconnect，晚一步打到空桩
     while (stops.length)
       stops.pop()!()
     vi.useRealTimers()
@@ -451,7 +449,7 @@ describe('useLiveDanmaku / 自发弹幕回推认领', () => {
     await sendBarrage('666')
     vi.advanceTimersByTime(250)
 
-    // 归一器在身份字段缺失时给空串，这里照样传空串以贴合真实入参
+    // 归一器在身份字段缺失时给空串，这里也传空串贴合真实入参
     pocketStub.handlers[0]({ kind: 'barrage', uuid: 'other-9', text: '666', nick: '', userId: '' })
     vi.advanceTimersByTime(250)
 

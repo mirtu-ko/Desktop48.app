@@ -5,9 +5,8 @@ import { useId } from 'vue'
 
 /**
  * 未登录引导卡片（房间 / 消息两页共用）。
- *
- * 页面差异只有主题色、图标、文案与「登录后能做什么」的三个提要，结构、间距、
- * 入场动效、背景光斑必须一致——它们出现在同一条导航链路上，观感不一致会像两个应用。
+ * 页面差异只有主题色、图标、文案与提要；结构、间距、入场动效、背景光斑必须一致，
+ * 否则同一条导航链路上会像两个应用。
  */
 const props = defineProps<{
   /** 页面主题色（如 `var(--color-rooms)`）；同时驱动图标砖、药丸与光斑 */
@@ -16,7 +15,7 @@ const props = defineProps<{
   icon: Component
   title: string
   description: string
-  /** 功能提要药丸：给用户一眼看出登录后能得到什么 */
+  /** 功能提要药丸 */
   points?: Array<{ icon: Component, label: string }>
   actionLabel?: string
 }>()
@@ -127,7 +126,6 @@ const headingId = useId()
   color: var(--el-text-color-secondary);
 }
 
-/* 功能点提要：小药丸让用户一眼知道登录后能做什么 */
 .gate-points {
   display: flex;
   flex-wrap: wrap;

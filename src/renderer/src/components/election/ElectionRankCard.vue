@@ -56,7 +56,7 @@ watch(
 /** 头像地址：优先 sid 拼官网地址，缺失时回落成员名录头像（都没有则由 image error 兜底） */
 const avatarSrc = computed(() => avatarUrl(props.member.sid) || directoryAvatar.value)
 
-/** 卡片内联变量：--avatar-accent 供头像环取色（前三名是奖牌色，其余是团色），--gc 供团体药丸 */
+/** 卡片内联变量：--avatar-accent 供头像环取色，--gc 供团体药丸，--i 驱动入场错峰 */
 const cardStyle = computed(() => {
   const style: Record<string, string | number> = { '--i': Math.min(props.index, 20) }
   const color = groupColor(props.member.group)
@@ -185,7 +185,7 @@ const cardStyle = computed(() => {
   white-space: nowrap;
 }
 
-/* 名次徽章与头像兜底走共享样式（app.scss 的 .rank-badge / .avatar-fallback） */
+/* 票数与名字之外的旁系样式都走 app.scss 的 .rank-badge / .avatar-fallback，这里只把兜底字号放大到 30px */
 .avatar-fallback {
   font-size: 30px;
 }
