@@ -621,7 +621,7 @@ describe('pocket-auth checkRoomAnswer', () => {
   })
 })
 
-describe('pocket-auth 客户端身份（恒为塞纳河48 Android 档）', () => {
+describe('pocket-auth 客户端身份（主身份恒为口袋48 Android 档）', () => {
   /** 取某个已发出请求的请求头；找不到即抛（比非空断言给出更清楚的失败原因） */
   function headersOf(urlPart: string): Record<string, string> {
     const found = env.requests.find(item => item.url.includes(urlPart))
@@ -630,21 +630,22 @@ describe('pocket-auth 客户端身份（恒为塞纳河48 Android 档）', () =>
     return found.headers
   }
 
-  it('主 App 与 seine 接口都报塞纳河48 客户端特征（Android UA + 带空格 UTF-8 Content-Type）', async () => {
+  it('主 App 报口袋48 特征，seine 接口单独报塞纳河48 特征（Android UA + 带空格 UTF-8 Content-Type）', async () => {
     await getRoomChannel(10001)
     // force：频道列表有 60s 进程内缓存，这里要的是真实请求头
     await getServerChannels('1213951', true)
 
     const main = headersOf('im/api/v1/im/server/jump')
     expect(main['User-Agent'])
-      .toBe('PocketFans201807/1.3.4_26092001 (23013RK75C:Android 14;Xiaomi UKQ1.231003.002 release-keys)')
+      .toBe('PocketFans201807/7.1.44_26092001 (23013RK75C:Android 14;Xiaomi UKQ1.231003.002 release-keys)')
     expect(main['Content-Type']).toBe('application/json; charset=UTF-8')
+    expect(main).not.toHaveProperty('X-Custom-Device-Type')
     const mainAppInfo = JSON.parse(main.appInfo)
     expect(mainAppInfo).toMatchObject({
       vendor: 'Xiaomi',
-      appName: 'seine48',
-      appVersion: '1.3.4',
-      appBuild: 26092001,
+      appName: 'pocket48',
+      appVersion: '7.1.44',
+      appBuild: '26092001',
       osType: 'android',
       osVersion: '14',
       deviceName: '23013RK75C',
@@ -652,10 +653,11 @@ describe('pocket-auth 客户端身份（恒为塞纳河48 Android 档）', () =>
     // Android 档设备 ID 持久化为 16 位小写 IMEI 形状
     expect(mainAppInfo.deviceId).toMatch(/^[0-9a-f]{16}$/)
 
-    // seine 接口：同一身份，另带 X-Custom-Device-Type 头
+    // seine 接口：该服务只认塞纳河48 客户端特征，另带 X-Custom-Device-Type 头
     const seine = headersOf('im/api/seine/server/detail')
     expect(seine['X-Custom-Device-Type']).toBe('ANDROID')
-    expect(seine['User-Agent']).toBe(main['User-Agent'])
+    expect(seine['User-Agent'])
+      .toBe('PocketFans201807/1.3.4_26092001 (23013RK75C:Android 14;Xiaomi UKQ1.231003.002 release-keys)')
     expect(JSON.parse(seine.appInfo)).toMatchObject({ appName: 'seine48', appVersion: '1.3.4' })
   })
 
@@ -802,7 +804,7 @@ describe('pocket-auth 密码登录', () => {
 })
 
 /**
- * 身份是常量（无档位 / 回退）：登录前、登录后与带凭证三种时机都用同一套塞纳河48 特征头。
+ * 身份是常量（无档位 / 回退）：登录前、登录后与带凭证三种时机都用同一套口袋48 特征头。
  */
 describe('pocket-auth 客户端身份', () => {
   function profileOf(request?: { headers: Record<string, string> }) {
@@ -815,14 +817,14 @@ describe('pocket-auth 客户端身份', () => {
     }
   }
 
-  it('未登录时的发码请求即带塞纳河48 特征头', async () => {
+  it('未登录时的发码请求即带口袋48 特征头', async () => {
     env.replies['sms/send_sms'] = { status: 200, body: { status: 200, success: true, message: 'OK' } }
     await sendSms('13800138000')
     const profile = profileOf(env.requests.find(r => r.url.includes('sms/send_sms')))
-    expect(profile.appName).toBe('seine48')
-    expect(profile.appVersion).toBe('1.3.4')
-    expect(profile.userAgent).toContain('PocketFans201807/1.3.4_26092001')
-    expect(profile.deviceType).toBe('ANDROID')
+    expect(profile.appName).toBe('pocket48')
+    expect(profile.appVersion).toBe('7.1.44')
+    expect(profile.userAgent).toContain('PocketFans201807/7.1.44_26092001')
+    expect(profile.deviceType).toBeUndefined()
   })
 
   it('验证码登录：登录与随后的资料请求都用同一身份', async () => {
@@ -834,21 +836,21 @@ describe('pocket-auth 客户端身份', () => {
     expect(env.requests.length).toBeGreaterThan(1)
     for (const request of env.requests) {
       const profile = profileOf(request)
-      expect(profile.appName).toBe('seine48')
-      expect(profile.deviceType).toBe('ANDROID')
+      expect(profile.appName).toBe('pocket48')
+      expect(profile.deviceType).toBeUndefined()
     }
     // 凭证里不再记录身份档位
     expect(env.written).toMatchObject({ tokenPlain: 'tok-seine' })
     expect(env.written).not.toHaveProperty('clientProfile')
   })
 
-  it('带凭证的请求同样用塞纳河48 身份，登录态不再回显档位', async () => {
+  it('带凭证的请求同样用口袋48 身份，登录态不再回显档位', async () => {
     env.stored = { ...STORED }
     await verifyLogin()
     const profile = profileOf(env.requests.find(r => r.url.includes('user/info/reload')))
-    expect(profile.appName).toBe('seine48')
-    expect(profile.userAgent).toContain('PocketFans201807/1.3.4_26092001')
-    expect(profile.deviceType).toBe('ANDROID')
+    expect(profile.appName).toBe('pocket48')
+    expect(profile.userAgent).toContain('PocketFans201807/7.1.44_26092001')
+    expect(profile.deviceType).toBeUndefined()
     expect(getAuthState()).not.toHaveProperty('clientProfile')
   })
 
@@ -856,7 +858,7 @@ describe('pocket-auth 客户端身份', () => {
     env.stored = { ...STORED, clientProfile: 'pocket48' }
     await loginByToken('pasted-token', '13800138000')
     for (const request of env.requests) {
-      expect(profileOf(request).appName).toBe('seine48')
+      expect(profileOf(request).appName).toBe('pocket48')
     }
     expect(env.written).toMatchObject({ tokenPlain: 'pasted-token' })
   })

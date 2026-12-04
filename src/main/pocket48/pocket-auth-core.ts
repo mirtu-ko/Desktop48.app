@@ -7,7 +7,7 @@
  *   token 有效期由服务端掌控，本模块不自动重登。
  * - 请求：主进程直连 pocketapi.48.cn（不经渲染层 netRequest），按客户端身份补头、pa 每次现算；
  *   失效状态码统一经 throwAuthExpired 清凭证并广播。
- * - 客户端身份：恒定「塞纳河48」官方 Android 客户端（见 client-profile.ts），不随凭证变。
+ * - 客户端身份：恒定「口袋48」官方 Android 客户端（见 client-profile.ts），不随凭证变。
  * 对外入口统一是 `./pocket-auth`（barrel），消费方不要直接引用本文件。
  */
 import type { StoredAuth } from './auth-credentials'
@@ -94,6 +94,25 @@ const REQUEST_TIMEOUT_MS = 20 * 1000
  * （2021 年签名，实测服务端不拦请求）。请求头统一 Android 档，与 pa 同源。
  */
 const POCKET_PA = 'MTYzNjAxNzMxNTAwMCw3NjkyNzVkNTliZWU0MmQ0OGVjOWIyYTMwY2FkOWQzOSw3NzFhY2QwY2JiZDhkZDUzZDdjZGY3YTcxNGYzNmVlOCwyMDIxMDYwOTAx'
+
+/** 服务端经 `klbrmk` 响应头（`key|version`）下发的消息防伪盐，供聊天室弹幕计算 `md5` */
+let pocketImKey = ''
+
+function updateImKeyFromHeaders(headers: Record<string, string | string[]> | undefined): void {
+  if (!headers)
+    return
+  const raw = headers.klbrmk ?? headers.KLBRMK
+  const value = Array.isArray(raw) ? raw[0] : raw
+  if (!value)
+    return
+  const parts = value.split('|')
+  if (parts.length >= 2)
+    pocketImKey = parts[parts.length - 2] ?? ''
+}
+
+export function getPocketImKey(): string {
+  return pocketImKey
+}
 
 /** token 失效的服务端状态码 */
 export const TOKEN_INVALID_STATUSES = new Set([401003, 401004, 401005])
@@ -209,7 +228,7 @@ export function summarizeEnvelope(envelope: PocketEnvelope<unknown> | null | und
 // ===== 客户端身份 =====
 
 /**
- * 组装请求头：固定「塞纳河48」客户端特征（见 client-profile.ts），只补 `pa` 与 `token`。
+ * 组装请求头：固定「口袋48」客户端特征（见 client-profile.ts），只补 `pa` 与 `token`。
  * 身份是常量，登录链路与已登录链路用同一口径，没有可选项需要区分。
  */
 function pocketHeaders(token?: string, pa?: string): Record<string, string> {
@@ -275,6 +294,7 @@ export async function postPocket<T>(
     }
 
     request.on('response', (response) => {
+      updateImKeyFromHeaders(response.headers)
       const chunks: Buffer[] = []
       response.on('data', (chunk: Buffer) => chunks.push(chunk))
       response.on('end', () => {
@@ -358,7 +378,7 @@ export function getToken(): string {
   return credentials.getToken()
 }
 
-/** 落盘凭证：此后请求按固定的塞纳河48 身份发头 */
+/** 落盘凭证：此后请求按固定的口袋48 身份发头 */
 export async function saveAuth(
   mobile: string,
   token: string,

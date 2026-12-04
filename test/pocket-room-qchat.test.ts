@@ -118,7 +118,7 @@ vi.mock('../src/main/pocket48/pocket-auth', () => ({
 }))
 
 vi.mock('../src/main/pocket48/client-profile', () => ({
-  nimIdentity: () => ({ sdkVersion: 92110, packageName: 'com.seine48.app' }),
+  nimIdentity: () => ({ sdkVersion: 92012, packageName: 'com.pocket.snh48.activity' }),
 }))
 
 vi.mock('../src/main/ipc/send', () => ({
@@ -407,7 +407,7 @@ describe('pocket-room-qchat / 发送', () => {
       time: 1728000009,
     })
     // ext 是真实构造的发言者快照，不是空壳
-    expect(JSON.parse(result.message.ext).user).toMatchObject({ userId: '999', nickName: '我' })
+    expect(JSON.parse(result.message.ext).user).toMatchObject({ userId: 999, nickName: '我' })
     // 入参：type=text、正文在 body、msgIdClient 为 32 位 hex
     expect(clientMock.instances[0].sendCalls[0]).toMatchObject({
       type: 'text',

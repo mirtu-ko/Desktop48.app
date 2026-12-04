@@ -68,7 +68,6 @@ export async function getImCredentials(): Promise<PocketImCredentials> {
     IM_USER_INFO_URL,
     {},
     token,
-    { 'P-Sign-Type': 'V0' },
   )
   if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
     throwAuthExpired()

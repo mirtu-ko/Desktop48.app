@@ -115,7 +115,7 @@ vi.mock('../src/main/pocket48/pocket-auth', () => ({
 }))
 
 vi.mock('../src/main/pocket48/client-profile', () => ({
-  nimIdentity: () => ({ sdkVersion: 92110, packageName: 'com.seine48.app' }),
+  nimIdentity: () => ({ sdkVersion: 92012, packageName: 'com.pocket.snh48.activity' }),
   POCKET_CLIENT: { appInfo: () => ({}) },
   pocketDeviceId: () => 'dev-1',
 }))

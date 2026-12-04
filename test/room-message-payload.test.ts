@@ -39,14 +39,14 @@ describe('room-message-payload / 正文清洗', () => {
 })
 
 describe('room-message-payload / 发言者快照 ext', () => {
-  it('ext.user 带全字段，channelRole/bubbleId 恒默认', () => {
+  it('ext.user 带全字段，channelRole 为数值 0、userId 为数值、bubbleId 恒默认', () => {
     const ext = JSON.parse(buildRoomSenderExt({ ...profile, roleId: 3, vip: true }))
 
     expect(ext.module).toBe('QCHAT')
-    expect(ext.channelRole).toBe('0')
+    expect(ext.channelRole).toBe(0)
     expect(ext.bubbleId).toBe('0')
     expect(ext.user).toMatchObject({
-      userId: '999',
+      userId: 999,
       nickName: '我',
       avatar: '/avatar.jpg',
       level: 12,
@@ -55,8 +55,8 @@ describe('room-message-payload / 发言者快照 ext', () => {
     })
   })
 
-  it('badge 空数组时省略该字段（不为空徽章位发一个空数组）', () => {
-    expect(JSON.parse(buildRoomSenderExt(profile)).user.badge).toBeUndefined()
+  it('badge 始终序列化为数组（与 APK UserAdapter 一致）', () => {
+    expect(JSON.parse(buildRoomSenderExt(profile)).user.badge).toEqual([])
     expect(JSON.parse(buildRoomSenderExt({ ...profile, badge: ['年度'] })).user.badge).toEqual(['年度'])
   })
 })

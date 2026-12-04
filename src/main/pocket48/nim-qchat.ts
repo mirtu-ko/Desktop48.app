@@ -14,6 +14,7 @@ import type { NimClientIdentity } from './client-profile'
 
 import type { NimSession, SessionFactory, SessionOptions, TcpAddress } from './nim-session'
 import { Buffer } from 'node:buffer'
+import { ANDROID_DEVICE } from '@common/android-device'
 import { debug } from '../logger'
 import { pocketDeviceId } from './client-profile'
 import {
@@ -110,6 +111,12 @@ export function sdkHumanVersion(sdkVersion: number): string {
   return `${raw[0]}.${Number(raw.slice(1, 3))}.${Number(raw.slice(3))}`
 }
 
+/** 云信 Android SDK 9.20.12 的原生 UA 带构建号 `.13893`（来自 nimlib/push/a.smali & qchat/c/a.smali） */
+function nimSdkUserAgent(sdkVersion: number): string {
+  const human = sdkHumanVersion(sdkVersion)
+  return sdkVersion === 92012 ? `Native/${human}.13893` : `Native/${human}`
+}
+
 /**
  * NIM 登录包（2/2）：属性 3=终端类型、6=SDK 版本、25=包名即「以哪个客户端身份登录」。
  */
@@ -123,16 +130,21 @@ export function buildNimLoginPacket(input: {
   const human = sdkHumanVersion(input.nim.sdkVersion)
   return makePacket(SERVICE_NIM, CMD_NIM_LOGIN, 1, encodeProperties({
     3: 1,
-    4: '8.0.0',
+    4: ANDROID_DEVICE.osVersion,
     6: input.nim.sdkVersion,
     8: 1,
     9: 1,
     13: input.deviceId,
+    14: 'WIFI',
+    16: 4,
     18: input.appKey,
     19: input.account,
     25: input.nim.packageName,
+    27: ANDROID_DEVICE.model,
+    28: ANDROID_DEVICE.brand,
     40: human,
-    42: `Native/${human}`,
+    41: 1,
+    42: nimSdkUserAgent(input.nim.sdkVersion),
     1000: input.token,
   }))
 }
@@ -155,8 +167,14 @@ export function buildQChatLoginPacket(input: {
     8: input.deviceId,
     9: input.nim.sdkVersion,
     10: 1,
-    11: `Native/${human}`,
+    11: nimSdkUserAgent(input.nim.sdkVersion),
     14: human,
+    30: ANDROID_DEVICE.osVersion,
+    32: input.nim.packageName,
+    33: 'WIFI',
+    35: 4,
+    37: ANDROID_DEVICE.model,
+    38: ANDROID_DEVICE.brand,
   }))
 }
 

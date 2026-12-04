@@ -17,6 +17,7 @@ import {
 import { toApiId, toMessageId } from '@common/pocket-ids'
 import { ROOM_MESSAGE_LIMIT } from '@common/pocket-rooms'
 import { debug, log } from '../logger'
+import { seineClientHeaders } from './client-profile'
 import { getToken, onSessionReset, postPocket, throwAuthExpired, TOKEN_INVALID_STATUSES } from './pocket-auth-core'
 
 /** 频道列表短缓存：渲染层取频道名与主进程枚举小房间共用一个 server/detail，60s 既盖住这次交互又不会被新建频道挡住 */
@@ -242,6 +243,7 @@ export async function getServerChannels(serverId: string, force = false): Promis
     SEINE_SERVER_DETAIL_URL,
     { serverId: toApiId(serverId) },
     token,
+    seineClientHeaders(),
   )
   if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
     throwAuthExpired()

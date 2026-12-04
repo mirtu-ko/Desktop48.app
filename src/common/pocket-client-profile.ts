@@ -1,9 +1,9 @@
 /**
  * 客户端身份的展示文案（主进程与渲染层共用）。
  *
- * 桌面端恒以「塞纳河48」官方客户端的身份登录与请求（见 `main/pocket48/client-profile.ts`），
+ * 桌面端恒以「口袋48」官方客户端的身份登录与请求（见 `main/pocket48/client-profile.ts`），
  * 用户无需选择、也不能改选；这里只留展示名，供登录弹窗副标题与问题反馈摘要引用。
  */
 
 /** 官方客户端展示名（登录弹窗与问题反馈共用） */
-export const POCKET_CLIENT_LABEL = '塞纳河48'
+export const POCKET_CLIENT_LABEL = '口袋48'

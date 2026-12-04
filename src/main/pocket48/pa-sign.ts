@@ -6,7 +6,7 @@
  *
  * wasm 抽自 Android APK，故请求头平台统一为 Android（见 client-profile.ts）。
  */
-import type { Buffer } from 'node:buffer'
+import { Buffer } from 'node:buffer'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -44,12 +44,31 @@ export function ensurePaWasm(): Promise<void> {
   return initPromise
 }
 
+/**
+ * 规范化 pa 格式：口袋48 真机 APK 的 pa 为 Base64(timestamp,uuid,md5,version)（4 段逗号分隔）；
+ * `2.wasm` 输出的原始字符串缺少逗号分隔符，此处按定长段位补齐逗号。
+ */
+export function normalizePa(raw: string): string {
+  try {
+    const decoded = Buffer.from(raw, 'base64').toString('utf8')
+    if (decoded.includes(','))
+      return raw
+    const match = /^(\d{13})([0-9a-f]{32})([0-9a-f]{32})(\d+)$/i.exec(decoded)
+    if (!match)
+      return raw
+    return Buffer.from(`${match[1]},${match[2]},${match[3]},${match[4]}`, 'utf8').toString('base64')
+  }
+  catch {
+    return raw
+  }
+}
+
 /** 生成当前请求的 pa（内嵌当下时间戳）；wasm 不可用时退回 fallback */
 export function currentPa(fallback: string): string {
   if (!wasm)
     return fallback
   try {
-    return wasm.__x6c2adf8__()
+    return normalizePa(wasm.__x6c2adf8__())
   }
   catch (error) {
     log('[pa-sign] pa 生成失败，本次退回静态签名', error)

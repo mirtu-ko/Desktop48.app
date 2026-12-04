@@ -7,10 +7,11 @@ import { SafeJSONFileSync } from '../safe-json-file-sync'
 
 /**
  * 口袋系客户端的设备身份与请求特征，**唯一来源**（pocket-auth 与 nim-chatroom 共用）：桌面端一律以
- * **塞纳河48（seine48）Android 客户端**身份请求，HTTP 与聊天室 / QChat 报同一家客户端。身份是常量
- * （`POCKET_CLIENT`），无档位查表——档位只是客户端指纹，故固定塞纳河48 不影响旧凭证（照用，只换请求头）。
- * 云信聊天室只能以移动端身份登录（Web SDK 被 403 拒）；`pa` 由 Android wasm 现算；塞纳河48 的 HTTP
- * 头带 `X-Custom-Device-Type`（`im/api/seine/*` 的独立客户端特征）。
+ * **口袋48（pocket48 7.1.44）Android 客户端**身份请求，HTTP 与聊天室 / QChat 报同一家客户端。身份是
+ * 常量（`POCKET_CLIENT`），无档位查表——档位只是客户端指纹，故固定口袋48 不影响旧凭证（照用，只换请求头）。
+ * 云信聊天室只能以移动端身份登录（Web SDK 被 403 拒）；`pa` 由口袋48 Android wasm 现算。
+ * `im/api/seine/*` 是塞纳河48 的服务，实测只认该客户端特征（含 `X-Custom-Device-Type: ANDROID`），
+ * 故该接口单独用 `seineClientHeaders()` 覆盖公共头，其余请求全是口袋48 身份。
  * 设备 ID（appInfo 的 `IMEI` / `deviceId`）持久化在 `userData/pocket48-device.json`，进程内再缓存：
  * 每次启动换新 ID 对服务端等价于重装，会让按设备维度的风控 / 统计失真；与登录存档分存，避免污染
  * verifyLogin 的「无变化不写盘」。格式为 16 位小写 hex（IMEI 形状，由 UUID 抽 hex 而来），`IMEI` 与
@@ -80,7 +81,7 @@ export function pocketDeviceId(): string {
  * 数值与包名必须取自**同一个 APK**，混搭会得到一个任何真实客户端都不存在的身份。
  */
 export interface NimClientIdentity {
-  /** 登录属性 6 / LBS 请求的 `v` 参数：云信 Android SDK 版本号（如 92110） */
+  /** 登录属性 6 / LBS 请求的 `v` 参数：云信 Android SDK 版本号（如 92012） */
   sdkVersion: number
   /** 登录属性 25：客户端包名 */
   packageName: string
@@ -113,10 +114,37 @@ const UA_DEVICE
   = `(${ANDROID_DEVICE.model}:Android ${ANDROID_DEVICE.osVersion};${ANDROID_DEVICE.brand} ${ANDROID_DEVICE.buildId} ${ANDROID_DEVICE.buildTags})`
 
 /**
- * 塞纳河48（seine48）Android 档：全应用唯一的客户端身份。
- * `im/api/seine/*` 有独立客户端特征（含 Device-Type 头）。
+ * 口袋主 App（pocket48 7.1.44）Android 档：全应用唯一的客户端身份。
+ * 云信身份取自同一 APK：applicationId `com.pocket.snh48.activity`，
+ * 内置云信 Android SDK 9.20.12（build 92012）。
  */
 export const POCKET_CLIENT: PocketClientProfile = {
+  contentType: 'application/json; charset=UTF-8',
+  userAgent: `PocketFans201807/7.1.44_26092001 ${UA_DEVICE}`,
+  extraHeaders: { source_from: 'pocket' },
+  nim: { sdkVersion: 92012, packageName: 'com.pocket.snh48.activity' },
+  appInfo: deviceId => ({
+    IMEI: deviceId,
+    appBuild: '26092001',
+    appName: 'pocket48',
+    appVersion: '7.1.44',
+    deviceId,
+    deviceName: ANDROID_DEVICE.model,
+    osType: 'android',
+    osVersion: ANDROID_DEVICE.osVersion,
+    phoneName: ANDROID_DEVICE.model,
+    phoneSystemVersion: ANDROID_DEVICE.osVersion,
+    vendor: ANDROID_DEVICE.brand,
+  }),
+}
+
+/**
+ * 塞纳河48（seine48 1.3.4）Android 档：只用于 `im/api/seine/*`。
+ * 该服务有独立客户端特征（专属 UA / appInfo / `X-Custom-Device-Type`），
+ * 与主 App 混用会被拒；云信身份取自 seine48 APK（9.21.10 / com.seine48.app），
+ * 这里只作档位完整性保留，聊天室仍用口袋48 身份。
+ */
+const SEINE_CLIENT: PocketClientProfile = {
   contentType: 'application/json; charset=UTF-8',
   userAgent: `PocketFans201807/1.3.4_26092001 ${UA_DEVICE}`,
   extraHeaders: { 'X-Custom-Device-Type': 'ANDROID' },
@@ -145,12 +173,16 @@ export function clientHeaders(profile: PocketClientProfile = POCKET_CLIENT): Rec
     'Content-Type': profile.contentType,
     'User-Agent': profile.userAgent,
     'appInfo': JSON.stringify(profile.appInfo(pocketDeviceId())),
-    'Accept-Language': 'zh-Hans-CN;q=1',
     ...(profile.extraHeaders ?? {}),
   }
 }
 
-/** 云信聊天室 / QChat 登录身份（与 HTTP 请求同源，恒为塞纳河48 APK） */
+/** seine 服务（`im/api/seine/*`）的公共头：塞纳河48 档，供 postPocket 的 extraHeaders 覆盖用 */
+export function seineClientHeaders(): Record<string, string> {
+  return clientHeaders(SEINE_CLIENT)
+}
+
+/** 云信聊天室 / QChat 登录身份（与 HTTP 请求同源，恒为口袋48 APK） */
 export function nimIdentity(): NimClientIdentity {
   return POCKET_CLIENT.nim
 }

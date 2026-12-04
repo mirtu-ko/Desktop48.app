@@ -28,7 +28,7 @@ const emit = defineEmits<{
 
 const auth = pocketAuthState
 
-/** 登录身份固定为塞纳河48 客户端，只在弹窗副标题里说明 */
+/** 登录身份固定为口袋48 客户端，只在弹窗副标题里说明 */
 const clientLabel = POCKET_CLIENT_LABEL
 
 const {

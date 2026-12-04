@@ -36,13 +36,14 @@ export function normalizeRoomText(value: string): string {
   return kept.join('').trim()
 }
 
-/** ext：发言者资料快照（channelRole/bubbleId 恒默认） */
+/** ext：发言者资料快照（对齐 APK `ChatMsgUtil.getChannelBaseParams` 与 `UserAdapter`） */
 export function buildRoomSenderExt(profile: RoomSenderProfile): string {
+  const userId = /^\d+$/.test(profile.userId) ? Number(profile.userId) : profile.userId
   return JSON.stringify({
     module: 'QCHAT',
-    channelRole: '0',
+    channelRole: 0,
     user: {
-      userId: profile.userId,
+      userId,
       nickName: profile.nickname,
       teamLogo: profile.teamLogo,
       avatar: profile.avatar,
@@ -50,7 +51,7 @@ export function buildRoomSenderExt(profile: RoomSenderProfile): string {
       roleId: profile.roleId,
       vip: profile.vip,
       pfUrl: profile.pfUrl,
-      ...(profile.badge.length ? { badge: profile.badge } : {}),
+      badge: profile.badge,
     },
     bubbleId: '0',
   })

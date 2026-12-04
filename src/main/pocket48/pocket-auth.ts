@@ -16,6 +16,7 @@ export {
   ensureAuthLoaded,
   expireStoredAuth,
   getAuthState,
+  getPocketImKey,
   getToken,
   logout,
   pocketAppHeaders,

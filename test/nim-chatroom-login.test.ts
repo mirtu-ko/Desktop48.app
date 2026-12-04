@@ -67,10 +67,11 @@ function build(nim: { sdkVersion: number, packageName: string }) {
 }
 
 describe('nim-chatroom / 进房身份', () => {
-  it('属性 6/25 为塞纳河48 APK 的 SDK 版本与包名（与 HTTP 同源）', () => {
+  it('属性 4/6/25 为口袋48 APK 的系统版本、SDK 版本与包名（与 HTTP 同源）', () => {
     const { room, auth } = build(nimIdentity())
-    expect(auth.get(6)).toBe('92110')
-    expect(auth.get(25)).toBe('com.seine48.app')
+    expect(auth.get(4)).toBe('14')
+    expect(auth.get(6)).toBe('92012')
+    expect(auth.get(25)).toBe('com.pocket.snh48.activity')
     // 房间属性与凭据照旧
     expect(room.get(1)).toBe('app-key')
     expect(room.get(2)).toBe('accid-1')

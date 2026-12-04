@@ -5,7 +5,7 @@
  * 同房间多窗口共用一条连接，渲染层按 chatroomId 过滤。
  * 凭据（accid + imToken）与 appKey 只留主进程，渲染层接触不到。
  *
- * 进房身份恒为塞纳河48 客户端（`nimIdentity()`，与 HTTP 同源），建会话时取一次。
+ * 进房身份恒为口袋48 客户端（`nimIdentity()`，与 HTTP 同源），建会话时取一次。
  * 登录态变更（登出 / 换号）时由 `resetPocketDanmakuSessions` 断开旧会话，
  * 避免已删 token 的连接残留。
  */
@@ -16,7 +16,7 @@ import { sendIpc } from '../ipc/send'
 import { debug, error } from '../logger'
 import { nimIdentity, POCKET_CLIENT, pocketDeviceId } from './client-profile'
 import { NimChatroomClient } from './nim-chatroom'
-import { getImCredentials, getRoomSenderProfile, IM_APP_KEY } from './pocket-auth'
+import { getImCredentials, getPocketImKey, getRoomSenderProfile, IM_APP_KEY } from './pocket-auth'
 
 interface PocketDanmakuSession {
   chatroomId: string
@@ -219,7 +219,7 @@ export async function handlePocketDanmakuSend(chatroomId: string, liveId: string
   if (!session)
     throw new Error('互动消息未连接，请稍后再试')
   const sender = await buildChatroomSender()
-  return session.client.sendMessage({ text: content, liveId, sender })
+  return session.client.sendMessage({ text: content, liveId, sender, imKey: getPocketImKey() })
 }
 
 /** 退订某聊天室；最后一个订阅者离开时断开连接 */
