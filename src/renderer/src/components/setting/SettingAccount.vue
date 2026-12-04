@@ -97,19 +97,22 @@ const realnameState = computed(() => {
   if (!info)
     return { label: '', desc: '', cls: '' }
   if (info.verified)
-    return { label: '已实名', desc: '发翻牌需要实名认证', cls: 'is-ok' }
+    return { label: '已实名', desc: '发翻牌需实名认证', cls: 'is-ok' }
   // 未实名是硬限制：Android 的 /memberflipcard/ask 路由拦截器直接看 verification，
   // 连提问页都进不去；评论/弹幕另由 commentStatus 决定
-  return { label: '未实名', desc: '发翻牌需要实名认证', cls: 'is-bad' }
+  return { label: '未实名', desc: '发翻牌需实名认证', cls: 'is-bad' }
 })
 
-/** 发言状态行：状态未知（服务端没给 commentStatus）时用中性色，不冒充「正常」 */
+/** 发言状态行：状态未知或仅因未实名受官方端限制时用中性色；真正禁言 / 缺资料才标红 */
 const speakState = computed(() => {
   const speak = verifiedInfo.value?.speak
   if (!speak)
     return { label: '', desc: '', cls: '' }
-  if (!speak.allowed)
+  if (!speak.allowed) {
+    if (speak.reason === 'realname')
+      return { label: speakLabel(speak), desc: '此应用暂不拦房间消息 / 弹幕，但口袋48 App需实名才能发！', cls: 'is-muted' }
     return { label: speakLabel(speak), desc: speak.message, cls: 'is-bad' }
+  }
   if (speak.commentStatus === -1)
     return { label: '未知', desc: '服务端未返回发言状态，提交时以服务端返回为准', cls: 'is-muted' }
   return { label: '正常', desc: '房间消息 / 直播弹幕', cls: 'is-ok' }

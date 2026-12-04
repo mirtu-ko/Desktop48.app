@@ -1,8 +1,8 @@
 import type { Buffer } from 'node:buffer'
 import type { WirePacket } from '../src/main/pocket48/nim-common'
 import type { NimSession, SessionOptions } from '../src/main/pocket48/nim-session'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildChatroomLoginBody, buildChatroomMessageBody, NimChatroomClient } from '../src/main/pocket48/nim-chatroom'
 import { decodeProperties, encodeProperties, text } from '../src/main/pocket48/nim-common'
 

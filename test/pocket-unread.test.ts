@@ -231,9 +231,9 @@ describe('pocket-unread（房间未读检测）', () => {
     expect(mod.getState().rooms['1'].count).toBe(1)
   })
 
-  it('关注房间过多：每轮最多探测 9 个，剩下的下一轮补上', async () => {
+  it('关注房间过多：首轮一次拉够，之后的轮次照旧每轮 12 个轮转', async () => {
     const { mod, auth } = await freshModule()
-    const userIds = Array.from({ length: 10 }, (_, index) => index + 1)
+    const userIds = Array.from({ length: 13 }, (_, index) => index + 1)
     auth.getToken.mockReturnValue('tok')
     auth.getFollowedIds.mockResolvedValue(userIds)
     auth.getRoomChannel.mockImplementation(async (userId: number) => ({
@@ -245,14 +245,23 @@ describe('pocket-unread（房间未读检测）', () => {
     )
     auth.getRoomMessages.mockResolvedValue(pageOf('m1'))
 
-    // 首轮 10 个频道都是首见 → 只探测 9 个
+    // 首轮：lastProbeAt 全空、13 个频道都是首见 → 名额放宽，一轮全部探测（不再排队等 60s）
     await runTick(auth, mod)
     await settle()
-    expect(auth.getRoomMessages).toHaveBeenCalledTimes(9)
+    expect(auth.getRoomMessages).toHaveBeenCalledTimes(13)
+
+    // 之后的轮次回到常态名额：13 个频道同时更新 → 只探 12 个，剩下 1 个下一轮补上
+    auth.getRoomMessages.mockClear()
+    auth.getRoomLastMessages.mockResolvedValue(
+      userIds.map(userId => lastOf('k2', `c${userId}`)[0]),
+    )
+    await runTick(auth, mod)
+    await settle()
+    expect(auth.getRoomMessages).toHaveBeenCalledTimes(12)
 
     // 被挤掉的那个没推进触发锚，下一轮仍是「有更新」
     await runTick(auth, mod)
-    await vi.waitFor(() => expect(auth.getRoomMessages).toHaveBeenCalledTimes(10))
+    await vi.waitFor(() => expect(auth.getRoomMessages).toHaveBeenCalledTimes(13))
     mod.stopPocketUnread()
   })
 
@@ -350,22 +359,25 @@ describe('pocket-unread（房间未读检测）', () => {
     await runTick(auth, mod)
     await settle()
     expect(mod.getSmallChannel(1)).toMatchObject({ channelId: 'cX' })
+    // 首轮：cX 本轮才被发现（首轮没有归属），由首轮收尾当轮锚定，不用等第二轮
+    expect(auth.getRoomMessages.mock.calls.map(call => call[0])).toContain('cX')
 
-    // 第 2 轮（非小房间轮次）：cX 没探测过，首见锚定不降频
+    // 第 2 轮（非小房间轮次）：cX 已锚定过 → 降频跳过，大房间照常
     auth.getRoomMessages.mockClear()
     auth.getRoomLastMessages.mockResolvedValue([lastOf('k2a', 'c1')[0], lastOf('k2b', 'cX')[0]])
     await runTick(auth, mod)
     await settle()
-    expect(auth.getRoomMessages.mock.calls.map(call => call[0])).toContain('cX')
+    const throttled = auth.getRoomMessages.mock.calls.map(call => call[0])
+    expect(throttled).toContain('c1')
+    expect(throttled).not.toContain('cX')
 
-    // 第 3 轮（非小房间轮次）：cX 降频跳过，大房间照常
+    // 小房间轮次：cX 补上新消息（期间预览键一直变，被降频的那几轮不推进触发锚）
+    await alignToSmallRound(auth, mod)
     auth.getRoomMessages.mockClear()
     auth.getRoomLastMessages.mockResolvedValue([lastOf('k3a', 'c1')[0], lastOf('k3b', 'cX')[0]])
     await runTick(auth, mod)
     await settle()
-    const probedChannels = auth.getRoomMessages.mock.calls.map(call => call[0])
-    expect(probedChannels).toContain('c1')
-    expect(probedChannels).not.toContain('cX')
+    expect(auth.getRoomMessages.mock.calls.map(call => call[0])).toContain('cX')
   })
 
   it('已读对齐挂起的小房间：非小房间轮次也不降频（欠着的水位要尽快补）', async () => {
@@ -483,6 +495,8 @@ describe('pocket-unread（房间未读检测）', () => {
   it('房主删掉小房间且没建新的：频道列表里已无该频道 → 作废旧记录', async () => {
     const { mod, auth } = await freshModule()
     stubOnline(auth, lastOf('k1', 'c1'))
+    // 首轮收尾会探测新发现的小房间：默认回一页正常消息，否则会撞上别的用例留下的失败回包
+    auth.getRoomMessages.mockResolvedValue(pageOf('m1'))
     auth.getServerChannels.mockResolvedValue([
       { channelId: 'c1', channelName: '大房间' },
       { channelId: 'cX', channelName: '小房间' },
@@ -502,6 +516,7 @@ describe('pocket-unread（房间未读检测）', () => {
   it('新建的小房间还没有消息（不在 lastMsgList）：靠 server 频道列表主动发现', async () => {
     const { mod, auth } = await freshModule()
     stubOnline(auth, lastOf('k1', 'c1'))
+    auth.getRoomMessages.mockResolvedValue(pageOf('m1'))
     // 列表多出一个频道，lastMsgList 没有它的条目——被动链路永远看不到
     auth.getServerChannels.mockResolvedValue([
       { channelId: 'c1', channelName: '大房间' },
@@ -513,6 +528,22 @@ describe('pocket-unread（房间未读检测）', () => {
     await vi.waitFor(() => expect(mod.getSmallChannel(1)).toMatchObject({ serverId: 's1', channelId: 'cNew' }))
     mod.stopPocketUnread()
     expect(mod.getState()).toMatchObject({ rooms: {}, total: 0, closedChannels: [] })
+  })
+
+  it('首轮收尾：本轮才发现的频道当轮就锚定，不用等下一轮', async () => {
+    const { mod, auth } = await freshModule()
+    stubOnline(auth, lastOf('k1', 'c1'))
+    auth.getRoomMessages.mockResolvedValue(pageOf('m1'))
+    auth.getServerChannels.mockResolvedValue([
+      { channelId: 'c1', channelName: '大房间' },
+      { channelId: 'cNew', channelName: '新小房间' },
+    ])
+    auth.getRoomChannelOwner.mockRejectedValue(gateError('{"questionId":"9","question":"暗号"}'))
+
+    mod.startPocketUnread()
+    await vi.waitFor(() => expect(mod.getSmallChannel(1)).toMatchObject({ channelId: 'cNew' }))
+    await vi.waitFor(() => expect(auth.getRoomMessages).toHaveBeenCalledWith('cNew', 's1', 0, 'member'))
+    mod.stopPocketUnread()
   })
 
   it('同 server 的普通频道（room/info 正常回包）不会被当成小房间', async () => {

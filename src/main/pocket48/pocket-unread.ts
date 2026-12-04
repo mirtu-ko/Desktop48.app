@@ -41,10 +41,17 @@ const POLL_MS = 60_000
 const RESOLVE_CONCURRENCY = 4
 /** 无房间占位 / 归属反查失败的默认重试间隔：占位成员日后可能开通房间，过期后重试一次 */
 const EMPTY_CHANNEL_TTL = 30 * 60 * 1000
-/** 每轮最多拉取的房间消息列表数：一页几十 KB，关注多时按 lastProbeAt 轮转摊平（见 tick） */
-const MAX_MESSAGE_PROBES = 9
-/** 消息列表并发上限：一轮最多 9 个房间，分 3 路拉完 */
+/** 常态轮最多拉取的房间消息列表数：一页几十 KB，关注多时按 lastProbeAt 轮转摊平（见 tick） */
+const MAX_MESSAGE_PROBES = 12
+/**
+ * 首轮名额：lastProbeAt 只在本进程内，重启后全空，按常态名额排队会让排在后面的房间等上好几分钟
+ * （关注 60 人 ≈ 6 轮 ≈ 6 分钟）。首轮一次拉够，之后照常按 12 个轮转。
+ */
+const BOOT_MAX_MESSAGE_PROBES = 60
+/** 消息列表并发上限：一轮最多 12 个房间，分 3 路拉完 */
 const PROBE_CONCURRENCY = 3
+/** 首轮并发：名额放宽后仍要限速，避免开屏瞬间打出几十个列表请求 */
+const BOOT_PROBE_CONCURRENCY = 6
 /** 小房间探测的轮次间隔（每 N 轮≈5 分钟，大房间每轮照常）：跳过的不推进 seenKey，下轮补上 */
 const SMALL_PROBE_EVERY_ROUNDS = 5
 /** 每个 server 两次「拉频道列表 + 试门禁」的最小间隔；换房由 invalidateSmallChannel 立即纠正 */
@@ -802,14 +809,16 @@ interface ProbeCandidate {
   channelId: string
   serverId: string
   previewKey: string
+  /** 预览里的最新消息时刻：首轮没有 lastProbeAt 可轮转，按它从新到旧排（对齐/补探填 0） */
+  previewTime: number
 }
 
-/** 拉取消息列表计数；名额（MAX_MESSAGE_PROBES）按「上次探测时刻」轮转，被挤掉的本轮不推进触发锚 */
-async function probeChannels(candidates: ProbeCandidate[]): Promise<boolean> {
+/** 拉取消息列表计数；常态名额（MAX_MESSAGE_PROBES）按「上次探测时刻」轮转，被挤掉的本轮不推进触发锚 */
+async function probeChannels(candidates: ProbeCandidate[], concurrency = PROBE_CONCURRENCY): Promise<boolean> {
   const revision = accountRevision
   const data = store()
   let dirty = false
-  await mapWithConcurrency(candidates, PROBE_CONCURRENCY, async ({ channelId, serverId, previewKey }) => {
+  await mapWithConcurrency(candidates, concurrency, async ({ channelId, serverId, previewKey }) => {
     if (revision !== accountRevision)
       return
     const epoch = markEpoch.get(channelId) ?? 0
@@ -938,6 +947,8 @@ export function clearAccountUnread(): void {
   accessDeniedUntil.clear()
   markEpoch.clear()
   smallDiscoverAt.clear()
+  // 轮次计数归零：新账号的首轮同样享受首轮名额与并发（lastProbeAt 刚清空，轮转也没依据了）
+  probeRound = 0
   if (hadAccountState)
     persist()
   // 预览不持久化（重启由首轮检测重建），但渲染层镜像必须收到清空广播；
@@ -1046,7 +1057,7 @@ async function tick(): Promise<void> {
         continue
       const seenKey = data.seenKeys[item.channelId]
       if (seenKey === undefined || seenKey !== msgKey) {
-        pending.set(item.channelId, { channelId: item.channelId, serverId, previewKey: msgKey })
+        pending.set(item.channelId, { channelId: item.channelId, serverId, previewKey: msgKey, previewTime: item.msgTime })
       }
     }
     // 对齐挂起的频道即使预览没回条也要探测（水位还欠着）
@@ -1055,7 +1066,7 @@ async function tick(): Promise<void> {
         continue
       const serverId = channelServer.get(channelId)
       if (serverId)
-        pending.set(channelId, { channelId, serverId, previewKey: '' })
+        pending.set(channelId, { channelId, serverId, previewKey: '', previewTime: 0 })
     }
 
     // 补探：频道停更后预览键不再变化，计数会冻在旧值上，有未读又久未探测的一律重探一次
@@ -1070,13 +1081,15 @@ async function tick(): Promise<void> {
       const serverId = channelServer.get(channelId)
       // previewKey 留空：补探不推进触发锚，只重算计数
       if (serverId) {
-        pending.set(channelId, { channelId, serverId, previewKey: '' })
+        pending.set(channelId, { channelId, serverId, previewKey: '', previewTime: 0 })
         staleChannels.push(channelId)
       }
     }
 
     // 小房间降频：非小房间轮次把已探过的小房间从队列摘掉（不推进 seenKey，留给下一轮）
     const smallRound = probeRound % SMALL_PROBE_EVERY_ROUNDS === 0
+    // 本进程内的首轮（lastProbeAt 全空、轮转没有依据）：名额与并发放宽，一次拉够
+    const bootRound = probeRound === 0
     probeRound++
     const smallChannelIds = new Set(Object.values(data.smallChannels).map(channel => channel.channelId))
     // 从未探测过（刚发现）或已读对齐挂起（alignPending）的小房间不降频：都要尽快锚定 / 补对齐
@@ -1099,12 +1112,17 @@ async function tick(): Promise<void> {
         accessDeniedUntil.delete(channelId)
     }
 
+    const probeLimit = bootRound ? BOOT_MAX_MESSAGE_PROBES : MAX_MESSAGE_PROBES
     const probes = [...pending.values()]
-      .sort((a, b) => (lastProbeAt.get(a.channelId) ?? 0) - (lastProbeAt.get(b.channelId) ?? 0))
-      .slice(0, MAX_MESSAGE_PROBES)
+      // 首轮没有 lastProbeAt 可轮转：按预览时间从新到旧，先点亮房间里最上面那几行
+      .sort(bootRound
+        ? (a, b) => b.previewTime - a.previewTime
+        : (a, b) => (lastProbeAt.get(a.channelId) ?? 0) - (lastProbeAt.get(b.channelId) ?? 0))
+      .slice(0, probeLimit)
     if (pending.size > probes.length)
       debug('[pocket-unread] 本轮房间超出名额，顺延下一轮：', pending.size, '->', probes.length)
-    if (probes.length && await probeChannels(probes))
+    const probeConcurrency = bootRound ? BOOT_PROBE_CONCURRENCY : PROBE_CONCURRENCY
+    if (probes.length && await probeChannels(probes, probeConcurrency))
       dirty = true
     if (revision !== accountRevision)
       return
@@ -1175,6 +1193,26 @@ async function tick(): Promise<void> {
       dirty = true
     if (revision !== accountRevision)
       return
+
+    // 首轮收尾：本轮才被发现 / 自愈出来的频道还没探过（小房间通常没有预览条目，触发锚永远等不到），
+    // 而下一轮探测要等满 POLL_MS。趁首轮名额宽裕一并锚定，否则「首次打开要等第二轮才数到小房间」。
+    if (bootRound) {
+      const knownAtStart = new Set(channelServer.keys())
+      const tail: ProbeCandidate[] = []
+      for (const channel of [...Object.values(data.channels), ...Object.values(data.smallChannels)]) {
+        if (!channel.channelId || knownAtStart.has(channel.channelId))
+          continue
+        const until = accessDeniedUntil.get(channel.channelId)
+        if (until !== undefined && until > Date.now())
+          continue
+        tail.push({ channelId: channel.channelId, serverId: channel.serverId, previewKey: '', previewTime: 0 })
+      }
+      debug('[pocket-unread] 首轮收尾探测新发现的频道', tail.length, '个')
+      if (tail.length && await probeChannels(tail.slice(0, BOOT_MAX_MESSAGE_PROBES), BOOT_PROBE_CONCURRENCY))
+        dirty = true
+      if (revision !== accountRevision)
+        return
+    }
 
     // 按成员聚合（大房间 + 小房间都记在成员头上）并与旧快照比对
     let unreadChanged = false
