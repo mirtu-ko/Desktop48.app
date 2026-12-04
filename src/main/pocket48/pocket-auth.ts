@@ -32,6 +32,7 @@ export {
   checkIn,
   getLinkedAccounts,
   loginByCode,
+  loginByPassword,
   loginByToken,
   sendSms,
   switchLinkedAccount,

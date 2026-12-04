@@ -14,6 +14,7 @@ import {
   getRoomSenderProfile,
   getServerChannels,
   loginByCode,
+  loginByPassword,
   loginByToken,
   logout,
   resetRoomSenderProfile,
@@ -761,6 +762,42 @@ describe('pocket-auth 区号处理', () => {
     await verifyLogin()
     expect(env.written).toMatchObject({ area: '852', nickname: '新昵称' })
     expect(getAuthState().mobileMasked).toBe('+852 13****00')
+  })
+})
+
+/** 密码登录：请求体、官方 AES 加密结果与错误透传。 */
+describe('pocket-auth 密码登录', () => {
+  it('按官方协议提交 AES-ECB 密文，成功落盘 86 区号', async () => {
+    env.replies['login/app/app_login'] = {
+      status: 200,
+      body: { status: 200, success: true, content: { token: 'tok-pwd' } },
+    }
+    await loginByPassword('13800138000', 'test1234')
+    const request = env.requests.find(r => r.url.includes('login/app/app_login'))
+    expect(request?.body).toEqual({
+      loginType: 'MOBILE_PWD',
+      loginMobile: {
+        mobile: '13800138000',
+        // AES-128-ECB("7yy4tjcw12aipo2c") + Base64；对端是官方 APK 的簾齇簾鼕鱅.鷙籲矡
+        pwd: 'Ls5e3fuwHk/8M0VWhhS4Xg==',
+      },
+      intelligenceToken: '',
+      deviceToken: '',
+    })
+    expect(env.written).toMatchObject({ mobile: '13800138000', area: '86', tokenPlain: 'tok-pwd' })
+  })
+
+  it('服务端密码错误原样透出提示', async () => {
+    env.replies['login/app/app_login'] = {
+      status: 200,
+      body: { status: 500, success: false, message: '手机号不存在或密码不正确', content: null },
+    }
+    await expect(loginByPassword('13800138000', 'wrong')).rejects.toThrow('手机号不存在或密码不正确')
+  })
+
+  it('仅接受大陆 11 位手机号，密码只做非空校验', async () => {
+    await expect(loginByPassword('1380013800', 'test1234')).rejects.toThrow('请输入 11 位手机号')
+    await expect(loginByPassword('13800138000', '   ')).rejects.toThrow('请输入密码')
   })
 })
 

@@ -12,6 +12,8 @@
 import type { PocketAccountList, PocketLinkedAccount } from '@common/pocket-accounts'
 import type { PocketSpeakPermission } from '@preload/ipc-contract'
 import type { PocketAuthState, PocketSmsResult, PocketUserInfo } from './pocket-auth-core'
+import { Buffer } from 'node:buffer'
+import { createCipheriv } from 'node:crypto'
 import {
   CHECKIN_URL,
   SMS_LOGIN_URL,
@@ -46,6 +48,18 @@ const CAPTCHA_STATUS = 2001
 /** 手机号校验：大陆固定 11 位，其他区号 4-15 位数字 */
 function isValidMobile(mobile: string, area: string): boolean {
   return area === '86' ? /^\d{11}$/.test(mobile) : /^\d{4,15}$/.test(mobile)
+}
+
+/**
+ * 密码加密：官方客户端（APK 7.1.44）用 AES/ECB/PKCS5Padding + Base64(NO_WRAP)，
+ * 密钥是硬编码的 16 字节串，不是哈希。桌面端照抄协议，别改成 MD5/bcrypt。
+ * Node 的 aes-128-ecb 默认 PKCS#7 填充，对 16 字节分组与 PKCS5Padding 等价。
+ */
+const PASSWORD_ENC_KEY = Buffer.from('7yy4tjcw12aipo2c', 'utf8')
+
+function encryptPassword(password: string): string {
+  const cipher = createCipheriv('aes-128-ecb', PASSWORD_ENC_KEY, null)
+  return Buffer.concat([cipher.update(password, 'utf8'), cipher.final()]).toString('base64')
 }
 
 /** commentStatus 可能是 number 或数字字符串；缺失返回 undefined（风控里与 0 含义不同） */
@@ -120,6 +134,22 @@ function pickUserInfo(content: Record<string, unknown> | undefined | null): Pock
   }
 }
 
+/** 登录成功后的共用收尾：拉资料（失败不阻断）→ 落盘 → 回读登录态 */
+async function finalizeLogin(mobile: string, token: string, area: string): Promise<PocketAuthState> {
+  // 登录响应的 content 未必带资料，再校验一次顺手取昵称头像（失败不阻断）
+  let info: PocketUserInfo = { nickname: '', avatar: '', userId: '' }
+  try {
+    const check = await postPocket<Record<string, unknown>>(TOKEN_CHECK_URL, { from: 'appstart' }, token)
+    if (check.success)
+      info = pickUserInfo(check.content)
+  }
+  catch (error) {
+    log('[pocket-auth] 登录后拉取资料失败（不阻断登录）', error)
+  }
+  await saveAuth(mobile, token, info, area)
+  return getAuthState()
+}
+
 /** 验证码登录：成功后落盘凭证并返回登录态 */
 export async function loginByCode(
   mobile: string,
@@ -158,18 +188,49 @@ export async function loginByCode(
     }))
     throw new Error(envelope.message || '验证码错误或已过期')
   }
-  // 登录响应的 content 未必带资料，再校验一次顺手取昵称头像（失败不阻断）
-  let info: PocketUserInfo = { nickname: '', avatar: '', userId: '' }
-  try {
-    const check = await postPocket<Record<string, unknown>>(TOKEN_CHECK_URL, { from: 'appstart' }, token)
-    if (check.success)
-      info = pickUserInfo(check.content)
+  return finalizeLogin(trimmedMobile, token, normalizedArea)
+}
+
+/**
+ * 密码登录：官方密码页没有区号选择，仅支持大陆 11 位手机号。
+ * 密码按官方实现加密后提交；intelligenceToken / deviceToken 对应顶象风控与设备指纹，
+ * 桌面端无法复现，留空（实测可到账号密码校验阶段）。
+ */
+export async function loginByPassword(
+  mobile: string,
+  password: string,
+): Promise<PocketAuthState> {
+  const trimmedMobile = mobile.trim()
+  const trimmedPassword = password.trim()
+  if (!isValidMobile(trimmedMobile, '86'))
+    throw new Error('请输入 11 位手机号')
+  if (!trimmedPassword)
+    throw new Error('请输入密码')
+  debug('[pocket-auth] → 密码登录：', JSON.stringify({
+    mobile: maskMobile(trimmedMobile, '86') || '***',
+    passwordLength: trimmedPassword.length,
+  }))
+  const envelope = await postPocket<{ token?: string }>(SMS_LOGIN_URL, {
+    loginType: 'MOBILE_PWD',
+    loginMobile: {
+      mobile: trimmedMobile,
+      pwd: encryptPassword(trimmedPassword),
+    },
+    intelligenceToken: '',
+    deviceToken: '',
+  })
+  const token = envelope.content?.token
+  if (!isEnvelopeOk(envelope) || !token) {
+    debug('[pocket-auth] ✕ 密码登录失败：', JSON.stringify({
+      status: envelope.status,
+      success: envelope.success,
+      message: envelope.message || null,
+      hasToken: !!token,
+      shownToUser: envelope.message || '手机号不存在或密码不正确',
+    }))
+    throw new Error(envelope.message || '手机号不存在或密码不正确')
   }
-  catch (error) {
-    log('[pocket-auth] 登录后拉取资料失败（不阻断登录）', error)
-  }
-  await saveAuth(trimmedMobile, token, info, normalizedArea)
-  return getAuthState()
+  return finalizeLogin(trimmedMobile, token, '86')
 }
 
 /** Token 粘贴登录：user/info/reload 校验有效后落盘 */

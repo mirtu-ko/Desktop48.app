@@ -53,6 +53,11 @@ export function registerPocketIPC(): void {
     code: string,
     area?: string,
   ) => pocketAuth.loginByCode(mobile, code, area))
+  handleTraced('pocketLoginByPassword', (
+    _event: IpcMainInvokeEvent,
+    mobile: string,
+    password: string,
+  ) => pocketAuth.loginByPassword(mobile, password))
   handleTraced('pocketLoginByToken', (
     _event: IpcMainInvokeEvent,
     token: string,

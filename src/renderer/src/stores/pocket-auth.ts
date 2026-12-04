@@ -78,6 +78,16 @@ export async function loginBySmsCode(
   return state
 }
 
+/** 密码登录；失败抛错给调用方 */
+export async function loginByPassword(
+  mobile: string,
+  password: string,
+): Promise<PocketAuthState> {
+  const state = await window.mainAPI.pocketLoginByPassword(mobile, password)
+  applyAuthState(state)
+  return state
+}
+
 /** Token 粘贴登录；失败抛错给调用方 */
 export async function loginByPastedToken(
   token: string,

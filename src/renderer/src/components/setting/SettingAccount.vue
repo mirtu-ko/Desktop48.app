@@ -46,14 +46,17 @@ const {
   loginTab,
   areaOptions,
   smsForm,
+  passwordForm,
   tokenForm,
   smsSendable,
   smsLoginable,
+  passwordLoginable,
   tokenLoginable,
   captchaPending,
   openLoginDialog,
   sendCode,
   submitSmsLogin,
+  submitPasswordLogin,
   submitTokenLogin,
   confirmLogout,
   verifying,
@@ -271,7 +274,7 @@ function focusSmsMobile() {
             登录口袋48账号
           </h3>
           <p class="login-head-sub">
-            以「{{ clientLabel }}」客户端身份登录 · 短信验证码或 Token 均可
+            以「{{ clientLabel }}」客户端身份登录 · 密码、短信验证码或 Token 均可
           </p>
         </div>
       </div>
@@ -354,6 +357,42 @@ function focusSmsMobile() {
           >
             登录
           </el-button>
+        </div>
+      </el-tab-pane>
+      <el-tab-pane
+        label="密码登录"
+        name="password"
+      >
+        <div class="login-form">
+          <el-input
+            v-model="passwordForm.mobile"
+            placeholder="手机号（大陆 11 位）"
+            maxlength="11"
+            autocomplete="username"
+            :disabled="passwordForm.loggingIn"
+            @keyup.enter="passwordLoginable && submitPasswordLogin()"
+          />
+          <el-input
+            v-model="passwordForm.password"
+            type="password"
+            show-password
+            placeholder="登录密码"
+            autocomplete="current-password"
+            :disabled="passwordForm.loggingIn"
+            @keyup.enter="passwordLoginable && submitPasswordLogin()"
+          />
+          <el-button
+            type="primary"
+            class="login-submit"
+            :disabled="!passwordLoginable"
+            :loading="passwordForm.loggingIn"
+            @click="submitPasswordLogin"
+          >
+            登录
+          </el-button>
+          <p class="login-password-tip">
+            密码按官方客户端同款 AES 加密后提交，不会保存在本机。
+          </p>
         </div>
       </el-tab-pane>
       <el-tab-pane
@@ -681,6 +720,13 @@ function focusSmsMobile() {
   margin-top: 2px;
   font-size: 14px;
   font-weight: 500;
+}
+
+.login-password-tip {
+  margin: -6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
 }
 
 .login-token-input {

@@ -672,6 +672,8 @@ interface StaticIpcInvokeMap {
   pocketSendSms: InvokeSpec<[mobile: string, area?: string, answer?: string], PocketSmsResult>
   /** 验证码登录；失败以 reject 报错 */
   pocketLoginByCode: InvokeSpec<[mobile: string, code: string, area?: string], PocketAuthState>
+  /** 密码登录（仅大陆 11 位手机号）：主进程按官方 AES 加密后提交；失败以 reject 报错 */
+  pocketLoginByPassword: InvokeSpec<[mobile: string, password: string], PocketAuthState>
   /** 粘贴 token 登录：主进程校验有效后落盘；无效以 reject 报错 */
   pocketLoginByToken: InvokeSpec<[token: string, mobile?: string], PocketAuthState>
   /** 当前登录态（读本地凭证，不做网络校验） */
