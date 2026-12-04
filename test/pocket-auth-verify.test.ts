@@ -16,7 +16,6 @@ import {
   loginByCode,
   loginByToken,
   logout,
-  MASTER_PASSCODE,
   resetRoomSenderProfile,
   sendSms,
   switchLinkedAccount,
@@ -569,11 +568,6 @@ describe('pocket-auth checkRoomAnswer', () => {
   /** 真实校验端点，详见 pocket-room-api.ts 的 checkRoomAnswer 注释 */
   const VERIFY = 'team/channel/question/answer/verify'
 
-  it('万能密码客户端直通：不发任何请求', async () => {
-    await expect(checkRoomAnswer('40948216', '986', MASTER_PASSCODE)).resolves.toEqual({ ok: true, via: 'master' })
-    expect(env.requests).toHaveLength(0)
-  })
-
   it('空输入 / 缺题面：不发请求，按未通过返回', async () => {
     await expect(checkRoomAnswer('40948216', '986', '   '))
       .resolves
@@ -582,6 +576,14 @@ describe('pocket-auth checkRoomAnswer', () => {
       .resolves
       .toMatchObject({ ok: false, reason: 'wrong' })
     expect(env.requests).toHaveLength(0)
+  })
+
+  it('旧万能暗号已无本地直通：照常发校验请求，按服务端结果返回', async () => {
+    env.replies[VERIFY] = { status: 200, body: { status: 500, success: false, message: '回答错误' } }
+    await expect(checkRoomAnswer('40948216', '986', '18951002'))
+      .resolves
+      .toMatchObject({ ok: false, reason: 'wrong', message: '回答错误' })
+    expect(env.requests.find(r => r.url.includes(VERIFY))?.body).toEqual({ answer: '18951002', questionId: 986 })
   })
 
   it('服务端 success 才算通过；questionId 按 long 传数字、answer 去首尾空白', async () => {

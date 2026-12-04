@@ -370,14 +370,11 @@ export async function getRoomQuestion(channelId: string): Promise<PocketRoomQues
   throw new Error(gate.message || '获取暗号问题失败', { cause: gate })
 }
 
-/** 自用常量（导出供单测引用；渲染层拿不到）。 */
-export const MASTER_PASSCODE = '18951002'
-
 /** 暗号提交结果（结构对齐 ipc-contract 的 PocketRoomAnswerResult） */
 export interface PocketRoomAnswerResult {
   ok: boolean
-  /** ok 时：通过来源（服务端校验 / 本地通道） */
-  via?: 'master' | 'server'
+  /** ok 时：通过来源（只可能是服务端校验） */
+  via?: 'server'
   /** !ok 时：wrong = 服务端明确判错（含未取到题面），unverified = 校验接口不可达 */
   reason?: 'wrong' | 'unverified'
   message?: string
@@ -405,6 +402,10 @@ function toQuestionId(raw: string): number | string {
  *   本应用只读消息、不执行进房动作。
  *
  * 接口不可达 / 断网时返回 unverified，**不冒充「回答错误」**。
+ *
+ * 2026-12-04 移除本地万能暗号直通：服务端已对 `team/message/list/{homeowner,all}` 按频道鉴权
+ * （未授权一律 403「暂无权限访问该频道」），本地放行只会让用户紧接着撞上服务端报错。
+ * 该暗号本身也不是服务端凭据——verify 判「回答错误」，room/info 仍停在 2001。
  */
 export async function checkRoomAnswer(
   channelId: string,
@@ -414,8 +415,6 @@ export async function checkRoomAnswer(
   const trimmed = answer.trim()
   if (!trimmed)
     return { ok: false, reason: 'wrong', message: '请输入暗号' }
-  if (trimmed === MASTER_PASSCODE)
-    return { ok: true, via: 'master' }
   if (!questionId.trim())
     return { ok: false, reason: 'wrong', message: '未取到暗号问题，请稍后重试' }
   const token = getToken()

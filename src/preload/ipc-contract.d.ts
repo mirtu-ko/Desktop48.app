@@ -420,8 +420,8 @@ export interface PocketRoomGate {
 /** 暗号提交结果（主进程对端：pocket-auth.checkRoomAnswer） */
 export interface PocketRoomAnswerResult {
   ok: boolean
-  /** ok 时：通过来源（服务端校验 / 本地通道） */
-  via?: 'master' | 'server'
+  /** ok 时：通过来源（只可能是服务端校验） */
+  via?: 'server'
   /** !ok 时：wrong = 服务端判错（含未取到题面），unverified = 接口不可达；均不放行，原因见 message */
   reason?: 'wrong' | 'unverified'
   message?: string

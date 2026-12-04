@@ -74,7 +74,6 @@ export {
   getRoomPermissions,
   getRoomQuestion,
   getServerChannels,
-  MASTER_PASSCODE,
 } from './pocket-room-api'
 
 export type {
