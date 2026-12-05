@@ -2,7 +2,7 @@
 import type { useUpdater } from '@renderer/stores/use-updater'
 
 import { FEEDBACK_CONTACT_MAX, FEEDBACK_CONTENT_MAX, FEEDBACK_COOLDOWN_MS } from '@common/feedback'
-import { ChatDotRound, Coin, Connection, Download, Refresh, Top } from '@element-plus/icons-vue'
+import { ChatDotRound, Close, Coin, Connection, Download, Refresh, Top } from '@element-plus/icons-vue'
 import { useCacheCleanup } from '@renderer/composables/use-cache-cleanup'
 import { trackEvent } from '@renderer/utils/umami'
 import { previewReleaseNotes } from '@renderer/utils/update-notes'
@@ -513,152 +513,182 @@ async function clearCache() {
   <el-dialog
     v-model="feedbackDialogVisible"
     title="问题反馈"
-    width="min(680px, calc(100vw - 32px))"
+    class="detail-card-dialog detail-dialog"
+    modal-class="detail-card-overlay"
+    :show-close="false"
     align-center
-    class="setting-dialog"
     append-to-body
     :close-on-click-modal="false"
     :close-on-press-escape="!feedbackSubmitting"
   >
-    <template #header>
-      <div class="dialog-head">
-        <span class="dialog-head-icon icon-tile" :style="{ '--tile-color': 'var(--color-setting)' }">
-          <el-icon :size="18"><ChatDotRound /></el-icon>
-        </span>
-        <span class="dialog-head-title">问题反馈</span>
-      </div>
-    </template>
-    <div class="feedback-form">
-      <p class="feedback-intro">
-        提交时会附带应用版本、运行平台，便于定位问题。请勿填写账号密码或他人隐私信息。
-      </p>
-      <div class="feedback-content-field">
-        <el-input
-          v-model="feedbackContent"
-          type="textarea"
-          :rows="8"
-          :maxlength="FEEDBACK_CONTENT_MAX"
-          resize="none"
-          placeholder="说点什么吧，比心~"
-        />
-        <div class="feedback-hint">
-          还可输入 {{ feedbackRemaining }} 字
+    <div class="detail-card">
+      <div class="detail-pane">
+        <div class="detail-pane-head">
+          <span class="icon-tile" :style="{ '--tile-color': 'var(--color-setting)' }">
+            <el-icon :size="16"><ChatDotRound /></el-icon>
+          </span>
+          <span class="detail-pane-title">问题反馈</span>
+          <span class="detail-pane-sub">附带应用版本与运行平台</span>
+        </div>
+
+        <div class="detail-dialog-body detail-scroll">
+          <div class="feedback-form">
+            <p class="feedback-intro">
+              提交时会附带应用版本、运行平台，便于定位问题。请勿填写账号密码或他人隐私信息。
+            </p>
+            <div class="feedback-content-field">
+              <el-input
+                v-model="feedbackContent"
+                type="textarea"
+                :rows="8"
+                :maxlength="FEEDBACK_CONTENT_MAX"
+                resize="none"
+                placeholder="说点什么吧，比心~"
+              />
+              <div class="feedback-hint">
+                还可输入 {{ feedbackRemaining }} 字
+              </div>
+            </div>
+            <el-input
+              v-model="feedbackContact"
+              :maxlength="FEEDBACK_CONTACT_MAX"
+              placeholder="联系方式（可选）"
+            />
+            <p v-if="!feedbackReady" class="feedback-warn">
+              上报服务尚未配置，暂无法提交；请通过其它渠道联系开发者。
+            </p>
+          </div>
+        </div>
+
+        <div class="detail-dialog-actions is-split">
+          <el-button @click="openFeedbackReplies">
+            查看回复
+          </el-button>
+          <div class="detail-dialog-actions-group">
+            <el-button
+              :disabled="feedbackSubmitting"
+              @click="feedbackDialogVisible = false"
+            >
+              取消
+            </el-button>
+            <el-button
+              type="primary"
+              :disabled="!feedbackReady || feedbackCooldownLeft > 0"
+              :loading="feedbackSubmitting"
+              @click="handleSubmitFeedback"
+            >
+              {{ feedbackCooldownLeft > 0 ? `${feedbackCooldownLeft} 秒后可提交` : '提交' }}
+            </el-button>
+          </div>
         </div>
       </div>
-      <el-input
-        v-model="feedbackContact"
-        :maxlength="FEEDBACK_CONTACT_MAX"
-        placeholder="联系方式（可选）"
-      />
-      <p v-if="!feedbackReady" class="feedback-warn">
-        上报服务尚未配置，暂无法提交；请通过其它渠道联系开发者。
-      </p>
+
+      <button
+        class="detail-close"
+        title="关闭"
+        :disabled="feedbackSubmitting"
+        @click="feedbackDialogVisible = false"
+      >
+        <el-icon :size="15">
+          <Close />
+        </el-icon>
+      </button>
     </div>
-    <template #footer>
-      <div class="feedback-dialog-footer">
-        <el-button @click="openFeedbackReplies">
-          查看回复
-        </el-button>
-        <div class="feedback-dialog-actions">
-          <el-button
-            :disabled="feedbackSubmitting"
-            @click="feedbackDialogVisible = false"
-          >
-            取消
-          </el-button>
-          <el-button
-            type="primary"
-            :disabled="!feedbackReady || feedbackCooldownLeft > 0"
-            :loading="feedbackSubmitting"
-            @click="handleSubmitFeedback"
-          >
-            {{ feedbackCooldownLeft > 0 ? `${feedbackCooldownLeft} 秒后可提交` : '提交' }}
-          </el-button>
-        </div>
-      </div>
-    </template>
   </el-dialog>
 
   <el-dialog
     v-model="diagnoseDialogVisible"
     title="网络诊断结果"
-    width="min(820px, calc(100vw - 32px))"
+    class="detail-card-dialog detail-dialog"
+    modal-class="detail-card-overlay"
+    :show-close="false"
     align-center
-    class="setting-dialog"
     append-to-body
   >
-    <template #header>
-      <div class="dialog-head">
-        <span class="dialog-head-icon icon-tile" :style="{ '--tile-color': 'var(--color-shows)' }">
-          <el-icon :size="18"><Connection /></el-icon>
-        </span>
-        <span class="dialog-head-title">网络诊断结果</span>
-      </div>
-    </template>
-    <div v-if="diagnosing" class="verify-loading">
-      <span class="verify-spinner" />
-      <span>正在检测核心服务域名与口袋客户端身份…</span>
-    </div>
-    <template v-else-if="diagnoseResults.length">
-      <p class="diagnose-summary">
-        共检测 {{ diagnoseResults.length }} 个目标。结果仅供参考：HTTP 403 表示服务端可达但拒绝访问，需结合各身份行区分地区策略与客户端限制。
-      </p>
-      <div class="diagnose-grid">
-        <div
-          v-for="item in diagnoseResults"
-          :key="`${item.label}|${item.url}`"
-          class="diagnose-item"
-        >
-          <div class="diagnose-head">
-            <span class="diagnose-label">{{ item.label }}</span>
-            <el-tag
-              size="small"
-              :type="diagnoseVerdict(item).type"
+    <div class="detail-card">
+      <div class="detail-pane">
+        <div class="detail-pane-head">
+          <span class="icon-tile" :style="{ '--tile-color': 'var(--color-shows)' }">
+            <el-icon :size="16"><Connection /></el-icon>
+          </span>
+          <span class="detail-pane-title">网络诊断结果</span>
+          <span v-if="diagnoseResults.length" class="detail-pane-sub">
+            {{ diagnoseResults.length }} 个目标
+          </span>
+        </div>
+
+        <div class="detail-dialog-body detail-scroll">
+          <p v-if="diagnosing" class="detail-dialog-state" role="status">
+            正在检测核心服务域名与口袋客户端身份…
+          </p>
+          <template v-else-if="diagnoseResults.length">
+            <p class="diagnose-summary">
+              结果仅供参考：HTTP 403 表示服务端可达但拒绝访问，需结合各身份行区分地区策略与客户端限制。
+            </p>
+            <div class="diagnose-grid">
+              <div
+                v-for="item in diagnoseResults"
+                :key="`${item.label}|${item.url}`"
+                class="diagnose-item"
+              >
+                <div class="diagnose-head">
+                  <span class="diagnose-label">{{ item.label }}</span>
+                  <el-tag
+                    size="small"
+                    :type="diagnoseVerdict(item).type"
+                  >
+                    {{ diagnoseVerdict(item).label }}
+                  </el-tag>
+                </div>
+                <div class="diagnose-detail">
+                  {{ item.status === null ? '无响应' : `HTTP ${item.status}` }} · {{ item.ms }}ms
+                  <span
+                    v-if="diagnoseNote(item)"
+                    class="diagnose-note"
+                  >{{ diagnoseNote(item) }}</span>
+                  <span
+                    v-if="item.detail"
+                    class="diagnose-note diagnose-note--body"
+                  >{{ item.detail }}</span>
+                </div>
+              </div>
+            </div>
+          </template>
+          <p v-else class="detail-dialog-note">
+            诊断未返回结果，请点击「重新诊断」重试
+          </p>
+        </div>
+
+        <div class="detail-dialog-actions is-split">
+          <el-button
+            :disabled="!diagnoseResults.length || diagnosing"
+            @click="handleCopyDiagnose"
+          >
+            复制结果
+          </el-button>
+          <div class="detail-dialog-actions-group">
+            <el-button
+              :disabled="diagnosing"
+              @click="handleDiagnose"
             >
-              {{ diagnoseVerdict(item).label }}
-            </el-tag>
-          </div>
-          <div class="diagnose-detail">
-            {{ item.status === null ? '无响应' : `HTTP ${item.status}` }} · {{ item.ms }}ms
-            <span
-              v-if="diagnoseNote(item)"
-              class="diagnose-note"
-            >{{ diagnoseNote(item) }}</span>
-            <span
-              v-if="item.detail"
-              class="diagnose-note diagnose-note--body"
-            >{{ item.detail }}</span>
+              重新诊断
+            </el-button>
+            <el-button
+              type="primary"
+              @click="diagnoseDialogVisible = false"
+            >
+              关闭
+            </el-button>
           </div>
         </div>
       </div>
-    </template>
-    <div v-else class="empty-hint">
-      诊断未返回结果，请点击「重新诊断」重试
+
+      <button class="detail-close" title="关闭" @click="diagnoseDialogVisible = false">
+        <el-icon :size="15">
+          <Close />
+        </el-icon>
+      </button>
     </div>
-    <template #footer>
-      <div class="diagnose-dialog-footer">
-        <el-button
-          :disabled="!diagnoseResults.length || diagnosing"
-          @click="handleCopyDiagnose"
-        >
-          复制结果
-        </el-button>
-        <div class="diagnose-dialog-actions">
-          <el-button
-            :disabled="diagnosing"
-            @click="handleDiagnose"
-          >
-            重新诊断
-          </el-button>
-          <el-button
-            type="primary"
-            @click="diagnoseDialogVisible = false"
-          >
-            关闭
-          </el-button>
-        </div>
-      </div>
-    </template>
   </el-dialog>
 </template>
 
@@ -670,29 +700,16 @@ async function clearCache() {
   color: var(--el-text-color-secondary);
 }
 
-.diagnose-dialog-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.diagnose-dialog-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
 /* 诊断结果网格：两列，窄窗单列 */
 .diagnose-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 8px 14px;
+  gap: 8px 12px;
 }
 
 .diagnose-item {
-  padding: 8px 12px;
-  border: 1px dashed var(--el-border-color-lighter);
+  padding: 10px 12px;
+  border: 1px solid var(--el-border-color-extra-light);
   border-radius: var(--radius-md);
 }
 
@@ -728,31 +745,11 @@ async function clearCache() {
   word-break: break-all;
 }
 
-/* 弹窗头部：图标磁贴 + 标题，骨架缩小自 row-icon，两弹窗共用 */
-.dialog-head {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  /* 留出右上角关闭按钮的位置，长标题不会被压住 */
-  padding-right: 24px;
-}
-
-.dialog-head-icon {
-  width: 30px;
-  height: 30px;
-}
-
-.dialog-head-title {
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--el-text-color-primary);
-}
-
+/* 弹窗头部图标磁贴已改到 .detail-pane-head，旧骨架不再使用 */
 .feedback-form {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 /* 字数提示提到右下角，底部留内边距避免遮住末行 */
@@ -787,19 +784,6 @@ async function clearCache() {
   font-size: 12px;
   line-height: 1.7;
   color: var(--el-color-warning);
-}
-
-.feedback-dialog-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.feedback-dialog-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
 }
 
 /* 新版本提示块：available 态摊开版本对比与说明，downloading 态显示进度 */

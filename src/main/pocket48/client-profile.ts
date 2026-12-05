@@ -9,7 +9,8 @@ import { SafeJSONFileSync } from '../safe-json-file-sync'
  * 口袋系客户端的设备身份与请求特征，**唯一来源**（pocket-auth 与 nim-chatroom 共用）：桌面端一律以
  * **口袋48（pocket48 7.1.44）Android 客户端**身份请求，HTTP 与聊天室 / QChat 报同一家客户端。身份是
  * 常量（`POCKET_CLIENT`），无档位查表——档位只是客户端指纹，故固定口袋48 不影响旧凭证（照用，只换请求头）。
- * 云信聊天室只能以移动端身份登录（Web SDK 被 403 拒）；`pa` 由口袋48 Android wasm 现算。
+ * 云信聊天室只能以移动端身份登录（Web SDK 被 403 拒）；`pa` 由 pa-sign.ts 按官方算法现算，
+ * 动态密钥来自 `klbrsk` 响应头（未下发时回退 2021 快照）。
  * `im/api/seine/*` 是塞纳河48 的服务，实测只认该客户端特征（含 `X-Custom-Device-Type: ANDROID`），
  * 故该接口单独用 `seineClientHeaders()` 覆盖公共头，其余请求全是口袋48 身份。
  * 设备 ID（appInfo 的 `IMEI` / `deviceId`）持久化在 `userData/pocket48-device.json`，进程内再缓存：

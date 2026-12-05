@@ -1,77 +1,47 @@
 /**
- * pocket48 请求签名（pa 头）动态生成。
+ * 口袋48 请求签名（`pa` 头）生成。
  *
- * pa 是官方 App 的设备签名字段，格式为「当前毫秒时间戳 + 签名 + 版本号」。加载
- * resources/pocket48/2.wasm 现算现用；加载/生成失败时退回静态 pa，只影响签名新鲜度，不阻塞请求。
+ * 算法与官方 7.1.44 APK 一致（KTokenHeaderInterceptor）：
  *
- * wasm 抽自 Android APK，故请求头平台统一为 Android（见 client-profile.ts）。
+ *   ts   = 当前毫秒时间戳
+ *   uuid = UUID v4，去掉连字符后的 32 位 hex
+ *   md5  = MD5(ts + uuid + postKey)
+ *   raw  = `${ts},${uuid},${md5},${version}`
+ *   pa   = Base64(raw)
+ *
+ * `postKey` / `version` 由服务端 `klbrsk` 响应头下发（`key|version`）；尚未拿到时用
+ * 2021 年快照兜底（见 PA_SNAPSHOT_*）。签名每次请求现算，时间戳不缓存。
  */
 import { Buffer } from 'node:buffer'
-import fs from 'node:fs'
-import { createRequire } from 'node:module'
-import path from 'node:path'
-import { app } from 'electron'
-import { debug, log } from '../logger'
+import { createHash, randomUUID } from 'node:crypto'
 
-interface PaWasmModule {
-  default: (buffer: Buffer) => Promise<void>
-  __x6c2adf8__: () => string
+/** 兜底密钥：2021 年静态 pa 样本的 postKey；`klbrsk` 未下发时与 `PA_SNAPSHOT_VERSION` 配对 */
+export const PA_SNAPSHOT_POST_KEY = 'ejrw9u345h32u@#&%^#G'
+
+/** 快照对应的版本号 */
+export const PA_SNAPSHOT_VERSION = '2021060901'
+
+/** 按给定素材生成一个 `pa`（导出仅为单测可注入固定时间与 UUID） */
+export function signPa(ts: number, uuid: string, postKey: string, version: string): string {
+  const digest = createHash('md5').update(`${ts}${uuid}${postKey}`, 'utf8').digest('hex')
+  return Buffer.from(`${ts},${uuid},${digest},${version}`, 'utf8').toString('base64')
 }
 
-let wasm: PaWasmModule | null = null
-let initPromise: Promise<void> | null = null
-
-/** 惰性加载 wasm（进程内一次）；失败只记日志，调用方走静态 pa */
-export function ensurePaWasm(): Promise<void> {
-  if (!initPromise) {
-    initPromise = (async () => {
-      try {
-        // resources/ 随 asarUnpack 分发；require 走 electron 的 asar 重定向，
-        // dev 与打包后都按 app 根路径可达
-        const dir = path.join(app.getAppPath(), 'resources', 'pocket48')
-        // wasm-bindgen 胶水是 CommonJS，必须 .cjs——"type": "module" 下
-        // .js 会按 ESM 解析报 `module is not defined`（踩过）
-        const wasmInit = createRequire(import.meta.url)(path.join(dir, 'rust-wasm.cjs')) as PaWasmModule
-        await wasmInit.default(fs.readFileSync(path.join(dir, '2.wasm')))
-        wasm = wasmInit
-        debug('[pa-sign] wasm 加载成功，pa 动态生成已启用')
-      }
-      catch (error) {
-        log('[pa-sign] wasm 加载失败，pa 退回静态签名（仅签名新鲜度不同，实测回包档位不受影响）', error)
-      }
-    })()
-  }
-  return initPromise
+/** 生成当前请求的 `pa`：时间戳与 UUID 都取当下值 */
+export function currentPa(postKey = PA_SNAPSHOT_POST_KEY, version = PA_SNAPSHOT_VERSION): string {
+  return signPa(Date.now(), randomUUID().replace(/-/g, ''), postKey, version)
 }
 
-/**
- * 规范化 pa 格式：口袋48 真机 APK 的 pa 为 Base64(timestamp,uuid,md5,version)（4 段逗号分隔）；
- * `2.wasm` 输出的原始字符串缺少逗号分隔符，此处按定长段位补齐逗号。
- */
-export function normalizePa(raw: string): string {
-  try {
-    const decoded = Buffer.from(raw, 'base64').toString('utf8')
-    if (decoded.includes(','))
-      return raw
-    const match = /^(\d{13})([0-9a-f]{32})([0-9a-f]{32})(\d+)$/i.exec(decoded)
-    if (!match)
-      return raw
-    return Buffer.from(`${match[1]},${match[2]},${match[3]},${match[4]}`, 'utf8').toString('base64')
-  }
-  catch {
-    return raw
-  }
-}
-
-/** 生成当前请求的 pa（内嵌当下时间戳）；wasm 不可用时退回 fallback */
-export function currentPa(fallback: string): string {
-  if (!wasm)
-    return fallback
-  try {
-    return normalizePa(wasm.__x6c2adf8__())
-  }
-  catch (error) {
-    log('[pa-sign] pa 生成失败，本次退回静态签名', error)
-    return fallback
-  }
+/** 解析 `klbrsk` 响应头：`<postKey>|<version>`（多余段取最后两段，与 APK 一致） */
+export function parsePostKeyHeader(raw: string | undefined): { postKey: string, version: string } | null {
+  if (!raw)
+    return null
+  const parts = raw.split('|')
+  if (parts.length < 2)
+    return null
+  const version = parts[parts.length - 1]?.trim()
+  const postKey = parts[parts.length - 2]?.trim()
+  if (!postKey || !version)
+    return null
+  return { postKey, version }
 }

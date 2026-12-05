@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import type { BilibiliRoomHint } from '@common/bilibili-rooms'
 import type { LiveResultView } from '@renderer/services/live-result'
 import type { LoadFailureKind } from '@renderer/utils/live-stream'
 import type { PocketDisableNotice, PocketRankUser } from '@renderer/utils/pocket-chat-message'
+import type { PropType } from 'vue'
 import { POCKET_DANMAKU_MAX_LENGTH } from '@common/live-danmaku'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
+import { useBilibiliRoom } from '@renderer/composables/use-bilibili-room'
 import { useDanmakuLayer } from '@renderer/composables/use-danmaku-layer'
 import { useLiveDanmaku } from '@renderer/composables/use-live-danmaku'
 import { useLivePlayer } from '@renderer/composables/use-live-player'
@@ -55,8 +58,8 @@ const props = defineProps({
   coverUrl: { type: String, default: '' },
   /** 紧凑模式：隐藏次要信息，适配小尺寸独立播放窗 */
   compact: { type: Boolean, default: false },
-  /** 该公演在 B 站的直播间号；0 = 没有对应房间（个人直播），不显示弹幕入口 */
-  bilibiliRoomId: { type: Number, default: 0 },
+  /** 该公演在 B 站直播间的匹配线索（公演名 / 团体 / 队伍）；缺省 = 个人直播，不显示弹幕入口 */
+  bilibiliHint: { type: Object as PropType<BilibiliRoomHint | undefined>, default: undefined },
 })
 
 const emit = defineEmits(['close', 'avatar', 'aspect', 'playing'])
@@ -158,9 +161,15 @@ const {
 watch(playing, value => emit('playing', value))
 
 // ── 弹幕（双源按直播类型分流）────────────────────────────────────
-// 公演（open）只用 B 站弹幕（房间号由 payload 携带）；个人直播（user）只用口袋48互动消息
-// （聊天室 ID 由详情接口携带，需登录且直播进行中）。两类互不混用。
-const danmakuRoomId = computed(() => (props.source === 'open' && props.bilibiliRoomId > 0 ? props.bilibiliRoomId : undefined))
+// 公演（open）只用 B 站弹幕，房间号在播放窗里按实时标题 + 开播态匹配（带退避重试：开播瞬间
+// 官方标题往往还没改）；个人直播（user）只用口袋48互动消息（聊天室 ID 由详情接口携带，需登录
+// 且直播进行中）。两类互不混用。
+const bilibiliHint = computed(() => (props.source === 'open' ? props.bilibiliHint : undefined))
+const { roomId: bilibiliRoomId, exhausted: danmakuRoomExhausted } = useBilibiliRoom({
+  hint: () => bilibiliHint.value,
+  enabled: () => !!bilibiliHint.value && !liveEnded.value && !isManuallyUnmounted.value,
+})
+const danmakuRoomId = computed(() => bilibiliRoomId.value)
 /**
  * 弹幕开关只管「看不看得见」，不管「连不连」：关闭时只收起气泡层，
  * 订阅照旧（enabled 恒为 true），互动榜 / 在线人数 / 下播推送等同一路上的消息不受影响，
@@ -226,6 +235,13 @@ const pocketChatroomId = computed(() =>
 /** 有任一弹幕源才显示气泡层与开关：未登录无口袋会话，公演的 B 站弹幕不受影响 */
 const hasDanmakuRoom = computed(() => danmakuRoomId.value !== undefined || !!pocketChatroomId.value)
 const showDanmaku = computed(() => hasDanmakuRoom.value && danmakuEnabled.value)
+/** 公演没匹配到 B 站房间（重试用尽）：给一句可解释的空态，别让人以为弹幕坏了 */
+const danmakuRoomMissing = computed(() =>
+  props.source === 'open'
+  && !!props.bilibiliHint
+  && danmakuRoomExhausted.value
+  && danmakuRoomId.value === undefined
+  && !liveEnded.value)
 
 /** 弹幕开关：翻转并上报使用率（只记用户主动切换，不记初始状态） */
 function toggleDanmaku() {
@@ -1264,6 +1280,11 @@ onUnmounted(() => {
             <span class="live-label">LIVE</span>
             <span class="live-elapsed">{{ liveElapsedText }}</span>
             <span v-if="onlineNum > 0" class="live-online">在线 {{ onlineNum }}</span>
+            <span
+              v-if="danmakuRoomMissing"
+              class="live-danmaku-hint"
+              title="B 站官方直播间此刻没有这场公演，暂时收不到弹幕"
+            >暂无弹幕</span>
           </span>
         </template>
       </MiniControls>
@@ -1495,6 +1516,18 @@ onUnmounted(() => {
   opacity: 0.85;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 弹幕缺口的空态：只解释不催促（可能只是官方还没开播），em 性弱于在线人数 */
+.live-danmaku-hint {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding-left: fp(2px, 4px);
+  font-size: var(--fp-font-sm);
+  opacity: 0.7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 弹幕开关：开启时图标转品牌色（按钮尺寸 / hover 白纱见全局 .player-capsule__btn） */

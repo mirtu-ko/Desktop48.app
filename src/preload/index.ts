@@ -244,7 +244,7 @@ const api = {
 
   // ===== B 站直播间信息 =====
   // 对端：main/bilibili/room-info.ts
-  bilibiliRoomInfos: () => invokeIpc('bilibiliRoomInfos'),
+  bilibiliRoomInfos: (force?: boolean) => invokeIpc('bilibiliRoomInfos', force),
 } satisfies mainAPI
 
 // 经 contextBridge 暴露给渲染进程（上下文隔离已启用）

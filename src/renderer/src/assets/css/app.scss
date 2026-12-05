@@ -175,6 +175,11 @@
   .detail-card-dialog.election-history-dialog.el-dialog {
     height: min(90vh, 640px);
   }
+
+  /* 表单型弹窗随内容定高，只放宽封顶值（与上面的定高基准不同，靠选择器特异度压过 height） */
+  .detail-card-dialog.detail-dialog.el-dialog {
+    max-height: 90vh;
+  }
 }
 
 /* ===== Element Plus 变量覆写（浅色） =====
@@ -936,29 +941,6 @@ body,
   width: min(92vw, 660px);
 }
 
-/* 发翻牌弹窗：单栏表单，高度随内容——表单比列表短，用基准定高会在按钮条下方留一大块空；
- * 矮屏由 max-height 封顶、正文自己滚。同理重置 __body 的 height:100% / overflow:hidden（基准为定高列表卡写的）。 */
-.detail-card-dialog.fanpai-dialog.el-dialog {
-  display: flex;
-  flex-direction: column;
-  width: min(92vw, 480px);
-  height: auto;
-  max-height: 86vh;
-
-  .el-dialog__body {
-    flex: 1;
-    min-height: 0;
-    height: auto;
-    overflow-y: auto;
-  }
-}
-
-/* 紧凑密度下基准把定高放到 90vh，这里同样跟着放宽上限（保持随内容） */
-:root[data-density='compact'] .detail-card-dialog.fanpai-dialog.el-dialog {
-  height: auto;
-  max-height: 90vh;
-}
-
 /* ===== 预备生升格弹窗（房间资料卡） =====
  * 弹窗根节点是 el-dialog 的 Teleport 内容，组件 scoped 样式够不到，所以外壳（底色 / 圆角 /
  * EP 内部盒的 padding / 蒙版）写在这里；插槽内容仍在组件内。 */
@@ -988,22 +970,136 @@ body,
   }
 }
 
-/* ===== 设置页弹窗（登录 / 登录状态 / 反馈 / 网络诊断）=====
- * 四个弹窗共用一套更宽松的外壳：内边距与圆角比 EP 默认大一档，内容不贴边；
- * 窗口矮时整体封顶 88vh，正文自己滚，标题与页脚按钮始终可见。 */
-.setting-dialog.el-dialog {
-  --el-dialog-padding-primary: 22px;
-  --el-dialog-border-radius: 16px;
-
+/* ===== 表单型详情卡弹窗（设置页五处 + 发翻牌）=====
+ * 与详情卡同一副外壳：透明 el-dialog + .detail-card 卡面 + .detail-pane 标题头 + .detail-close 关闭钮，
+ * 蒙版同样复用 .detail-card-overlay。内容形态是「标题头 + 表单/列表 + 操作条」，与定高的列表卡
+ * （精华 / 成员 / 专辑）不同，所以高度随内容长、短内容不留空底，上限 86vh；
+ * 标题头与底部操作条固定，正文 .detail-dialog-body 自己滚。 */
+.detail-card-dialog.detail-dialog.el-dialog {
   display: flex;
   flex-direction: column;
-  max-height: 88vh;
+  width: min(92vw, 680px);
+  height: auto;
+  max-height: 86vh;
+
+  .el-dialog__body {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    height: auto;
+    overflow: hidden;
+  }
 }
 
-.setting-dialog .el-dialog__body {
+/* 标题头与正文同一条左内距：磁贴是色块，2px 的错位比文字更容易被看出来 */
+.detail-card-dialog.detail-dialog .detail-pane-head {
+  /* 自定义属性不经 Sass 求值，fluid() 必须插值，否则字面量非法、padding-left 直接回落 0 */
+  --pane-head-pad: #{fluid(16px, 20px)};
+}
+
+/* 卡面高度跟着 body 的实际高度走：body 被 86vh 封顶后内部才需要滚，短内容时卡片自然收短 */
+.detail-card-dialog.detail-dialog .detail-card {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  max-height: 100%;
+}
+
+.detail-card-dialog.detail-dialog .detail-pane {
+  min-height: 0;
+}
+
+/* 关闭钮落在浅色标题头上：中性底 + 次级图标色，与发翻牌弹窗同一套；提交中就地点灰 */
+.detail-card-dialog.detail-dialog .detail-close {
+  --detail-close-bg: color-mix(in srgb, var(--el-text-color-primary) 8%, transparent);
+  --detail-close-ink: var(--el-text-color-secondary);
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+
+    &:hover {
+      color: var(--detail-close-ink);
+      background: var(--detail-close-bg);
+      transform: none;
+    }
+  }
+}
+
+/* 标题头图标磁贴（可选）：模板里在 .detail-pane-head 首位放一个 .icon-tile 即生效，
+ * 不放就是纯文字标题头。尺寸比列表行里的磁贴小一档，与 14px 标题站得住 */
+.detail-card-dialog.detail-dialog .detail-pane-head > .icon-tile {
+  width: 28px;
+  height: 28px;
+  margin-right: 2px;
+  border-radius: 9px;
+}
+
+/* 宽度只保留两档：默认 680 给表单/列表/诊断网格，窄版 480 给短内容（账号列表、登录状态） */
+.detail-card-dialog.detail-dialog.account-switch-dialog.el-dialog,
+.detail-card-dialog.detail-dialog.verify-dialog.el-dialog {
+  width: min(92vw, 480px);
+}
+
+/* 正文滚动区：内距收在这里，细滚动条与焦点环沿用 .detail-scroll */
+.detail-dialog-body {
   flex: 1;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
+  padding: fluid(12px, 16px) fluid(16px, 20px) fluid(14px, 18px);
+}
+
+/* 底部操作条：一条发丝线 + 右对齐按钮；.is-split 把次操作放到左侧 */
+.detail-dialog-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: fluid(10px, 12px) fluid(16px, 20px) fluid(12px, 14px);
+  border-top: 1px solid var(--el-border-color-extra-light);
+
+  &.is-split {
+    justify-content: space-between;
+  }
+
+  /* 按钮间距由 gap 给，去掉 EP 自带的相邻外边距 */
+  .el-button + .el-button {
+    margin-left: 0;
+  }
+}
+
+/* 主操作组总是靠右：.is-split 左侧没有次操作时（如校验中、失败态）按钮组也不会跑到左边 */
+.detail-dialog-actions-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* 弹窗内的状态行（读取中 / 出错）：居中一列，与列表卡的空态同造型 */
+.detail-dialog-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 26px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+
+  &.is-error {
+    color: var(--el-color-danger);
+  }
+}
+
+/* 弹窗内的一段说明文字：次级色小字，长句放开行高 */
+.detail-dialog-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--el-text-color-secondary);
 }
 
 /* 卡面：左右怎么分栏由调用方定（成员卡是上立绘下操作条，专辑卡是左专辑栏右曲目） */

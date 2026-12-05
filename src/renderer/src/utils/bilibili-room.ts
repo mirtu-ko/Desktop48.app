@@ -1,15 +1,15 @@
 /**
- * 公演 → B 站官方直播间号解析，三级策略（前两级离线，第三级在线）：
- * 1. teamList[0].groupId 查团体房间表；
- * 2. 标题/副标题文本匹配：团体名 → 队伍名（接口的 teamName 不含团体名）；
- * 3. 与在播官方房间标题互配公演名——teamList 为空的公演（新生公演、生日会等）全靠这层发现。
+ * 公演 → B 站官方直播间号：离线线索只用来排候选优先级，是否该接弹幕由实时房间信息裁决。
+ *
+ * 房间号表（GROUP_ROOMS）是团体房间，同一团体的多个队伍共用一间：旧策略「groupId / 标题命中
+ * 团体就返回房间号」会在该房间正播别场公演时把别场的弹幕接进来，也会在房间没开播时给一层空
+ * 弹幕。现在改成：房间标题必须拿公演名（书名号段 / 长词）佐证，佐证不了就宁可不接弹幕。
  */
-import type { BilibiliRoomInfo } from '@common/bilibili-rooms'
+import type { BilibiliRoomHint, BilibiliRoomInfo } from '@common/bilibili-rooms'
 import { GROUP_ROOMS } from '@common/bilibili-rooms'
 import Constants from './constants'
-import { debugLog } from './debug'
 
-/** 队伍名 → 团体名；转大写做包含判断，长名优先避免 TEAM NIII 被 TEAM NII 抢中 */
+/** 队伍名 → 团体名；含判断前两边都归一，长名优先避免 TEAM NIII 被 TEAM NII 抢中 */
 const TEAM_GROUP: Record<string, string> = {
   'TEAM SII': 'SNH48',
   'TEAM NII': 'SNH48',
@@ -25,104 +25,198 @@ const TEAM_GROUP: Record<string, string> = {
 }
 const TEAM_NAMES = Object.keys(TEAM_GROUP).sort((a, b) => b.length - a.length)
 
-/** groupId → 团体名（取值见 Constants.GroupTabs）→ 房间号 */
-function roomIdOfGroupId(groupId: number): number | undefined {
-  const label = Constants.GroupTabs.find(tab => tab.key === String(groupId))?.label
+/** 空白与标点：比对前两边都抹掉，「CKG48《域》·第二场」才有机会撞上「CKG48《域》 第二场」 */
+const DECORATION_RE = /[\s《》〈〉【】「」『』·・:：;；、,，.。!！?？\-—_/\\|()（）[\]{}'"“”‘’]+/g
+const FULL_WIDTH_RE = /[\uFF01-\uFF5E]/g
+/** 长词下限：再短的片段（「第二场」「首演」）在任何房间标题里都可能出现，不构成证据 */
+const MIN_PHRASE_LENGTH = 4
+/** 公演类型通用词：出现在任何团体的房间标题里都不说明是「哪一场」 */
+const GENERIC_PHRASES = new Set(['剧场公演', '生日公演', '特别公演', '联合公演', '原创公演', '剧目公演'])
+/** 场次序号：《第二场》单独成段时只说明是复刻的第几场，别的公演也有 */
+const ORDINAL_SEGMENT_RE = /^第.{1,3}场$|^[上下]半场$|^首演$|^末场$|^巡演$/
+
+/** 归一化：全角转半角 → 大写 → 去空白与标点；比较双方都必须先过这一道 */
+export function normalizeRoomText(text: string): string {
+  return text
+    .replace(FULL_WIDTH_RE, char => String.fromCharCode(char.charCodeAt(0) - 0xFEE0))
+    .toUpperCase()
+    .replace(DECORATION_RE, '')
+}
+
+const GROUP_LABELS = Constants.GroupTabs.map(tab => tab.label)
+const NORMALIZED_GROUPS = GROUP_LABELS.map(label => normalizeRoomText(label))
+const NORMALIZED_TEAMS = TEAM_NAMES.map(team => normalizeRoomText(team))
+
+/** 单房间的匹配证据：逐级比较（见 compareEvidence），全零表示标题没有佐证 */
+interface RoomEvidence {
+  /** 书名号段命中数（公演名，最强证据） */
+  segmentHits: number
+  /** 候选优先级：2=groupId 的房间 1=文本/队伍名命中的团体房间 0=其他 */
+  rank: 0 | 1 | 2
+  /** 队伍名命中数 */
+  teamHits: number
+  /** 长词命中数（书名号外的公演名） */
+  phraseHits: number
+}
+
+/** groupId → 团体名（取值见 Constants.GroupTabs） */
+function groupLabelOf(groupId: number | undefined): string | undefined {
+  if (groupId === undefined)
+    return undefined
+  return Constants.GroupTabs.find(tab => tab.key === String(groupId))?.label
+}
+
+function roomIdOfGroupLabel(label: string | undefined): number | undefined {
   return label ? GROUP_ROOMS[label] : undefined
 }
 
-/** 文本匹配（团体名 → 队伍名逐级兜底）；匹配不到返回 undefined */
-function roomIdOfTexts(texts: Array<string | undefined>): number | undefined {
-  const haystack = texts
-    .filter((text): text is string => !!text)
-    .join(' ')
-    .toUpperCase()
-  if (!haystack)
-    return undefined
-  for (const { label } of Constants.GroupTabs) {
-    const roomId = GROUP_ROOMS[label]
-    if (roomId !== undefined && haystack.includes(label))
-      return roomId
-  }
-  for (const team of TEAM_NAMES) {
-    if (haystack.includes(team))
-      return GROUP_ROOMS[TEAM_GROUP[team]]
-  }
-  return undefined
+function pushUnique(list: string[], value: string): void {
+  if (value && !list.includes(value))
+    list.push(value)
 }
 
-/** 离线解析（groupId → 标题逐级匹配）；全落空返回 undefined，由在线兜底接手 */
-export function resolveBilibiliRoomId(options: {
-  groupId?: number
-  texts?: Array<string | undefined>
-}): number | undefined {
-  if (options.groupId !== undefined) {
-    const roomId = roomIdOfGroupId(options.groupId)
-    if (roomId !== undefined)
-      return roomId
-  }
-  return roomIdOfTexts(options.texts ?? [])
+/** 线索文本（标题 / 副标题 / 队伍名）归一后拼成的大串 */
+function hintHaystack(hint: BilibiliRoomHint): string {
+  const parts = [...(hint.texts ?? []), ...(hint.teamNames ?? [])].filter((text): text is string => !!text)
+  return normalizeRoomText(parts.join(' '))
 }
 
-/** 提取文本中的《》书名号段（公演名），转大写 */
-function stageSegments(texts: Array<string | undefined>): string[] {
+/** 《》段（公演名）；房间标题里不带书名号也能比，因为两边已去标点 */
+function stageSegments(texts: string[]): string[] {
   const segments: string[] = []
   for (const text of texts) {
-    if (!text)
-      continue
-    for (const match of text.matchAll(/《([^》]+)》/g))
-      segments.push(match[1].toUpperCase())
+    for (const match of text.matchAll(/《([^》]+)》/g)) {
+      const segment = normalizeRoomText(match[1])
+      if (GENERIC_PHRASES.has(segment) || ORDINAL_SEGMENT_RE.test(segment))
+        continue
+      pushUnique(segments, segment)
+    }
   }
   return segments
 }
 
+/** 房间此刻在播一场「有名字」的公演：书名号里是真正的公演名，不是类型词或场次序号 */
+function hasNamedStage(title: string): boolean {
+  for (const match of title.matchAll(/《([^》]+)》/g)) {
+    const segment = normalizeRoomText(match[1])
+    if (segment && !GENERIC_PHRASES.has(segment) && !ORDINAL_SEGMENT_RE.test(segment))
+      return true
+  }
+  return false
+}
+
+/** 长词：书名号外的公演名（「燃烧吧团魂」）靠这层；通用类型词与团体/队伍名不算证据 */
+function stagePhrases(texts: string[]): string[] {
+  const phrases: string[] = []
+  for (const text of texts) {
+    for (const raw of text.split(DECORATION_RE)) {
+      const phrase = normalizeRoomText(raw)
+      if (phrase.length < MIN_PHRASE_LENGTH)
+        continue
+      if (GENERIC_PHRASES.has(phrase) || NORMALIZED_GROUPS.includes(phrase) || NORMALIZED_TEAMS.includes(phrase))
+        continue
+      // 「TEAM」这种队伍名残片：任何团的房间标题里都有，不算证据
+      if (NORMALIZED_TEAMS.some(team => team.startsWith(phrase)))
+        continue
+      pushUnique(phrases, phrase)
+    }
+  }
+  return phrases
+}
+
+/** 队伍名：hint 显式带了用 hint 的，文本里认得出来的也补上（teamName 不含团体名） */
+function stageTeams(hint: BilibiliRoomHint, texts: string[]): string[] {
+  const teams: string[] = []
+  for (const name of hint.teamNames ?? []) {
+    const team = normalizeRoomText(name)
+    if (/^TEAM[A-Z0-9]+$/.test(team))
+      pushUnique(teams, team)
+  }
+  const haystack = normalizeRoomText(texts.join(' '))
+  for (const team of NORMALIZED_TEAMS) {
+    if (haystack.includes(team))
+      pushUnique(teams, team)
+  }
+  return teams
+}
+
+/** 候选优先级（见 RoomEvidence.rank）：只影响同分裁决，不作准入条件 */
+function candidateRank(roomId: number, hint: BilibiliRoomHint, haystack: string): 0 | 1 | 2 {
+  if (roomIdOfGroupLabel(groupLabelOf(hint.groupId)) === roomId)
+    return 2
+  for (const label of GROUP_LABELS) {
+    if (GROUP_ROOMS[label] === roomId && haystack.includes(normalizeRoomText(label)))
+      return 1
+  }
+  for (const team of TEAM_NAMES) {
+    if (GROUP_ROOMS[TEAM_GROUP[team]] === roomId && haystack.includes(normalizeRoomText(team)))
+      return 1
+  }
+  return 0
+}
+
+const GROUP_ORDER = new Map(Object.values(GROUP_ROOMS).map((roomId, index) => [roomId, index]))
+
+/** 同分裁决用的固定次序（团体表顺序）；表外房间排最后 */
+function groupOrder(roomId: number): number {
+  return GROUP_ORDER.get(roomId) ?? GROUP_ORDER.size
+}
+
+/** 逐级比较：公演名段 > 候选优先级 > 队伍名 > 长词 */
+function compareEvidence(a: RoomEvidence, b: RoomEvidence): number {
+  return a.segmentHits - b.segmentHits
+    || a.rank - b.rank
+    || a.teamHits - b.teamHits
+    || a.phraseHits - b.phraseHits
+}
+
 /**
- * 在线兜底：与在播官方房间标题互配公演名（标题形如「SNH48 《心的旅程》新生公演」）。拉取失败或
- * 无命中静默返回 undefined（无弹幕）。
+ * 从实时房间信息里挑出该公演的房间；没有证据 / 全部落空返回 undefined。
+ *
+ * 准入规则：
+ * - 只考虑开播中（1）与轮播（2）的房间：开播前后官方先切轮播，标题对得上就是这一场；
+ * - 公演名（书名号段或长词）可用时，房间标题必须命中其中之一——团体房间正播别场时宁可没有弹幕；
+ * - 没有公演名可比（如「TEAM HII 剧场公演」）时，只认线索指向的团体/队伍房间；但房间此刻在播
+ *   一场有名字的公演（标题带书名号）就判无：线索里没有名字不等于可以随便接别场；
+ * - 同分按团体表顺序（GROUP_ROOMS 即 GroupTabs 顺序）取靠前的，与房间信息的下发顺序无关。
+ *   能走到同分的只有两种情况：
+ *   线索里同时点名了两个团体的联合公演，或线索里没有团体名而两个房间都被同一公演名佐证——
+ *   两者都是「同一场」的不同机位，取哪间都不算接错场；真正该判无的是没有佐证，上面已拦掉。
  */
-export async function resolveBilibiliRoomIdAsync(options: {
-  groupId?: number
-  texts?: Array<string | undefined>
-}): Promise<number | undefined> {
-  const offline = resolveBilibiliRoomId(options)
-  if (offline !== undefined)
-    return offline
-
-  const texts = (options.texts ?? []).filter((text): text is string => !!text)
-  if (!texts.length)
-    return undefined
-
-  let infos: BilibiliRoomInfo[]
-  try {
-    infos = await window.mainAPI.bilibiliRoomInfos()
-  }
-  catch (error) {
-    debugLog('show', 'B站房间信息拉取失败，弹幕房间映射跳过:', error)
-    return undefined
-  }
-
-  // 只参与在播中的房间：轮播 / 回放时标题与当前公演无关
-  const liveRooms = infos.filter(info => info.liveStatus === 1 && info.title)
+export function pickBilibiliRoom(infos: BilibiliRoomInfo[], hint: BilibiliRoomHint): number | undefined {
+  const texts = (hint.texts ?? []).filter((text): text is string => !!text?.trim())
   const segments = stageSegments(texts)
-  if (!liveRooms.length)
-    return undefined
+  const phrases = stagePhrases(texts)
+  const teams = stageTeams(hint, texts)
+  const haystack = hintHaystack(hint)
+  /** 公演名是否可用于佐证：没有的话只能退回团体/队伍房间 */
+  const hasTitleEvidence = segments.length > 0 || phrases.length > 0
 
-  let best: { roomId: number, score: number } | undefined
-  for (const room of liveRooms) {
-    const title = room.title.toUpperCase()
-    // 命中打分：书名号段权重高，整串包含兜底
-    const segmentHit = segments.some(segment => title.includes(segment))
-    const textHit = texts.some(text => title.includes(text.toUpperCase()))
-    if (!segmentHit && !textHit)
+  let best: { roomId: number, evidence: RoomEvidence } | undefined
+
+  for (const info of infos) {
+    if (!info.title || (info.liveStatus !== 1 && info.liveStatus !== 2))
       continue
-    const score = (segmentHit ? 100 : 0) + (textHit ? 50 : 0)
-    if (!best || score > best.score)
-      best = { roomId: room.roomId, score }
+    const title = normalizeRoomText(info.title)
+    const evidence: RoomEvidence = {
+      segmentHits: segments.filter(segment => title.includes(segment)).length,
+      rank: candidateRank(info.roomId, hint, haystack),
+      teamHits: teams.filter(team => title.includes(team)).length,
+      phraseHits: phrases.filter(phrase => title.includes(phrase)).length,
+    }
+    if (hasTitleEvidence && evidence.segmentHits + evidence.phraseHits === 0)
+      continue
+    if (!hasTitleEvidence && (evidence.rank === 0 || hasNamedStage(info.title)))
+      continue
+    if (!best) {
+      best = { roomId: info.roomId, evidence }
+      continue
+    }
+    const compared = compareEvidence(evidence, best.evidence)
+    // 只有更高分才换，同分按团体表顺序（见函数注释），与房间信息的下发顺序无关
+    if (compared > 0 || (compared === 0 && groupOrder(info.roomId) < groupOrder(best.roomId)))
+      best = { roomId: info.roomId, evidence }
   }
 
-  if (best)
-    debugLog('show', `B站弹幕房间在线匹配: roomId=${best.roomId}（标题命中，score=${best.score}）`)
-  else
-    debugLog('show', 'B站弹幕房间在线匹配: 在播房间标题均不含公演名，跳过', { texts, liveRooms })
   return best?.roomId
 }

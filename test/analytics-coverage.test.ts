@@ -21,6 +21,7 @@ const MEMBER_DETAIL = readSource('../src/renderer/src/composables/use-member-det
 const MEMBER_ACTIONS = readSource('../src/renderer/src/composables/use-member-actions.ts')
 const LIVE_DANMAKU = readSource('../src/renderer/src/composables/use-live-danmaku.ts')
 const PLAYBACK_DANMAKU = readSource('../src/renderer/src/composables/use-playback-danmaku.ts')
+const BILIBILI_ROOM = readSource('../src/renderer/src/composables/use-bilibili-room.ts')
 const PREVIEW_IMAGE = readSource('../src/renderer/src/components/ui/PreviewImage.vue')
 const ROOM_ALBUM = readSource('../src/renderer/src/components/rooms/RoomAlbum.vue')
 const ROOM_DATE_DIALOG = readSource('../src/renderer/src/components/rooms/RoomDateDialog.vue')
@@ -145,6 +146,13 @@ describe('弹幕上报要能看清成败与来源', () => {
     expect(LIVE_DANMAKU).toContain('trackDanmakuConnect(\'pocket\', \'ok\')')
     expect(PLAYBACK_DANMAKU).toContain('source: \'vod\', result: \'fail\'')
     expect(PLAYBACK_DANMAKU).toContain('source: \'vod\', result: \'ok\'')
+  })
+
+  it('公演到 B 站直播间的匹配只报两条：命中与耗尽，且带第几次 attempt', () => {
+    // 中间的每次落空都上报会把「一场公演」算成多条，命中率无从统计
+    expect(BILIBILI_ROOM.match(/trackEvent\('danmaku:room'/g) ?? []).toHaveLength(2)
+    expect(BILIBILI_ROOM).toContain('trackEvent(\'danmaku:room\', { result: \'ok\', attempt })')
+    expect(BILIBILI_ROOM).toContain('trackEvent(\'danmaku:room\', { result: \'none\', attempt })')
   })
 })
 
