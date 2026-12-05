@@ -1,30 +1,36 @@
 import { Buffer } from 'node:buffer'
-import { describe, expect, it, vi } from 'vitest'
-import { normalizePa } from '../src/main/pocket48/pa-sign'
+import { createHash } from 'node:crypto'
+import { describe, expect, it } from 'vitest'
+import { currentPa, PA_SNAPSHOT_POST_KEY, PA_SNAPSHOT_VERSION, signPa } from '../src/main/pocket48/pa-sign'
 
-vi.mock('electron', () => ({
-  app: { getAppPath: () => '' },
-}))
+function decode(pa: string): string {
+  return Buffer.from(pa, 'base64').toString('utf8')
+}
 
-vi.mock('../src/main/logger', () => ({
-  log: vi.fn(),
-  debug: vi.fn(),
-}))
-
-describe('pa-sign / normalizePa', () => {
-  it('将 2.wasm 输出的无逗号 4 段拼接串补齐为逗号分隔格式', () => {
-    const ts = '1796386415332'
-    const uuid = '8b95dc3911c8467399036f5cc73c9ebf'
-    const md5 = '8025c823ac5e93492ff0f5dde843ed4d'
-    const ver = '2021060901'
-    const raw = Buffer.from(`${ts}${uuid}${md5}${ver}`, 'utf8').toString('base64')
-
-    const normalized = normalizePa(raw)
-    expect(Buffer.from(normalized, 'base64').toString('utf8')).toBe(`${ts},${uuid},${md5},${ver}`)
+describe('pa-sign', () => {
+  it('复现 wasm 固定样本', () => {
+    const pa = signPa(
+      1700000000123,
+      '0f0e0d0c0b0a49088706050403020100',
+      PA_SNAPSHOT_POST_KEY,
+      PA_SNAPSHOT_VERSION,
+    )
+    expect(decode(pa)).toBe(
+      '1700000000123,0f0e0d0c0b0a49088706050403020100,f60e6de46b900d0b9be1798b931266b6,2021060901',
+    )
   })
 
-  it('已包含逗号的静态 pa 原样返回', () => {
-    const valid = Buffer.from('1636017315000,769275d59bee42d48ec9b2a30cad9d39,771acd0cbbd8dd53d7cdf7a714f36ee8,2021060901', 'utf8').toString('base64')
-    expect(normalizePa(valid)).toBe(valid)
+  it('当前 pa 为 4 段逗号格式，uuid 去连字符且 md5 自洽', () => {
+    const pa = currentPa()
+    const [ts, uuid, digest, version] = decode(pa).split(',')
+
+    expect(ts).toMatch(/^\d{13}$/)
+    expect(uuid).toMatch(/^[0-9a-f]{32}$/)
+    expect(digest).toBe(createHash('md5').update(`${ts}${uuid}${PA_SNAPSHOT_POST_KEY}`).digest('hex'))
+    expect(version).toBe(PA_SNAPSHOT_VERSION)
+  })
+
+  it('每次调用时间戳 / UUID 都不复用', () => {
+    expect(currentPa()).not.toBe(currentPa())
   })
 })

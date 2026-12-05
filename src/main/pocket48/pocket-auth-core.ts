@@ -18,7 +18,7 @@ import { debug, log } from '../logger'
 import { SafeJSONFileSync } from '../safe-json-file-sync'
 import { AuthCredentialStore, TokenTemporarilyUnavailableError } from './auth-credentials'
 import { clientHeaders } from './client-profile'
-import { currentPa, ensurePaWasm } from './pa-sign'
+import { currentPa } from './pa-sign'
 
 // ===== 凭证状态：唯一状态源，业务侧只读内存快照 =====
 
@@ -88,12 +88,6 @@ export function ensureAuthLoaded(): Promise<void> {
 // ===== 接口常量：统一在 common/pocket-api-urls.ts（与渲染层同源） =====
 
 const REQUEST_TIMEOUT_MS = 20 * 1000
-
-/**
- * `pa` 兜底静态值：正常由 wasm 现算（见 pa-sign.ts），仅 wasm 加载/生成失败时使用
- * （2021 年签名，实测服务端不拦请求）。请求头统一 Android 档，与 pa 同源。
- */
-const POCKET_PA = 'MTYzNjAxNzMxNTAwMCw3NjkyNzVkNTliZWU0MmQ0OGVjOWIyYTMwY2FkOWQzOSw3NzFhY2QwY2JiZDhkZDUzZDdjZGY3YTcxNGYzNmVlOCwyMDIxMDYwOTAx'
 
 /** 服务端经 `klbrmk` 响应头（`key|version`）下发的消息防伪盐，供聊天室弹幕计算 `md5` */
 let pocketImKey = ''
@@ -231,9 +225,9 @@ export function summarizeEnvelope(envelope: PocketEnvelope<unknown> | null | und
  * 组装请求头：固定「口袋48」客户端特征（见 client-profile.ts），只补 `pa` 与 `token`。
  * 身份是常量，登录链路与已登录链路用同一口径，没有可选项需要区分。
  */
-function pocketHeaders(token?: string, pa?: string): Record<string, string> {
+function pocketHeaders(token?: string, pa = currentPa()): Record<string, string> {
   const headers = clientHeaders()
-  headers.pa = pa ?? POCKET_PA
+  headers.pa = pa
   if (token)
     headers.token = token
   return headers
@@ -247,8 +241,7 @@ function pocketHeaders(token?: string, pa?: string): Record<string, string> {
  * 的身份对照行。读接口不带 token 即可；这些头不回传渲染层。
  */
 export async function pocketAppHeaders(withToken = false): Promise<Record<string, string>> {
-  await ensurePaWasm()
-  return pocketHeaders(withToken ? getToken() || undefined : undefined, currentPa(POCKET_PA))
+  return pocketHeaders(withToken ? getToken() || undefined : undefined)
 }
 
 /** 主进程直连 pocketapi：POST JSON 并解析信封。网络层异常抛 Error，业务错误原样返回信封 */
@@ -261,11 +254,10 @@ export async function postPocket<T>(
 ): Promise<PocketEnvelope<T>> {
   // 切换账号后旧回包不能再更新资料或清除新凭证
   const usesActiveSession = !!token && getToken() === token
-  // pa 每次现算；wasm 失败退回静态值，不影响请求发出
-  await ensurePaWasm()
+  // pa 每次现算；查 key 期间登录态可能已变，故再校验一次
   if (usesActiveSession && getToken() !== token)
     throw new Error('登录状态已变更，请重试')
-  const pa = currentPa(POCKET_PA)
+  const pa = currentPa()
   const startedAt = performance.now()
   const apiPath = logPath(url)
   return new Promise<PocketEnvelope<T>>((resolve, reject) => {
