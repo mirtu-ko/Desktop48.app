@@ -7,6 +7,7 @@
 import type { PocketFanpaiCost } from '@preload/ipc-contract'
 import { ChatLineSquare, Close, Refresh } from '@element-plus/icons-vue'
 import { pocketAuthErrorMessage } from '@renderer/stores/pocket-auth'
+import { loadFanpaiPreference, saveFanpaiPreference } from '@renderer/utils/fanpai-preference'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, shallowRef, watch } from 'vue'
 
@@ -104,8 +105,12 @@ async function loadCosts() {
     if (seq !== loadSeq || !props.modelValue)
       return
     costs.value = nextCosts
+    // 上次提交成功的偏好先顶上；记住的回答形式只在本次价格表开放它时才用（各成员开放的档不同）
+    const preference = loadFanpaiPreference()
+    const remembered = availableAnswers.value.find(option => option.value === preference.answerType)
     const first = availableAnswers.value[0]
-    answerType.value = first ? first.value : 1
+    answerType.value = remembered?.value ?? (first ? first.value : 1)
+    type.value = preference.type ?? 1
     cost.value = minimum.value
   }
   catch (error) {
@@ -212,6 +217,7 @@ function submit() {
         type: type.value,
         cost: cost.value,
       }, costs.value.map(item => ({ ...item })))
+      saveFanpaiPreference({ answerType: answerType.value, type: type.value })
       ElMessage.success('提问成功')
       emit('sent')
       visible.value = false
