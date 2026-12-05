@@ -106,7 +106,7 @@ function fetchBinaryImage(url: string): Promise<{ data: Buffer, mime: string }> 
 /**
  * 请求头收口：打口袋体系业务接口（pocketapi / h5）改报 App 身份（UA / appInfo / pa），
  * 纯静态资源与媒体 CDN 沿用渲染层给的站点档请求头（域名清单见 net-request-headers.ts）。
- * 身份头生成失败（wasm / 凭证异常）不阻断请求：退回调用方请求头照常发出，
+ * 身份头生成失败（凭证 / 签名密钥异常）不阻断请求：退回调用方请求头照常发出，
  * 让服务端真实应答暴露问题，而不是在本地变形成一个与网络无关的错误。
  */
 async function resolveNetRequestHeaders(

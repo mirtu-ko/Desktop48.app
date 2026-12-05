@@ -15,7 +15,7 @@
 import { Buffer } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
 
-/** 旧版静态 pa 内嵌的 postKey 快照；服务端还没有下发 `klbrsk` 时兜底 */
+/** 兜底密钥：2021 年静态 pa 样本的 postKey；`klbrsk` 未下发时与 `PA_SNAPSHOT_VERSION` 配对 */
 export const PA_SNAPSHOT_POST_KEY = 'ejrw9u345h32u@#&%^#G'
 
 /** 快照对应的版本号 */
