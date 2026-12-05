@@ -8,7 +8,7 @@ function decode(pa: string): string {
 }
 
 describe('pa-sign', () => {
-  it('复现 wasm 固定样本', () => {
+  it('复现 APK 固定样本', () => {
     const pa = signPa(
       1700000000123,
       '0f0e0d0c0b0a49088706050403020100',

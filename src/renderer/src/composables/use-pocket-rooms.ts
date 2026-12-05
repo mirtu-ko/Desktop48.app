@@ -859,7 +859,7 @@ export function usePocketRooms() {
 
   /**
    * 刷新左列预览（批量最新消息，一次请求覆盖全部房间；失败静默）。
-   * `lastMsgList` 实测拿不到真实 msgTime（恒为 0，pa-sign.ts 的降级回包），时间守卫
+   * `lastMsgList` 实测拿不到真实 msgTime（恒为 0，服务端对旧签名的降级回包），时间守卫
    * 无从建立，故所有权按来源划分（见 ownsBatchPreview）：本函数只服务页面重新激活 /
    * 手动刷新，日常由镜像（applyMirrorPreviews）与 5s 轮询维护。
    * 回包若仍带真实 msgTime，applyRoomPreview 退化为按时间单调，更旧的快照不采纳。
