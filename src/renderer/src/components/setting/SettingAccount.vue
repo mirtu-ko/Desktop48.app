@@ -2,7 +2,7 @@
 import type { usePocketAccount } from '@renderer/composables/use-pocket-account'
 import type { InputInstance } from 'element-plus'
 import { POCKET_CLIENT_LABEL } from '@common/pocket-client-profile'
-import { Lock, User, WarningFilled } from '@element-plus/icons-vue'
+import { Close, Lock, User, WarningFilled } from '@element-plus/icons-vue'
 import { pocketAuthState } from '@renderer/stores/pocket-auth'
 import Tools from '@renderer/utils/tools'
 import { computed, ref } from 'vue'
@@ -210,359 +210,411 @@ function focusSmsMobile() {
   <el-dialog
     v-model="accountDialogVisible"
     title="切换口袋48账号"
-    width="min(440px, calc(100vw - 32px))"
+    class="detail-card-dialog detail-dialog account-switch-dialog"
+    modal-class="detail-card-overlay"
+    :show-close="false"
     align-center
-    class="setting-dialog"
     append-to-body
     :close-on-click-modal="!switchingUserId"
     :close-on-press-escape="!switchingUserId"
-    :show-close="!switchingUserId"
   >
-    <p v-if="loadingAccounts" class="account-switch-message" role="status">
-      正在读取账号…
-    </p>
-    <div v-else-if="accountListError" class="account-switch-message" role="alert">
-      <p>{{ accountListError }}</p>
-      <el-button @click="loadAccounts">
-        重试
-      </el-button>
-    </div>
-    <template v-else>
-      <ul v-if="linkedAccounts.accounts.length" class="account-switch-list">
-        <li v-for="item in linkedAccounts.accounts" :key="item.userId" class="account-switch-row">
-          <el-avatar :size="38" :src="Tools.sourceUrl(item.avatar) || undefined">
-            <el-icon><User /></el-icon>
-          </el-avatar>
-          <div class="account-switch-profile">
-            <strong>{{ item.nickname || `口袋用户 ${item.userId}` }}</strong>
-            <span>{{ item.isPrimary ? '主号' : '小号' }}</span>
+    <div class="detail-card">
+      <div class="detail-pane">
+        <div class="detail-pane-head">
+          <span class="detail-pane-title">切换口袋48账号</span>
+          <span v-if="linkedAccounts.accounts.length" class="detail-pane-sub">
+            {{ linkedAccounts.accounts.length }} 个已绑定
+          </span>
+        </div>
+
+        <div class="detail-dialog-body detail-scroll">
+          <p v-if="loadingAccounts" class="detail-dialog-state" role="status">
+            正在读取账号…
+          </p>
+          <div v-else-if="accountListError" class="detail-dialog-state is-error" role="alert">
+            <span>{{ accountListError }}</span>
+            <el-button size="small" @click="loadAccounts">
+              重试
+            </el-button>
           </div>
-          <el-tag v-if="item.userId === linkedAccounts.activeUserId" type="success" size="small">
-            当前账号
-          </el-tag>
-          <el-button
-            v-else
-            size="small"
-            :loading="switchingUserId === item.userId"
-            :disabled="!!switchingUserId"
-            :aria-label="`切换到 ${item.nickname || item.userId}`"
-            @click="selectLinkedAccount(item.userId)"
-          >
-            切换
-          </el-button>
-        </li>
-      </ul>
-      <p v-if="linkedAccounts.accounts.length < 2" class="account-switch-message">
-        当前没有可切换的已绑定账号。
-      </p>
-    </template>
+          <template v-else>
+            <ul v-if="linkedAccounts.accounts.length" class="account-switch-list">
+              <li v-for="item in linkedAccounts.accounts" :key="item.userId" class="account-switch-row">
+                <el-avatar :size="34" :src="Tools.sourceUrl(item.avatar) || undefined">
+                  <el-icon><User /></el-icon>
+                </el-avatar>
+                <div class="account-switch-profile">
+                  <strong>{{ item.nickname || `口袋用户 ${item.userId}` }}</strong>
+                  <span>{{ item.isPrimary ? '主号' : '小号' }}</span>
+                </div>
+                <el-tag v-if="item.userId === linkedAccounts.activeUserId" type="success" size="small">
+                  当前账号
+                </el-tag>
+                <el-button
+                  v-else
+                  size="small"
+                  :loading="switchingUserId === item.userId"
+                  :disabled="!!switchingUserId"
+                  :aria-label="`切换到 ${item.nickname || item.userId}`"
+                  @click="selectLinkedAccount(item.userId)"
+                >
+                  切换
+                </el-button>
+              </li>
+            </ul>
+            <p v-if="linkedAccounts.accounts.length < 2" class="detail-dialog-note">
+              当前没有可切换的已绑定账号。
+            </p>
+          </template>
+        </div>
+      </div>
+
+      <button
+        class="detail-close"
+        title="关闭"
+        :disabled="!!switchingUserId"
+        @click="accountDialogVisible = false"
+      >
+        <el-icon :size="15">
+          <Close />
+        </el-icon>
+      </button>
+    </div>
   </el-dialog>
 
   <el-dialog
     v-model="loginDialogVisible"
-    width="min(600px, calc(100vw - 32px))"
-    align-center
-    class="setting-dialog"
+    title="登录口袋48账号"
+    class="detail-card-dialog detail-dialog"
+    modal-class="detail-card-overlay"
+    :show-close="false"
     :close-on-click-modal="false"
+    align-center
     append-to-body
     @opened="focusSmsMobile"
   >
-    <template #header>
-      <div class="login-head">
-        <span class="login-head-icon icon-tile" :style="{ '--tile-color': 'var(--brand-primary)' }">
-          <el-icon :size="18"><Lock /></el-icon>
-        </span>
-        <div class="login-head-text">
-          <h3 class="login-head-title">
-            登录口袋48账号
-          </h3>
-          <p class="login-head-sub">
-            以「{{ clientLabel }}」客户端身份登录 · 密码、短信验证码或 Token 均可
-          </p>
+    <div class="detail-card">
+      <div class="detail-pane">
+        <div class="detail-pane-head">
+          <span class="icon-tile" :style="{ '--tile-color': 'var(--brand-primary)' }">
+            <el-icon :size="16"><Lock /></el-icon>
+          </span>
+          <span class="detail-pane-title">登录口袋48账号</span>
+          <span class="detail-pane-sub">{{ clientLabel }} 客户端身份</span>
+        </div>
+
+        <div class="detail-dialog-body detail-scroll">
+          <el-tabs
+            v-model="loginTab"
+            class="login-tabs"
+          >
+            <el-tab-pane
+              label="短信验证码"
+              name="sms"
+            >
+              <div class="login-form">
+                <div class="login-mobile-row">
+                  <el-select
+                    v-model="smsForm.area"
+                    class="login-area"
+                    :disabled="smsForm.loggingIn || smsForm.areaLocked"
+                  >
+                    <el-option
+                      v-for="area in areaOptions"
+                      :key="area.value"
+                      :label="area.label"
+                      :value="area.value"
+                    />
+                  </el-select>
+                  <el-input
+                    ref="smsMobileRef"
+                    v-model="smsForm.mobile"
+                    class="login-mobile"
+                    placeholder="手机号"
+                    :maxlength="smsForm.area === '86' ? 11 : 15"
+                    :disabled="smsForm.loggingIn"
+                  />
+                </div>
+                <div
+                  v-if="smsForm.captcha"
+                  class="login-captcha"
+                >
+                  <div class="captcha-question">
+                    <el-icon><WarningFilled /></el-icon>
+                    {{ smsForm.captcha.question }}
+                  </div>
+                  <el-radio-group
+                    v-model="smsForm.captcha.answer"
+                    class="captcha-options"
+                  >
+                    <el-radio
+                      v-for="option in smsForm.captcha.options"
+                      :key="option"
+                      :value="option"
+                    >
+                      {{ option }}
+                    </el-radio>
+                  </el-radio-group>
+                </div>
+                <div class="login-code-row">
+                  <el-input
+                    v-model="smsForm.code"
+                    placeholder="验证码"
+                    maxlength="8"
+                    :disabled="smsForm.loggingIn"
+                    @keyup.enter="smsLoginable && submitSmsLogin()"
+                  />
+                  <el-button
+                    class="login-code-btn"
+                    :disabled="!smsSendable || smsForm.countdown > 0 || captchaPending"
+                    :loading="smsForm.sending"
+                    @click="sendCode"
+                  >
+                    {{ smsForm.countdown > 0 ? `${smsForm.countdown}s` : (smsForm.captcha ? '重新发送' : '发送验证码') }}
+                  </el-button>
+                </div>
+                <el-button
+                  type="primary"
+                  class="login-submit"
+                  :disabled="!smsLoginable"
+                  :loading="smsForm.loggingIn"
+                  @click="submitSmsLogin"
+                >
+                  登录
+                </el-button>
+              </div>
+            </el-tab-pane>
+            <el-tab-pane
+              label="密码登录"
+              name="password"
+            >
+              <div class="login-form">
+                <el-input
+                  v-model="passwordForm.mobile"
+                  placeholder="手机号（大陆 11 位）"
+                  maxlength="11"
+                  autocomplete="username"
+                  :disabled="passwordForm.loggingIn"
+                  @keyup.enter="passwordLoginable && submitPasswordLogin()"
+                />
+                <el-input
+                  v-model="passwordForm.password"
+                  type="password"
+                  show-password
+                  placeholder="登录密码"
+                  autocomplete="current-password"
+                  :disabled="passwordForm.loggingIn"
+                  @keyup.enter="passwordLoginable && submitPasswordLogin()"
+                />
+                <el-button
+                  type="primary"
+                  class="login-submit"
+                  :disabled="!passwordLoginable"
+                  :loading="passwordForm.loggingIn"
+                  @click="submitPasswordLogin"
+                >
+                  登录
+                </el-button>
+                <p class="login-password-tip">
+                  密码按官方客户端同款 AES 加密后提交，不会保存在本机。
+                </p>
+              </div>
+            </el-tab-pane>
+            <el-tab-pane
+              label="Token 粘贴"
+              name="token"
+            >
+              <div class="login-form">
+                <el-input
+                  v-model="tokenForm.token"
+                  type="textarea"
+                  :rows="6"
+                  placeholder="粘贴口袋48 token（抓包或从其他工具获取）"
+                  class="login-token-input"
+                />
+                <el-input
+                  v-model="tokenForm.mobile"
+                  placeholder="手机号（选填，用于下次登录预填）"
+                  maxlength="15"
+                />
+                <el-button
+                  type="primary"
+                  class="login-submit"
+                  :disabled="!tokenLoginable"
+                  :loading="tokenForm.loggingIn"
+                  @click="submitTokenLogin"
+                >
+                  登录
+                </el-button>
+              </div>
+            </el-tab-pane>
+          </el-tabs>
+
+          <div class="login-hint">
+            <el-icon class="login-hint-icon">
+              <Lock />
+            </el-icon>
+            <p>
+              凭证仅保存在本机（safeStorage 加密），不会上传。凭证由服务端掌控有效性，失效需重新登录。
+            </p>
+          </div>
         </div>
       </div>
-    </template>
-    <el-tabs
-      v-model="loginTab"
-      class="login-tabs"
-    >
-      <el-tab-pane
-        label="短信验证码"
-        name="sms"
-      >
-        <div class="login-form">
-          <div class="login-mobile-row">
-            <el-select
-              v-model="smsForm.area"
-              class="login-area"
-              :disabled="smsForm.loggingIn || smsForm.areaLocked"
-            >
-              <el-option
-                v-for="area in areaOptions"
-                :key="area.value"
-                :label="area.label"
-                :value="area.value"
-              />
-            </el-select>
-            <el-input
-              ref="smsMobileRef"
-              v-model="smsForm.mobile"
-              class="login-mobile"
-              placeholder="手机号"
-              :maxlength="smsForm.area === '86' ? 11 : 15"
-              :disabled="smsForm.loggingIn"
-            />
-          </div>
-          <div
-            v-if="smsForm.captcha"
-            class="login-captcha"
-          >
-            <div class="captcha-question">
-              <el-icon><WarningFilled /></el-icon>
-              {{ smsForm.captcha.question }}
-            </div>
-            <el-radio-group
-              v-model="smsForm.captcha.answer"
-              class="captcha-options"
-            >
-              <el-radio
-                v-for="option in smsForm.captcha.options"
-                :key="option"
-                :value="option"
-              >
-                {{ option }}
-              </el-radio>
-            </el-radio-group>
-          </div>
-          <div class="login-code-row">
-            <el-input
-              v-model="smsForm.code"
-              placeholder="验证码"
-              maxlength="8"
-              :disabled="smsForm.loggingIn"
-              @keyup.enter="smsLoginable && submitSmsLogin()"
-            />
-            <el-button
-              class="login-code-btn"
-              :disabled="!smsSendable || smsForm.countdown > 0 || captchaPending"
-              :loading="smsForm.sending"
-              @click="sendCode"
-            >
-              {{ smsForm.countdown > 0 ? `${smsForm.countdown}s` : (smsForm.captcha ? '重新发送' : '发送验证码') }}
-            </el-button>
-          </div>
-          <el-button
-            type="primary"
-            class="login-submit"
-            :disabled="!smsLoginable"
-            :loading="smsForm.loggingIn"
-            @click="submitSmsLogin"
-          >
-            登录
-          </el-button>
-        </div>
-      </el-tab-pane>
-      <el-tab-pane
-        label="密码登录"
-        name="password"
-      >
-        <div class="login-form">
-          <el-input
-            v-model="passwordForm.mobile"
-            placeholder="手机号（大陆 11 位）"
-            maxlength="11"
-            autocomplete="username"
-            :disabled="passwordForm.loggingIn"
-            @keyup.enter="passwordLoginable && submitPasswordLogin()"
-          />
-          <el-input
-            v-model="passwordForm.password"
-            type="password"
-            show-password
-            placeholder="登录密码"
-            autocomplete="current-password"
-            :disabled="passwordForm.loggingIn"
-            @keyup.enter="passwordLoginable && submitPasswordLogin()"
-          />
-          <el-button
-            type="primary"
-            class="login-submit"
-            :disabled="!passwordLoginable"
-            :loading="passwordForm.loggingIn"
-            @click="submitPasswordLogin"
-          >
-            登录
-          </el-button>
-          <p class="login-password-tip">
-            密码按官方客户端同款 AES 加密后提交，不会保存在本机。
-          </p>
-        </div>
-      </el-tab-pane>
-      <el-tab-pane
-        label="Token 粘贴"
-        name="token"
-      >
-        <div class="login-form">
-          <el-input
-            v-model="tokenForm.token"
-            type="textarea"
-            :rows="6"
-            placeholder="粘贴口袋48 token（抓包或从其他工具获取）"
-            class="login-token-input"
-          />
-          <el-input
-            v-model="tokenForm.mobile"
-            placeholder="手机号（选填，用于下次登录预填）"
-            maxlength="15"
-          />
-          <el-button
-            type="primary"
-            class="login-submit"
-            :disabled="!tokenLoginable"
-            :loading="tokenForm.loggingIn"
-            @click="submitTokenLogin"
-          >
-            登录
-          </el-button>
-        </div>
-      </el-tab-pane>
-    </el-tabs>
-    <div class="login-hint">
-      <el-icon class="login-hint-icon">
-        <Lock />
-      </el-icon>
-      <p>
-        凭证仅保存在本机（safeStorage 加密），不会上传。凭证由服务端掌控有效性，失效需重新登录。
-      </p>
+
+      <button class="detail-close" title="关闭" @click="loginDialogVisible = false">
+        <el-icon :size="15">
+          <Close />
+        </el-icon>
+      </button>
     </div>
   </el-dialog>
 
   <el-dialog
     v-model="verifyDialogVisible"
     :title="verifyFailed ? '登录状态异常' : '登录状态'"
-    width="min(520px, calc(100vw - 32px))"
+    class="detail-card-dialog detail-dialog verify-dialog"
+    modal-class="detail-card-overlay"
+    :show-close="false"
     align-center
     append-to-body
-    class="setting-dialog verify-dialog"
   >
-    <div v-if="verifying" class="verify-loading">
-      <span class="verify-spinner" />
-      <span>正在向口袋48服务端校验登录状态…</span>
+    <div class="detail-card">
+      <div class="detail-pane">
+        <div class="detail-pane-head">
+          <span class="detail-pane-title">{{ verifyFailed ? '登录状态异常' : '登录状态' }}</span>
+          <span class="detail-pane-sub">口袋48服务端校验</span>
+        </div>
+
+        <div class="detail-dialog-body detail-scroll">
+          <div v-if="verifying" class="verify-loading">
+            <span class="verify-spinner" />
+            <span>正在向口袋48服务端校验登录状态…</span>
+          </div>
+
+          <div v-else-if="verifyFailed" class="verify-fail">
+            <el-icon class="verify-fail-icon">
+              <WarningFilled />
+            </el-icon>
+            <p class="verify-fail-message">
+              {{ verifyFailedMessage }}
+            </p>
+            <p class="verify-fail-hint">
+              可立即重新登录；若是网络不通，恢复后重试即可。
+            </p>
+          </div>
+
+          <div v-else-if="verifiedInfo" class="verify-card">
+            <div class="verify-head">
+              <span class="verify-avatar" :class="{ 'has-avatar': !!avatarUrl }">
+                <img v-if="avatarUrl" :src="avatarUrl" alt="账号头像">
+                <el-icon v-else>
+                  <User />
+                </el-icon>
+              </span>
+              <div class="verify-idblock">
+                <div class="verify-nick">
+                  {{ verifiedInfo!.nickname || auth.nickname || '口袋48用户' }}
+                  <span v-if="verifiedInfo!.level" class="verify-level">Lv.{{ verifiedInfo!.level }}</span>
+                </div>
+                <div class="verify-uid">
+                  ID {{ verifiedInfo!.userId || '—' }}
+                </div>
+              </div>
+            </div>
+
+            <p v-if="verifiedInfo!.signature" class="verify-signature">
+              「{{ verifiedInfo!.signature }}」
+            </p>
+
+            <div class="verify-stats">
+              <div class="verify-stat">
+                <div class="stat-value">
+                  {{ verifiedInfo!.moneyOk ? formatCount(String(verifiedInfo!.moneyTotal)) : '—' }}
+                </div>
+                <div class="stat-label">
+                  鸡腿
+                </div>
+              </div>
+              <div class="verify-stat">
+                <div class="stat-value">
+                  {{ verifiedInfo!.support ? formatCount(verifiedInfo!.support) : '—' }}
+                </div>
+                <div class="stat-label">
+                  鸡翅
+                </div>
+              </div>
+              <div v-if="verifiedInfo!.fans" class="verify-stat">
+                <div class="stat-value">
+                  {{ formatCount(verifiedInfo!.fans) }}
+                </div>
+                <div class="stat-label">
+                  粉丝
+                </div>
+              </div>
+              <div v-if="verifiedInfo!.likes" class="verify-stat">
+                <div class="stat-value">
+                  {{ formatCount(verifiedInfo!.likes) }}
+                </div>
+                <div class="stat-label">
+                  获赞
+                </div>
+              </div>
+            </div>
+
+            <div class="verify-links">
+              <div class="verify-link">
+                <span class="verify-link-name">实名认证</span>
+                <span class="verify-link-desc">{{ realnameState.desc }}</span>
+                <span class="verify-link-state" :class="realnameState.cls">
+                  {{ realnameState.label }}
+                </span>
+              </div>
+              <div class="verify-link">
+                <span class="verify-link-name">发言状态</span>
+                <span class="verify-link-desc">{{ speakState.desc }}</span>
+                <span class="verify-link-state" :class="speakState.cls">
+                  {{ speakState.label }}
+                </span>
+              </div>
+            </div>
+
+            <div class="verify-local">
+              登录凭证：{{ auth.plainFallback ? '明文保存（保存时系统无加密能力）' : '本机安全加密保存' }}<template v-if="savedDays > 0">
+                ，已保存 {{ savedDays }} 天
+              </template>
+            </div>
+          </div>
+        </div>
+
+        <div class="detail-dialog-actions is-split">
+          <el-button
+            v-if="verifiedInfo"
+            :loading="followSyncing"
+            @click="emit('syncFollow')"
+          >
+            拉取关注
+          </el-button>
+          <div class="detail-dialog-actions-group">
+            <el-button @click="verifyDialogVisible = false">
+              关闭
+            </el-button>
+            <el-button
+              v-if="verifyFailed"
+              type="primary"
+              @click="reloginFromVerify"
+            >
+              重新登录
+            </el-button>
+          </div>
+        </div>
+      </div>
+
+      <button class="detail-close" title="关闭" @click="verifyDialogVisible = false">
+        <el-icon :size="15">
+          <Close />
+        </el-icon>
+      </button>
     </div>
-
-    <div v-else-if="verifyFailed" class="verify-fail">
-      <el-icon class="verify-fail-icon">
-        <WarningFilled />
-      </el-icon>
-      <p class="verify-fail-message">
-        {{ verifyFailedMessage }}
-      </p>
-      <p class="verify-fail-hint">
-        可立即重新登录；若是网络不通，恢复后重试即可。
-      </p>
-    </div>
-
-    <div v-else-if="verifiedInfo" class="verify-card">
-      <div class="verify-head">
-        <span class="verify-avatar" :class="{ 'has-avatar': !!avatarUrl }">
-          <img v-if="avatarUrl" :src="avatarUrl" alt="账号头像">
-          <el-icon v-else>
-            <User />
-          </el-icon>
-        </span>
-        <div class="verify-idblock">
-          <div class="verify-nick">
-            {{ verifiedInfo!.nickname || auth.nickname || '口袋48用户' }}
-            <span v-if="verifiedInfo!.level" class="verify-level">Lv.{{ verifiedInfo!.level }}</span>
-          </div>
-          <div class="verify-uid">
-            ID {{ verifiedInfo!.userId || '—' }}
-          </div>
-        </div>
-      </div>
-
-      <p v-if="verifiedInfo!.signature" class="verify-signature">
-        「{{ verifiedInfo!.signature }}」
-      </p>
-
-      <div class="verify-stats">
-        <div class="verify-stat">
-          <div class="stat-value">
-            {{ verifiedInfo!.moneyOk ? formatCount(String(verifiedInfo!.moneyTotal)) : '—' }}
-          </div>
-          <div class="stat-label">
-            鸡腿
-          </div>
-        </div>
-        <div class="verify-stat">
-          <div class="stat-value">
-            {{ verifiedInfo!.support ? formatCount(verifiedInfo!.support) : '—' }}
-          </div>
-          <div class="stat-label">
-            鸡翅
-          </div>
-        </div>
-        <div v-if="verifiedInfo!.fans" class="verify-stat">
-          <div class="stat-value">
-            {{ formatCount(verifiedInfo!.fans) }}
-          </div>
-          <div class="stat-label">
-            粉丝
-          </div>
-        </div>
-        <div v-if="verifiedInfo!.likes" class="verify-stat">
-          <div class="stat-value">
-            {{ formatCount(verifiedInfo!.likes) }}
-          </div>
-          <div class="stat-label">
-            获赞
-          </div>
-        </div>
-      </div>
-
-      <div class="verify-links">
-        <div class="verify-link">
-          <span class="verify-link-name">实名认证</span>
-          <span class="verify-link-desc">{{ realnameState.desc }}</span>
-          <span class="verify-link-state" :class="realnameState.cls">
-            {{ realnameState.label }}
-          </span>
-        </div>
-        <div class="verify-link">
-          <span class="verify-link-name">发言状态</span>
-          <span class="verify-link-desc">{{ speakState.desc }}</span>
-          <span class="verify-link-state" :class="speakState.cls">
-            {{ speakState.label }}
-          </span>
-        </div>
-      </div>
-
-      <div class="verify-local">
-        登录凭证：{{ auth.plainFallback ? '明文保存（保存时系统无加密能力）' : '本机安全加密保存' }}<template v-if="savedDays > 0">
-          ，已保存 {{ savedDays }} 天
-        </template>
-      </div>
-    </div>
-
-    <template #footer>
-      <el-button
-        v-if="verifiedInfo"
-        :loading="followSyncing"
-        @click="emit('syncFollow')"
-      >
-        拉取关注
-      </el-button>
-      <el-button @click="verifyDialogVisible = false">
-        关闭
-      </el-button>
-      <el-button
-        v-if="verifyFailed"
-        type="primary"
-        @click="reloginFromVerify"
-      >
-        重新登录
-      </el-button>
-    </template>
   </el-dialog>
 </template>
 
@@ -601,43 +653,9 @@ function focusSmsMobile() {
   }
 }
 
-.account-switch-message {
-  margin: 8px 0;
-  color: var(--el-text-color-secondary);
-}
-
 /* 品牌渐变主按钮已全局统一，见 app.scss */
 
 /* ===== 口袋48登录弹窗 ===== */
-/* 头部：品牌色图标磁贴 + 主副标题，替代默认的单行标题 */
-.login-head {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  padding-right: 24px;
-}
-
-.login-head-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
-}
-
-.login-head-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--el-text-color-primary);
-}
-
-.login-head-sub {
-  margin: 2px 0 0;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--el-text-color-secondary);
-}
-
 /* 登录方式 Tab：等宽平分弹窗宽度，视觉重心稳定 */
 .login-tabs {
   :deep(.el-tabs__nav) {
