@@ -204,7 +204,7 @@ function onFanpaiSent() {
         </div>
       </aside>
 
-      <main class="chat-shell__main conversation-main" aria-label="聊天记录">
+      <main class="chat-shell__main conversation-main" aria-label="翻牌消息">
         <template v-if="selected">
           <header class="chat-shell__main-head">
             <span class="chat-shell__main-avatar" aria-hidden="true">
@@ -284,9 +284,9 @@ function onFanpaiSent() {
 
         <div v-else class="message-state message-placeholder">
           <el-icon :size="30">
-            <ChatDotRound />
+            <Message />
           </el-icon>
-          <span>{{ sessions.length ? '从左侧选择会话' : '聊天记录' }}</span>
+          <span>{{ sessions.length ? '从左侧选择会话' : '翻牌消息' }}</span>
         </div>
 
         <FanpaiComposer

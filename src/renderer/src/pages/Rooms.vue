@@ -193,8 +193,6 @@ const displayRooms = computed(() => rooms.value.map(room => ({
   closed: isRoomClosedOf(room.userId),
   official: isOfficialAccount(room.userId),
 })))
-/** 当前列表里的置顶条数：置顶过但已取消关注 / 房间关掉的成员不算，免得数与所见不一致 */
-const pinnedRoomCount = computed(() => displayRooms.value.filter(room => room.pinned).length)
 const selectedRoomTeam = computed(() => selectedRoom.value
   ? displayTeamOf(selectedRoom.value.userId, selectedRoom.value.teamName, selectedRoom.value.teamColor)
   : { teamName: '', teamColor: '' })
@@ -597,17 +595,6 @@ watch([selectedUserId, viewMode], () => {
 /** 在直播的房间数：列表头部一句话说明 */
 const liveCount = ref(0)
 
-/** 左栏副标题悬浮提示：展示完整统计明细，头部本身保持单行精简 */
-const sideSummaryTooltip = computed(() => {
-  const parts = [`${rooms.value.length} 个房间`]
-  if (liveCount.value)
-    parts.push(`${liveCount.value} 个正在直播`)
-  if (pinnedRoomCount.value)
-    parts.push(`${pinnedRoomCount.value} 个置顶`)
-  if (hiddenRoomCount.value)
-    parts.push(`已隐藏 ${hiddenRoomCount.value} 个未开通 / 已关闭房间`)
-  return parts.join(' · ')
-})
 watch(rooms, (list) => {
   liveCount.value = list.filter(room => room.live).length
   // 参数会在调用前求值，生产环境的 debugLog 是 no-op —— 用 dev 门控把整段构造成本挡掉
@@ -1807,13 +1794,11 @@ watch([chatStatus, chatStatusText], () => {
             <h2 class="chat-shell__side-title">
               关注房间
             </h2>
-            <el-tooltip :content="sideSummaryTooltip" placement="bottom-start" :show-after="200">
-              <p class="chat-shell__side-sub ellipsis">
-                {{ rooms.length }} 个房间<template v-if="liveCount">
-                  · {{ liveCount }} 直播
-                </template>
-              </p>
-            </el-tooltip>
+            <p class="chat-shell__side-sub ellipsis">
+              {{ rooms.length }} 个房间<template v-if="liveCount">
+                · {{ liveCount }} 直播
+              </template>
+            </p>
           </div>
           <el-tooltip content="刷新列表与直播状态" placement="top">
             <el-button

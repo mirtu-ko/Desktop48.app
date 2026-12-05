@@ -258,9 +258,6 @@ function submit() {
         <div class="detail-dialog-body detail-scroll">
           <div v-if="blocked" class="detail-dialog-state">
             <span>{{ blocked }}</span>
-            <el-button size="small" @click="close">
-              知道了
-            </el-button>
           </div>
           <div v-else-if="loading" class="detail-dialog-state">
             <el-icon class="is-loading">
