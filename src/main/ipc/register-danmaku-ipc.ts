@@ -10,6 +10,6 @@ export function registerDanmakuIPC(): void {
     handleDanmakuStart(roomId, event.sender))
   handleTraced('danmakuStop', (event, roomId: number) =>
     handleDanmakuStop(roomId, event.sender))
-  // 房间信息：公演缺团体信息时，渲染层以在播房间标题做公演名兜底匹配
-  handleTraced('bilibiliRoomInfos', () => getBilibiliRoomInfos())
+  // 房间信息：渲染层以实时标题 + 开播态裁决该不该接这间房的弹幕；force 供重试路径绕过缓存
+  handleTraced('bilibiliRoomInfos', (_event, force?: boolean) => getBilibiliRoomInfos(force))
 }

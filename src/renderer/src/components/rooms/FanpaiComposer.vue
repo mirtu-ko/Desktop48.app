@@ -278,7 +278,7 @@ function submit() {
               <el-input
                 v-model="content"
                 type="textarea"
-                :rows="4"
+                :rows="8"
                 :maxlength="MAX_LENGTH"
                 show-word-limit
                 placeholder="在这里写下你的问题"
