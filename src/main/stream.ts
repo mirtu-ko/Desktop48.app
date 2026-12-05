@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process'
 import { ConfigStore } from './config-store'
 import { resolveFfmpegBinary } from './ffmpeg/ffmpeg-process'
+import { getLocalStreamReady } from './http-server'
 import { debug, error, log } from './logger'
 import { isAllowedStreamUrl } from './net/allowed-hosts'
-import { assertLocalServerAvailable, getStreamServerPort, STREAM_SERVER_HOST } from './stream-server-state'
+import { STREAM_SERVER_HOST } from './stream-server-state'
 
 // 直播播放只在这里维护「会话」与「活跃转流进程」的状态；拉流本身由 http-server.ts 触发。
 interface StreamSession {
@@ -176,20 +177,21 @@ export function createFlvStreamProcess(liveId: string) {
 
 // 这里只导出纯业务函数（可测试、无副作用）；IPC 通道在 ipc/register-stream-ipc.ts。
 export async function handleCreateLiveStream(rtmpUrl: string, liveId: string) {
-  // 端口耗尽时本地 HTTP 服务不存在，返回 URL 只会让播放器静默连接失败——显式拒绝并说明原因
-  assertLocalServerAvailable()
   // rtmpUrl 直接交给 ffmpeg 拉流，必须过白名单，否则渲染层被攻破即可诱导主进程连任意地址
   if (!isAllowedStreamUrl(rtmpUrl))
     throw new Error(`直播流地址不在允许范围内: ${rtmpUrl}`)
   // FFmpeg 缺失在此提前失败（真正 spawn 在播放器 GET 时，见 http-server.ts），
   // 否则渲染层只会看到播放器静默连不上，拿不到「去设置里修复」的引导
   getFfmpegPath()
+  // 等本地服务真正 listen 成功后再拼地址：绑定失败时把真实原因（EACCES/EPERM…）抛给渲染层，
+  // 而不是返回一个没人在听的端口让播放器静默连不上。失败后下次开播会重新尝试绑定。
+  const port = await getLocalStreamReady()
   const sessionId = getSafeLiveId(liveId)
   const existingSession = streamSessions.get(sessionId)
   const publicPath = getStreamRoute(liveId)
 
   if (existingSession && existingSession.inputUrl === rtmpUrl) {
-    const url = `http://${STREAM_SERVER_HOST}:${getStreamServerPort()}${publicPath}`
+    const url = `http://${STREAM_SERVER_HOST}:${port}${publicPath}`
     debug(`[stream.ts] 复用已有直播会话: ${liveId} → ${url}`)
     return {
       // 用 127.0.0.1 而非 localhost：localhost 可能解析到 ::1，与回环 IPv4 监听不匹配。
@@ -208,7 +210,7 @@ export async function handleCreateLiveStream(rtmpUrl: string, liveId: string) {
     inputUrl: rtmpUrl,
   })
 
-  const url = `http://${STREAM_SERVER_HOST}:${getStreamServerPort()}${publicPath}`
+  const url = `http://${STREAM_SERVER_HOST}:${port}${publicPath}`
   debug(`[stream.ts] 新建直播会话: ${liveId} → ${url}（FFmpeg 待播放器拉流时由 http-server 触发）`)
   return {
     url,

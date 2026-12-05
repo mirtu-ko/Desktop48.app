@@ -26,7 +26,7 @@
 [LivePlayer.vue] floatPlayerGetPayload 回取全量载荷 → use-live-session.getLiveOne()
   ├─ fetchLiveDetail()：open 源 pickPreferredStream(playStreams) / user 源单档 rtmp
   └─ createLiveStream(rtmpUrl, liveId)
-       ──IPC──▶ [main/stream.ts] 校验端口与白名单，仅登记 { liveId → rtmpUrl }（同 liveId 换新地址时顺手停掉旧进程）
+       ──IPC──▶ [main/stream.ts] 白名单校验后等本地服务 bind 就绪，仅登记 { liveId → rtmpUrl }（同 liveId 换新地址时顺手停掉旧进程）
        ◀── http://127.0.0.1:<port>/live/<id>.flv
   ▼ （写入 localPlaybackUrl，经 buildPlaybackUrl 附 ?t=&r=，watch immediate 驱动挂载）
 [use-live-player.ts] mpegts.js GET 本地地址
@@ -37,6 +37,7 @@ mpegts 解析 FLV → MSE → <video> oncanplay → 解除 loading
 
 - **延迟启动与首帧发头**：`handleCreateLiveStream` 不启动 FFmpeg，播放器真正发起 HTTP GET 时才 spawn（避免建窗即关留孤儿进程；同地址复用会话）。`http-server.ts` 延迟到收到 `ffmpeg.stdout` 首块流数据时再发 `200 video/x-flv` 头：未出首帧即退出/超时返回 `502`/`504`（读错误返回 `500`），已发 200 后异常退出一律空 `res.end('')`，不向二进制流追加纯文本污染 FLV。
 - **Linux FFmpeg 回落**：`resolveFfmpegEnvironment` 按「显式目录 → 系统 `ffmpeg`（`findSystemFfmpeg`）」优先级查找。`ffmpeg-static` 的 Linux 静态链接产物无动态加载器，解析域名会 `EAI_SYSTEM`/SIGSEGV（`-version` 冒烟测不出来），故 deb 包声明 `depends: ffmpeg` 兜底。
+- **本地服务端口与绑定策略**：只绑 `127.0.0.1`（不触发 macOS 应用防火墙/本地网络授权弹窗）。候选端口 `39300-39303`（IANA 未分配段，避开 8080 这类被容器/内网穿透占坑的注册端口与 macOS AirPlay 的 5000/7000）→ 最后退 `0`（系统分配临时端口）。`EADDRINUSE`/`EACCES`/`EADDRNOTAVAIL` 换下一个候选；`EPERM`（macOS 沙盒缺 `network.server`）/`EMFILE`/`ENFILE`/`EINVAL` 立即终止，换端口无用。端口对渲染层透明：`handleCreateLiveStream` 开头 `await getLocalStreamReady()` 拿到实际端口再拼 URL，绑定失败时错误原文直达渲染层（并附 win32 保留端口段的排查提示）；首轮失败不判死，下次开播惰性重试，无需冷却与定时器。
 - **双向资源回收**：渲染层 `onUnmounted` 销毁播放器并停会话；HTTP `close`/`finish`/`aborted` 直接 `SIGKILL` 对应进程；`handleStopLiveStream` 优雅写 `'q'` → 2s 未退调 `forceKill`（`SIGTERM` 后 1s 超时升级 `SIGKILL`）；主窗口关闭或 `before-quit` 调 `cleanupStreamSessions()` 清空全部会话。
 - **两类地址区分**：`LiveDetail.playStreamPath` 是接口契约字段（官方 `rtmp://` 输入），不可更名；`localPlaybackUrl` 是内部状态（本地 `http://127.0.0.1:...` 输出）。
 
