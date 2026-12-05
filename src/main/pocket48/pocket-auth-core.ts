@@ -18,7 +18,7 @@ import { debug, log } from '../logger'
 import { SafeJSONFileSync } from '../safe-json-file-sync'
 import { AuthCredentialStore, TokenTemporarilyUnavailableError } from './auth-credentials'
 import { clientHeaders } from './client-profile'
-import { currentPa } from './pa-sign'
+import { currentPa, parsePostKeyHeader } from './pa-sign'
 
 // ===== 凭证状态：唯一状态源，业务侧只读内存快照 =====
 
@@ -81,8 +81,9 @@ export const credentials = new AuthCredentialStore(
 )
 
 /** app.whenReady 后预热：加密器就绪才能解密，此前的读取一律视为未登录 */
-export function ensureAuthLoaded(): Promise<void> {
-  return credentials.load()
+export async function ensureAuthLoaded(): Promise<void> {
+  await credentials.load()
+  restorePostKey()
 }
 
 // ===== 接口常量：统一在 common/pocket-api-urls.ts（与渲染层同源） =====
@@ -91,6 +92,40 @@ const REQUEST_TIMEOUT_MS = 20 * 1000
 
 /** 服务端经 `klbrmk` 响应头（`key|version`）下发的消息防伪盐，供聊天室弹幕计算 `md5` */
 let pocketImKey = ''
+
+/**
+ * 服务端经 `klbrsk` 响应头下发的 `pa` 签名密钥 / 版本。
+ * 与上面的 imKey 是两套东西：imKey 只用于聊天室消息 md5，postKey 只用于 `pa`。
+ */
+let pocketPostKey = ''
+let pocketPostKeyVersion = ''
+
+/** 启动时从凭证快照恢复动态 postKey（旧数据没有这两项，保持空值走快照） */
+function restorePostKey(): void {
+  const stored = credentials.getStored()
+  pocketPostKey = stored?.postKey || ''
+  pocketPostKeyVersion = stored?.postKeyVersion || ''
+}
+
+/** 当前请求使用的 pa：拿到动态 postKey 就用动态值，否则回退 2021 快照 */
+function requestPa(): string {
+  return currentPa(pocketPostKey || undefined, pocketPostKeyVersion || undefined)
+}
+
+/** 动态 postKey 变化后回写凭证文件；未登录时什么都不做（登录流程随后会一并写入） */
+function persistPostKey(): void {
+  try {
+    const stored = authStore().read()
+    if (!stored)
+      return
+    if (stored.postKey === pocketPostKey && stored.postKeyVersion === pocketPostKeyVersion)
+      return
+    authStore().write({ ...stored, postKey: pocketPostKey, postKeyVersion: pocketPostKeyVersion })
+  }
+  catch (error) {
+    log('[pocket-auth] 保存 pa 签名密钥失败', error)
+  }
+}
 
 function updateImKeyFromHeaders(headers: Record<string, string | string[]> | undefined): void {
   if (!headers)
@@ -106,6 +141,21 @@ function updateImKeyFromHeaders(headers: Record<string, string | string[]> | und
 
 export function getPocketImKey(): string {
   return pocketImKey
+}
+
+function updatePostKeyFromHeaders(headers: Record<string, string | string[]> | undefined): void {
+  if (!headers)
+    return
+  const raw = headers.klbrsk ?? headers.KLBRSK
+  const value = Array.isArray(raw) ? raw[0] : raw
+  const parsed = parsePostKeyHeader(value)
+  if (!parsed)
+    return
+  if (parsed.postKey === pocketPostKey && parsed.version === pocketPostKeyVersion)
+    return
+  pocketPostKey = parsed.postKey
+  pocketPostKeyVersion = parsed.version
+  persistPostKey()
 }
 
 /** token 失效的服务端状态码 */
@@ -241,7 +291,7 @@ function pocketHeaders(token?: string, pa = currentPa()): Record<string, string>
  * 的身份对照行。读接口不带 token 即可；这些头不回传渲染层。
  */
 export async function pocketAppHeaders(withToken = false): Promise<Record<string, string>> {
-  return pocketHeaders(withToken ? getToken() || undefined : undefined)
+  return pocketHeaders(withToken ? getToken() || undefined : undefined, requestPa())
 }
 
 /** 主进程直连 pocketapi：POST JSON 并解析信封。网络层异常抛 Error，业务错误原样返回信封 */
@@ -257,7 +307,7 @@ export async function postPocket<T>(
   // pa 每次现算；查 key 期间登录态可能已变，故再校验一次
   if (usesActiveSession && getToken() !== token)
     throw new Error('登录状态已变更，请重试')
-  const pa = currentPa()
+  const pa = requestPa()
   const startedAt = performance.now()
   const apiPath = logPath(url)
   return new Promise<PocketEnvelope<T>>((resolve, reject) => {
@@ -287,6 +337,7 @@ export async function postPocket<T>(
 
     request.on('response', (response) => {
       updateImKeyFromHeaders(response.headers)
+      updatePostKeyFromHeaders(response.headers)
       const chunks: Buffer[] = []
       response.on('data', (chunk: Buffer) => chunks.push(chunk))
       response.on('end', () => {
@@ -385,6 +436,8 @@ export async function saveAuth(
     avatar: info.avatar,
     userId: info.userId,
     savedAt: Date.now(),
+    postKey: pocketPostKey || undefined,
+    postKeyVersion: pocketPostKeyVersion || undefined,
   }, token, expectedToken)
   if (expectedToken !== undefined)
     resetSessionCaches()
@@ -394,6 +447,8 @@ export async function saveAuth(
 /** 退出登录：删除本地凭证文件 */
 export function logout(): void {
   credentials.clear()
+  pocketPostKey = ''
+  pocketPostKeyVersion = ''
   resetSessionCaches()
   log('[pocket-auth] 已退出登录')
 }
@@ -407,6 +462,8 @@ export function throwAuthExpired(): never {
 /** token 判失效：删凭证文件（过期无恢复手段，重登必然覆盖）+ 广播各窗复位镜像 */
 export function expireStoredAuth(): void {
   credentials.clear()
+  pocketPostKey = ''
+  pocketPostKeyVersion = ''
   resetSessionCaches()
   log('[pocket-auth] token 已失效，本地凭证已清除')
   notifyAuthExpired()

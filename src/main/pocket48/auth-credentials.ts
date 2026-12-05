@@ -15,6 +15,10 @@ export interface StoredAuth {
   avatar: string
   userId: string
   savedAt: number
+  /** 服务端 `klbrsk` 下发、用于 `pa` 签名的动态密钥；旧版无此字段时回退快照 */
+  postKey?: string
+  /** 与 postKey 配套的签名版本号 */
+  postKeyVersion?: string
 }
 
 export interface DecryptedToken {

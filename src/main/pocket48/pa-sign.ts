@@ -31,3 +31,17 @@ export function signPa(ts: number, uuid: string, postKey: string, version: strin
 export function currentPa(postKey = PA_SNAPSHOT_POST_KEY, version = PA_SNAPSHOT_VERSION): string {
   return signPa(Date.now(), randomUUID().replace(/-/g, ''), postKey, version)
 }
+
+/** 解析 `klbrsk` 响应头：`<postKey>|<version>`（多余段取最后两段，与 APK 一致） */
+export function parsePostKeyHeader(raw: string | undefined): { postKey: string, version: string } | null {
+  if (!raw)
+    return null
+  const parts = raw.split('|')
+  if (parts.length < 2)
+    return null
+  const version = parts[parts.length - 1]?.trim()
+  const postKey = parts[parts.length - 2]?.trim()
+  if (!postKey || !version)
+    return null
+  return { postKey, version }
+}
