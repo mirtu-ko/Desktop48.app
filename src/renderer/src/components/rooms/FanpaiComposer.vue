@@ -8,6 +8,7 @@ import type { PocketFanpaiCost } from '@preload/ipc-contract'
 import { ChatLineSquare, Close, Refresh } from '@element-plus/icons-vue'
 import { pocketAuthErrorMessage } from '@renderer/stores/pocket-auth'
 import { loadFanpaiPreference, saveFanpaiPreference } from '@renderer/utils/fanpai-preference'
+import { trackEvent } from '@renderer/utils/umami'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, shallowRef, watch } from 'vue'
 
@@ -118,6 +119,8 @@ async function loadCosts() {
       return
     costs.value = []
     loadError.value = pocketAuthErrorMessage(error)
+    // 价格表拉取失败：与服务端拒单分开计
+    trackEvent('fanpai:costs_fail', { starName: props.memberName })
   }
   finally {
     if (seq === loadSeq)
@@ -142,6 +145,8 @@ async function prepare() {
       return
     if (!permission.allowed) {
       blocked.value = permission.message
+      // reason 是低基数枚举：实名墙拦下多少人只能看这条
+      trackEvent('fanpai:blocked', { starName: props.memberName, reason: permission.reason || 'unknown' })
       loading.value = false
       return
     }
@@ -169,6 +174,8 @@ watch(() => props.modelValue, (open) => {
     resetForm()
     return
   }
+  // 与 fanpai:submit 对比可看出「进来了没提交」卡在哪一步
+  trackEvent('fanpai:compose_open', { starName: props.memberName })
   void prepare()
 })
 
@@ -218,11 +225,14 @@ function submit() {
         cost: cost.value,
       }, costs.value.map(item => ({ ...item })))
       saveFanpaiPreference({ answerType: answerType.value, type: type.value })
+      trackEvent('fanpai:submit', { starName: props.memberName, result: 'ok', answerType: answerType.value, type: type.value })
       ElMessage.success('提问成功')
       emit('sent')
       visible.value = false
     }
     catch (error) {
+      // 不带提问内容与鸡腿数额
+      trackEvent('fanpai:submit', { starName: props.memberName, result: 'fail', answerType: answerType.value, type: type.value })
       ElMessage.error(pocketAuthErrorMessage(error))
     }
     finally {
@@ -258,9 +268,6 @@ function submit() {
         <div class="detail-dialog-body detail-scroll">
           <div v-if="blocked" class="detail-dialog-state">
             <span>{{ blocked }}</span>
-            <el-button size="small" @click="close">
-              知道了
-            </el-button>
           </div>
           <div v-else-if="loading" class="detail-dialog-state">
             <el-icon class="is-loading">

@@ -5,8 +5,9 @@
 // 恒定属性，高频事件只带低基数枚举 / 分桶。
 // 带 starName（房主名 / 成员名）的事件只有这几类，名称本身即业务维度：player:error 与 live:stall
 // 是低频排障；danmaku:send 是「谁家弹幕有人发」的唯一维度（只出现在个人直播，公演没有可写通道）；
-// member:detail_open 看「谁被点开」；image:view 看「谁家的图被看」。
+// member:detail_open 看「谁被点开」；image:view 看「谁家的图被看」；fanpai:* 看付费提问断在哪一步。
 // rooms:enter 每日按房间去重，保留 starName 与 from（左列点击 / 深链）。
+// 两个反直觉处：danmaku:room 的 attempt 只在命中 / 中断时报（跑满恒等于上限）；发言墙走 room:send_blocked。
 import { debugLog } from '@renderer/utils/debug'
 
 interface UmamiTrackProps {

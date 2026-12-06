@@ -147,7 +147,7 @@ export interface TeamInfoItem {
   teamId: number
   teamName?: string
   groupId?: number
-  /** 队伍主色（HEX，getMemberInfo/teamColorOf 派生 teamColor 的来源） */
+  /** 队伍主色（HEX，成员树 buildMemberTree 与 database 的 teamColorById 派生 teamColor 的来源） */
   teamColor?: string
   /** 排序权重（成员树按此排序） */
   teamSort?: number

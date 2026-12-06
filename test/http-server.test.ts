@@ -5,15 +5,18 @@ import { PassThrough, Writable } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createLiveStreamRequestHandler,
+  getLocalStreamReady,
   startLocalStreamServer,
   stopLocalStreamServer,
 } from '../src/main/http-server'
 import {
-  assertLocalServerAvailable,
+  buildPortCandidates,
   getStreamServerPort,
+  isStreamServerReady,
   resetStreamServerState,
-  STREAM_SERVER_MAX_PORT,
-  STREAM_SERVER_MIN_PORT,
+  STREAM_SERVER_EPHEMERAL_PORT,
+  STREAM_SERVER_HOST,
+  STREAM_SERVER_PREFERRED_PORTS,
 } from '../src/main/stream-server-state'
 
 interface FakeFfmpeg extends EventEmitter {
@@ -89,14 +92,24 @@ function createFakeRes() {
 
 class FakeHttpServer extends EventEmitter {
   listening = false
+  listeningPort = 0
   listenCalls: Array<{ port: number, host: string }> = []
   closeCalls = 0
   onListen?: (port: number, host: string, server: FakeHttpServer) => void
 
   listen(port: number, host: string) {
+    // 真实 Node 对仍在监听的 server 再次 listen() 会同步抛这个错
+    if (this.listening)
+      throw Object.assign(new Error('Listen method has been called more than once without closing.'), { code: 'ERR_SERVER_ALREADY_LISTEN' })
     this.listenCalls.push({ port, host })
+    this.listeningPort = port
     this.onListen?.(port, host, this)
     return this
+  }
+
+  /** 真实 http.Server 只能通过 address() 报实际端口（port=0 时由系统决定） */
+  address() {
+    return { address: '127.0.0.1', family: 'IPv4', port: this.listeningPort }
   }
 
   close() {
@@ -249,52 +262,114 @@ describe('http-server（本地 HTTP-FLV 转流处理器）', () => {
   })
 })
 
-describe('startLocalStreamServer / stopLocalStreamServer（端口退避与启停状态）', () => {
-  it('端口 8080 被占时退避到 8081，停服后复位状态且支持幂等调用', () => {
+const firstCandidate = STREAM_SERVER_PREFERRED_PORTS[0]
+const secondCandidate = STREAM_SERVER_PREFERRED_PORTS[1]
+
+function emitBindError(server: FakeHttpServer, code: string) {
+  server.emit('error', Object.assign(new Error(code), { code }))
+}
+
+describe('startLocalStreamServer / getLocalStreamReady（端口退避与启停状态）', () => {
+  it('首选端口被占用时按候选顺序退避，就绪后返回实际端口', async () => {
     const fakeServer = new FakeHttpServer()
     fakeServer.onListen = (port, _host, srv) => {
-      if (port === STREAM_SERVER_MIN_PORT) {
-        const err = Object.assign(new Error('in use'), { code: 'EADDRINUSE' })
-        srv.emit('error', err)
+      if (port === firstCandidate) {
+        emitBindError(srv, 'EADDRINUSE')
+        return
       }
-      else {
-        srv.listening = true
-        srv.emit('listening')
-      }
+      srv.listening = true
+      srv.emit('listening')
     }
     vi.spyOn(http, 'createServer').mockReturnValue(fakeServer as unknown as http.Server)
 
     const started = startLocalStreamServer(() => createFakeFfmpeg())
     expect(started).toBe(fakeServer)
-    expect(fakeServer.listenCalls.map(c => c.port)).toEqual([8080, 8081])
-    expect(getStreamServerPort()).toBe(8081)
-    expect(() => assertLocalServerAvailable()).not.toThrow()
 
+    await expect(getLocalStreamReady()).resolves.toBe(secondCandidate)
+    expect(fakeServer.listenCalls.map(c => c.port)).toEqual([firstCandidate, secondCandidate])
+    // 只监听回环地址，不触发系统防火墙/本地网络授权弹窗
+    expect(fakeServer.listenCalls.every(c => c.host === STREAM_SERVER_HOST)).toBe(true)
+    expect(getStreamServerPort()).toBe(secondCandidate)
+    expect(isStreamServerReady()).toBe(true)
+
+    // 幂等：重复调用不重建 server
     expect(startLocalStreamServer(() => createFakeFfmpeg())).toBe(fakeServer)
 
     // 重复 stop 幂等：只关一次，端口状态复位
     stopLocalStreamServer()
     stopLocalStreamServer()
     expect(fakeServer.closeCalls).toBe(1)
-    expect(getStreamServerPort()).toBe(STREAM_SERVER_MIN_PORT)
+    expect(isStreamServerReady()).toBe(false)
+    expect(() => getStreamServerPort()).toThrow('尚未就绪')
+    await expect(getLocalStreamReady()).rejects.toThrow('本地流媒体服务未启动')
   })
 
-  it('8080-8090 端口全部被占时标记耗尽并释放 activeServer', () => {
+  it('端口报 EACCES（win32 保留端口段/安全软件拦监听）不算致命错误，继续退避下一个候选', async () => {
     const fakeServer = new FakeHttpServer()
-    fakeServer.onListen = (_port, _host, srv) => {
-      srv.emit('error', Object.assign(new Error('in use'), { code: 'EADDRINUSE' }))
+    fakeServer.onListen = (port, _host, srv) => {
+      if (port === firstCandidate) {
+        emitBindError(srv, 'EACCES')
+        return
+      }
+      srv.listening = true
+      srv.emit('listening')
     }
     vi.spyOn(http, 'createServer').mockReturnValue(fakeServer as unknown as http.Server)
 
     startLocalStreamServer(() => createFakeFfmpeg())
-    expect(fakeServer.listenCalls).toHaveLength(STREAM_SERVER_MAX_PORT - STREAM_SERVER_MIN_PORT + 1)
-    expect(() => assertLocalServerAvailable()).toThrow('端口 8080-8090 均被占用')
+    await expect(getLocalStreamReady()).resolves.toBe(secondCandidate)
   })
 
-  it('非 EADDRINUSE 启动失败时标记服务不可用并释放 activeServer 以便后续重试', () => {
+  it('固定端口整段 EACCES 时退到系统分配的临时端口，并按 address() 取实际端口', async () => {
+    const fakeServer = new FakeHttpServer()
+    fakeServer.onListen = (port, _host, srv) => {
+      if (port !== STREAM_SERVER_EPHEMERAL_PORT) {
+        emitBindError(srv, 'EACCES')
+        return
+      }
+      // port=0 时系统给的真实端口只有 address() 知道
+      srv.listeningPort = 51789
+      srv.listening = true
+      srv.emit('listening')
+    }
+    vi.spyOn(http, 'createServer').mockReturnValue(fakeServer as unknown as http.Server)
+
+    startLocalStreamServer(() => createFakeFfmpeg())
+    await expect(getLocalStreamReady()).resolves.toBe(51789)
+    expect(fakeServer.listenCalls.map(c => c.port)).toEqual([...STREAM_SERVER_PREFERRED_PORTS, STREAM_SERVER_EPHEMERAL_PORT])
+  })
+
+  it('全部候选失败时报聚合原因，且不缓存失败——下次调用重新尝试绑定', async () => {
+    const fakeServer = new FakeHttpServer()
+    fakeServer.onListen = (_port, _host, srv) => emitBindError(srv, 'EADDRINUSE')
+    vi.spyOn(http, 'createServer').mockReturnValue(fakeServer as unknown as http.Server)
+
+    startLocalStreamServer(() => createFakeFfmpeg())
+    await expect(getLocalStreamReady()).rejects.toThrow('固定端口与系统分配的临时端口均不可用')
+    const firstRound = fakeServer.listenCalls.length
+    expect(firstRound).toBe(buildPortCandidates().length)
+
+    // 失败不判死：保留 server 与候选列表，下一次开播再试一轮
+    await expect(getLocalStreamReady()).rejects.toThrow('EADDRINUSE')
+    expect(fakeServer.listenCalls).toHaveLength(firstRound * 2)
+    expect(fakeServer.closeCalls).toBe(0)
+  })
+
+  it('端口报 EPERM 时换端口也解决不了，只尝试一次并提示系统策略/沙盒', async () => {
+    const fakeServer = new FakeHttpServer()
+    fakeServer.onListen = (_port, _host, srv) => emitBindError(srv, 'EPERM')
+    vi.spyOn(http, 'createServer').mockReturnValue(fakeServer as unknown as http.Server)
+
+    startLocalStreamServer(() => createFakeFfmpeg())
+    await expect(getLocalStreamReady()).rejects.toThrow('系统策略或应用沙盒')
+    expect(fakeServer.listenCalls).toHaveLength(1)
+  })
+
+  it('运行期错误会关掉旧 server，下次开播重建新 server（不会对仍在监听的 server 再 listen）', async () => {
     const first = new FakeHttpServer()
     first.onListen = (_port, _host, srv) => {
-      srv.emit('error', Object.assign(new Error('permission denied'), { code: 'EACCES' }))
+      srv.listening = true
+      srv.emit('listening')
     }
     const second = new FakeHttpServer()
     second.onListen = (_port, _host, srv) => {
@@ -306,10 +381,56 @@ describe('startLocalStreamServer / stopLocalStreamServer（端口退避与启停
       .mockReturnValueOnce(second as unknown as http.Server)
 
     startLocalStreamServer(() => createFakeFfmpeg())
-    expect(() => assertLocalServerAvailable()).toThrow('EACCES')
+    await expect(getLocalStreamReady()).resolves.toBe(firstCandidate)
 
-    // activeServer 已释放，再次启动可重新尝试并恢复可用
-    expect(startLocalStreamServer(() => createFakeFfmpeg())).toBe(second)
-    expect(() => assertLocalServerAvailable()).not.toThrow()
+    // accept 阶段句柄耗尽：真实 Node 里 server.listening 仍是 true，不会自己关
+    first.emit('error', Object.assign(new Error('too many open files'), { code: 'EMFILE' }))
+    expect(first.closeCalls).toBe(1)
+    expect(isStreamServerReady()).toBe(false)
+
+    // 重建后恢复可用，且绝不能再对着旧 server 调 listen（否则 ERR_SERVER_ALREADY_LISTEN 无法自愈）
+    await expect(getLocalStreamReady()).resolves.toBe(firstCandidate)
+    expect(first.listenCalls).toHaveLength(1)
+    expect(second.listenCalls.map(c => c.port)).toEqual([firstCandidate])
+  })
+
+  it('绑定未完成时停服会中断等待，不会让 getLocalStreamReady 永远挂起', async () => {
+    const fakeServer = new FakeHttpServer()
+    // 永远不 emit 'listening'/'error'，模拟「listen 已调用但还没就绪」
+    fakeServer.onListen = () => {}
+    vi.spyOn(http, 'createServer').mockReturnValue(fakeServer as unknown as http.Server)
+
+    startLocalStreamServer(() => createFakeFfmpeg())
+    const ready = getLocalStreamReady()
+
+    stopLocalStreamServer()
+    await expect(ready).rejects.toThrow('已停止')
+    expect(fakeServer.closeCalls).toBe(1)
+    expect(isStreamServerReady()).toBe(false)
+  })
+
+  it('停服后立即重启，旧尝试不会污染新 server 的端口状态', async () => {
+    const stale = new FakeHttpServer()
+    stale.onListen = () => {}
+    const fresh = new FakeHttpServer()
+    fresh.onListen = (_port, _host, srv) => {
+      srv.listening = true
+      srv.emit('listening')
+    }
+    vi.spyOn(http, 'createServer')
+      .mockReturnValueOnce(stale as unknown as http.Server)
+      .mockReturnValueOnce(fresh as unknown as http.Server)
+
+    startLocalStreamServer(() => createFakeFfmpeg())
+    const staleReady = getLocalStreamReady()
+
+    stopLocalStreamServer()
+    startLocalStreamServer(() => createFakeFfmpeg())
+    await expect(staleReady).rejects.toThrow('已停止')
+
+    await expect(getLocalStreamReady()).resolves.toBe(firstCandidate)
+    expect(getStreamServerPort()).toBe(firstCandidate)
+    expect(fresh.listenCalls.map(c => c.port)).toEqual([firstCandidate])
+    expect(stale.listenCalls).toHaveLength(1)
   })
 })

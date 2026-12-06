@@ -8,7 +8,7 @@ import type { FloatPlayerKind, FloatPlayerPayload, FloatWindowOpenResult } from 
 import type { WebContents } from 'electron'
 import { fileURLToPath } from 'node:url'
 import { isFloatTopmost } from '@common/app-config'
-import { computeInitialWindowSize, decideAutoFit, FLOAT_MIN_HEIGHT, FLOAT_MIN_WIDTH, FLOAT_WINDOW_HASH_PATH, initialFloatTopmost, MAX_FLOAT_WINDOWS, resolveFloatTopmost, resolveFloatWindowPosition, resolveInitialFloatAspect } from '@common/float-window'
+import { computeInitialWindowSize, decideAutoFit, FLOAT_MIN_HEIGHT, FLOAT_MIN_WIDTH, FLOAT_WINDOW_HASH_PATH, initialFloatTopmost, MAX_FLOAT_WINDOWS, resolveFloatTopmost, resolveFloatWindowPosition, resolveFloatWindowScale, resolveInitialFloatAspect } from '@common/float-window'
 import { is } from '@electron-toolkit/utils'
 import { BrowserWindow, screen, shell } from 'electron'
 import iconWin from '../../../resources/icon-win.ico?asset'
@@ -142,9 +142,14 @@ export function openFloatWindow(kind: FloatPlayerKind, payload: FloatPlayerPaylo
     return { ok: false, reason: 'limit', limit: MAX_FLOAT_WINDOWS }
   }
 
-  // 公演（source==='open'）恒横屏，直接 16:9 建窗避免首帧跳变；其余按 9:16 兜底
+  // 公演（source==='open'）恒横屏，直接 16:9 建窗避免首帧跳变；其余按 9:16 兜底。
+  // 电台（liveType===2）没有视频轨，按 FLOAT_RADIO_WINDOW_SCALE 缩到 75%，免得一张轮播图占视频窗那么大
   const workArea = resolveAnchorDisplay(mainWindow).workArea
-  const { w: width, h: height } = computeInitialWindowSize(resolveInitialFloatAspect(payload.source), workArea)
+  const { w: width, h: height } = computeInitialWindowSize(
+    resolveInitialFloatAspect(payload.source),
+    workArea,
+    resolveFloatWindowScale(payload.liveType),
+  )
   const { x, y } = resolveFloatWindowPosition(workArea, { w: width, h: height }, alive)
   // 建窗即按全局偏好定态（Linux 恒 false），避免打开瞬间被主窗口盖住
   const preference = topmostPreference()
@@ -262,7 +267,7 @@ export function fitFloatWindowAspect(sender: WebContents, aspect: number): void 
 
   const bounds = win.getBounds()
   const { workArea } = screen.getDisplayMatching(bounds)
-  const { w, h } = computeInitialWindowSize(aspect, workArea)
+  const { w, h } = computeInitialWindowSize(aspect, workArea, resolveFloatWindowScale(record.payload.liveType))
   // 保持右上角不动（初始就在工作区右上角）：变宽时向左扩，不会顶出屏幕
   const x = clamp(bounds.x + bounds.width - w, workArea.x, workArea.x + workArea.width - w)
   const y = clamp(bounds.y, workArea.y, workArea.y + workArea.height - h)

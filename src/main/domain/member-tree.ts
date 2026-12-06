@@ -82,20 +82,6 @@ export interface MemberTreeGroupNode {
   children: MemberTreeTeamNode[]
 }
 
-const sameId = (a: unknown, b: unknown) => Number(a) === Number(b)
-
-/** 按队伍 id 从 teamInfo 查队伍色（原始 starInfo 不带颜色）；成员树与 getMember 派生 teamColor 的同款规则 */
-export function teamColorOf(teamInfo: TeamRecord[] | undefined, teamId: number | string | undefined): string {
-  const t = teamInfo?.find(i => sameId(i.teamId, teamId))
-  return t?.teamColor || ''
-}
-
-/** 按团体 id 从 groupInfo 查显示名（别名团体归一后名字要跟着归属团体走，否则会按 groupName 另起一个分组） */
-function groupNameOf(groupInfo: GroupRecord[] | undefined, groupId: number | string | undefined): string {
-  const name = groupInfo?.find(i => sameId(i.groupId, groupId))?.groupName
-  return typeof name === 'string' ? name : ''
-}
-
 /**
  * 构建成员树。用 groupName/teamName 字符串分组，保持树状层级；
  * 同时记录 groupId / teamId 供回放按维度筛选；value 一律用 id 字符串。
@@ -109,6 +95,24 @@ export function buildMemberTree(
   teamInfo: TeamRecord[] | undefined,
   groupInfo: GroupRecord[] | undefined,
 ): MemberTreeGroupNode[] {
+  // 预建 O(1) 索引：避免在全量成员与排序比较器里反复线性扫描 teamInfo / groupInfo
+  const groupById = new Map<number, GroupRecord>()
+  for (const g of groupInfo || []) {
+    const id = Number(g.groupId)
+    if (!groupById.has(id))
+      groupById.set(id, g)
+  }
+  const teamById = new Map<number, TeamRecord>()
+  const teamSortByKey = new Map<string, number>()
+  for (const t of teamInfo || []) {
+    const tid = Number(t.teamId)
+    if (!teamById.has(tid))
+      teamById.set(tid, t)
+    const key = `${Number(t.groupId)}:${tid}`
+    if (!teamSortByKey.has(key) && t.teamSort !== undefined)
+      teamSortByKey.set(key, t.teamSort)
+  }
+
   const groupMap = new Map<string, {
     groupId: number | string | undefined
     groupName: string
@@ -119,7 +123,8 @@ export function buildMemberTree(
     // 别名团体（见 GROUP_ALIASES）的 id 与显示名一起归到归属团体，与同 teamId 的队友并成一队
     const alias = GROUP_ALIASES[String(member.groupId)]
     const groupId = alias ?? member.groupId
-    const groupName = (alias === undefined ? '' : groupNameOf(groupInfo, groupId)) || member.groupName || '未分组'
+    const resolvedGroupName = alias === undefined ? '' : (groupById.get(Number(groupId))?.groupName ?? '')
+    const groupName = (typeof resolvedGroupName === 'string' ? resolvedGroupName : '') || member.groupName || '未分组'
     const teamName = member.teamName || '未分队'
     if (!groupMap.has(groupName)) {
       groupMap.set(groupName, { groupId, groupName, teams: new Map() })
@@ -135,18 +140,10 @@ export function buildMemberTree(
   }
 
   // 排序权重：按 groupSort / teamSort；查不到的排到末尾
-  const groupSortOf = (groupId: number | string | undefined) => {
-    const g = groupInfo?.find(i => sameId(i.groupId, groupId))
-    return g?.groupSort ?? Number.MAX_SAFE_INTEGER
-  }
-  const teamSortOf = (groupId: number | string | undefined, teamId: number | string | undefined) => {
-    const t = teamInfo?.find(i => sameId(i.groupId, groupId) && sameId(i.teamId, teamId))
-    return t?.teamSort ?? Number.MAX_SAFE_INTEGER
-  }
-  const teamBadgeOf = (teamId: number | string | undefined) => {
-    const t = teamInfo?.find(i => sameId(i.teamId, teamId))
-    return t?.seineTeamBadge || ''
-  }
+  const groupSortOf = (groupId: number | string | undefined) =>
+    groupById.get(Number(groupId))?.groupSort ?? Number.MAX_SAFE_INTEGER
+  const teamSortOf = (groupId: number | string | undefined, teamId: number | string | undefined) =>
+    teamSortByKey.get(`${Number(groupId)}:${Number(teamId)}`) ?? Number.MAX_SAFE_INTEGER
 
   // 转换为派生结构；group/team/member 的 value 用 id 字符串，便于回放按维度筛选
   return [...groupMap.values()]
@@ -154,26 +151,31 @@ export function buildMemberTree(
     .map((group) => {
       const teamNodes = [...group.teams.values()]
         .sort((a, b) => teamSortOf(group.groupId, a.teamId) - teamSortOf(group.groupId, b.teamId))
-        .map((team): MemberTreeTeamNode => ({
-          teamName: team.teamName,
-          label: team.teamName,
-          value: String(team.teamId),
-          // 队伍徽章（seineTeamBadge，可能是相对路径，渲染端负责归一化），供成员页分组标题展示
-          teamBadge: teamBadgeOf(team.teamId),
-          teamColor: teamColorOf(teamInfo, team.teamId) || '',
-          children: team.members.map((member): MemberTreeMemberNode => ({
-            label: member.realName || '',
-            value: String(member.userId),
-            ...member,
-            // 别名团体归一后叶子也要跟着分组走（否则成员自带的 groupId/groupName 与所在分组矛盾，
-            // 任何按叶子 groupId 判断的地方都会漏掉这个成员）
-            groupId: group.groupId,
-            groupName: group.groupName,
-            // teamColor 纯派生：优先取 teamInfo 里的队伍色（原始数据不做任何改写），
-            // 查不到队伍时退回成员自带颜色，再退空串
-            teamColor: teamColorOf(teamInfo, team.teamId) || member.teamColor || '',
-          })),
-        }))
+        .map((team): MemberTreeTeamNode => {
+          const teamRecord = teamById.get(Number(team.teamId))
+          const teamBadge = teamRecord?.seineTeamBadge || ''
+          const teamColor = teamRecord?.teamColor || ''
+          return {
+            teamName: team.teamName,
+            label: team.teamName,
+            value: String(team.teamId),
+            // 队伍徽章（seineTeamBadge，可能是相对路径，渲染端负责归一化），供成员页分组标题展示
+            teamBadge,
+            teamColor,
+            children: team.members.map((member): MemberTreeMemberNode => ({
+              label: member.realName || '',
+              value: String(member.userId),
+              ...member,
+              // 别名团体归一后叶子也要跟着分组走（否则成员自带的 groupId/groupName 与所在分组矛盾，
+              // 任何按叶子 groupId 判断的地方都会漏掉这个成员）
+              groupId: group.groupId,
+              groupName: group.groupName,
+              // teamColor 纯派生：优先取 teamInfo 里的队伍色（原始数据不做任何改写），
+              // 查不到队伍时退回成员自带颜色，再退空串
+              teamColor: teamColor || member.teamColor || '',
+            })),
+          }
+        })
       return {
         groupName: group.groupName,
         groupId: group.groupId,

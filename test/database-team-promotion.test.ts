@@ -1,15 +1,19 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { Database } from '../src/main/database'
 
 /**
  * 预备生的本地升格：归属由主进程给出，数据库只回该账号的升格内容；
- * 写入按 ownerId + userId 覆盖，取消只删当前账号的记录。
+ * 写入按 ownerId + userId 覆盖，取消只删当前账号的记录，落盘在 user-flags.json。
  */
 function tempDatabaseFile(): string {
   return join(mkdtempSync(join(tmpdir(), 'desktop48-db-promotion-')), 'database.json')
+}
+
+function flagsFileOf(dbPath: string): string {
+  return join(dirname(dbPath), 'user-flags.json')
 }
 
 const owner = '20001'
@@ -66,7 +70,7 @@ describe('database 预备生本地升格', () => {
     instance.setMemberTeamPromotion(forged, owner)
     instance.flush()
 
-    expect(JSON.parse(readFileSync(dbPath, 'utf8')).memberTeamPromotions).toEqual([stored])
+    expect(JSON.parse(readFileSync(flagsFileOf(dbPath), 'utf8')).memberTeamPromotions).toEqual([stored])
   })
 
   it('取消升格只删当前账号的记录；不存在的记录不写盘', () => {
@@ -82,7 +86,7 @@ describe('database 预备生本地升格', () => {
     expect(instance.getMemberTeamPromotions('20002')).toEqual([promotion])
   })
 
-  it('init 归一旧库脏记录（去重 + 丢弃无效项 + 剥掉旧字段）并写回', () => {
+  it('init 归一旧库脏记录（去重 + 丢弃无效项 + 剥掉旧字段）并迁入 user-flags.json', () => {
     const dbPath = tempDatabaseFile()
     writeFileSync(dbPath, JSON.stringify({
       memberTeamPromotions: [
@@ -97,6 +101,7 @@ describe('database 预备生本地升格', () => {
     instance.init()
 
     expect(instance.getMemberTeamPromotions(owner)).toEqual([promotion])
-    expect(JSON.parse(readFileSync(dbPath, 'utf8')).memberTeamPromotions).toEqual([stored])
+    expect(JSON.parse(readFileSync(flagsFileOf(dbPath), 'utf8')).memberTeamPromotions).toEqual([stored])
+    expect('memberTeamPromotions' in JSON.parse(readFileSync(dbPath, 'utf8'))).toBe(false)
   })
 })

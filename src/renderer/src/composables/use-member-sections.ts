@@ -3,7 +3,7 @@ import type { MemberDetail } from '@renderer/utils/member-merge'
 import type { SortKey } from '@renderer/utils/member-sort'
 import type { Ref } from 'vue'
 import Constants from '@renderer/utils/constants'
-import { buildSections, memberMatches } from '@renderer/utils/member-list'
+import { buildSections, memberMatchesNormalized } from '@renderer/utils/member-list'
 import { sortMembers } from '@renderer/utils/member-sort'
 import { normalizeKeyword } from '@renderer/utils/text-highlight'
 import { computed } from 'vue'
@@ -32,9 +32,12 @@ export function useMemberSections(options: UseMemberSectionsOptions) {
   const normalizedKeyword = computed(() => normalizeKeyword(keyword.value))
 
   const sections = computed<MemberSection[]>(() => {
+    const kw = normalizedKeyword.value
+    const library = isLibrary.value
+    const tabKey = activeKey.value
     const scope = members.value.filter(member =>
-      (isLibrary.value || String(member.groupId) === activeKey.value)
-      && memberMatches(member, keyword.value),
+      (library || String(member.groupId) === tabKey)
+      && (!kw || memberMatchesNormalized(member, kw)),
     )
     const active = buildSections(
       scope.filter(member => member.status === Constants.MemberStatus.Active),

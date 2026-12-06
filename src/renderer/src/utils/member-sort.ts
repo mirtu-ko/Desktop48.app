@@ -45,30 +45,31 @@ export function sidKey(member: MemberDetail): number {
   return Number.isFinite(sid) && sid > 0 ? sid : Number.MAX_SAFE_INTEGER
 }
 
+/** 复用的中文拼音排序器：避免在千人成员库排序比较器里反复创建 localeCompare 上下文 */
+const zhCollator = new Intl.Collator('zh-Hans-CN')
+
 /** 按口径排序并返回副本（members 是响应式源，不可原地排） */
 export function sortMembers(list: MemberDetail[], sortKey: SortKey): MemberDetail[] {
   if (sortKey === 'default') {
-    // 入团早的在前；兼任记录（同一人在兼任队伍里的那张卡）沉到分区末尾
-    return [...list].sort((a, b) => {
-      const adjunctA = a.adjunctId === undefined ? 0 : 1
-      const adjunctB = b.adjunctId === undefined ? 0 : 1
-      if (adjunctA !== adjunctB)
-        return adjunctA - adjunctB
-
-      const timeA = joinTimeKey(a.joinTime)
-      const timeB = joinTimeKey(b.joinTime)
-      // 入团时间相同时才落到兜底键（相等则 0，交给稳定排序保住原顺序）
-      return timeA === timeB ? sidKey(a) - sidKey(b) : timeA - timeB
-    })
+    // 预计算排序键（O(N) 次正则），避免比较器内 O(N log N) 次重复解析 joinTime
+    const keyed = list.map(member => ({
+      member,
+      adjunct: member.adjunctId === undefined ? 0 : 1,
+      time: joinTimeKey(member.joinTime),
+      sid: sidKey(member),
+    }))
+    keyed.sort((a, b) =>
+      a.adjunct - b.adjunct
+      || (a.time === b.time ? a.sid - b.sid : a.time - b.time),
+    )
+    return keyed.map(item => item.member)
   }
   if (sortKey === 'rank') {
     // 名次小者在前；`rankB - rankA` 同时把「只有一方有名次」的情况归位（无排名恒为 0）
-    return [...list].sort((a, b) => {
-      const rankA = Number(a.ranking) || 0
-      const rankB = Number(b.ranking) || 0
-      return rankA && rankB ? rankA - rankB : rankB - rankA
-    })
+    const keyed = list.map(member => ({ member, rank: Number(member.ranking) || 0 }))
+    keyed.sort((a, b) => (a.rank && b.rank ? a.rank - b.rank : b.rank - a.rank))
+    return keyed.map(item => item.member)
   }
   // zh-Hans-CN 即拼音序
-  return [...list].sort((a, b) => (a.realName || '').localeCompare(b.realName || '', 'zh-Hans-CN'))
+  return [...list].sort((a, b) => zhCollator.compare(a.realName || '', b.realName || ''))
 }

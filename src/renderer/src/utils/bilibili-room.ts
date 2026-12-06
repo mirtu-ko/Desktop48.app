@@ -46,6 +46,8 @@ export function normalizeRoomText(text: string): string {
 const GROUP_LABELS = Constants.GroupTabs.map(tab => tab.label)
 const NORMALIZED_GROUPS = GROUP_LABELS.map(label => normalizeRoomText(label))
 const NORMALIZED_TEAMS = TEAM_NAMES.map(team => normalizeRoomText(team))
+/** 队伍名按空白切开后的残片（如 TEAM NIII 拆出的 "TEAM" 与 "NIII"），不算公演名证据 */
+const TEAM_FRAGMENTS = new Set(['TEAM', ...NORMALIZED_TEAMS.map(team => team.replace(/^TEAM/, ''))])
 
 /** 单房间的匹配证据：逐级比较（见 compareEvidence），全零表示标题没有佐证 */
 interface RoomEvidence {
@@ -113,10 +115,10 @@ function stagePhrases(texts: string[]): string[] {
       const phrase = normalizeRoomText(raw)
       if (phrase.length < MIN_PHRASE_LENGTH)
         continue
-      if (GENERIC_PHRASES.has(phrase) || NORMALIZED_GROUPS.includes(phrase) || NORMALIZED_TEAMS.includes(phrase))
+      if (GENERIC_PHRASES.has(phrase) || ORDINAL_SEGMENT_RE.test(phrase) || NORMALIZED_GROUPS.includes(phrase) || NORMALIZED_TEAMS.includes(phrase))
         continue
-      // 「TEAM」这种队伍名残片：任何团的房间标题里都有，不算证据
-      if (NORMALIZED_TEAMS.some(team => team.startsWith(phrase)))
+      // 「TEAM」与「NIII」这类队伍名残片：本身只点明队伍，不能当公演名长词
+      if (TEAM_FRAGMENTS.has(phrase))
         continue
       pushUnique(phrases, phrase)
     }

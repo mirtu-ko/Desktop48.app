@@ -11,5 +11,13 @@
     <!-- ad-hoc 签名无 Team ID，hardenedRuntime 下必须放开库校验，否则框架加载失败。 -->
     <key>com.apple.security.cs.disable-library-validation</key>
     <true/>
+    <!-- 直播播放依赖主进程在 127.0.0.1 上起本地 HTTP-FLV 服务；未开沙盒，这里显式声明网络权限，
+         避免以后开启 app-sandbox 时 bind/listen 直接 EPERM。 -->
+    <key>com.apple.security.app-sandbox</key>
+    <false/>
+    <key>com.apple.security.network.client</key>
+    <true/>
+    <key>com.apple.security.network.server</key>
+    <true/>
   </dict>
 </plist>

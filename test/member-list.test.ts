@@ -1,7 +1,14 @@
+import type { MemberDetail } from '../src/renderer/src/utils/member-merge'
 import { describe, expect, it } from 'vitest'
 import Constants from '../src/renderer/src/utils/constants'
-import { buildSections, groupByTeam, memberCardKey, memberMatches } from '../src/renderer/src/utils/member-list'
+import { buildSections, groupByTeam, memberCardKey, memberMatchesNormalized } from '../src/renderer/src/utils/member-list'
+import { normalizeKeyword } from '../src/renderer/src/utils/text-highlight'
 import { makeMember, memberNames } from './fixtures/member'
+
+/** 生产调用方（composables/use-member-sections.ts）先归一化关键词、再逐条比对，这里走同一条路径 */
+function memberMatches(member: MemberDetail, keyword: string) {
+  return memberMatchesNormalized(member, normalizeKeyword(keyword))
+}
 
 function sii(realName: string, extra: Partial<Parameters<typeof makeMember>[0]> = {}) {
   return makeMember({ realName, groupId: 10, groupName: 'SNH48', teamName: 'TEAM SII', teamBadge: '/badge/sii.png', teamColor: '8FD3F6', ...extra })
@@ -11,7 +18,7 @@ function teamG(realName: string, extra: Partial<Parameters<typeof makeMember>[0]
   return makeMember({ realName, groupId: 12, groupName: 'GNZ48', teamName: 'TEAM G', teamBadge: '/badge/g.png', teamColor: 'ABCA14', ...extra })
 }
 
-describe('memberMatches（姓名 / 昵称 / 拼音缩写命中判定）', () => {
+describe('memberMatchesNormalized（姓名 / 昵称 / 拼音缩写命中判定）', () => {
   const member = makeMember({ realName: '张三', nickname: '小张', abbr: 'zs' })
 
   it('三个字段任一包含关键词即命中', () => {
@@ -110,7 +117,7 @@ describe('memberCardKey（卡片 key）', () => {
   })
 })
 
-describe('memberMatches（隐藏的成员 ID 命中判定）', () => {
+describe('memberMatchesNormalized（隐藏的成员 ID 命中判定）', () => {
   it('用口袋 userId / 官网 sid 检索时命中，但搜索提示不展示该入口', () => {
     const member = makeMember({ realName: '张三', userId: 105710357, sid: '456789' })
     expect(memberMatches(member, '105710357')).toBe(true)

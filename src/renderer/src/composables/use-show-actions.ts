@@ -87,7 +87,7 @@ export function useShowActions() {
     openLive({
       liveId: show.liveId,
       nickname: show.teamList?.[0]?.teamName || '',
-      title: show.subTitle || show.title,
+      title: show.title || show.subTitle,
       startTime: Number.parseInt(show.stime),
       source: 'open',
       // 公演没有主播头像，用封面作窗口头像（与录播窗口一致）
@@ -119,7 +119,7 @@ export function useShowActions() {
     openPlayback({
       liveId: show.liveId,
       nickname: '',
-      title: show.subTitle || show.title,
+      title: show.title || show.subTitle,
       startTime: Number.parseInt(show.stime),
       source: 'open',
       avatar: show.coverPath,

@@ -70,8 +70,12 @@ const blockTitle = computed(() => (props.blocked ? '解除屏蔽' : '屏蔽她�
 /** 皇冠边长：紧凑档同步收小（MediaIcon 的 size 走内联 style，CSS 覆盖不了） */
 const crownSize = computed(() => (props.compact ? 22 : 30))
 
-const nameSegments = computed(() => segments(props.member.realName, props.keyword || ''))
-const subSegments = computed(() => segments(sub.value, props.keyword || ''))
+const nameSegments = computed(() =>
+  props.keyword ? segments(props.member.realName, props.keyword) : [{ text: props.member.realName, hit: false }],
+)
+const subSegments = computed(() =>
+  props.keyword ? segments(sub.value, props.keyword) : [{ text: sub.value, hit: false }],
+)
 </script>
 
 <template>
@@ -106,36 +110,35 @@ const subSegments = computed(() => segments(sub.value, props.keyword || ''))
           <span class="rank-crown__num">{{ member.ranking }}</span>
         </span>
 
-        <!-- 图标尺寸由 .quick-btn 的 font-size 控制，不要写 :size -->
+        <!-- 图标尺寸由 .quick-btn 的 font-size 控制，不要写 :size；改用原生 title 避免千卡网格挂载 ~2000 个 el-tooltip 实例 -->
         <div v-if="actionable" class="quick-actions">
-          <el-tooltip :content="followTitle" placement="top" :show-after="300">
-            <button
-              class="quick-btn quick-btn--follow"
-              :disabled="followState === '同步中'"
-              :aria-label="followTitle"
-              :class="{ 'is-on': followOn }"
-              type="button"
-              @click.stop="emit('toggleFollow', member)"
-            >
-              <el-icon>
-                <StarFilled v-if="followOn" />
-                <Star v-else />
-              </el-icon>
-            </button>
-          </el-tooltip>
-          <el-tooltip :content="blockTitle" placement="top" :show-after="300">
-            <button
-              class="quick-btn quick-btn--block"
-              :class="{ 'is-on': blocked }"
-              type="button"
-              @click.stop="emit('toggleBlock', member)"
-            >
-              <el-icon>
-                <Hide v-if="blocked" />
-                <View v-else />
-              </el-icon>
-            </button>
-          </el-tooltip>
+          <button
+            class="quick-btn quick-btn--follow"
+            :disabled="followState === '同步中'"
+            :title="followTitle"
+            :aria-label="followTitle"
+            :class="{ 'is-on': followOn }"
+            type="button"
+            @click.stop="emit('toggleFollow', member)"
+          >
+            <el-icon>
+              <StarFilled v-if="followOn" />
+              <Star v-else />
+            </el-icon>
+          </button>
+          <button
+            class="quick-btn quick-btn--block"
+            :title="blockTitle"
+            :aria-label="blockTitle"
+            :class="{ 'is-on': blocked }"
+            type="button"
+            @click.stop="emit('toggleBlock', member)"
+          >
+            <el-icon>
+              <Hide v-if="blocked" />
+              <View v-else />
+            </el-icon>
+          </button>
         </div>
       </div>
     </div>
@@ -165,8 +168,13 @@ const subSegments = computed(() => segments(sub.value, props.keyword || ''))
 
 <style scoped lang="scss">
 .member-card {
-  /* 卡片皮肤与头像环在全局 .card-item / .avatar-wrap（见 app.scss），这里只补可点击 */
+  /* 卡片皮肤与头像环在全局 .card-item / .avatar-wrap（见 app.scss），这里只补可点击；
+     content-visibility 跳过视口外卡片的布局与绘制（成员库退团分区可达数百张卡）。
+     占位高度用 auto 档：首帧拿 168px 兜底，渲染过就记住实测高度——紧凑档（头像 60px）卡片明显矮于常规档，
+     写死单一高度会让视口外的行按错高度占位，滚动时高度塔陷/滚动条跳变 */
   cursor: pointer;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 168px;
 }
 
 /* 排名皇冠：队色皇冠（MediaIcon 实心壳）+ 内嵌数字 */

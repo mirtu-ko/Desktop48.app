@@ -155,7 +155,13 @@ describe('pickBilibiliRoom / 判无', () => {
   it('书名号里只有场次序号时不算证据：房间在播另一场有名字的公演时判无', () => {
     // 线索里没有可比的公演名，房间标题却有——对不上就不接，别把《心的旅程》的弹幕接到这场来
     expect(pickBilibiliRoom([room(63727, 'SNH48《心的旅程》第二场')], { texts: ['SNH48《第二场》'] })).toBeUndefined()
+    expect(pickBilibiliRoom([room(63727, 'SNH48《心的旅程》第100场')], { texts: ['SNH48《第100场》'] })).toBeUndefined()
     expect(pickBilibiliRoom([room(63727, 'SNH48 TEAM SII《心的旅程》')], { texts: ['TEAM SII 剧场公演'] })).toBeUndefined()
+  })
+
+  it('队伍名 TEAM NIII 拆出的 NIII（4 字）不被误认作公演名长词', () => {
+    expect(pickBilibiliRoom([room(391199, 'GNZ48 TEAM NIII《偶像研究计划》')], { texts: ['TEAM NIII 剧场公演'] })).toBeUndefined()
+    expect(pickBilibiliRoom(only(391199, 'GNZ48 剧场公演'), { texts: ['TEAM NIII 剧场公演'] })).toBe(391199)
   })
 
   it('表外团体与无团体的场次返回 undefined', () => {

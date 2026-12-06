@@ -1,6 +1,7 @@
 import type { ClearCacheResult, StorageUsage } from '@preload/ipc-contract'
 import { readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { mapWithConcurrency } from '@common/concurrency'
 import { app, session } from 'electron'
 import { log, warn } from './logger'
 
@@ -23,6 +24,16 @@ export const CACHE_AUTO_CLEAN_THRESHOLD_BYTES = 1024 * 1024 * 1024
 const AUTO_CLEAN_DELAY_MS = 20 * 1000
 
 /**
+ * 目录统计有界并发：Chromium 缓存目录常有上万小文件，并发 stat/dir 比串行快一个量级。
+ *
+ * 注意这里的「有界」是逐层的：递归不共享信号量，实际在途任务数上界约为 DIR_CONCURRENCY^深度
+ * （再乘以每层的 STAT_CONCURRENCY）。真实缓存目录只有 2–3 层，量级可控；
+ * 若将来统计更深的目录树，要把信号量传到下一层而不是只靠这两个常量。
+ */
+const STAT_CONCURRENCY = 32
+const DIR_CONCURRENCY = 8
+
+/**
  * 计入「缓存」的目录（相对 userData），口径与 clearData(['cache']) 一致；
  * GPUPersistentCache 存 WebGPU 持久化数据、BrowsingDataRemover 不清，故不列。
  */
@@ -43,7 +54,17 @@ export const BROWSER_CACHE_DIRS = [
 const DATABASE_FILE = 'database.json'
 const FFMPEG_DIR = 'ffmpeg'
 
-/** 递归统计目录占用；目录不存在或文件遍历中被删按 0 处理，不跟随符号链接 */
+async function safeFileSize(fullPath: string): Promise<number> {
+  try {
+    return (await stat(fullPath)).size
+  }
+  catch {
+    // 并发写入/淘汰时文件可能已消失，统计不需要精确到字节
+    return 0
+  }
+}
+
+/** 递归统计目录占用（逐层有界并发，见 DIR_CONCURRENCY 注释）；目录不存在或文件遍历中被删按 0 处理，不跟随符号链接 */
 export async function directorySize(root: string): Promise<number> {
   let entries
   try {
@@ -52,56 +73,56 @@ export async function directorySize(root: string): Promise<number> {
   catch {
     return 0
   }
-  let total = 0
+  const subdirs: string[] = []
+  const files: string[] = []
   for (const entry of entries) {
-    const fullPath = path.join(root, entry.name)
     if (entry.isSymbolicLink())
       continue
-    if (entry.isDirectory()) {
-      total += await directorySize(fullPath)
-      continue
-    }
-    if (!entry.isFile())
-      continue
-    try {
-      total += (await stat(fullPath)).size
-    }
-    catch {
-      // 并发写入/淘汰时文件可能已消失，统计不需要精确到字节
-    }
+    const fullPath = path.join(root, entry.name)
+    if (entry.isDirectory())
+      subdirs.push(fullPath)
+    else if (entry.isFile())
+      files.push(fullPath)
   }
+  const [fileSizes, dirSizes] = await Promise.all([
+    files.length ? mapWithConcurrency(files, STAT_CONCURRENCY, safeFileSize) : Promise.resolve([]),
+    subdirs.length ? mapWithConcurrency(subdirs, DIR_CONCURRENCY, directorySize) : Promise.resolve([]),
+  ])
+  let total = 0
+  for (const size of fileSizes)
+    total += size
+  for (const size of dirSizes)
+    total += size
   return total
+}
+
+async function collectDatabaseBytes(userDataDir: string): Promise<number> {
+  try {
+    const entries = await readdir(userDataDir, { withFileTypes: true })
+    const dbFiles = entries
+      .filter(entry => entry.isFile() && (entry.name === DATABASE_FILE || entry.name.startsWith(`${DATABASE_FILE}.`)))
+      .map(entry => path.join(userDataDir, entry.name))
+    const sizes = await mapWithConcurrency(dbFiles, STAT_CONCURRENCY, safeFileSize)
+    return sizes.reduce((sum, size) => sum + size, 0)
+  }
+  catch {
+    // userData 尚未创建
+    return 0
+  }
 }
 
 /** 汇总 userData 占用（纯 IO，不依赖 app，便于单测）；databaseBytes 含 database.json 及其备份/隔离文件 */
 export async function collectStorageUsage(userDataDir: string): Promise<StorageUsage> {
-  const cacheSizes = await Promise.all(
-    BROWSER_CACHE_DIRS.map(dir => directorySize(path.join(userDataDir, dir))),
-  )
-
-  let databaseBytes = 0
-  try {
-    for (const entry of await readdir(userDataDir, { withFileTypes: true })) {
-      if (!entry.isFile())
-        continue
-      if (entry.name !== DATABASE_FILE && !entry.name.startsWith(`${DATABASE_FILE}.`))
-        continue
-      try {
-        databaseBytes += (await stat(path.join(userDataDir, entry.name))).size
-      }
-      catch {
-        // 文件可能正被替换
-      }
-    }
-  }
-  catch {
-    // userData 尚未创建
-  }
+  const [cacheSizes, databaseBytes, ffmpegBytes] = await Promise.all([
+    Promise.all(BROWSER_CACHE_DIRS.map(dir => directorySize(path.join(userDataDir, dir)))),
+    collectDatabaseBytes(userDataDir),
+    directorySize(path.join(userDataDir, FFMPEG_DIR)),
+  ])
 
   return {
     cacheBytes: cacheSizes.reduce((sum, size) => sum + size, 0),
     databaseBytes,
-    ffmpegBytes: await directorySize(path.join(userDataDir, FFMPEG_DIR)),
+    ffmpegBytes,
     cacheLimitBytes: DISK_CACHE_LIMIT_BYTES,
   }
 }

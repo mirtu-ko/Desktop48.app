@@ -14,19 +14,59 @@ const props = defineProps<{
   ownerName?: string
 }>()
 
-/** 消息流里的图片消息（保持时间序）；相册只反映当前已加载的消息范围 */
-const photos = computed(() =>
-  props.messages
-    .filter(message => message.imageUrl)
-    .map(message => ({
+/** 消息流里的图片消息（保持时间序）；图片 id 序列未变时复用旧数组，避免纯文字消息触发相册整块重渲染 */
+let photosCache: Array<{
+  id: string
+  url: string
+  width: number
+  height: number
+  msgTime: number
+  nickname: string
+}> = []
+
+const photos = computed(() => {
+  const list = props.messages
+  let count = 0
+  let same = true
+  for (let index = 0; index < list.length; index += 1) {
+    const message = list[index]
+    if (!message.imageUrl)
+      continue
+    // 不只看 id：缓存里同时存了 url / 宽高 / 时刻 / 昵称，命中判定要覆盖这些字段。
+    // 现有模型下同一 id 的消息对象不会被替换（use-pocket-rooms 的 messageKeys 全局去重），
+    // 但这里不依赖那个隐式不变式——否则将来有人补全同 id 消息的尺寸，相册会永久拿到 0×0。
+    const cached = photosCache[count]
+    if (same && (!cached
+      || cached.id !== message.id
+      || cached.url !== message.imageUrl
+      || cached.width !== message.imageWidth
+      || cached.height !== message.imageHeight
+      || cached.msgTime !== message.msgTime
+      || cached.nickname !== message.nick)) {
+      same = false
+    }
+    count += 1
+  }
+  if (same && count === photosCache.length)
+    return photosCache
+
+  const next: typeof photosCache = []
+  for (let index = 0; index < list.length; index += 1) {
+    const message = list[index]
+    if (!message.imageUrl)
+      continue
+    next.push({
       id: message.id,
       url: message.imageUrl,
       width: message.imageWidth,
       height: message.imageHeight,
       msgTime: message.msgTime,
       nickname: message.nick,
-    })),
-)
+    })
+  }
+  photosCache = next
+  return next
+})
 
 /**
  * 「小图」过滤开关：隐藏短边小于 SMALL_IMAGE_MIN_SIDE 的表情 / 贴纸类小图，只作用于相册展示与预览范围；

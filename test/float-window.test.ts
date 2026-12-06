@@ -1,6 +1,6 @@
 import type { FloatFitState } from '../src/common/float-window'
 import { describe, expect, it } from 'vitest'
-import { computeInitialWindowSize, decideAutoFit, fitAspectInBox, FLOAT_BAR_HEIGHT, FLOAT_BAR_HEIGHT_MIN, FLOAT_CASCADE_STEP, FLOAT_DEFAULT_ASPECT, FLOAT_INITIAL_MIN_WIDTH_LANDSCAPE, FLOAT_LANDSCAPE_ASPECT, FLOAT_MIN_WIDTH, floatBarHeight, initialFloatTopmost, isFloatTopmostPinned, nextFloatTopmost, resolveFloatTopmost, resolveFloatWindowPosition, resolveInitialFloatAspect } from '../src/common/float-window'
+import { computeInitialWindowSize, decideAutoFit, fitAspectInBox, FLOAT_BAR_HEIGHT, FLOAT_BAR_HEIGHT_MIN, FLOAT_CASCADE_STEP, FLOAT_DEFAULT_ASPECT, FLOAT_INITIAL_MIN_WIDTH_LANDSCAPE, FLOAT_LANDSCAPE_ASPECT, FLOAT_MIN_HEIGHT, FLOAT_MIN_WIDTH, FLOAT_RADIO_WINDOW_SCALE, floatBarHeight, initialFloatTopmost, isFloatTopmostPinned, nextFloatTopmost, resolveFloatTopmost, resolveFloatWindowPosition, resolveFloatWindowScale, resolveInitialFloatAspect } from '../src/common/float-window'
 
 /** 基准工作区：1080p @100%，原点在屏幕左上（workArea 是 DIP，缩放已折算，故 4K@200% 等价） */
 const HD = { x: 0, y: 0, width: 1920, height: 1080 }
@@ -113,6 +113,51 @@ describe('computeInitialWindowSize', () => {
 
   it('极小工作区退化为最小尺寸而非负数', () => {
     expect(computeInitialWindowSize(9 / 16, { x: 0, y: 0, width: 200, height: 100 })).toEqual({ w: 240, h: 160 })
+  })
+})
+
+describe('resolveFloatWindowScale', () => {
+  it('电台（liveType===2）取 75%，直播 / 回放 / 缺省都不缩', () => {
+    expect(FLOAT_RADIO_WINDOW_SCALE).toBe(0.75)
+    expect(resolveFloatWindowScale(2)).toBe(FLOAT_RADIO_WINDOW_SCALE)
+    expect(resolveFloatWindowScale(1)).toBe(1)
+    expect(resolveFloatWindowScale(undefined)).toBe(1)
+  })
+})
+
+describe('computeInitialWindowSize（电台缩放）', () => {
+  /** 内容区高度 = 窗口高 - 该宽度对应的标题栏高 */
+  const videoHeight = (size: { w: number, h: number }) => size.h - floatBarHeight(size.w)
+
+  it('竖屏电台窗：内容区宽高都缩到 75%，宽高比不变', () => {
+    const normal = computeInitialWindowSize(9 / 16, HD)
+    const radio = computeInitialWindowSize(9 / 16, HD, resolveFloatWindowScale(2))
+    expect(radio.w).toBe(Math.round(normal.w * 0.75))
+    // 栏高是宽度的阶梯函数：窄窗栏矮 6px，那 6px 归视频区，缩后最多差几个像素
+    expect(Math.abs(videoHeight(radio) - Math.round(videoHeight(normal) * 0.75))).toBeLessThanOrEqual(5)
+    expect(Math.abs(radio.w / videoHeight(radio) - normal.w / videoHeight(normal))).toBeLessThan(0.01)
+    // 标题栏不缩：总高比 75% 略高，但仍明显小于普通窗
+    expect(radio.h).toBeGreaterThan(Math.round(normal.h * 0.75))
+    expect(radio.h).toBeLessThan(normal.h)
+  })
+
+  it('横屏电台窗同样缩到 75%，占屏比随之降低', () => {
+    const normal = computeInitialWindowSize(16 / 9, HD)
+    const radio = computeInitialWindowSize(16 / 9, HD, resolveFloatWindowScale(2))
+    expect(radio.w).toBe(Math.round(normal.w * 0.75))
+    expect(Math.abs(videoHeight(radio) - Math.round(videoHeight(normal) * 0.75))).toBeLessThanOrEqual(5)
+    expect(radio.w / HD.width).toBeCloseTo(0.45 * 0.75, 2)
+  })
+
+  it('紧凑屏与极小工作区都缩不过最小尺寸', () => {
+    const compact = { x: 0, y: 0, width: 1280, height: 800 }
+    const radio = computeInitialWindowSize(9 / 16, compact, resolveFloatWindowScale(2))
+    expect(radio.w).toBeGreaterThanOrEqual(FLOAT_MIN_WIDTH)
+    expect(radio.h).toBeGreaterThanOrEqual(FLOAT_MIN_HEIGHT)
+    expect(radio.h).toBeLessThan(computeInitialWindowSize(9 / 16, compact).h)
+    // 200x100 已退化到最小尺寸：缩放后仍夹回同一个可用窗
+    expect(computeInitialWindowSize(9 / 16, { x: 0, y: 0, width: 200, height: 100 }, 0.75))
+      .toEqual({ w: FLOAT_MIN_WIDTH, h: FLOAT_MIN_HEIGHT })
   })
 })
 
