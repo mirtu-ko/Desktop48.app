@@ -22,6 +22,18 @@ interface PlaybackEngineOptions {
   onIdle?: () => void
 }
 
+/**
+ * 录播 HLS 的 buffer 上限。hls.js 默认 `backBufferLength: Infinity`：已经播过的分片永不从 SourceBuffer
+ * 驱逐，长录播（公演回放常 2~3 小时）内存随观看时长只增不减；且残留的回看数据计入 `maxBufferSize`
+ * （默认 60MB），还会让 hls.js 误判缓冲已满而停止预取。回看 90s 足够拖动复核，超出即回收。
+ * `maxMaxBufferLength` 默认 600s 过于激进，收到 60s 防止弱网时一次预取过多分片。
+ */
+const HLS_CONFIG = {
+  backBufferLength: 90,
+  maxBufferLength: 30,
+  maxMaxBufferLength: 60,
+}
+
 /** 判定是否为 HLS 地址（兼容防盗链 query / hash 参数的 .m3u8） */
 export function isHlsSourceUrl(url: string): boolean {
   try {
@@ -149,7 +161,7 @@ export function usePlaybackEngine(options: PlaybackEngineOptions) {
     if (isHlsSourceUrl(sourcePath)) {
       debugLog('playback', `引擎选择: ${sourcePath} 是 HLS → 优先 hls.js 引擎（原生 video 不支持直播切片级控制）`)
       if (Hls.isSupported()) {
-        const hls = new Hls()
+        const hls = new Hls(HLS_CONFIG)
         hlsInstance = hls
         hls.loadSource(sourcePath)
         hls.attachMedia(mediaElement)

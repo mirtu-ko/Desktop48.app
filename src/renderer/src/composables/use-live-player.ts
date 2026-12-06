@@ -78,6 +78,15 @@ export function useLivePlayer(options: {
       enableStashBuffer: false,
       isLive: true,
       lazyLoad: false,
+      /**
+       * SourceBuffer 回收：mpegts.js 默认关闭（config.js 注释 “default as false”）。
+       * 本链路又开了 `enableStashBuffer: false`（不攒 stash，收到即 append），两者叠加的结果是
+       * MSE 里已播过的片段没人驱逐，直播开得越久内存越高（公演一场常有 1~3 小时）。
+       * 回看缓冲超过 60s 时触发回收，清理后保留最近 30s 足够追帧与短回退。
+       */
+      autoCleanupSourceBuffer: true,
+      autoCleanupMaxBackwardDuration: 60,
+      autoCleanupMinBackwardDuration: 30,
       liveBufferLatencyChasing: true,
       // 追帧阈值放宽：太激进会在抖动时频繁跳帧/变速（小窗卡顿或断流），约 1.5s 缓冲换连续性
       liveBufferLatencyMaxLatency: 3,

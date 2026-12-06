@@ -177,6 +177,8 @@ export function openFloatWindow(kind: FloatPlayerKind, payload: FloatPlayerPaylo
       sandbox: false,
       // 失焦 / 被遮挡时 Chromium 节流 rAF 与定时器，弹幕与轮询会卡顿，播放窗必须关掉
       backgroundThrottling: false,
+      // 纯中文应用，同主窗口：不加载拼写词典（每个播放窗都是独立渲染进程，省下的是一份）
+      spellcheck: false,
     },
   })
 
