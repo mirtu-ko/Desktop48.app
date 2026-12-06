@@ -32,8 +32,19 @@ const photos = computed(() => {
     const message = list[index]
     if (!message.imageUrl)
       continue
-    if (same && photosCache[count]?.id !== message.id)
+    // 不只看 id：缓存里同时存了 url / 宽高 / 时刻 / 昵称，命中判定要覆盖这些字段。
+    // 现有模型下同一 id 的消息对象不会被替换（use-pocket-rooms 的 messageKeys 全局去重），
+    // 但这里不依赖那个隐式不变式——否则将来有人补全同 id 消息的尺寸，相册会永久拿到 0×0。
+    const cached = photosCache[count]
+    if (same && (!cached
+      || cached.id !== message.id
+      || cached.url !== message.imageUrl
+      || cached.width !== message.imageWidth
+      || cached.height !== message.imageHeight
+      || cached.msgTime !== message.msgTime
+      || cached.nickname !== message.nick)) {
       same = false
+    }
     count += 1
   }
   if (same && count === photosCache.length)

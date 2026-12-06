@@ -45,7 +45,7 @@ import Tools from '@renderer/utils/tools'
 import { trackEvent } from '@renderer/utils/umami'
 import { useDebounceFn, useDocumentVisibility, useEventListener, useIntersectionObserver, useResizeObserver } from '@vueuse/core'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, h, nextTick, onDeactivated, ref, watch } from 'vue'
+import { computed, h, nextTick, onDeactivated, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 /** 登录引导卡片的功能提要（与消息页共用 LoginGate，只换文案与主题色） */
@@ -1691,12 +1691,14 @@ function messageTime(msgTime: number) {
 /**
  * 当前已加载消息的图片预览快照：图片序列没变（如纯文字消息到达）时复用旧对象引用，
  * 避免聊天流里所有 <PreviewImage> 的 previewList / nameMetas 跟着无效重渲染。
+ *
+ * 快照要跨求值存活，所以不用 computed——在 computed 里改外部变量属于求值副作用（多读一次结果就不确定）；
+ * 改用 shallowRef + sync watch：messages 是 shallowRef，整数组替换即内容变化，同步推进快照语义与原先一致。
  */
-let prevImageListState = EMPTY_IMAGE_LIST_STATE
-const messageImageState = computed(() => {
-  prevImageListState = syncMessageImageList(messages.value, prevImageListState)
-  return prevImageListState
-})
+const messageImageState = shallowRef(EMPTY_IMAGE_LIST_STATE)
+watch(messages, (list) => {
+  messageImageState.value = syncMessageImageList(list, messageImageState.value)
+}, { immediate: true, flush: 'sync' })
 const messageImageUrls = computed(() => messageImageState.value.urls)
 const messageImageMetas = computed(() => messageImageState.value.metas)
 const messageImageIndex = computed(() => messageImageState.value.indexMap)

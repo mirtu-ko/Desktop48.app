@@ -97,6 +97,10 @@ const keyword = ref('')
 /** 防抖后的搜索词（120 ms）：输入即时回显，过滤与千卡高亮合并成一次重算；清空时立即生效 */
 const debouncedKeyword = ref('')
 const syncDebouncedKeyword = useDebounceFn((value: string) => {
+  // 防抖窗口内输入已被改写或清空时丢弃这次过期写入：清空路径（Esc / X 按钮）是直接赋值 debouncedKeyword 的，
+  // 不会取消已排队的定时器，不拦截就会把旧关键词回写进 debouncedKeyword——搜索框空了列表却还在过滤
+  if (keyword.value !== value)
+    return
   debouncedKeyword.value = value
 }, 120)
 watch(keyword, (value) => {

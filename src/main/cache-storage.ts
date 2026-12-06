@@ -23,7 +23,13 @@ export const CACHE_AUTO_CLEAN_THRESHOLD_BYTES = 1024 * 1024 * 1024
 /** 启动后延迟清理：避开首屏渲染与登录请求，不在刚打开时抢磁盘 IO */
 const AUTO_CLEAN_DELAY_MS = 20 * 1000
 
-/** 目录统计有界并发：Chromium 缓存目录常有上万小文件，并发 stat 比串行快一个量级，同时避免打满文件句柄 */
+/**
+ * 目录统计有界并发：Chromium 缓存目录常有上万小文件，并发 stat/dir 比串行快一个量级。
+ *
+ * 注意这里的「有界」是逐层的：递归不共享信号量，实际在途任务数上界约为 DIR_CONCURRENCY^深度
+ * （再乘以每层的 STAT_CONCURRENCY）。真实缓存目录只有 2–3 层，量级可控；
+ * 若将来统计更深的目录树，要把信号量传到下一层而不是只靠这两个常量。
+ */
 const STAT_CONCURRENCY = 32
 const DIR_CONCURRENCY = 8
 
@@ -58,7 +64,7 @@ async function safeFileSize(fullPath: string): Promise<number> {
   }
 }
 
-/** 递归统计目录占用（有界并发）；目录不存在或文件遍历中被删按 0 处理，不跟随符号链接 */
+/** 递归统计目录占用（逐层有界并发，见 DIR_CONCURRENCY 注释）；目录不存在或文件遍历中被删按 0 处理，不跟随符号链接 */
 export async function directorySize(root: string): Promise<number> {
   let entries
   try {

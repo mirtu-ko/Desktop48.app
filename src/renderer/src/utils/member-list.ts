@@ -2,7 +2,6 @@ import type { MemberDetail } from '@renderer/utils/member-merge'
 import type { SortKey } from '@renderer/utils/member-sort'
 import Constants from '@renderer/utils/constants'
 import { sortMembers } from '@renderer/utils/member-sort'
-import { normalizeKeyword } from '@renderer/utils/text-highlight'
 import Tools from '@renderer/utils/tools'
 
 /** 成员列表的命中判定 + 分区组织（纯函数）。分区内部排序见 utils/member-sort.ts */
@@ -26,15 +25,11 @@ const GROUP_LOGO_BY_KEY = new Map(
   Constants.GroupTabs.map(item => [item.key, item.logoPng]),
 )
 
-/** 命中判定：姓名 / 昵称 / 拼音缩写任一包含关键词即命中；成员 ID 只做隐藏检索条件 */
-export function memberMatches(member: MemberDetail, keyword: string): boolean {
-  const kw = normalizeKeyword(keyword)
-  if (!kw)
-    return true
-  return memberMatchesNormalized(member, kw)
-}
-
-/** 已归一化关键词的快速命中判定：供列表过滤循环复用，避免每条成员重复 trim/toLowerCase */
+/**
+ * 命中判定：姓名 / 昵称 / 拼音缩写任一包含关键词即命中；成员 ID 只做隐藏检索条件。
+ * 入参关键词需已过 normalizeKeyword（trim + 小写）——过滤循环里每条成员都重算一遍算是白做，
+ * 归一化交给调用方做一次（见 composables/use-member-sections.ts）。
+ */
 export function memberMatchesNormalized(member: MemberDetail, normalizedKw: string): boolean {
   if (!normalizedKw)
     return true

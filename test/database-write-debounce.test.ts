@@ -157,4 +157,29 @@ describe('database 名单落盘防抖与冷热分离', () => {
     expect(instance.getMemberFlagIds('followed')).toEqual([10001])
     expect('followedMemberIds' in JSON.parse(readFileSync(dbPath, 'utf8'))).toBe(false)
   })
+
+  it('user-flags.json 缺字段时按字段级回退到旧库，不把名单当空丢掉', () => {
+    const dbPath = tempDatabaseFile()
+    const flagsPath = flagsFileOf(dbPath)
+    writeFileSync(dbPath, JSON.stringify({
+      starInfo: [],
+      blockedMemberIds: [10002],
+      followedMemberIds: [10001],
+    }))
+    // 半写 / 手改出来的残缺热文件：只有 followed，没有 blocked
+    writeFileSync(flagsPath, JSON.stringify({ followedMemberIds: [10003] }))
+
+    const instance = new Database(dbPath)
+    instance.init()
+
+    // 有值的字段仍以热文件为准，缺字段回退旧库（一旦当空，后面的旧字段清理就无从恢复）
+    expect(instance.getMemberFlagIds('followed')).toEqual([10003])
+    expect(instance.getMemberFlagIds('blocked')).toEqual([10002])
+    // 回退结果补写回热文件，旧库字段照常清理
+    expect(JSON.parse(readFileSync(flagsPath, 'utf8'))).toEqual({
+      blockedMemberIds: [10002],
+      followedMemberIds: [10003],
+    })
+    expect('blockedMemberIds' in JSON.parse(readFileSync(dbPath, 'utf8'))).toBe(false)
+  })
 })

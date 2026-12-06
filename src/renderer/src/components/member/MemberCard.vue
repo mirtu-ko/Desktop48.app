@@ -169,10 +169,12 @@ const subSegments = computed(() =>
 <style scoped lang="scss">
 .member-card {
   /* 卡片皮肤与头像环在全局 .card-item / .avatar-wrap（见 app.scss），这里只补可点击；
-     content-visibility 跳过视口外卡片的布局与绘制（成员库退团分区可达数百张卡） */
+     content-visibility 跳过视口外卡片的布局与绘制（成员库退团分区可达数百张卡）。
+     占位高度用 auto 档：首帧拿 168px 兜底，渲染过就记住实测高度——紧凑档（头像 60px）卡片明显矮于常规档，
+     写死单一高度会让视口外的行按错高度占位，滚动时高度塔陷/滚动条跳变 */
   cursor: pointer;
   content-visibility: auto;
-  contain-intrinsic-size: 118px 168px;
+  contain-intrinsic-size: auto 168px;
 }
 
 /* 排名皇冠：队色皇冠（MediaIcon 实心壳）+ 内嵌数字 */

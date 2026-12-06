@@ -163,9 +163,13 @@ class Database {
     const legacyBlocked = this.db.blockedMemberIds !== undefined
       ? this.db.blockedMemberIds
       : this.db.hiddenMemberIds
-    const sourceBlocked = rawFlags ? rawFlags.blockedMemberIds : legacyBlocked
-    const sourceFollowed = rawFlags ? rawFlags.followedMemberIds : this.db.followedMemberIds
-    const sourcePromotions = rawFlags ? rawFlags.memberTeamPromotions : this.db.memberTeamPromotions
+    const sourceBlocked = Array.isArray(rawFlags?.blockedMemberIds) ? rawFlags.blockedMemberIds : legacyBlocked
+    const sourceFollowed = Array.isArray(rawFlags?.followedMemberIds) ? rawFlags.followedMemberIds : this.db.followedMemberIds
+    // 字段级回退：新文件存在但缺字段（手改 / 半写 / 旧版实验遗留）时不把旧库里的名单当空丢掉，
+    // 下面的迁移清理会把 database.json 的旧字段删干净，一旦当空就无从恢复
+    const sourcePromotions = Array.isArray(rawFlags?.memberTeamPromotions)
+      ? rawFlags.memberTeamPromotions
+      : this.db.memberTeamPromotions
 
     const blockedMemberIds = normalizeFlagIds(sourceBlocked)
     const followedMemberIds = normalizeFlagIds(sourceFollowed)
