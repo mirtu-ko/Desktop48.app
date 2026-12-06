@@ -30,6 +30,20 @@ export function useBilibiliRoom(options: {
   let attempt = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let stopped = false
+  /** 已开始匹配（个人直播不该在关窗时报 abort） */
+  let started = false
+  /** 终态只报一条 */
+  let reported = false
+  /** 末次尝试是否抛异常：耗尽时区分接口挂了与标题对不上 */
+  let lastAttemptErrored = false
+
+  /** 一场只报一条终态；none / error 的 attempt 恒等于上限，不带 */
+  function report(result: 'ok' | 'none' | 'error' | 'abort', attempt?: number): void {
+    if (reported)
+      return
+    reported = true
+    trackEvent('danmaku:room', attempt === undefined ? { result } : { result, attempt })
+  }
 
   function stop(): void {
     stopped = true
@@ -37,38 +51,49 @@ export function useBilibiliRoom(options: {
       clearTimeout(timer)
       timer = undefined
     }
+    // 没等到裁决就结束（关窗 / 下播 / 卸载）：不报会让命中率的分母偏高
+    if (started)
+      report('abort', attempt)
   }
 
   async function resolve(): Promise<void> {
     timer = undefined
     const hint = options.hint()
-    if (stopped || !options.enabled() || !hint)
+    // 直播结束 / 线索消失：本场没有裁决，按中断计
+    if (stopped || !options.enabled() || !hint) {
+      stop()
       return
+    }
     attempt += 1
+    started = true
+    lastAttemptErrored = false
     try {
       // 首次允许读主进程缓存（同一场多点几次开窗不重复打接口）；重试必须 force，
       // 否则缓存里「标题还没改」的那份会一直判无
       const infos = await window.mainAPI.bilibiliRoomInfos(attempt > 1)
-      if (stopped || !options.enabled())
+      if (stopped || !options.enabled()) {
+        stop()
         return
+      }
       const matched = pickBilibiliRoom(infos, hint)
       if (matched !== undefined) {
         roomId.value = matched
-        stop()
         debugLog('show', `B站直播间: 命中 roomId=${matched}（第 ${attempt} 次）`, hint)
-        trackEvent('danmaku:room', { result: 'ok', attempt })
+        report('ok', attempt)
+        stop()
         return
       }
     }
     catch (error) {
-      // 接口抖动与「标题对不上」同等对待：下次再来，不弹窗（缺弹幕不该打扰看播）
+      // 节奏上与「标题对不上」同等对待（下次再来，不弹窗），终态分开报
+      lastAttemptErrored = true
       debugLog('show', `B站直播间: 第 ${attempt} 次匹配失败 ${error}`)
     }
     if (attempt >= BILIBILI_ROOM_RETRY_DELAYS_MS.length) {
       exhausted.value = true
-      stop()
       debugLog('show', `B站直播间: ${attempt} 次均无命中，本场不出 B 站弹幕`, hint)
-      trackEvent('danmaku:room', { result: 'none', attempt })
+      report(lastAttemptErrored ? 'error' : 'none')
+      stop()
       return
     }
     timer = setTimeout(() => void resolve(), BILIBILI_ROOM_RETRY_DELAYS_MS[attempt])

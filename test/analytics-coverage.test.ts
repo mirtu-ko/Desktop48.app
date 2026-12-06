@@ -29,6 +29,7 @@ const SETTING = readSource('../src/renderer/src/pages/Setting.vue')
 const SETTING_MEDIA = readSource('../src/renderer/src/components/setting/SettingMedia.vue')
 const APP_CONFIG = readSource('../src/renderer/src/composables/use-app-config.ts')
 const POCKET_ACCOUNT = readSource('../src/renderer/src/composables/use-pocket-account.ts')
+const FANPAI_COMPOSER = readSource('../src/renderer/src/components/rooms/FanpaiComposer.vue')
 
 describe('埋点脚本不得阻塞首屏', () => {
   it('埋点脚本改用 async：defer 的经典脚本会排在 module 之前，域名超时即白屏', () => {
@@ -148,11 +149,18 @@ describe('弹幕上报要能看清成败与来源', () => {
     expect(PLAYBACK_DANMAKU).toContain('source: \'vod\', result: \'ok\'')
   })
 
-  it('公演到 B 站直播间的匹配只报两条：命中与耗尽，且带第几次 attempt', () => {
-    // 中间的每次落空都上报会把「一场公演」算成多条，命中率无从统计
-    expect(BILIBILI_ROOM.match(/trackEvent\('danmaku:room'/g) ?? []).toHaveLength(2)
-    expect(BILIBILI_ROOM).toContain('trackEvent(\'danmaku:room\', { result: \'ok\', attempt })')
-    expect(BILIBILI_ROOM).toContain('trackEvent(\'danmaku:room\', { result: \'none\', attempt })')
+  it('公演到 B 站直播间的匹配一场只报一条终态，四类结果各归其位', () => {
+    // 四个终态共用一个上报口，中间的落空不上报
+    expect(BILIBILI_ROOM.match(/trackEvent\('danmaku:room'/g) ?? []).toHaveLength(1)
+    expect(BILIBILI_ROOM).toContain('trackEvent(\'danmaku:room\', attempt === undefined ? { result } : { result, attempt })')
+    // 命中带 attempt：标题改得慢是唯一的量化线索
+    expect(BILIBILI_ROOM).toMatch(/report\('ok', attempt\)\n\s*stop\(\)/)
+    // 耗尽要分清标题对不上与接口报错
+    expect(BILIBILI_ROOM).toContain('report(lastAttemptErrored ? \'error\' : \'none\')')
+    // 中途关窗单独计，否则命中率分母偏高
+    expect(BILIBILI_ROOM).toMatch(/if \(started\)\n\s*report\('abort', attempt\)/)
+    // none / error 的 attempt 恒等于上限，是恒定属性
+    expect(BILIBILI_ROOM).not.toMatch(/report\('(?:none|error)', attempt\)/)
   })
 })
 
@@ -190,5 +198,69 @@ describe('设置页的四类操作都有上报', () => {
   it('退出登录有独立事件：登录有 pocket:login，登出不能没有', () => {
     expect(POCKET_ACCOUNT).toContain('trackEvent(\'pocket:logout\', { result: \'ok\' })')
     expect(POCKET_ACCOUNT).toContain('trackEvent(\'pocket:logout\', { result: \'fail\' })')
+  })
+})
+
+describe('登录成功率按方式分开计', () => {
+  it('三种登录方式口径一致：method + result，失败分支同样上报', () => {
+    for (const method of ['sms', 'password', 'token']) {
+      expect(POCKET_ACCOUNT).toContain(`trackEvent('pocket:login', { method: '${method}', result: 'ok' })`)
+      expect(POCKET_ACCOUNT).toContain(`trackEvent('pocket:login', { method: '${method}', result: 'fail' })`)
+    }
+  })
+
+  it('登录事件不带账号信息：手机号 / 密码长度只进 debug 日志', () => {
+    // method 本身就叫 password / token，只禁具体字段
+    for (const key of ['mobile', 'passwordLength', 'tokenLength'])
+      expect(POCKET_ACCOUNT).not.toMatch(new RegExp(`trackEvent\\('pocket:login', \\{[^}]*${key}`))
+  })
+})
+
+describe('翻牌（付费提问）链路埋点', () => {
+  it('四个事件各一处：打开弹窗 / 闸门拦截 / 提交成败 / 价格表拉取失败', () => {
+    expect(FANPAI_COMPOSER.match(/trackEvent\('fanpai:compose_open'/g) ?? []).toHaveLength(1)
+    expect(FANPAI_COMPOSER.match(/trackEvent\('fanpai:blocked'/g) ?? []).toHaveLength(1)
+    expect(FANPAI_COMPOSER.match(/trackEvent\('fanpai:submit'/g) ?? []).toHaveLength(2)
+    expect(FANPAI_COMPOSER.match(/trackEvent\('fanpai:costs_fail'/g) ?? []).toHaveLength(1)
+  })
+
+  it('每条都带 starName：翻牌是单人付费行为，缺了它没法按成员看转化', () => {
+    const calls = FANPAI_COMPOSER.match(/trackEvent\('fanpai:[^)]*\)/g) ?? []
+    expect(calls).toHaveLength(5)
+    for (const call of calls)
+      expect(call).toContain('starName: props.memberName')
+  })
+
+  it('闸门拦截带 reason：实名墙 / 禁言 / 资料不全必须分开，否则不知道该先修哪一步', () => {
+    expect(FANPAI_COMPOSER).toContain('reason: permission.reason || \'unknown\'')
+  })
+
+  it('提交事件只记成败与两个档位枚举，不带提问内容与鸡腿数额', () => {
+    const calls = FANPAI_COMPOSER.match(/trackEvent\('fanpai:submit'[^)]*\)/g) ?? []
+    expect(calls).toHaveLength(2)
+    for (const call of calls) {
+      expect(call).toContain('answerType: answerType.value')
+      expect(call).toContain('type: type.value')
+      // 内容是高基数文本，金额是钱
+      expect(call).not.toContain('content')
+      expect(call).not.toContain('cost')
+    }
+  })
+})
+
+describe('房间发言墙', () => {
+  it('被墙的窗口到不了 room:send：拦截单独上报原因', () => {
+    expect(ROOMS).toContain('trackEvent(\'room:send_blocked\', { reason: block })')
+    // 不带房间 ID
+    const call = ROOMS.match(/trackEvent\('room:send_blocked'[^)]*\)/)?.[0] ?? ''
+    expect(call).not.toContain('roomId')
+  })
+
+  it('上报与 toast 共用一次节流：一次被拦下的发言意图算一条', () => {
+    expect(ROOMS).toMatch(/speakBlockToastAt = Date\.now\(\)[\s\S]{0,240}trackEvent\('room:send_blocked'/)
+  })
+
+  it('被墙状态下敲 Enter 也要走到拦截提示，不能静默丢弃', () => {
+    expect(ROOMS).toMatch(/if \(!composerUsable\.value\) \{[\s\S]{0,200}if \(speakBlock\.value\)\n\s+noticeSpeakBlock\(\)/)
   })
 })

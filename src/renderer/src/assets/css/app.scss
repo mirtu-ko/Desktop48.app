@@ -1035,8 +1035,9 @@ body,
   border-radius: 9px;
 }
 
-/* 宽度只保留两档：默认 680 给表单/列表/诊断网格，窄版 480 给短内容（账号列表、登录状态） */
+/* 宽度只保留两档：默认 680 给表单/列表/诊断网格，窄版 480 给短内容（账号列表、登录状态、登录表单） */
 .detail-card-dialog.detail-dialog.account-switch-dialog.el-dialog,
+.detail-card-dialog.detail-dialog.login-dialog.el-dialog,
 .detail-card-dialog.detail-dialog.verify-dialog.el-dialog {
   width: min(92vw, 480px);
 }

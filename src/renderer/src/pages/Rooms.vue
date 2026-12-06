@@ -1291,12 +1291,14 @@ const sendButtonHint = computed(() => {
   return '发送消息（也可按 Enter）'
 })
 
-/** 阻断态点输入框：只解释原因，不发请求 */
+/** 阻断态点输入框 / 敲 Enter：只解释原因，不发请求 */
 function noticeSpeakBlock(): void {
   const block = speakBlock.value
   if (!block || Date.now() - speakBlockToastAt < 3000)
     return
   speakBlockToastAt = Date.now()
+  // 被墙的用户到不了 room:send；与 toast 共用节流，一次被拦下的意图算一条
+  trackEvent('room:send_blocked', { reason: block })
   ElMessage.info(block === 'unfollowed'
     ? '该成员未在口袋账号关注，关注后才能发言'
     : '房主已开启全员禁言，暂时不能发言')
@@ -1315,8 +1317,12 @@ function onDraftEnter(event: KeyboardEvent) {
 }
 
 async function onSendClick(via: 'enter' | 'button') {
-  if (!composerUsable.value)
+  if (!composerUsable.value) {
+    // 被墙时 Enter 也能敲：之前静默丢弃，现在同样提示
+    if (speakBlock.value)
+      noticeSpeakBlock()
     return
+  }
   if (!canSend.value) {
     // 连接随进房建立：只在尚未就绪时解释一句
     if (qchatStatus.value !== 'connected') {

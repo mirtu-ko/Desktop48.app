@@ -110,7 +110,8 @@ describe('useBilibiliRoom / 退避', () => {
     expect(fetchInfos).toHaveBeenCalledTimes(BILIBILI_ROOM_RETRY_DELAYS_MS.length)
     expect(room.roomId.value).toBeUndefined()
     expect(room.exhausted.value).toBe(true)
-    expect(trackMock).toHaveBeenCalledWith('danmaku:room', { result: 'none', attempt: 5 })
+    expect(trackMock).toHaveBeenCalledWith('danmaku:room', { result: 'none' })
+    expect(trackMock).toHaveBeenCalledTimes(1)
 
     // 用尽之后彻底停下
     await vi.advanceTimersByTimeAsync(300_000)
@@ -124,6 +125,40 @@ describe('useBilibiliRoom / 退避', () => {
     await vi.advanceTimersByTimeAsync(300_000)
     expect(fetchInfos.mock.calls.map(([force]) => force)).toEqual([false, true, true, true, true])
     room.dispose()
+  })
+
+  it('接口一直报错：终态记 error 而不是 none，接口抖动不被算成匹配失败', async () => {
+    fetchInfos.mockRejectedValue(new Error('timeout'))
+    const room = setupRoom()
+    await vi.advanceTimersByTimeAsync(300_000)
+
+    expect(trackMock).toHaveBeenCalledTimes(1)
+    expect(trackMock).toHaveBeenCalledWith('danmaku:room', { result: 'error' })
+    room.dispose()
+    // 已报过错，卸载不能再补一条
+    expect(trackMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('中途关窗也算一条 abort：只算命中与跑满会让命中率的分母偏高', async () => {
+    fetchInfos.mockResolvedValue([])
+    const room = setupRoom()
+    await flush()
+    await vi.advanceTimersByTimeAsync(BILIBILI_ROOM_RETRY_DELAYS_MS[1])
+    expect(trackMock).not.toHaveBeenCalled()
+
+    room.dispose()
+    expect(trackMock).toHaveBeenCalledTimes(1)
+    expect(trackMock).toHaveBeenCalledWith('danmaku:room', { result: 'abort', attempt: 2 })
+  })
+
+  it('命中后卸载不补 abort：一场只报一条终态', async () => {
+    fetchInfos.mockResolvedValue(LIVE_SNH)
+    const room = setupRoom()
+    await flush()
+    room.dispose()
+
+    expect(trackMock).toHaveBeenCalledTimes(1)
+    expect(trackMock).toHaveBeenCalledWith('danmaku:room', { result: 'ok', attempt: 1 })
   })
 })
 
@@ -149,6 +184,8 @@ describe('useBilibiliRoom / 生命周期', () => {
     await vi.advanceTimersByTimeAsync(300_000)
     expect(fetchInfos).toHaveBeenCalledTimes(1)
     expect(room.exhausted.value).toBe(false)
+    // 直播都结束了当然不会再有命中：只算 abort，不能报成 none
+    expect(trackMock).toHaveBeenCalledWith('danmaku:room', { result: 'abort', attempt: 1 })
     room.dispose()
   })
 
