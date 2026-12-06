@@ -14,19 +14,48 @@ const props = defineProps<{
   ownerName?: string
 }>()
 
-/** 消息流里的图片消息（保持时间序）；相册只反映当前已加载的消息范围 */
-const photos = computed(() =>
-  props.messages
-    .filter(message => message.imageUrl)
-    .map(message => ({
+/** 消息流里的图片消息（保持时间序）；图片 id 序列未变时复用旧数组，避免纯文字消息触发相册整块重渲染 */
+let photosCache: Array<{
+  id: string
+  url: string
+  width: number
+  height: number
+  msgTime: number
+  nickname: string
+}> = []
+
+const photos = computed(() => {
+  const list = props.messages
+  let count = 0
+  let same = true
+  for (let index = 0; index < list.length; index += 1) {
+    const message = list[index]
+    if (!message.imageUrl)
+      continue
+    if (same && photosCache[count]?.id !== message.id)
+      same = false
+    count += 1
+  }
+  if (same && count === photosCache.length)
+    return photosCache
+
+  const next: typeof photosCache = []
+  for (let index = 0; index < list.length; index += 1) {
+    const message = list[index]
+    if (!message.imageUrl)
+      continue
+    next.push({
       id: message.id,
       url: message.imageUrl,
       width: message.imageWidth,
       height: message.imageHeight,
       msgTime: message.msgTime,
       nickname: message.nick,
-    })),
-)
+    })
+  }
+  photosCache = next
+  return next
+})
 
 /**
  * 「小图」过滤开关：隐藏短边小于 SMALL_IMAGE_MIN_SIDE 的表情 / 贴纸类小图，只作用于相册展示与预览范围；

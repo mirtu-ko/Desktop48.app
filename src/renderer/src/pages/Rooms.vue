@@ -39,11 +39,11 @@ import { debugLog } from '@renderer/utils/debug'
 import { isPlaceholderText, liveShareTitle, pocketRoomCopyTargets } from '@renderer/utils/pocket-room-message'
 import { resolveDateChannel, resolveRoomArchiveStart } from '@renderer/utils/room-date-jump'
 import { shouldTrackRoomEnter } from '@renderer/utils/room-enter-tracker'
+import { computeMessageDividers, EMPTY_IMAGE_LIST_STATE, formatClockTime, formatShortTime, syncMessageImageList } from '@renderer/utils/room-message-layout'
 import { unreadShownText, unreadBadgeText as unreadText } from '@renderer/utils/room-unread'
 import Tools from '@renderer/utils/tools'
 import { trackEvent } from '@renderer/utils/umami'
 import { useDebounceFn, useDocumentVisibility, useEventListener, useIntersectionObserver, useResizeObserver } from '@vueuse/core'
-import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, h, nextTick, onDeactivated, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -914,8 +914,8 @@ watch(selectedUserId, () => {
 watch(messages, async (list, prev) => {
   const len = list.length
   const oldLen = prev?.length
-  // 内容增删都会改变折行与「是否超长」，统一在这条监听里重测长文（含翻历史 prepend 的旧消息）
-  void nextTick(measureLongText)
+  // 增量测长文：仅测量尚未量过的新消息（避免每来 1 条消息对全部 800 个节点做强制布局回流）
+  void nextTick(() => measureLongText(false))
   // 翻更早历史：视口由 onLoadMore 保持，prepend 不计入新消息
   if (preservingScroll)
     return
@@ -1104,30 +1104,103 @@ function toggleLongText(id: string) {
   expandedTextIds.value = next
 }
 
+/** 已在当前列宽下量过高度的正文消息 id（非响应式）：新消息到达时跳过已测节点，只在窗口缩放时清空重测 */
+const measuredTextIds = new Set<string>()
+
+function isPlainTextBubble(message: PocketRoomMessageView): boolean {
+  return message.kind !== 'system'
+    && message.kind !== 'live'
+    && !(message.kind === 'flip' && message.quote)
+    && !message.imageUrl
+    && !message.audioUrl
+    && !message.videoUrl
+}
+
 /**
- * 量一遍已渲染的正文高度，超出折叠行数的登记为超长。收起态用 max-height 截断，scrollHeight 仍是完整内容高度——
+ * 测量正文高度，超出折叠行数的登记为超长。收起态用 max-height 截断，scrollHeight 仍是完整内容高度——
  * 反复量结果稳定，不会「量一次收起来、再量就不是超长」地来回抖。
+ * - forceAll = false（日常消息增删）：只测尚未量过的新节点，单条新消息仅 1 次 DOM 布局读取；
+ * - forceAll = true（窗口缩放改变列宽）：清空已测表并全量重测。
  */
-function measureLongText() {
+function measureLongText(forceAll = false) {
   const root = listRef.value
   if (!root)
     return
-  const next = new Set<string>()
-  root.querySelectorAll<HTMLElement>('.msg-text').forEach((el) => {
-    const id = el.dataset.msgId
-    if (!id)
-      return
-    if (longTextIds.value.has(id) || el.scrollHeight > el.clientHeight + 1)
-      next.add(id)
-  })
-  if (next.size === longTextIds.value.size && [...next].every(id => longTextIds.value.has(id)))
+
+  if (forceAll) {
+    measuredTextIds.clear()
+    const next = new Set<string>()
+    root.querySelectorAll<HTMLElement>('.msg-text').forEach((el) => {
+      const id = el.dataset.msgId
+      if (!id)
+        return
+      measuredTextIds.add(id)
+      if (longTextIds.value.has(id) || el.scrollHeight > el.clientHeight + 1)
+        next.add(id)
+    })
+    if (next.size !== longTextIds.value.size || [...next].some(id => !longTextIds.value.has(id)))
+      longTextIds.value = next
     return
-  longTextIds.value = next
+  }
+
+  const unmeasured: string[] = []
+  for (const message of messages.value) {
+    if (isPlainTextBubble(message) && !measuredTextIds.has(message.id))
+      unmeasured.push(message.id)
+  }
+  if (!unmeasured.length)
+    return
+
+  const newlyLong: string[] = []
+  if (unmeasured.length <= 16 && typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    for (const id of unmeasured) {
+      const el = root.querySelector<HTMLElement>(`.msg-text[data-msg-id="${CSS.escape(id)}"]`)
+      if (!el)
+        continue
+      measuredTextIds.add(id)
+      if (!longTextIds.value.has(id) && el.scrollHeight > el.clientHeight + 1)
+        newlyLong.push(id)
+    }
+  }
+  else {
+    root.querySelectorAll<HTMLElement>('.msg-text').forEach((el) => {
+      const id = el.dataset.msgId
+      if (!id || measuredTextIds.has(id))
+        return
+      measuredTextIds.add(id)
+      if (!longTextIds.value.has(id) && el.scrollHeight > el.clientHeight + 1)
+        newlyLong.push(id)
+    })
+  }
+
+  // 窗口长期裁剪后按需回收已不在列表里的旧 id，避免 Set 无界增长
+  let nextLong: Set<string> | null = null
+  if (newlyLong.length) {
+    nextLong = new Set(longTextIds.value)
+    for (const id of newlyLong)
+      nextLong.add(id)
+  }
+  if (measuredTextIds.size > messages.value.length + 200) {
+    const alive = new Set(messages.value.map(item => item.id))
+    for (const id of measuredTextIds) {
+      if (!alive.has(id))
+        measuredTextIds.delete(id)
+    }
+    const base = nextLong ?? longTextIds.value
+    for (const id of base) {
+      if (!alive.has(id)) {
+        nextLong ??= new Set(longTextIds.value)
+        nextLong.delete(id)
+      }
+    }
+  }
+  if (nextLong)
+    longTextIds.value = nextLong
 }
 
 // 列宽变化会改变折行数，只有窗口缩放会把列宽改掉（右栏固定宽、聊天区自适应）；内容变化的触发点收在 messages 的
-// length 监听里（与贴底逻辑同一条），两个入口覆盖全部「需要重量」的时机
-const measureLongTextDebounced = useDebounceFn(measureLongText, 150)
+// 监听里（与贴底逻辑同一条），两个入口覆盖全部「需要重量」的时机
+const measureLongTextDebounced = useDebounceFn(() => measureLongText(true), 150)
 useEventListener(window, 'resize', measureLongTextDebounced)
 
 // ===== 新消息到达高亮（只贴底时）=====
@@ -1570,6 +1643,7 @@ onDeactivated(() => {
  * 折叠 / 到达高亮 / 右键菜单的整块复位：换房与页面切走共用。待高亮的定时器一并清掉，避免它在新房间的列表上把 id 撞亮。
  */
 function resetCardState() {
+  measuredTextIds.clear()
   longTextIds.value = new Set()
   expandedTextIds.value = new Set()
   arrivingIds.value = new Set()
@@ -1598,17 +1672,16 @@ function videoBoxStyle(message: PocketRoomMessageView) {
   return { height, width: `calc(${height} * ${(message.videoWidth / message.videoHeight).toFixed(4)})` }
 }
 
-/** 消息时刻（HH:mm:ss） */
+/** 消息时刻（HH:mm:ss）：原生 Date + Map 缓存，避免重渲染时反复 dayjs 解析 */
 const timeTextCache = new Map<number, string>()
 function messageTime(msgTime: number) {
   if (!msgTime)
     return ''
-  // 列表每次追加都会重渲染全部行，同一条消息的格式化结果没必要重算（dayjs 解析 + 格式化都带分配）
   const hit = timeTextCache.get(msgTime)
   if (hit !== undefined)
     return hit
-  const text = dayjs(msgTime).format('HH:mm:ss')
-  // 逐条消息的 msgTime 近乎唯一，缓存只用于“重渲染同一批行”，不必无界保留
+  const text = formatClockTime(msgTime)
+  // 逐条消息的 msgTime 近乎唯一，缓存只用于「重渲染同一批行」，不必无界保留
   if (timeTextCache.size > 2_000)
     timeTextCache.clear()
   timeTextCache.set(msgTime, text)
@@ -1616,81 +1689,28 @@ function messageTime(msgTime: number) {
 }
 
 /**
- * 当前已加载消息的图片列表（时间序）：点开任一张后可在整个列表内左右切换，与右侧相册同一范围。
- * 预览列表在打开 viewer 时快照，翻历史追加不影响已打开的预览。
+ * 当前已加载消息的图片预览快照：图片序列没变（如纯文字消息到达）时复用旧对象引用，
+ * 避免聊天流里所有 <PreviewImage> 的 previewList / nameMetas 跟着无效重渲染。
  */
-const messageImageUrls = computed(() =>
-  messages.value
-    .filter(message => message.imageUrl)
-    .map(message => message.imageUrl as string),
-)
-
-/** 与 messageImageUrls 严格同序：预览左右切换后按 activeIndex 取当前这张的命名元数据 */
-const messageImageMetas = computed(() =>
-  messages.value
-    .filter(message => message.imageUrl)
-    .map(message => ({ nickname: message.nick, timestamp: message.msgTime })),
-)
-
-/**
- * 消息 id → 在预览列表中的下标。不能按 URL 反查：同一条图片被转发两次时 indexOf 恒指第一张，点第二张会从第一张开始看。
- */
-const messageImageIndex = computed(() => {
-  const map = new Map<string, number>()
-  let index = 0
-  for (const message of messages.value) {
-    if (!message.imageUrl)
-      continue
-    map.set(message.id, index)
-    index += 1
-  }
-  return map
+let prevImageListState = EMPTY_IMAGE_LIST_STATE
+const messageImageState = computed(() => {
+  prevImageListState = syncMessageImageList(messages.value, prevImageListState)
+  return prevImageListState
 })
+const messageImageUrls = computed(() => messageImageState.value.urls)
+const messageImageMetas = computed(() => messageImageState.value.metas)
+const messageImageIndex = computed(() => messageImageState.value.indexMap)
 
 /** 短时刻（MM-DD HH:mm）：直播分享卡的时刻行 */
 function shortTime(ts: number | string) {
-  return ts ? dayjs(ts).format('MM-DD HH:mm') : ''
+  return formatShortTime(ts)
 }
-
-/** 分隔线文案：今天 / 昨天 / 本年 M月D日 / 跨年 YYYY年M月D日 */
-function dayLabel(msgTime: number): string {
-  const day = dayjs(msgTime)
-  const now = dayjs()
-  if (day.isSame(now, 'day'))
-    return '今天'
-  if (day.isSame(now.subtract(1, 'day'), 'day'))
-    return '昨天'
-  return day.year() === now.year() ? day.format('M月D日') : day.format('YYYY年M月D日')
-}
-
-/** 相邻两条消息间隔超过它才插时刻分隔：按 IM 惯例取 5 分钟（成员的发言本来就是一阵一阵的） */
-const TIME_GAP_MS = 5 * 60 * 1000
 
 /**
- * 分隔条预计算：消息下标 → 文案。跨天用日期（今天/昨天/M月D日），同一天内断档超过 TIME_GAP_MS 用时刻（HH:mm），
- * 两条都满足时日期优先——断档文案跨天时没有信息量。一次性 O(n) 算好给模板 O(1) 查表：逐条在模板里判断要对每条
- * 消息做两次 dayjs 解析，翻历史一页上百条、且每次重渲染都要重算。
+ * 分隔条预计算：消息下标 → 文案。跨天用日期（今天/昨天/M月D日），同一天内断档超过 5 分钟用时刻（HH:mm）。
+ * 底层走原生 Date + 整数日期键（见 utils/room-message-layout.ts）。
  */
-const dividerMap = computed(() => {
-  const map = new Map<number, string>()
-  const list = messages.value
-  let prevTime = 0
-  let prevDay = ''
-  for (let index = 0; index < list.length; index += 1) {
-    const msgTime = list[index]?.msgTime ?? 0
-    // 没有 msgTime 的消息无法归日/比间隔：跳过且不推进基线（否则会渲染出 1970 年的假日期）
-    if (!msgTime)
-      continue
-    const day = dayjs(msgTime).format('YYYY-MM-DD')
-    if (!prevTime || day !== prevDay)
-      map.set(index, dayLabel(msgTime))
-    else if (msgTime - prevTime > TIME_GAP_MS)
-      map.set(index, dayjs(msgTime).format('HH:mm'))
-    prevTime = msgTime
-    prevDay = day
-  }
-  return map
-})
+const dividerMap = computed(() => computeMessageDividers(messages.value))
 
 /** 同人连续消息聚合阈值：2 分钟内连发隐藏重复头像与昵称行，保持聊天流清爽 */
 const COMPACT_GAP_MS = 2 * 60 * 1000
@@ -1729,9 +1749,9 @@ const compactSet = computed(() => {
   return set
 })
 
-/** 聚合消息左侧 hover 展示的精简时刻（HH:mm） */
+/** 聚合消息左侧 hover 展示的精简时刻（HH:mm）：直接切片复用 messageTime 缓存 */
 function compactTime(msgTime: number) {
-  return msgTime ? dayjs(msgTime).format('HH:mm') : ''
+  return msgTime ? messageTime(msgTime).slice(0, 5) : ''
 }
 
 /** 消息行是否存在任意快捷操作（回复 / 复制 / 删除） */
@@ -2020,7 +2040,25 @@ watch([chatStatus, chatStatusText], () => {
                   <span v-else-if="historyExhausted" class="msg-more-text">没有更早的消息了</span>
                 </div>
                 <!-- 聊天气泡卡片：时间分隔 + 头像 + 昵称行 + 气泡；系统通知居中弱化 -->
-                <template v-for="(message, index) in messages" :key="message.id">
+                <div
+                  v-for="(message, index) in messages"
+                  :key="message.id"
+                  v-memo="[
+                    message,
+                    dividerMap.get(index),
+                    unreadAnchor && unreadIndex === index ? unreadDividerText : '',
+                    compactSet.has(index),
+                    selectedUserId,
+                    arrivingIds.has(message.id),
+                    longTextIds.has(message.id),
+                    expandedTextIds.has(message.id),
+                    message.imageUrl ? messageImageUrls : null,
+                    message.imageUrl ? messageImageIndex.get(message.id) : null,
+                    message.imageUrl ? selectedRoom?.nickname : null,
+                    message.kind === 'live' ? isSharedLiveOnAir(message.liveId) : null,
+                  ]"
+                  class="msg-item"
+                >
                   <!-- 时间分隔：跨天显示日期，同一天内断档超过 5 分钟显示时刻（见 dividerMap） -->
                   <div v-if="dividerMap.get(index)" class="msg-date-pill">
                     {{ dividerMap.get(index) }}
@@ -2222,7 +2260,7 @@ watch([chatStatus, chatStatusText], () => {
                       </div>
                     </template>
                   </div>
-                </template>
+                </div>
               </div>
 
               <!-- 小房间门禁层：不展示消息内容。两种形态——暗号门禁给输入框（本地可作答）；
