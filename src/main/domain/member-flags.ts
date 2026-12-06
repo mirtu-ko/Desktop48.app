@@ -30,16 +30,19 @@ export function addMemberFlagIds(
   memberIds: Array<number | string> | undefined,
   userIds: number[],
 ): Array<number | string> | null {
-  let list = memberIds || []
-  let changed = false
+  const list = memberIds || []
+  if (!userIds.length)
+    return null
+  const seen = new Set(list.map(id => Number(id)))
+  const added: number[] = []
   for (const userId of userIds) {
-    const next = addMemberFlagId(list, userId)
-    if (next) {
-      list = next
-      changed = true
-    }
+    const normalized = Number(userId)
+    if (seen.has(normalized))
+      continue
+    seen.add(normalized)
+    added.push(userId)
   }
-  return changed ? list : null
+  return added.length ? [...list, ...added] : null
 }
 
 /** 返回移除后的数组（不改动入参）；名单未初始化视为空 */
@@ -50,14 +53,31 @@ export function removeMemberFlagId(
   return (memberIds || []).filter(id => Number(id) !== Number(userId))
 }
 
-/** 按名单解析成员详情；查不到的 id（已退团等）与空成员表都返回空数组 */
+/** 按名单解析成员详情；支持直接传入预建索引 Map（O(M)）或数组（O(N+M)），查不到的 id 与空成员表都返回空数组 */
 export function resolveMemberFlags<T extends MemberRecord>(
   memberIds: Array<number | string> | undefined,
-  starInfo: T[] | undefined,
+  starInfo: T[] | ReadonlyMap<number, T> | undefined,
 ): T[] {
-  if (!starInfo)
+  if (!starInfo || !memberIds?.length)
     return []
-  return (memberIds || [])
-    .map(id => starInfo.find(member => Number(member.userId) === Number(id)))
-    .filter((member): member is T => member !== undefined)
+  let byId: ReadonlyMap<number, T>
+  if (!Array.isArray(starInfo)) {
+    byId = starInfo
+  }
+  else {
+    const map = new Map<number, T>()
+    for (const member of starInfo) {
+      const id = Number(member.userId)
+      if (!map.has(id))
+        map.set(id, member)
+    }
+    byId = map
+  }
+  const result: T[] = []
+  for (const id of memberIds) {
+    const member = byId.get(Number(id))
+    if (member !== undefined)
+      result.push(member)
+  }
+  return result
 }

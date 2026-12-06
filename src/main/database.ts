@@ -22,11 +22,11 @@ import { assertMemberTeamPromotion, normalizeMemberTeamPromotions } from '@commo
 import { app } from 'electron'
 import data from './data'
 import { addMemberFlagId, addMemberFlagIds, removeMemberFlagId, resolveMemberFlags } from './domain/member-flags'
-import { buildMemberTree, teamColorOf } from './domain/member-tree'
+import { buildMemberTree } from './domain/member-tree'
 import { log } from './logger'
 import { SafeJSONFileSync } from './safe-json-file-sync'
 
-/** 名单 kind → 持久化字段名；键名保持旧格式，避免迁移已有 database.json */
+/** 名单 kind → 持久化字段名；键名保持旧格式，避免迁移已有数据 */
 function memberFlagKey(kind: MemberFlagKind): 'blockedMemberIds' | 'followedMemberIds' {
   return kind === 'blocked' ? 'blockedMemberIds' : 'followedMemberIds'
 }
@@ -37,8 +37,24 @@ function normalizeFlagIds(value: Array<number | string> | undefined): Array<numb
 }
 
 /**
- * database.json 的落库结构：成员原始数据（UPDATE_INFO_URL 的 9 个分节 + h5.48.cn 的 allmembers）
- * + 名单 + 旧配置；分节字段定义见 ./data。
+ * user-flags.json 的落库结构：高频变动的用户标记（屏蔽 / 关注 / 本地升格）。
+ * 与 1.6 MB+ 的成员目录（database.json）冷热分离：改一次名单只需写几百字节，不再重写整库。
+ */
+export interface UserFlagsShape {
+  /** 已屏蔽成员的 userId 列表（宽容 number|string：旧库存过字符串形式的 id） */
+  blockedMemberIds: Array<number | string>
+  /** 已关注成员的 userId 列表（宽容 number|string，与 blockedMemberIds 同款） */
+  followedMemberIds: Array<number | string>
+  /**
+   * 预备生的本地升格记录（仅本机生效，不写回口袋账号）；按 ownerId 归属口袋账号：
+   * 同账号重登仍有效、换号后不再套用，同账号同成员只保留最后一条。
+   */
+  memberTeamPromotions?: MemberTeamPromotionRecord[]
+}
+
+/**
+ * database.json 的落库结构：低频更新的成员原始数据（UPDATE_INFO_URL 的 9 个分节 + h5.48.cn 的 allmembers）。
+ * 名单与本地升格已拆出至 user-flags.json，旧库残留字段在 init() 迁移并清理；分节字段定义见 ./data。
  */
 export interface DatabaseShape {
   officialInfo?: OfficialInfoItem[]
@@ -56,15 +72,15 @@ export interface DatabaseShape {
   /** h5.48.cn 全量成员名单（allmembers.php） */
   allmembers?: AllMemberItem[]
   /**
-   * 已屏蔽成员的 userId 列表（旧库可能残留 hiddenMemberIds，init() 时迁移）。
-   * 宽容 number|string：旧库存过字符串形式的 id
+   * @deprecated 已迁至 user-flags.json，仅为升级迁移保留：init() 写入 user-flags.json 后清除。
    */
   blockedMemberIds?: Array<number | string>
-  /** 已关注成员的 userId 列表（宽容 number|string，与 blockedMemberIds 同款） */
+  /**
+   * @deprecated 已迁至 user-flags.json，仅为升级迁移保留。
+   */
   followedMemberIds?: Array<number | string>
   /**
-   * 预备生的本地升格记录（仅本机生效，不写回口袋账号）；按 ownerId 归属口袋账号：
-   * 同账号重登仍有效、换号后不再套用，同账号同成员只保留最后一条。
+   * @deprecated 已迁至 user-flags.json，仅为升级迁移保留。
    */
   memberTeamPromotions?: MemberTeamPromotionRecord[]
   /**
@@ -79,11 +95,15 @@ export interface DatabaseShape {
 }
 
 /**
- * 成员数据 JSON 数据库门面：负责原子读写与成员标记名单查询。
+ * 成员数据 JSON 数据库门面：负责冷热双文件原子读写、内存索引维护与成员标记名单查询。
+ *
+ * - 冷数据（database.json）：1.6 MB+ 成员全量目录，仅在同步成员数据时重写。
+ * - 热数据（user-flags.json）：屏蔽 / 关注 / 本地升格（KB 级），300 ms 防抖落盘，不触碰 database.json。
+ * - 内存索引：starById / teamColorById 随 init() 与 saveMemberData() 重建，getMemberInfo / getMemberFlags 走 O(1) 查表。
  *
  * 职责边界：配置在 config-store.ts、建树在 domain/member-tree.ts、名单匹配在
  * domain/member-flags.ts（均纯函数）、IPC 在 ipc/register-database-ipc.ts，本类只管落库。
- * 导入无副作用：单例懒创建，init() 由 app.ts 显式调用；dbPath 可注入便于测试。
+ * 导入无副作用：单例懒创建，init() 由 app.ts 显式调用；dbPath / flagsPath 可注入便于测试。
  */
 class Database {
   /** 成员树：starInfo 的内存派生（不落盘），见 domain/member-tree.ts */
@@ -94,18 +114,24 @@ class Database {
   private static database: Database | null = null
 
   private storage: SafeJSONFileSync<DatabaseShape>
+  private flagsStorage: SafeJSONFileSync<UserFlagsShape>
   private readonly dbPath: string
+  private readonly flagsPath: string
+  private flags: UserFlagsShape = { blockedMemberIds: [], followedMemberIds: [] }
+  /** 成员与队伍的内存 O(1) 索引：随 init() / saveMemberData() 重建 */
+  private starById = new Map<number, StarInfoItem>()
+  private teamColorById = new Map<number, string>()
   /**
-   * 名单 / 升格的小改动走落盘防抖：一次写盘 = 备份 copyFile + 全量 stringify + fsync + rename，
-   * 库里带几百条成员时是 MB 级同步 I/O，逐次写会卡住主进程（内存里的 this.db 始终最新）。
-   * 300 ms 足够吃掉连续点击，又远小于用户能感知的崩溃丢失窗口。
+   * 名单 / 升格的小改动走落盘防抖：只写 KB 级的 user-flags.json，300 ms 吃掉连续点击。
    */
   private flushTimer: NodeJS.Timeout | null = null
   private dirty = false
 
-  constructor(dbPath?: string) {
+  constructor(dbPath?: string, flagsPath?: string) {
     this.dbPath = dbPath ?? join(app.getPath('userData'), 'database.json')
+    this.flagsPath = flagsPath ?? join(dirname(this.dbPath), 'user-flags.json')
     this.storage = new SafeJSONFileSync(this.dbPath)
+    this.flagsStorage = new SafeJSONFileSync(this.flagsPath)
   }
 
   public static instance() {
@@ -114,65 +140,80 @@ class Database {
   }
 
   /**
-   * 初始化成员库：读盘、迁移/清理旧字段、建树，内容有变化才落盘。
-   * 配置不在这里处理：旧库的 `config` 字段原样保留，由 app.ts 交给 ConfigStore 迁移。
+   * 初始化成员库与用户标记库：读盘、一次性迁移旧库名单/升格到 user-flags.json、清理旧字段、建索引与树，
+   * 内容有变化才落盘。配置不在这里处理：旧库的 `config` 字段原样保留，由 app.ts 交给 ConfigStore 迁移。
    */
   public init() {
     if (!existsSync(dirname(this.dbPath))) {
       mkdirSync(dirname(this.dbPath), { recursive: true })
     }
-    const raw = this.storage.read()
-    // 落盘判定只跟踪「本次真的动过的字段」，不把整库序列化两次做前后比对：
-    // 成员库几百条记录，整库 stringify 一次 1.6 MB，下面这些规范化动作就是全部可能的改动点。
-    let needsWrite = raw === null
-    this.db = raw ?? structuredClone(data)
+    if (!existsSync(dirname(this.flagsPath))) {
+      mkdirSync(dirname(this.flagsPath), { recursive: true })
+    }
+
+    const rawDb = this.storage.read()
+    const rawFlags = this.flagsStorage.read()
+    // 落盘判定只跟踪「本次真的动过的字段」，不把整库序列化两次做前后比对
+    let dbNeedsWrite = rawDb === null
+    let flagsNeedsWrite = rawFlags === null
+    this.db = rawDb ?? structuredClone(data)
     this.membersDB = this.db.starInfo
 
-    // 迁移旧存储字段：hiddenMemberIds → blockedMemberIds（一次性，读到旧键即搬运并删除）
-    if (this.db.blockedMemberIds === undefined && this.db.hiddenMemberIds !== undefined) {
-      this.db.blockedMemberIds = this.db.hiddenMemberIds
-      delete this.db.hiddenMemberIds
-      needsWrite = true
-    }
+    // 读取热数据（user-flags.json）：已有新文件时以新文件为准；缺失时从旧 database.json 迁移
+    const legacyBlocked = this.db.blockedMemberIds !== undefined
+      ? this.db.blockedMemberIds
+      : this.db.hiddenMemberIds
+    const sourceBlocked = rawFlags ? rawFlags.blockedMemberIds : legacyBlocked
+    const sourceFollowed = rawFlags ? rawFlags.followedMemberIds : this.db.followedMemberIds
+    const sourcePromotions = rawFlags ? rawFlags.memberTeamPromotions : this.db.memberTeamPromotions
 
-    // 名单字段兜成数组：放在 init 里一次性规范化，读路径（memberFlagIds）才是纯读——
-    // 它在旧库上被调用时会同步 fsync 全量数据，阻塞主进程。normalizeFlagIds 对已是数组的值原样返回。
-    if (!Array.isArray(this.db.blockedMemberIds)) {
-      this.db.blockedMemberIds = normalizeFlagIds(this.db.blockedMemberIds)
-      needsWrite = true
-    }
-    if (!Array.isArray(this.db.followedMemberIds)) {
-      this.db.followedMemberIds = normalizeFlagIds(this.db.followedMemberIds)
-      needsWrite = true
-    }
-    // 本地升格记录：缺字段保持缺失（新库首次设置时才落盘），存在时清掉脏记录并去重
-    if (this.db.memberTeamPromotions !== undefined) {
-      const normalized = normalizeMemberTeamPromotions(this.db.memberTeamPromotions)
+    const blockedMemberIds = normalizeFlagIds(sourceBlocked)
+    const followedMemberIds = normalizeFlagIds(sourceFollowed)
+    if (rawFlags && (!Array.isArray(rawFlags.blockedMemberIds) || !Array.isArray(rawFlags.followedMemberIds)))
+      flagsNeedsWrite = true
+
+    const nextFlags: UserFlagsShape = { blockedMemberIds, followedMemberIds }
+    if (sourcePromotions !== undefined) {
+      const normalized = normalizeMemberTeamPromotions(sourcePromotions)
       // 小数组，序列化比对不值一提；写回后键序已统一，不会「每启动都判脏」
-      if (JSON.stringify(normalized) !== JSON.stringify(this.db.memberTeamPromotions))
-        needsWrite = true
-      this.db.memberTeamPromotions = normalized
+      if (rawFlags && JSON.stringify(normalized) !== JSON.stringify(rawFlags.memberTeamPromotions))
+        flagsNeedsWrite = true
+      nextFlags.memberTeamPromotions = normalized
+    }
+    this.flags = nextFlags
+
+    // 迁移安全顺序：必须先确保 user-flags.json 落盘成功，再从 database.json 删除旧字段
+    if (flagsNeedsWrite)
+      this.flagsStorage.write(this.flags)
+
+    // 清理旧库中已迁往 user-flags.json 的热字段
+    for (const legacyKey of ['blockedMemberIds', 'followedMemberIds', 'hiddenMemberIds', 'memberTeamPromotions'] as const) {
+      if (Object.hasOwn(this.db, legacyKey)) {
+        delete this.db[legacyKey]
+        dbNeedsWrite = true
+      }
     }
 
     // memberTree 是内存派生数据，清理旧库中的持久化副本
     if (Object.hasOwn(this.db, 'memberTree')) {
       delete this.db.memberTree
-      needsWrite = true
+      dbNeedsWrite = true
     }
 
     // 清理已废弃的存储字段：allmembersSimple 是 allmembers 的字段子集，已停止拉取与落库
     if (Object.hasOwn(this.db, 'allmembersSimple')) {
       delete this.db.allmembersSimple
-      needsWrite = true
+      dbNeedsWrite = true
     }
 
-    // 建树（纯内存派生）
+    // 建索引与成员树（纯内存派生）
+    this.rebuildIndexes()
     this.rebuildMemberTree()
 
     // 只在内容真的变了才落盘：成员库有数百条记录，每次启动无条件 fsync 会拖慢启动
-    if (needsWrite)
+    if (dbNeedsWrite)
       this.storage.write(this.db)
-    log('[database.ts]数据库路径', this.dbPath)
+    log('[database.ts]数据库路径', this.dbPath, '用户标记路径', this.flagsPath)
   }
 
   /**
@@ -230,19 +271,20 @@ class Database {
     })
     // 同步缓存引用：starInfo 是整组替换，不刷新的话 hasMembers 等会读到旧数据直到重启
     this.membersDB = this.db.starInfo
+    this.rebuildIndexes()
     this.rebuildMemberTree()
     this.storage.write(this.db)
     return { ok: true }
   }
 
   public getMemberInfo(userId: number): (StarInfoItem & { teamColor: string }) | undefined {
-    const member = this.db.starInfo?.find(m => Number(m.userId) === Number(userId))
+    const member = this.starById.get(Number(userId))
     if (!member)
-      return member
+      return undefined
     // teamColor 纯派生：原始 starInfo 不带颜色（只在 teamInfo 里），浅拷贝返回、不改写原始数据
     return {
       ...member,
-      teamColor: teamColorOf(this.db.teamInfo, member.teamId) || (typeof member.teamColor === 'string' ? member.teamColor : ''),
+      teamColor: this.resolveTeamColor(member),
     }
   }
 
@@ -257,22 +299,22 @@ class Database {
   }
 
   /**
-   * 屏蔽 / 关注共用的名单字段；持久化键保持旧格式，避免迁移已有 database.json。
+   * 屏蔽 / 关注共用的名单字段；持久化键保持旧格式。
    * 纯读：字段规范化在 init() 完成。
    */
   private memberFlagIds(kind: MemberFlagKind): Array<number | string> {
     assertMemberFlagKind(kind)
-    return this.db[memberFlagKey(kind)] || []
+    return this.flags[memberFlagKey(kind)] || []
   }
 
-  /** 队伍色：队伍表优先，缺失时回落到成员记录自带的 teamColor */
+  /** 队伍色：队伍表优先（O(1) 查表），缺失时回落到成员记录自带的 teamColor */
   private resolveTeamColor(member: StarInfoItem): string {
-    return teamColorOf(this.db.teamInfo, member.teamId) || (typeof member.teamColor === 'string' ? member.teamColor : '')
+    return this.teamColorById.get(Number(member.teamId)) || (typeof member.teamColor === 'string' ? member.teamColor : '')
   }
 
   public getMemberFlags(kind: MemberFlagKind): MemberFlag[] {
     const ids = this.memberFlagIds(kind)
-    return resolveMemberFlags<StarInfoItem>(ids, this.db.starInfo ?? []).map(member => ({
+    return resolveMemberFlags<StarInfoItem>(ids, this.starById).map(member => ({
       ...member,
       userId: Number(member.userId),
       realName: member.realName || '',
@@ -291,16 +333,16 @@ class Database {
 
   public setMemberFlags(kind: MemberFlagKind, ids: Array<number | string>) {
     assertMemberFlagKind(kind)
-    this.db[memberFlagKey(kind)] = ids
+    this.flags[memberFlagKey(kind)] = ids
     this.queueWrite()
   }
 
   public addMemberFlag(kind: MemberFlagKind, userId: number) {
     assertMemberFlagKind(kind)
     const key = memberFlagKey(kind)
-    const changed = addMemberFlagId(this.db[key], userId)
+    const changed = addMemberFlagId(this.flags[key], userId)
     if (changed) {
-      this.db[key] = changed
+      this.flags[key] = changed
       this.queueWrite()
     }
   }
@@ -309,9 +351,9 @@ class Database {
   public addMemberFlags(kind: MemberFlagKind, userIds: number[]) {
     assertMemberFlagKind(kind)
     const key = memberFlagKey(kind)
-    const changed = addMemberFlagIds(this.db[key], userIds)
+    const changed = addMemberFlagIds(this.flags[key], userIds)
     if (changed) {
-      this.db[key] = changed
+      this.flags[key] = changed
       this.queueWrite()
     }
   }
@@ -319,13 +361,13 @@ class Database {
   public removeMemberFlag(kind: MemberFlagKind, userId: number) {
     assertMemberFlagKind(kind)
     const key = memberFlagKey(kind)
-    this.db[key] = removeMemberFlagId(this.db[key], userId)
+    this.flags[key] = removeMemberFlagId(this.flags[key], userId)
     this.queueWrite()
   }
 
   /** 读取当前账号的升格：只回该账号、且不带 ownerId（渲染层不接触账号身份） */
   public getMemberTeamPromotions(ownerId: string): MemberTeamPromotion[] {
-    return (this.db.memberTeamPromotions || [])
+    return (this.flags.memberTeamPromotions || [])
       .filter(item => item.ownerId === ownerId)
       .map(({ userId, teamName, teamColor }) => ({ userId, teamName, teamColor }))
   }
@@ -342,10 +384,10 @@ class Database {
       teamName: promotion.teamName.trim(),
       teamColor: promotion.teamColor,
     }
-    const next = (this.db.memberTeamPromotions || [])
+    const next = (this.flags.memberTeamPromotions || [])
       .filter(item => !(item.ownerId === owner && Number(item.userId) === record.userId))
     next.push(record)
-    this.db.memberTeamPromotions = next
+    this.flags.memberTeamPromotions = next
     this.queueWrite()
   }
 
@@ -357,11 +399,11 @@ class Database {
     const id = Number(userId)
     if (!Number.isFinite(id))
       throw new TypeError(`Invalid member team promotion userId: ${String(userId)}`)
-    const current = this.db.memberTeamPromotions || []
+    const current = this.flags.memberTeamPromotions || []
     const next = current.filter(item => !(item.ownerId === owner && Number(item.userId) === id))
     if (next.length === current.length)
       return
-    this.db.memberTeamPromotions = next
+    this.flags.memberTeamPromotions = next
     this.queueWrite()
   }
 
@@ -386,7 +428,7 @@ class Database {
     this.flushTimer.unref?.()
   }
 
-  /** 立即落盘待写改动。退出流程必须在 before-quit 里调用，否则窗口期内的名单改动会丢 */
+  /** 立即落盘待写的用户标记改动（只写 user-flags.json，不碰 database.json）。退出流程必须在 before-quit 里调用 */
   public flush(): void {
     if (this.flushTimer) {
       clearTimeout(this.flushTimer)
@@ -396,12 +438,27 @@ class Database {
       return
     // 先写盘再清脏标记：write 会 rethrow（Windows 上 rename 可能 EBUSY/EPERM），
     // 先清的话失败一次改动就静默丢了，退出前的 flush 也不会再试
-    this.storage.write(this.db)
+    this.flagsStorage.write(this.flags)
     this.dirty = false
   }
 
   public hasMembers() {
     return Array.isArray(this.membersDB) && this.membersDB.length > 0
+  }
+
+  private rebuildIndexes(): void {
+    this.starById.clear()
+    for (const member of this.db.starInfo ?? []) {
+      const id = Number(member.userId)
+      if (Number.isFinite(id) && !this.starById.has(id))
+        this.starById.set(id, member)
+    }
+    this.teamColorById.clear()
+    for (const team of this.db.teamInfo ?? []) {
+      const id = Number(team.teamId)
+      if (Number.isFinite(id) && !this.teamColorById.has(id) && team.teamColor)
+        this.teamColorById.set(id, team.teamColor)
+    }
   }
 
   private rebuildMemberTree() {
