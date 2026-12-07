@@ -3,6 +3,7 @@
  */
 import type { PocketRoomReplyTarget } from '@preload/ipc-contract'
 import type { IpcMainInvokeEvent } from 'electron'
+import { BrowserWindow } from 'electron'
 import { pocketAccountKey } from '../../common/pocket-accounts'
 import * as pocketAuth from '../pocket48/pocket-auth'
 import {
@@ -18,6 +19,7 @@ import {
   sendRoomMessage,
 } from '../pocket48/pocket-room-qchat'
 import * as pocketUnread from '../pocket48/pocket-unread'
+import { openSiguaLoginWindow } from '../window/sigua-login-window'
 import { broadcastIpc } from './send'
 import { handleTraced } from './trace'
 
@@ -58,6 +60,11 @@ export function registerPocketIPC(): void {
     mobile: string,
     password: string,
   ) => pocketAuth.loginByPassword(mobile, password))
+  handleTraced('pocketLoginBySigua', async (event) => {
+    const parent = BrowserWindow.fromWebContents(event.sender)
+    const code = await openSiguaLoginWindow(parent)
+    return pocketAuth.loginBySiguaCode(code)
+  })
   handleTraced('pocketLoginByToken', (
     _event: IpcMainInvokeEvent,
     token: string,

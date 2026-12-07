@@ -15,6 +15,7 @@ import {
   getServerChannels,
   loginByCode,
   loginByPassword,
+  loginBySiguaCode,
   loginByToken,
   logout,
   resetRoomSenderProfile,
@@ -800,6 +801,39 @@ describe('pocket-auth 密码登录', () => {
   it('仅接受大陆 11 位手机号，密码只做非空校验', async () => {
     await expect(loginByPassword('1380013800', 'test1234')).rejects.toThrow('请输入 11 位手机号')
     await expect(loginByPassword('13800138000', '   ')).rejects.toThrow('请输入密码')
+  })
+})
+
+/** 丝瓜账号登录：OAuth code 换 token 的请求体与错误透传。 */
+describe('pocket-auth 丝瓜账号登录', () => {
+  it('用 SG / loginSG.sgCode 提交，成功落盘但不伪造手机号', async () => {
+    env.replies['login/app/app_login'] = {
+      status: 200,
+      body: { status: 200, success: true, content: { token: 'tok-sg' } },
+    }
+    await loginBySiguaCode('  oauth-code-123  ')
+    const request = env.requests.find(r => r.url.includes('login/app/app_login'))
+    expect(request?.body).toEqual({
+      loginType: 'SG',
+      loginSG: { sgCode: 'oauth-code-123' },
+      intelligenceToken: '',
+      deviceToken: '',
+    })
+    expect(env.written).toMatchObject({ mobile: '', area: '86', tokenPlain: 'tok-sg' })
+    expect(getAuthState().mobileMasked).toBe('')
+  })
+
+  it('服务端拒绝时原样透出提示', async () => {
+    env.replies['login/app/app_login'] = {
+      status: 200,
+      body: { status: 500, success: false, message: '系统处理异常', content: null },
+    }
+    await expect(loginBySiguaCode('bad-code')).rejects.toThrow('系统处理异常')
+  })
+
+  it('空 code 在本地拦截，不发请求', async () => {
+    await expect(loginBySiguaCode('   ')).rejects.toThrow('丝瓜授权 code 为空，请重试')
+    expect(env.requests).toHaveLength(0)
   })
 })
 
