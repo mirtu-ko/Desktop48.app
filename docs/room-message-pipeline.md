@@ -81,4 +81,6 @@
 
 - **按频道暂存草稿**：以 `${userId}:${viewMode}` 为键暂存输入草稿，切房或切大小房间不串房，登出清空；发送前截下 `sendKey` 防止发送在途切房误清目标房间草稿。
 - **滚动与长文**：`atBottom` 为钉底开关，仅用户主动上滚时退钉，图片/视频加载撑高后自动补贴底；正文超 10 行用 `max-height` 折叠以保持 `scrollHeight` 测量稳定。
+- **KeepAlive 视口还原**：停用会把消息子树搬进离线容器，重新插回文档时浏览器丢弃布局、`scrollTop` 归零并派发一次「向上」的滚动事件。`onDeactivated` 记下 `savedAtBottom` / `savedScrollTop`（子树已 detach 时退回 `lastSeenScrollTop` 基线），`onActivated` 的 `nextTick` 后还原：贴底则重新钉底并 `markBottomReached()`，否则回到原位置；还原期间 `restoringScroll` 压住那次假滚动，否则会被判成用户上翻（退钉底 → 触顶翻更早历史 → 视口停在最上面 → 新消息只进「N 条新消息」浮标）。
+- **翻历史不抢视口**：`onLoadMore` 回包后若平滑回底在途（`smoothRaf !== 0`）直接让位（滚动锚定会自行补偿头部插入）；若期间已回底（`atBottom` 为真）则 `scrollToBottom()` 而不是按插入增量把视口拽回旧位置——否则平滑动画会被判成用户上滚而中止。`evaluateListScroll` 在平滑回底在途时也不触发触顶补页。
 - **按日期查看**：`RoomDateDialog` 走独立只读轨道，不干扰主消息流、已读水位与轮询。

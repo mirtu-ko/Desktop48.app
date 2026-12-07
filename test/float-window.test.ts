@@ -117,8 +117,8 @@ describe('computeInitialWindowSize', () => {
 })
 
 describe('resolveFloatWindowScale', () => {
-  it('电台（liveType===2）取 75%，直播 / 回放 / 缺省都不缩', () => {
-    expect(FLOAT_RADIO_WINDOW_SCALE).toBe(0.75)
+  it('电台（liveType===2）取 80%，直播 / 回放 / 缺省都不缩', () => {
+    expect(FLOAT_RADIO_WINDOW_SCALE).toBe(0.8)
     expect(resolveFloatWindowScale(2)).toBe(FLOAT_RADIO_WINDOW_SCALE)
     expect(resolveFloatWindowScale(1)).toBe(1)
     expect(resolveFloatWindowScale(undefined)).toBe(1)
@@ -129,24 +129,24 @@ describe('computeInitialWindowSize（电台缩放）', () => {
   /** 内容区高度 = 窗口高 - 该宽度对应的标题栏高 */
   const videoHeight = (size: { w: number, h: number }) => size.h - floatBarHeight(size.w)
 
-  it('竖屏电台窗：内容区宽高都缩到 75%，宽高比不变', () => {
+  it('竖屏电台窗：内容区宽高都缩到 80%，宽高比不变', () => {
     const normal = computeInitialWindowSize(9 / 16, HD)
     const radio = computeInitialWindowSize(9 / 16, HD, resolveFloatWindowScale(2))
-    expect(radio.w).toBe(Math.round(normal.w * 0.75))
+    expect(radio.w).toBe(Math.round(normal.w * 0.8))
     // 栏高是宽度的阶梯函数：窄窗栏矮 6px，那 6px 归视频区，缩后最多差几个像素
-    expect(Math.abs(videoHeight(radio) - Math.round(videoHeight(normal) * 0.75))).toBeLessThanOrEqual(5)
+    expect(Math.abs(videoHeight(radio) - Math.round(videoHeight(normal) * 0.8))).toBeLessThanOrEqual(5)
     expect(Math.abs(radio.w / videoHeight(radio) - normal.w / videoHeight(normal))).toBeLessThan(0.01)
-    // 标题栏不缩：总高比 75% 略高，但仍明显小于普通窗
-    expect(radio.h).toBeGreaterThan(Math.round(normal.h * 0.75))
+    // 标题栏不缩：总高比 80% 略高，但仍明显小于普通窗
+    expect(radio.h).toBeGreaterThan(Math.round(normal.h * 0.8))
     expect(radio.h).toBeLessThan(normal.h)
   })
 
-  it('横屏电台窗同样缩到 75%，占屏比随之降低', () => {
+  it('横屏电台窗同样缩到 80%，占屏比随之降低', () => {
     const normal = computeInitialWindowSize(16 / 9, HD)
     const radio = computeInitialWindowSize(16 / 9, HD, resolveFloatWindowScale(2))
-    expect(radio.w).toBe(Math.round(normal.w * 0.75))
-    expect(Math.abs(videoHeight(radio) - Math.round(videoHeight(normal) * 0.75))).toBeLessThanOrEqual(5)
-    expect(radio.w / HD.width).toBeCloseTo(0.45 * 0.75, 2)
+    expect(radio.w).toBe(Math.round(normal.w * 0.8))
+    expect(Math.abs(videoHeight(radio) - Math.round(videoHeight(normal) * 0.8))).toBeLessThanOrEqual(5)
+    expect(radio.w / HD.width).toBeCloseTo(0.45 * 0.8, 2)
   })
 
   it('紧凑屏与极小工作区都缩不过最小尺寸', () => {
@@ -156,7 +156,7 @@ describe('computeInitialWindowSize（电台缩放）', () => {
     expect(radio.h).toBeGreaterThanOrEqual(FLOAT_MIN_HEIGHT)
     expect(radio.h).toBeLessThan(computeInitialWindowSize(9 / 16, compact).h)
     // 200x100 已退化到最小尺寸：缩放后仍夹回同一个可用窗
-    expect(computeInitialWindowSize(9 / 16, { x: 0, y: 0, width: 200, height: 100 }, 0.75))
+    expect(computeInitialWindowSize(9 / 16, { x: 0, y: 0, width: 200, height: 100 }, FLOAT_RADIO_WINDOW_SCALE))
       .toEqual({ w: FLOAT_MIN_WIDTH, h: FLOAT_MIN_HEIGHT })
   })
 })

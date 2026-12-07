@@ -143,7 +143,7 @@ export function openFloatWindow(kind: FloatPlayerKind, payload: FloatPlayerPaylo
   }
 
   // 公演（source==='open'）恒横屏，直接 16:9 建窗避免首帧跳变；其余按 9:16 兜底。
-  // 电台（liveType===2）没有视频轨，按 FLOAT_RADIO_WINDOW_SCALE 缩到 75%，免得一张轮播图占视频窗那么大
+  // 电台（liveType===2）没有视频轨，按 FLOAT_RADIO_WINDOW_SCALE 缩到 80%，免得一张轮播图占视频窗那么大
   const workArea = resolveAnchorDisplay(mainWindow).workArea
   const { w: width, h: height } = computeInitialWindowSize(
     resolveInitialFloatAspect(payload.source),

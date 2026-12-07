@@ -54,11 +54,11 @@ export function resolveInitialFloatAspect(source?: string): number {
 /**
  * 电台窗（liveType===2）的初始尺寸对普通播放窗的缩放。
  * 电台没有视频轨，窗口里只是一张轮播图 + 播放控制，按视频窗的尺寸开窗显得空得慌；
- * 缩到 75% 后仍高于最小尺寸，轮播图与控制条都还放得下。
+ * 缩到 80% 后仍高于最小尺寸，轮播图与控制条都还放得下。
  */
-export const FLOAT_RADIO_WINDOW_SCALE = 0.75
+export const FLOAT_RADIO_WINDOW_SCALE = 0.8
 
-/** 建窗缩放：电台（liveType===2）缩到 75%，其余比例不变（回放与直播同一条判据） */
+/** 建窗缩放：电台（liveType===2）缩到 80%，其余比例不变（回放与直播同一条判据） */
 export function resolveFloatWindowScale(liveType?: number): number {
   return liveType === 2 ? FLOAT_RADIO_WINDOW_SCALE : 1
 }
@@ -163,7 +163,7 @@ function initialRatios(workArea: Pick<WorkArea, 'width' | 'height'>): { width: n
  * 计算独立播放窗的尺寸（含标题栏）：视频区在比例框内内接，结果不小于最小尺寸。
  * 建窗与真实比例到达时共用此函数整体重算，不能只保住兜底宽度。
  *
- * videoScale 只缩放视频区（标题栏不缩）：电台窗按此缩到 75%，宽高比与总高-栏高的关系都不变，
+ * videoScale 只缩放视频区（标题栏不缩）：电台窗按此缩到 80%，宽高比与总高-栏高的关系都不变，
  * 只是整体小一号；缩完仍夹回最小尺寸，小屏上不会缩成不可用的窗。
  *
  * 比例框先按工作区比例算出，再按下限撑开（竖屏撑高、横屏撑宽），
