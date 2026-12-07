@@ -130,6 +130,18 @@ export function usePocketMessages() {
     selected.value = next
   }
 
+  /**
+   * 会话内看过即清零本地未读：服务端在拉取聊天记录时同步已读，本地同步抹掉角标，
+   * 不必等切页重拉列表（否则要切到房间页再回来角标才消失）。
+   */
+  function clearConversationUnread(id: string): void {
+    const rows = conversations.items.value
+    if (!rows.some(row => row.id === id && row.unreadCount > 0))
+      return
+    conversations.items.value = rows.map(row => row.id === id ? { ...row, unreadCount: 0 } : row)
+    hasUnreadPocketMessages.value = conversations.items.value.some(row => row.unreadCount > 0)
+  }
+
   function reset() {
     unreadCheckRevision++
     unreadCheckInflight = undefined
@@ -138,5 +150,5 @@ export function usePocketMessages() {
     selectConversation(null)
   }
 
-  return { selected, conversations, history, selectConversation, reset }
+  return { selected, conversations, history, selectConversation, clearConversationUnread, reset }
 }

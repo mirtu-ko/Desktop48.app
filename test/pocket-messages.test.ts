@@ -312,6 +312,27 @@ describe('会话浏览', () => {
     expect(inbox.history.cursor.value).toBe(0)
   })
 
+  it('看过会话后本地清零该会话未读，其余会话与消息红点同步', async () => {
+    const other: PocketConversation = { ...conversation, id: '101', targetUserId: '201', name: '另一位用户', unreadCount: 3 }
+    vi.stubGlobal('window', { mainAPI: {
+      pocketGetConversations: vi.fn().mockResolvedValue({ items: [conversation, other], lastTime: 0 }),
+      pocketGetConversationMessages: vi.fn().mockResolvedValue({ items: [message], lastTime: 0 }),
+    } })
+    const inbox = usePocketMessages()
+    await inbox.conversations.load()
+    expect(hasUnreadPocketMessages.value).toBe(true)
+
+    inbox.selectConversation(inbox.conversations.items.value[0])
+    await inbox.history.load()
+    inbox.clearConversationUnread(conversation.id)
+    expect(inbox.conversations.items.value.map(row => row.unreadCount)).toEqual([0, 3])
+    expect(hasUnreadPocketMessages.value).toBe(true)
+
+    inbox.clearConversationUnread(other.id)
+    expect(inbox.conversations.items.value.map(row => row.unreadCount)).toEqual([0, 0])
+    expect(hasUnreadPocketMessages.value).toBe(false)
+  })
+
   it('轻量探测消息盒子首页未读红点：成功更新状态，失败或切号静默丢弃', async () => {
     hasUnreadPocketMessages.value = false
     rendererAuth.state = { loggedIn: true, userId: '100', savedAt: 1 }
