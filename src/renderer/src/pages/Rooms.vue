@@ -470,6 +470,7 @@ const unreadDividerText = computed(() => {
 
 /** 换消息范围（只看房主 / 全部消息）等于换了一批消息：旧水位在新列表里通常不存在，分割线会退回按时刻比较、落在并非真实边界的位置——清掉重算，等下次进房再截 */
 watch(messageScope, () => {
+  cancelSmoothScroll()
   unreadAnchor.value = null
   unreadJumped.value = false
 })
@@ -713,13 +714,25 @@ function flushPendingScroll() {
   scrollRaf = 0
 }
 
+/** 贴底后的状态收尾：置 atBottom、清「N 条新消息」计数、刚回底这一刻补标已读（不触发触顶翻页） */
+function markBottomReached() {
+  const wasAtBottom = atBottom.value
+  atBottom.value = true
+  newCount.value = 0
+  // 上翻后回到底部即补标（贴底即已读，与 length 监听同口径）；只在刚回底这一刻标，
+  // 停在底部时新消息由 length 监听管
+  if (!wasAtBottom && pageVisible.value && entryMarkDepth === 0
+    && selectedUserId.value !== null && messages.value.length) {
+    void markRoomRead(selectedUserId.value, viewMode.value)
+  }
+}
+
 function evaluateListScroll() {
   const el = listRef.value
   // 离线 DOM（keep-alive 停用中）的布局属性全是 0，按它判定必然出错，直接跳过
   if (!el || !el.isConnected)
     return
   const prevSeen = lastSeenScrollTop
-  const wasAtBottom = atBottom.value
   lastSeenScrollTop = el.scrollTop
   const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48
   // scrollTop 相对上次变小才是用户真的上滚，才允许退出钉底；
@@ -730,31 +743,117 @@ function evaluateListScroll() {
     unreadJumped.value = true
   }
   else if (nearBottom) {
-    atBottom.value = true
+    markBottomReached()
   }
-  // 回到底部即清空新消息计数
-  if (atBottom.value) {
+  // 贴底时即便暂未贴近底端（媒体尚未撑完）也保持计数清零
+  if (atBottom.value)
     newCount.value = 0
-    // 上翻后回到底部即补标（贴底即已读，与 length 监听同口径）；只在刚回底这一刻标，
-    // 停在底部时新消息由 length 监听管
-    if (!wasAtBottom && pageVisible.value && entryMarkDepth === 0
-      && selectedUserId.value !== null && messages.value.length) {
-      void markRoomRead(selectedUserId.value, viewMode.value)
-    }
-  }
   // 贴近顶部自动翻更早历史；加载中 / 已到头 / 上一次还在恢复视口时不触发。
   // 加载完视口按插入增量下移（scrollTop>0），用户再上滚才会继续翻，不会连环拉满
   if (!preservingScroll && el.scrollTop < 60 && !loadingMore.value && !historyExhausted.value)
     void onLoadMore()
 }
 
-/** 回底：所有程序化贴底统一走这里，同步 lastSeenScrollTop 供 onListScroll 判定 */
-function scrollToBottom() {
+/** 回底：所有程序化贴底统一走这里，同步 lastSeenScrollTop 供 onListScroll 判定。
+ *  smooth 只给用户主动点的两处（新消息浮标 / 双击房间）：跟播贴底、进房定形仍走瞬时，
+ *  否则连续追加时动画会互相打断，反而比直接落底更抖。
+ */
+function scrollToBottom(smooth = false) {
   const el = listRef.value
   if (!el)
     return
+  if (smooth && !prefersReducedMotion()) {
+    smoothScrollToBottom(el)
+    return
+  }
+  cancelSmoothScroll()
   el.scrollTop = el.scrollHeight
   lastSeenScrollTop = el.scrollTop
+  if (smooth)
+    markBottomReached()
+}
+
+/** 系统开了「减少动态效果」就退回瞬时贴底 */
+function prefersReducedMotion() {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+/** 在途的平滑回底：帧回调句柄 + 令牌（取消靠令牌，避免旧帧回调写回 scrollTop） */
+let smoothRaf = 0
+let smoothToken = 0
+
+function cancelSmoothScroll() {
+  smoothToken += 1
+  if (smoothRaf !== 0) {
+    cancelAnimationFrame(smoothRaf)
+    smoothRaf = 0
+  }
+}
+
+watch(viewMode, cancelSmoothScroll)
+
+/**
+ * 平滑回底（新消息浮标 / 双击房间）。不用原生 `scrollTo({ behavior: 'smooth' })`：
+ * 一是动画途中图片加载把内容撑高，原生动画会停在旧目标上（半空）；这里每帧重算目标。
+ * 二是原生动画的中间帧 scrollTop 天然递增，无法中途让位给用户上滚；这里比对上一帧写入值，
+ * 对不上就是用户自己滚了，立即放弃（滚动事件随后按「上滚」把 atBottom 退掉）。
+ */
+function smoothScrollToBottom(el: HTMLElement) {
+  cancelSmoothScroll()
+  const token = smoothToken
+  let from = el.scrollTop
+  const distance = el.scrollHeight - el.clientHeight - from
+  if (distance < 2) {
+    el.scrollTop = el.scrollHeight
+    lastSeenScrollTop = el.scrollTop
+    markBottomReached()
+    return
+  }
+  // 距离越远给的时间越长，但封顶：再长就显拖沓（5000px 的深翻也只要 520ms）
+  const duration = Math.min(520, 200 + distance * 0.15)
+  const start = performance.now()
+  let expected = from
+  const step = (now: number) => {
+    smoothRaf = 0
+    if (token !== smoothToken || !el.isConnected)
+      return
+    const target = el.scrollHeight - el.clientHeight
+    // 已经到达底部（用户手动拖到底或内容缩回当前位置以内）：直接收尾
+    if (el.scrollTop >= target - 2) {
+      el.scrollTop = el.scrollHeight
+      expected = el.scrollTop
+      lastSeenScrollTop = el.scrollTop
+      markBottomReached()
+      return
+    }
+    // 用户中途自己上滚（scrollTop 比上一帧写入的小）：让位，后续判定全交给 onListScroll
+    const drift = el.scrollTop - expected
+    if (drift < -2)
+      return
+    const progress = Math.max(0, Math.min(1, (now - start) / duration))
+    if (progress >= 1) {
+      el.scrollTop = el.scrollHeight
+      expected = el.scrollTop
+      lastSeenScrollTop = el.scrollTop
+      // 末帧可能不足 1px 变动而不触发 scroll 事件，这里补一次收尾（不走 evaluateListScroll，避免短列表误触顶翻页）
+      markBottomReached()
+      return
+    }
+    // easeInOutCubic：起步与落底都慢，深翻时不会一帧刷过半个列表
+    const eased = progress < 0.5 ? 4 * progress ** 3 : 1 - (-2 * progress + 2) ** 3 / 2
+    // scrollTop 比上一帧写入的大：滚动锚定（target 同步增长）或用户主动下滚。
+    // 反推起点使当前帧恰落在 el.scrollTop：锚定时等价于起点平移 drift，用户下滚时顺滑接续、不往回拉
+    if (drift > 2) {
+      if (eased < 0.99)
+        from = (el.scrollTop - target * eased) / (1 - eased)
+      else
+        from += drift
+    }
+    el.scrollTop = Math.max(el.scrollTop, from + (target - from) * eased)
+    expected = el.scrollTop
+    smoothRaf = requestAnimationFrame(step)
+  }
+  smoothRaf = requestAnimationFrame(step)
 }
 
 /** 分割线在视口内时浮标让位；交点状态只由 observer 写，元素卸载用 DOM ref 兜底，避免残留 true 压住新锚点 */
@@ -772,6 +871,7 @@ const UNREAD_ANCHOR_TOP_RATIO = 0.25
 
 /** 跳到未读分割线：只滚消息容器，把线落在视口上部，胶囊随即让位（分割线留着做视觉标记） */
 function jumpToUnread() {
+  cancelSmoothScroll()
   unreadJumped.value = true
   const el = listRef.value
   const anchor = unreadAnchorEl.value
@@ -780,7 +880,7 @@ function jumpToUnread() {
   const anchorTop = el.scrollTop + anchor.getBoundingClientRect().top - el.getBoundingClientRect().top
   el.scrollTo({
     top: Math.max(0, anchorTop - el.clientHeight * UNREAD_ANCHOR_TOP_RATIO),
-    behavior: 'smooth',
+    behavior: prefersReducedMotion() ? 'auto' : 'smooth',
   })
 }
 
@@ -805,7 +905,7 @@ function onRoomWrapDblClick(room: PocketRoom, event: MouseEvent) {
   if ((event.target as HTMLElement).closest('.room-temp-close'))
     return
   if (room.userId === selectedUserId.value)
-    scrollToBottom()
+    scrollToBottom(true)
 }
 
 /**
@@ -902,6 +1002,8 @@ watch(selectedUserId, () => {
   fanpaiOpen.value = false
   atBottom.value = true
   newCount.value = 0
+  // 在途的平滑回底作废：否则它会把新房间的列表按旧目标拽下去
+  cancelSmoothScroll()
   // 重置滚动基线：切房清空旧内容时浏览器钳制 scrollTop，会触发一次「向上」的
   // scroll 事件 —— 不是用户上滚，不能据此退钉
   lastSeenScrollTop = -1
@@ -1636,6 +1738,7 @@ function onRoomContextMenu(room: PocketRoom, event: MouseEvent) {
 // 页面切走（keep-alive 只停用不销毁）：右键菜单挂在 body 上，不关会盖住别的页面
 onDeactivated(() => {
   flushPendingScroll()
+  cancelSmoothScroll()
   resetCardState()
 })
 
@@ -2410,7 +2513,7 @@ watch([chatStatus, chatStatusText], () => {
                   class="new-msg-float"
                   :style="newMsgFloatStyle"
                   title="回到最新消息"
-                  @click="scrollToBottom"
+                  @click="scrollToBottom(true)"
                 >
                   <el-icon :size="12">
                     <ArrowRight />
