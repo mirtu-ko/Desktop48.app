@@ -45,7 +45,7 @@ import Tools from '@renderer/utils/tools'
 import { trackEvent } from '@renderer/utils/umami'
 import { useDebounceFn, useDocumentVisibility, useEventListener, useIntersectionObserver, useResizeObserver } from '@vueuse/core'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, h, nextTick, onDeactivated, ref, shallowRef, watch } from 'vue'
+import { computed, h, nextTick, onActivated, onDeactivated, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 /** 登录引导卡片的功能提要（与消息页共用 LoginGate，只换文案与主题色） */
@@ -660,6 +660,19 @@ watch(atBottom, (value) => {
 let lastSeenScrollTop = -1
 /** 翻历史中：抑制 length 监听的回底，改由 onLoadMore 显式保持视口 */
 let preservingScroll = false
+/**
+ * keep-alive 停用会把消息子树搬进离线容器：元素一脱离文档，浏览器就丢弃布局、把 scrollTop 归零
+ * （实测不派发 scroll 事件），切回来时视口停在最上面，而 atBottom / lastSeenScrollTop 还是切走前的值——
+ * 钉底开关与真实视口就此失联：下一次滚动事件会按旧基线把 atBottom 判成「用户上翻」，触顶补页再把
+ * 视口按插入增量往上顶，新消息从此只计进「N 条新消息」浮标，贴底即已读那条路也一起断掉。
+ * 停用前记下位置与贴底状态，激活后还原；还原期间压住可能派发的假滚动（见 evaluateListScroll）。
+ */
+let savedScrollTop = 0
+let savedAtBottom = true
+let restoringScroll = false
+/** 在途的平滑回底：帧回调句柄 + 令牌（取消靠令牌，避免旧帧回调写回 scrollTop） */
+let smoothRaf = 0
+let smoothToken = 0
 
 /** 上翻历史时收到的新消息数：浮标提示用，回底 / 切房清零 */
 const newCount = ref(0)
@@ -732,6 +745,11 @@ function evaluateListScroll() {
   // 离线 DOM（keep-alive 停用中）的布局属性全是 0，按它判定必然出错，直接跳过
   if (!el || !el.isConnected)
     return
+  // 还原在途：重新插回文档若补派「scrollTop 归零」的滚动事件，不能拿它退钉底、也不能触顶翻历史
+  if (restoringScroll) {
+    lastSeenScrollTop = el.scrollTop
+    return
+  }
   const prevSeen = lastSeenScrollTop
   lastSeenScrollTop = el.scrollTop
   const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48
@@ -750,7 +768,8 @@ function evaluateListScroll() {
     newCount.value = 0
   // 贴近顶部自动翻更早历史；加载中 / 已到头 / 上一次还在恢复视口时不触发。
   // 加载完视口按插入增量下移（scrollTop>0），用户再上滚才会继续翻，不会连环拉满
-  if (!preservingScroll && el.scrollTop < 60 && !loadingMore.value && !historyExhausted.value)
+  // 平滑回底在途时不翻历史：它的初帧还在顶部，会拉起一次补页把视口拽回旧位置
+  if (!preservingScroll && smoothRaf === 0 && el.scrollTop < 60 && !loadingMore.value && !historyExhausted.value)
     void onLoadMore()
 }
 
@@ -777,10 +796,6 @@ function scrollToBottom(smooth = false) {
 function prefersReducedMotion() {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
-
-/** 在途的平滑回底：帧回调句柄 + 令牌（取消靠令牌，避免旧帧回调写回 scrollTop） */
-let smoothRaf = 0
-let smoothToken = 0
 
 function cancelSmoothScroll() {
   smoothToken += 1
@@ -1092,9 +1107,18 @@ async function onLoadMore() {
     preservingScroll = false
   }
   await nextTick()
-  // 头部插入了 prevHeight → scrollHeight 的增量，视口按同样增量下移，肉眼位置不变
-  el.scrollTop = prevTop + (el.scrollHeight - prevHeight)
-  lastSeenScrollTop = el.scrollTop
+  // 加载期间用户点了浮标回底 / 平滑回底在途：不能再按「头部插入」把视口拽回旧位置，
+  // 否则动画会把它判成用户上滚而中止，回底半途而废
+  if (smoothRaf === 0) {
+    if (atBottom.value) {
+      scrollToBottom()
+    }
+    else {
+      // 头部插入了 prevHeight → scrollHeight 的增量，视口按同样增量下移，肉眼位置不变
+      el.scrollTop = prevTop + (el.scrollHeight - prevHeight)
+      lastSeenScrollTop = el.scrollTop
+    }
+  }
   // 本次上翻才发现到头才提示（此后 onListScroll 不再触发，天然只出一次）
   if (historyExhausted.value)
     ElMessage.info('没有更早的消息了')
@@ -1125,6 +1149,8 @@ async function fillLoadPage() {
     scrollToBottom()
     return
   }
+  if (smoothRaf !== 0)
+    return
   el.scrollTop = prevTop + (el.scrollHeight - prevHeight)
   lastSeenScrollTop = el.scrollTop
 }
@@ -1735,11 +1761,36 @@ function onRoomContextMenu(room: PocketRoom, event: MouseEvent) {
   openMenu(event, { kind: 'room', room })
 }
 
-// 页面切走（keep-alive 只停用不销毁）：右键菜单挂在 body 上，不关会盖住别的页面
+// 页面切走（keep-alive 只停用不销毁）：右键菜单挂在 body 上，不关会盖住别的页面。
+// 顺带记下滚动位置与贴底状态——子树已被搬进离线容器时读不到布局（isConnected 为 false），退回上次滚动基线
 onDeactivated(() => {
+  const el = listRef.value
+  savedAtBottom = atBottom.value
+  savedScrollTop = el && el.isConnected ? el.scrollTop : lastSeenScrollTop
   flushPendingScroll()
   cancelSmoothScroll()
   resetCardState()
+})
+
+/**
+ * 切回页面：还原滚动位置（贴底则重新钉底），压住还原期间可能派发的「scrollTop 归零」假滚动。
+ * 不做这一步的话，切回就丢掉视口：一回来停在最上面、钉底开关还停在旧值，新消息只计数不贴底。
+ */
+onActivated(async () => {
+  restoringScroll = true
+  try {
+    await nextTick()
+    const el = listRef.value
+    if (!el || !el.isConnected)
+      return
+    el.scrollTop = savedAtBottom ? el.scrollHeight : savedScrollTop
+    lastSeenScrollTop = el.scrollTop
+    if (savedAtBottom)
+      markBottomReached()
+  }
+  finally {
+    restoringScroll = false
+  }
 })
 
 /**
