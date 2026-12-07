@@ -1,10 +1,12 @@
 /**
- * 口袋48登录会话：短信验证码 / Token 粘贴两条登录链路、登录有效性校验与签到。
+ * 口袋48登录会话：短信验证码 / 密码 / 丝瓜账号 / Token 粘贴四条登录链路、登录有效性校验与签到。
  *
  * 登录链路（均为主进程直连 pocketapi.48.cn）：
  * 1. 短信验证码：v2 sms/send_sms 发送 → v2 login/app/app_login 换 token（实测成功）。
  *    服务端偶发返回 status 2001 反爬问答题（message 内嵌 JSON），需把题目透传给用户作答。
- * 2. Token 粘贴：user/info/reload 校验 token 并取回用户资料。
+ * 2. 密码：官方客户端 AES-128-ECB 加密后走 app_login（MOBILE_PWD）。
+ * 3. 丝瓜账号：OAuth 网页拿一次性 code → app_login（SG / loginSG.sgCode）。
+ * 4. Token 粘贴：user/info/reload 校验 token 并取回用户资料。
  *
  * 凭证读写与请求收窄全部在 pocket-auth-core.ts；本模块只负责登录流程编排。
  * 对外入口统一是 `./pocket-auth`（barrel），消费方不要直接引用本文件。
@@ -231,6 +233,36 @@ export async function loginByPassword(
     throw new Error(envelope.message || '手机号不存在或密码不正确')
   }
   return finalizeLogin(trimmedMobile, token, '86')
+}
+
+/**
+ * 丝瓜账号登录：code 由 OAuth 登录窗（sigua-login-window）捕获。
+ * 官方 App 用同一个 app_login 端点，loginType=SG，code 放在 loginSG.sgCode；
+ * 丝瓜账号本身没有手机号，落盘时 mobile 留空、area 仍记 '86'。
+ */
+export async function loginBySiguaCode(code: string): Promise<PocketAuthState> {
+  const trimmedCode = code.trim()
+  if (!trimmedCode)
+    throw new Error('丝瓜授权 code 为空，请重试')
+  debug('[pocket-auth] → 丝瓜账号登录：', JSON.stringify({ codeLength: trimmedCode.length }))
+  const envelope = await postPocket<{ token?: string }>(SMS_LOGIN_URL, {
+    loginType: 'SG',
+    loginSG: { sgCode: trimmedCode },
+    intelligenceToken: '',
+    deviceToken: '',
+  })
+  const token = envelope.content?.token
+  if (!isEnvelopeOk(envelope) || !token) {
+    debug('[pocket-auth] ✕ 丝瓜账号登录失败：', JSON.stringify({
+      status: envelope.status,
+      success: envelope.success,
+      message: envelope.message || null,
+      hasToken: !!token,
+      shownToUser: envelope.message || '丝瓜账号登录失败',
+    }))
+    throw new Error(envelope.message || '丝瓜账号登录失败')
+  }
+  return finalizeLogin('', token, '86')
 }
 
 /** Token 粘贴登录：user/info/reload 校验有效后落盘 */

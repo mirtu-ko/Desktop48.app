@@ -167,6 +167,8 @@ function createWindow(): void {
     webPreferences: {
       preload: fileURLToPath(new URL('../preload/index.mjs', import.meta.url)),
       sandbox: false,
+      // 纯中文应用：Chromium 默认按系统语言加载拼写词典并常驻渲染进程，关掉省一份词典与拼写检查开销
+      spellcheck: false,
     },
   })
   mainWindow = win

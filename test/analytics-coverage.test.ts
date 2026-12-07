@@ -7,7 +7,9 @@ import { describe, expect, it } from 'vitest'
 // 因此从源码文本里守——与 element-plus-components.test.ts 同一思路。
 
 function readSource(relativePath: string): string {
-  return readFileSync(fileURLToPath(new URL(relativePath, import.meta.url)), 'utf8')
+  // 换行统一成 LF：Windows 检出（core.autocrlf=true）会把源码换成 CRLF，
+  // 下面有多处守卫按 \n 直接匹配行尾，CRLF 下会静默失配
+  return readFileSync(fileURLToPath(new URL(relativePath, import.meta.url)), 'utf8').replace(/\r\n/g, '\n')
 }
 
 const INDEX_HTML = readSource('../src/renderer/index.html')

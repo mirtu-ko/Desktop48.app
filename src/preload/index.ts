@@ -174,6 +174,7 @@ const api = {
     invokeIpc('pocketLoginByCode', mobile, code, area),
   pocketLoginByPassword: (mobile: string, password: string) =>
     invokeIpc('pocketLoginByPassword', mobile, password),
+  pocketLoginBySigua: () => invokeIpc('pocketLoginBySigua'),
   pocketLoginByToken: (token: string, mobile?: string) =>
     invokeIpc('pocketLoginByToken', token, mobile),
   pocketGetAuthState: () => invokeIpc('pocketGetAuthState'),

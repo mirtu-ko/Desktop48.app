@@ -88,6 +88,13 @@ export async function loginByPassword(
   return state
 }
 
+/** 丝瓜账号登录：主进程打开官方 OAuth 窗口拿 code；失败/取消抛错给调用方 */
+export async function loginBySigua(): Promise<PocketAuthState> {
+  const state = await window.mainAPI.pocketLoginBySigua()
+  applyAuthState(state)
+  return state
+}
+
 /** Token 粘贴登录；失败抛错给调用方 */
 export async function loginByPastedToken(
   token: string,

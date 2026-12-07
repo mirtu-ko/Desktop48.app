@@ -34,6 +34,7 @@ export {
   getLinkedAccounts,
   loginByCode,
   loginByPassword,
+  loginBySiguaCode,
   loginByToken,
   sendSms,
   switchLinkedAccount,

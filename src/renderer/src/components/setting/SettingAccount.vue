@@ -48,6 +48,7 @@ const {
   smsForm,
   passwordForm,
   tokenForm,
+  siguaForm,
   smsSendable,
   smsLoginable,
   passwordLoginable,
@@ -57,6 +58,7 @@ const {
   sendCode,
   submitSmsLogin,
   submitPasswordLogin,
+  submitSiguaLogin,
   submitTokenLogin,
   confirmLogout,
   verifying,
@@ -421,6 +423,32 @@ function focusSmsMobile() {
               </div>
             </el-tab-pane>
             <el-tab-pane
+              label="丝瓜账号"
+              name="sigua"
+            >
+              <div class="login-form login-sigua">
+                <div class="login-sigua-copy">
+                  <p class="login-sigua-title">
+                    使用 SNH48 丝瓜账号登录
+                  </p>
+                  <p class="login-sigua-desc">
+                    点击下方按钮打开官方授权页，登录成功后会自动返回。账号密码只在官方页面中输入，本应用不会保存。
+                  </p>
+                </div>
+                <el-button
+                  type="primary"
+                  class="login-submit"
+                  :loading="siguaForm.loggingIn"
+                  @click="submitSiguaLogin"
+                >
+                  打开丝瓜登录
+                </el-button>
+                <p class="login-password-tip">
+                  授权 code 一次性使用，仅用于换取口袋 token。
+                </p>
+              </div>
+            </el-tab-pane>
+            <el-tab-pane
               label="Token 粘贴"
               name="token"
             >
@@ -747,6 +775,27 @@ function focusSmsMobile() {
   margin: -6px 0 0;
   font-size: 12px;
   line-height: 1.5;
+  color: var(--el-text-color-secondary);
+}
+
+.login-sigua-copy {
+  padding: 14px 16px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--brand-primary) 4%, transparent);
+}
+
+.login-sigua-title {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.login-sigua-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
   color: var(--el-text-color-secondary);
 }
 
