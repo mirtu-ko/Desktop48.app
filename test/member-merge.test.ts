@@ -367,3 +367,49 @@ describe('buildAdjuncts（兼任记录 = 本人档案 + 兼任队伍定位）', 
     }
   })
 })
+
+/**
+ * 勘误表（src/renderer/src/data/member-fixes.ts）：上游 starInfo 的 abbr / pinyin 有少量脏值，
+ * 合并时按 userId 覆盖；未登记的成员与解析不出 userId 的补充记录一律不受影响。
+ */
+describe('memberFixes（上游脏值勘误）', () => {
+  const tree: MemberTreeLike[] = [
+    {
+      groupName: 'SNH48',
+      groupId: 10,
+      children: [
+        {
+          teamName: 'TEAM SII',
+          children: [
+            // 谭思慧：abbr 写错（tsy），拼音本身是对的
+            { userId: 89653513, realName: '谭思慧', abbr: 'tsy', pinyin: 'tan sihui', status: 1 },
+            // 刘弋菡：整条串成了邓倩（abbr + pinyin 双错）
+            { userId: 614750, realName: '刘弋菡', abbr: 'dq', pinyin: 'Deng Qian', status: 2 },
+            // 未登记勘误：原样保留
+            { userId: 100, realName: '庚', abbr: 'geng', pinyin: 'geng xin', status: 1 },
+          ],
+        },
+      ],
+    },
+  ]
+
+  const merged = mergeMembers(tree, undefined)
+  const byName = new Map(merged.map(member => [member.realName, member]))
+
+  it('只纠 abbr 时保留原拼音', () => {
+    expect(byName.get('谭思慧')).toMatchObject({ abbr: 'tsh', pinyin: 'tan sihui' })
+  })
+
+  it('abbr 与 pinyin 同时纠错', () => {
+    expect(byName.get('刘弋菡')).toMatchObject({ abbr: 'lyh', pinyin: 'Liu YiHan' })
+  })
+
+  it('未登记的成员不动', () => {
+    expect(byName.get('庚')).toMatchObject({ abbr: 'geng', pinyin: 'geng xin' })
+  })
+
+  it('没有 userId 的官网独有记录不受影响（取不到勘误键）', () => {
+    const [supplement] = mergeMembers([], [{ sname: '辛', abbr: 'XX', pinyin: 'xin', gid: 'SNH48', status: '99' }])
+    expect(supplement).toMatchObject({ userId: undefined, abbr: 'XX', pinyin: 'xin' })
+  })
+})
