@@ -3,7 +3,7 @@ import type { MemberDetail } from '@renderer/utils/member-merge'
 import { Hide, Star, StarFilled, User, View } from '@element-plus/icons-vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { followStatus } from '@renderer/composables/use-pocket-follow'
-import { formatPinyin } from '@renderer/utils/member-text'
+import { pinyinLine } from '@renderer/utils/member-text'
 import { segments } from '@renderer/utils/text-highlight'
 import Tools from '@renderer/utils/tools'
 import { computed } from 'vue'
@@ -15,7 +15,7 @@ const props = defineProps<{
   index: number
   /** 紧凑档：头像与文案同步收小（网格列宽由父级决定） */
   compact?: boolean
-  /** 搜索关键词原文（组件内自行归一化）；用于姓名 / 昵称的命中高亮 */
+  /** 搜索关键词原文（组件内自行归一化）；用于姓名 / 拼音第二行的命中高亮 */
   keyword?: string
   blocked?: boolean
   followed?: boolean
@@ -39,8 +39,8 @@ const cardStyle = computed(() => {
   return style
 })
 
-/** 卡片第二行：姓名拼音（全小写的补词首大写，取自 formatPinyin）；缺拼音时回退拼音缩写 */
-const sub = computed(() => formatPinyin(props.member.pinyin) || props.member.abbr)
+/** 卡片第二行：姓名拼音；缺拼音时回退拼音缩写（与搜索共用 pinyinLine，见 member-text） */
+const sub = computed(() => pinyinLine(props.member))
 
 /** 总选前三名：皇冠走鎏金呼吸光，其余成员保持队色 */
 const topRank = computed(() => {
@@ -317,7 +317,7 @@ const subSegments = computed(() =>
   color: var(--el-text-color-primary);
 }
 
-/* 第二行：昵称 · 期数 */
+/* 第二行：姓名拼音（缺拼音时是拼音缩写） */
 .member-sub {
   width: 100%;
   font-size: 11px;

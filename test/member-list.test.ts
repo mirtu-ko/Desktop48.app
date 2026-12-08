@@ -35,6 +35,18 @@ describe('memberMatchesNormalized（姓名 / 昵称 / 拼音命中判定）', ()
     expect(memberMatches(member, 'wang')).toBe(false)
   })
 
+  it('拼音连写也能命中（拼音常被去掉空格输入，与回放筛选口径一致）', () => {
+    expect(memberMatches(member, 'zhangsan')).toBe(true)
+    expect(memberMatches(member, 'ZhAngSan')).toBe(true)
+  })
+
+  it('源数据双空格的影响被抹平：照着卡片上的文字一定搜得到', () => {
+    // 源值 "Bian  JiaNing"（双空格）在卡片上显示为 "Bian JiaNing"
+    const raw = makeMember({ realName: '卞佳宁', pinyin: 'Bian  JiaNing', abbr: 'bjn' })
+    expect(memberMatches(raw, 'bian jianing')).toBe(true)
+    expect(memberMatches(raw, 'bianjianing')).toBe(true)
+  })
+
   it('大小写不敏感（拼音缩写是小写字母，输入常是大写）', () => {
     expect(memberMatches(member, 'ZS')).toBe(true)
     expect(memberMatches(member, 'Zs')).toBe(true)

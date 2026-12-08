@@ -381,8 +381,8 @@ export function buildAdjuncts(
         realName: own?.realName || text(a.starName),
         nickname: own?.nickname || text(a.nickname),
         abbr: own?.abbr || text(a.abbr),
-        // 兼职档案自身没有 pinyin 字段，只能取本人档案
-        pinyin: own?.pinyin || '',
+        // 与 abbr 同构：本人档案优先，兼职档案的 pinyin 若未下发则由 text() 归一成空串
+        pinyin: own?.pinyin || text(a.pinyin),
         avatar: own?.avatar || Tools.sourceUrl(text(a.headImg)),
         sid: own?.sid || '',
         ranking: own?.ranking || '',

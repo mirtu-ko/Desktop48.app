@@ -1,4 +1,4 @@
-import { formatPinyin, normalizeWeiboUid, resolveMemberWeibo } from '@renderer/utils/member-text'
+import { formatPinyin, normalizeWeiboUid, pinyinLine, resolveMemberWeibo } from '@renderer/utils/member-text'
 import { describe, expect, it } from 'vitest'
 
 describe('formatPinyin（卡片第二行的姓名拼音）', () => {
@@ -28,6 +28,24 @@ describe('formatPinyin（卡片第二行的姓名拼音）', () => {
     expect(formatPinyin('-')).toBe('')
     expect(formatPinyin('—')).toBe('')
     expect(formatPinyin('陆婷玉')).toBe('')
+  })
+
+  it('全大写同样规整成词首大写（当前数据没有，防御脏值）', () => {
+    expect(formatPinyin('ZHANG YUGE')).toBe('Zhang Yuge')
+  })
+
+  it('幂等：搜索结果与展示文本共用的前提', () => {
+    for (const raw of ['zhang yuge', 'Ju JingYi', 'Bian  JiaNing', 'ZHANG YUGE', '-', ''])
+      expect(formatPinyin(formatPinyin(raw))).toBe(formatPinyin(raw))
+  })
+})
+
+describe('pinyinLine（卡片第二行 / 搜索共用的文本）', () => {
+  it('拼音优先，缺失回退缩写', () => {
+    expect(pinyinLine({ pinyin: 'zhang yuge', abbr: 'zyg' })).toBe('Zhang Yuge')
+    expect(pinyinLine({ pinyin: '', abbr: 'zyg' })).toBe('zyg')
+    expect(pinyinLine({ pinyin: '-', abbr: 'zyg' })).toBe('zyg')
+    expect(pinyinLine({ pinyin: '', abbr: '' })).toBe('')
   })
 })
 

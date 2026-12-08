@@ -2,6 +2,7 @@ import type { MemberDetail } from '@renderer/utils/member-merge'
 import type { SortKey } from '@renderer/utils/member-sort'
 import Constants from '@renderer/utils/constants'
 import { sortMembers } from '@renderer/utils/member-sort'
+import { pinyinLine } from '@renderer/utils/member-text'
 import Tools from '@renderer/utils/tools'
 
 /** 成员列表的命中判定 + 分区组织（纯函数）。分区内部排序见 utils/member-sort.ts */
@@ -27,16 +28,20 @@ const GROUP_LOGO_BY_KEY = new Map(
 
 /**
  * 命中判定：姓名 / 昵称 / 拼音（全拼与缩写）任一包含关键词即命中；成员 ID 只做隐藏检索条件。
+ * 拼音同时比对「带空格」与「去掉空格」两种形态：拼音常被连写输入（zhangyuge），
+ * 且过滤必须与卡片第二行的展示文本同源（pinyinLine），否则会出现照着卡片搜不到的情况。
  * 入参关键词需已过 normalizeKeyword（trim + 小写）——过滤循环里每条成员都重算一遍算是白做，
  * 归一化交给调用方做一次（见 composables/use-member-sections.ts）。
  */
 export function memberMatchesNormalized(member: MemberDetail, normalizedKw: string): boolean {
   if (!normalizedKw)
     return true
+  const pinyin = pinyinLine(member).toLowerCase()
+  const compactKw = normalizedKw.replace(/\s+/g, '')
   return (member.realName ? member.realName.toLowerCase().includes(normalizedKw) : false)
     || (member.nickname ? member.nickname.toLowerCase().includes(normalizedKw) : false)
     || (member.abbr ? member.abbr.toLowerCase().includes(normalizedKw) : false)
-    || (member.pinyin ? member.pinyin.toLowerCase().includes(normalizedKw) : false)
+    || (!!pinyin && (pinyin.includes(normalizedKw) || (!!compactKw && pinyin.replace(/\s+/g, '').includes(compactKw))))
     || (member.userId !== undefined && String(member.userId).includes(normalizedKw))
     || (member.sid ? member.sid.toLowerCase().includes(normalizedKw) : false)
 }
