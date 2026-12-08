@@ -38,23 +38,38 @@ export function floatBarHeight(windowWidth: number): number {
 }
 
 /**
- * 视频元数据未就绪时的兜底宽高比（多数个人直播为竖屏）；
- * 电台窗（liveType===2）无视频轨、永不上报 aspect，恒用此比例，建窗时按工作区比例算尺寸。
+ * 视频元数据未就绪时的兜底宽高比（多数个人直播为竖屏）。
+ * 电台窗（liveType===2）不走这里：它无视频轨、永不上报 aspect，用 FLOAT_RADIO_ASPECT。
  */
 export const FLOAT_DEFAULT_ASPECT = 9 / 16
 
 /** 公演直播与公演录播的初始宽高比（恒为横屏，避免首帧到达后再从竖屏跳变） */
 export const FLOAT_LANDSCAPE_ASPECT = 16 / 9
 
-/** 建窗初始宽高比：公演（source === 'open'）直接开 16:9 横屏窗，其余默认 9:16 兜底 */
-export function resolveInitialFloatAspect(source?: string): number {
+/**
+ * 电台窗（liveType===2）的初始宽高比。
+ * 9:16 是为了容纳一条竖屏画面，电台窗里却没有画面 —— 只有一张轮播封面加弹幕层，
+ * 窄长窗把弹幕挤在 300px 上下的一条里（弹幕字号取渲染区短边，竖屏窗的短边就是宽度）。
+ * 放到 7:10 后短边够到窗口态 14px 的字号上限，窗面积只多一两成。
+ */
+export const FLOAT_RADIO_ASPECT = 7 / 10
+
+/**
+ * 建窗初始宽高比：电台（liveType===2）取 7:10，公演（source === 'open'）直接开 16:9 横屏窗，
+ * 其余默认 9:16 兜底。电台优先于 source 判断：电台恒无画面，与来源无关。
+ */
+export function resolveInitialFloatAspect(source?: string, liveType?: number): number {
+  if (liveType === 2)
+    return FLOAT_RADIO_ASPECT
   return source === 'open' ? FLOAT_LANDSCAPE_ASPECT : FLOAT_DEFAULT_ASPECT
 }
 
 /**
  * 电台窗（liveType===2）的初始尺寸对普通播放窗的缩放。
  * 电台没有视频轨，窗口里只是一张轮播图 + 播放控制，按视频窗的尺寸开窗显得空得慌；
- * 缩到 80% 后仍高于最小尺寸，轮播图与控制条都还放得下。
+ * 缩到 80% 后仍明显小于视频窗，轮播图、控制条与弹幕都放得下。
+ * 与 FLOAT_RADIO_ASPECT 搭配时窗口高度与 9:16 的旧窗持平，只往右侧长一截，
+ * 屏幕纵向占用不变 —— 字号仍从（9:16 时的）10px 换到 12px。
  */
 export const FLOAT_RADIO_WINDOW_SCALE = 0.8
 

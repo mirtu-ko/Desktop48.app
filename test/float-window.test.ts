@@ -1,6 +1,6 @@
 import type { FloatFitState } from '../src/common/float-window'
 import { describe, expect, it } from 'vitest'
-import { computeInitialWindowSize, decideAutoFit, fitAspectInBox, FLOAT_BAR_HEIGHT, FLOAT_BAR_HEIGHT_MIN, FLOAT_CASCADE_STEP, FLOAT_DEFAULT_ASPECT, FLOAT_INITIAL_MIN_WIDTH_LANDSCAPE, FLOAT_LANDSCAPE_ASPECT, FLOAT_MIN_HEIGHT, FLOAT_MIN_WIDTH, FLOAT_RADIO_WINDOW_SCALE, floatBarHeight, initialFloatTopmost, isFloatTopmostPinned, nextFloatTopmost, resolveFloatTopmost, resolveFloatWindowPosition, resolveFloatWindowScale, resolveInitialFloatAspect } from '../src/common/float-window'
+import { computeInitialWindowSize, decideAutoFit, fitAspectInBox, FLOAT_BAR_HEIGHT, FLOAT_BAR_HEIGHT_MIN, FLOAT_CASCADE_STEP, FLOAT_DEFAULT_ASPECT, FLOAT_INITIAL_MIN_WIDTH_LANDSCAPE, FLOAT_LANDSCAPE_ASPECT, FLOAT_MIN_HEIGHT, FLOAT_MIN_WIDTH, FLOAT_RADIO_ASPECT, FLOAT_RADIO_WINDOW_SCALE, floatBarHeight, initialFloatTopmost, isFloatTopmostPinned, nextFloatTopmost, resolveFloatTopmost, resolveFloatWindowPosition, resolveFloatWindowScale, resolveInitialFloatAspect } from '../src/common/float-window'
 
 /** 基准工作区：1080p @100%，原点在屏幕左上（workArea 是 DIP，缩放已折算，故 4K@200% 等价） */
 const HD = { x: 0, y: 0, width: 1920, height: 1080 }
@@ -125,10 +125,10 @@ describe('resolveFloatWindowScale', () => {
   })
 })
 
-describe('computeInitialWindowSize（电台缩放）', () => {
-  /** 内容区高度 = 窗口高 - 该宽度对应的标题栏高 */
-  const videoHeight = (size: { w: number, h: number }) => size.h - floatBarHeight(size.w)
+/** 内容区高度 = 窗口高 - 该宽度对应的标题栏高 */
+const videoHeight = (size: { w: number, h: number }) => size.h - floatBarHeight(size.w)
 
+describe('computeInitialWindowSize（电台缩放）', () => {
   it('竖屏电台窗：内容区宽高都缩到 80%，宽高比不变', () => {
     const normal = computeInitialWindowSize(9 / 16, HD)
     const radio = computeInitialWindowSize(9 / 16, HD, resolveFloatWindowScale(2))
@@ -162,6 +162,17 @@ describe('computeInitialWindowSize（电台缩放）', () => {
 })
 
 describe('resolveInitialFloatAspect', () => {
+  it('电台（liveType===2）取 7:10，弹幕短边随之变宽', () => {
+    expect(resolveInitialFloatAspect('user', 2)).toBe(FLOAT_RADIO_ASPECT)
+    // 电台优先于 source：即便来源是 open（公演）也不横屏
+    expect(resolveInitialFloatAspect('open', 2)).toBe(FLOAT_RADIO_ASPECT)
+    const size = computeInitialWindowSize(FLOAT_RADIO_ASPECT, HD, resolveFloatWindowScale(2))
+    // 内容区宽高比即 7:10，总高含标题栏
+    expect(size.w / videoHeight(size)).toBeCloseTo(FLOAT_RADIO_ASPECT, 2)
+    // 比同缩放的 9:16 窗更宽：弹幕字号 = 短边（=宽度）× 0.033
+    expect(size.w).toBeGreaterThan(computeInitialWindowSize(9 / 16, HD, resolveFloatWindowScale(2)).w)
+  })
+
   it('公演直播与公演录播（source=open）建窗即采用 16:9 横屏比例', () => {
     const aspect = resolveInitialFloatAspect('open')
     expect(aspect).toBe(FLOAT_LANDSCAPE_ASPECT)
