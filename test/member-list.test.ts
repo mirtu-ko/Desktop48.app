@@ -1,7 +1,7 @@
 import type { MemberDetail } from '../src/renderer/src/utils/member-merge'
 import { describe, expect, it } from 'vitest'
 import Constants from '../src/renderer/src/utils/constants'
-import { buildSections, groupByTeam, memberCardKey, memberMatchesNormalized } from '../src/renderer/src/utils/member-list'
+import { buildSections, groupByTeam, memberCardKey, memberMatchesNormalized, memberOptionMatches } from '../src/renderer/src/utils/member-list'
 import { normalizeKeyword } from '../src/renderer/src/utils/text-highlight'
 import { makeMember, memberNames } from './fixtures/member'
 
@@ -148,5 +148,51 @@ describe('memberMatchesNormalized（隐藏的成员 ID 命中判定）', () => {
     expect(memberMatches(member, '105710')).toBe(true)
     expect(memberMatches(member, '105710358')).toBe(false)
     expect(memberMatches(member, '张')).toBe(true)
+  })
+})
+
+/**
+ * 回放页成员级联的检索（pages/Playbacks.vue 的 filter-method）：入参是 Element Plus 的级联 node，
+ * 显示文本在 text、原始成员字段在 data。断言重点是「上游脏值先过勘误表」——按修正后的缩写能搜到，
+ * 按脏值搜不到（否则同一个人的两种写法在页面上不一致）。
+ */
+describe('memberOptionMatches（级联检索：勘误表 + 连写拼音）', () => {
+  /** 级联节点：text 是显示名，data 是成员树叶子的 spread */
+  function node(text: string, data: { userId?: number | string, pinyin?: string, abbr?: string }) {
+    return { text, data }
+  }
+
+  it('按姓名命中，空关键词全通过', () => {
+    const tan = node('谭思慧', { userId: 89653513, pinyin: 'tan sihui', abbr: 'tsy' })
+    expect(memberOptionMatches(tan, '谭')).toBe(true)
+    expect(memberOptionMatches(tan, '  ')).toBe(true)
+    expect(memberOptionMatches(tan, '李')).toBe(false)
+  })
+
+  it('缩写走勘误表：tsh 命中，脏值 tsy 不再命中', () => {
+    const tan = node('谭思慧', { userId: 89653513, pinyin: 'tan sihui', abbr: 'tsy' })
+    expect(memberOptionMatches(tan, 'tsh')).toBe(true)
+    expect(memberOptionMatches(tan, 'tsy')).toBe(false)
+  })
+
+  it('拼音走勘误表：刘弋菡按 liuyihan 命中，按串错人的 dengqian 不命中', () => {
+    const liu = node('刘弋菡', { userId: 614750, pinyin: 'Deng Qian', abbr: 'dq' })
+    expect(memberOptionMatches(liu, 'liu yi han')).toBe(true)
+    expect(memberOptionMatches(liu, 'liuyihan')).toBe(true)
+    expect(memberOptionMatches(liu, 'dengqian')).toBe(false)
+  })
+
+  it('连写与带空格两种输入都能命中源数据连写的拼音', () => {
+    // 梁雲朝源数据 pinyin 为连写 liangyunzhao，勘误表补成 Liang YunZhao
+    const liang = node('梁雲朝', { userId: 184156252, pinyin: 'liangyunzhao', abbr: 'lyz' })
+    expect(memberOptionMatches(liang, 'liang yunzhao')).toBe(true)
+    expect(memberOptionMatches(liang, 'liangyunzhao')).toBe(true)
+  })
+
+  it('未登记勘误的成员按原数据判定，userId 是字符串也能取到勘误', () => {
+    const plain = node('庚', { userId: 999, pinyin: 'Geng Xin', abbr: 'gx' })
+    expect(memberOptionMatches(plain, 'gx')).toBe(true)
+    const strId = node('谭思慧', { userId: '89653513', pinyin: 'tan sihui', abbr: 'tsy' })
+    expect(memberOptionMatches(strId, 'tsh')).toBe(true)
   })
 })

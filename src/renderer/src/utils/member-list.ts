@@ -1,5 +1,6 @@
 import type { MemberDetail } from '@renderer/utils/member-merge'
 import type { SortKey } from '@renderer/utils/member-sort'
+import { MEMBER_FIXES } from '@renderer/data/member-fixes'
 import Constants from '@renderer/utils/constants'
 import { sortMembers } from '@renderer/utils/member-sort'
 import { pinyinLine } from '@renderer/utils/member-text'
@@ -44,6 +45,29 @@ export function memberMatchesNormalized(member: MemberDetail, normalizedKw: stri
     || (!!pinyin && (pinyin.includes(normalizedKw) || (!!compactKw && pinyin.replace(/\s+/g, '').includes(compactKw))))
     || (member.userId !== undefined && String(member.userId).includes(normalizedKw))
     || (member.sid ? member.sid.toLowerCase().includes(normalizedKw) : false)
+}
+
+/**
+ * 级联选项（成员树叶节点）的命中判定：姓名 / 拼音 / 缩写任一命中即可。
+ * 与 memberMatchesNormalized 同一套口径——先过勘误表（上游 abbr / pinyin 有脏值，见 data/member-fixes.ts），
+ * 拼音同时比对「带空格」与「连写」两种形态（`tan sihui` 与 `tansihui` 都能搜到）。
+ * node 形态对齐 Element Plus 级联的 filter-method 入参：显示文本在 text（或 label）、原始数据在 data。
+ */
+export function memberOptionMatches(
+  node: { label?: string, text?: string, data?: { userId?: number | string, pinyin?: string, abbr?: string } },
+  keyword: string,
+): boolean {
+  const label = node.text || node.label || ''
+  const searchText = keyword.trim().toLowerCase()
+  if (!searchText)
+    return true
+  const fix = MEMBER_FIXES[Number(node.data?.userId)]
+  const pinyin = (fix?.pinyin || node.data?.pinyin || '').replace(/\s+/g, '').toLowerCase()
+  const abbr = (fix?.abbr || node.data?.abbr || '').replace(/\s+/g, '').toLowerCase()
+  const compactKw = searchText.replace(/\s+/g, '')
+  return (!!label && label.toLowerCase().includes(searchText))
+    || (!!pinyin && (pinyin.includes(searchText) || (!!compactKw && pinyin.includes(compactKw))))
+    || (!!abbr && abbr.includes(searchText))
 }
 
 /** 按队伍分区：入参已按树的顺序排好，用 Map 保住首现顺序；徽章缺失时用分团 logo 兜底 */

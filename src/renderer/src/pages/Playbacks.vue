@@ -16,6 +16,7 @@ import EventBus from '@renderer/services/event-bus'
 import useFloatPlayersStore from '@renderer/stores/float-players'
 import { useMemberTreeStore } from '@renderer/stores/member-tree'
 import Constants from '@renderer/utils/constants'
+import { memberOptionMatches } from '@renderer/utils/member-list'
 import { ElMessage } from 'element-plus'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -123,18 +124,12 @@ const showSkeleton = computed(() => loading.value && playbackList.value.length =
 // 空态文案区分「真的没有回放」与「筛的这个人没有回放」
 const emptyText = computed(() => (activeQuickUserId.value ? '该成员暂无回放' : '暂无回放'))
 
-const whitespaceRegex = /\s+/g
-
+/**
+ * 成员级联的检索：命中判定抽到 utils/member-list.ts —— 与成员页同一套口径（先过勘误表，
+ * 拼音带空格与连写都能搜到），否则按修正后的缩写（如 tsh）反而搜不到人。
+ */
 function filterMethod(node: any, keyword: string) {
-  const label = node.text || node.label
-  const pinyin = node.data?.pinyin?.replace(whitespaceRegex, '') || ''
-  const abbr = node.data?.abbr?.replace(whitespaceRegex, '') || ''
-  const searchText = keyword.toLowerCase()
-  return (
-    (label && label.toLowerCase().includes(searchText))
-    || (pinyin && pinyin.toLowerCase().includes(searchText))
-    || (abbr && abbr.toLowerCase().includes(searchText))
-  )
+  return memberOptionMatches(node, keyword)
 }
 
 // 只刷新当前可见列表
