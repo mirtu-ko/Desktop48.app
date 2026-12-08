@@ -327,10 +327,10 @@ useEventListener(window, 'keydown', onKeydown)
     <!-- 左上角浮动分团切换：5 个分团 + 成员库 + 数据看板；双击当前 tab 刷新列表 -->
     <FloatingTabBar :tabs="MEMBER_TABS" :active="activeKey" @change="changeTab" @refresh="fetchMembers" />
 
-    <!-- 工具条：搜索 / 排序 / 密度 / 计数。放在滚动区之外，滚列表时不会把搜索框滚走；
-         数据看板不要这些控件，整条隐藏 -->
+    <!-- 工具条：搜索 / 排序 / 密度 / 计数。与 tab 栏、Dock 一样是浮层（不占流内横带），
+         胶囊挂 .frosted-surface（同一套玻璃 token）；数据看板不要这些控件，整条隐藏 -->
     <div v-if="!isStats" class="member-toolbar">
-      <label class="search-box" :class="{ 'is-focused': searchFocused }">
+      <label class="search-box frosted-surface" :class="{ 'is-focused': searchFocused }">
         <MediaIcon name="search" :size="14" />
         <input
           ref="searchInputRef"
@@ -354,7 +354,7 @@ useEventListener(window, 'keydown', onKeydown)
         </button>
       </label>
 
-      <div class="segmented">
+      <div class="segmented frosted-surface">
         <button
           v-for="option in SORT_OPTIONS"
           :key="option.key"
@@ -370,7 +370,7 @@ useEventListener(window, 'keydown', onKeydown)
 
       <!-- 密度切换：大卡在左。图标按「格子的多少与大小」取，别按名字取 ——
            EP 的 Menu 是四块大方块（大卡），Grid 是一片密集小格（紧凑） -->
-      <div class="segmented segmented--icon">
+      <div class="segmented segmented--icon frosted-surface">
         <button
           class="segmented__item"
           :class="{ 'is-active': !compact }"
@@ -534,23 +534,34 @@ useEventListener(window, 'keydown', onKeydown)
 <style scoped lang="scss">
 @use '../assets/css/fluid' as *;
 
-/* 页面骨架：全局 .page-root 只管定位 + 裁剪，这里构成纵向两段（常驻工具条 + 滚动区）；
- * 浮动 tab 栏仍是绝对定位，不参与这两段 */
+/* 页面骨架：与直播 / 公演 / 总选页同构 —— 全局 .page-root 负责定位与裁剪，里面只有
+ * 一个满高滚动区，tab 栏 / 工具条 / Dock 全是浮层。这里只算一处顶部预留：
+ * 浮层工具条压在滚动区上，内容得从它下面开始（tab 栏预留 + 胶囊高度 + 间距） */
 .page-root {
-  display: flex;
-  flex-direction: column;
+  /* 注意：自定义属性的值不经 Sass 求值，fluid() 必须走插值，否则这里会留下字面的 fluid(...) 而整条失效 */
+  --member-top-reserve: calc(var(--tabbar-offset-top) + #{fluid(30px, 34px)} + #{fluid(8px, 10px)});
 }
 
-/* ===== 工具条 ===== */
+/* ===== 工具条 =====
+ * 浮在滚动区上方，而不是占一条流内横带：否则页面顶部会多出一块只有工具条的空白区，
+ * 与其他页面「一整块画布 + 浮层」的结构不一致 */
 .member-toolbar {
-  flex: none;
+  position: absolute;
+  top: var(--tabbar-offset-top);
+  left: 0;
+  right: 0;
+  z-index: 5;
   display: flex;
   flex-wrap: wrap;
   gap: fluid(8px, 10px);
   align-items: center;
-  /* 顶部让开左上角浮动切换器（--tabbar-offset-top） */
-  margin-top: var(--tabbar-offset-top);
-  padding: 0 var(--space-page-x) fluid(8px, 10px);
+  padding: 0 var(--space-page-x);
+  /* 只有胶囊接收点击，条带上空出来的地方让给下面的卡片 */
+  pointer-events: none;
+
+  > * {
+    pointer-events: auto;
+  }
 }
 
 .search-box {
@@ -564,19 +575,16 @@ useEventListener(window, 'keydown', onKeydown)
   padding: 0 10px 0 12px;
   border-radius: var(--radius-pill);
   color: var(--el-text-color-placeholder);
-  background: var(--el-bg-color);
-  box-shadow: inset 0 0 0 1px var(--el-border-color-light);
   cursor: text;
-  transition:
-    box-shadow 0.2s ease,
-    background-color 0.2s ease;
+  transition: box-shadow 0.2s ease;
 
-  /* 聚焦反馈走自绘描边（全局已隐藏 outline） */
+  /* 聚焦反馈走自绘描边（全局已隐藏 outline）；玻璃的 --glass-lip 保留，否则胶囊会“瘪”下去 */
   &.is-focused {
     color: var(--brand-primary);
     box-shadow:
-      inset 0 0 0 1px rgba(var(--brand-rgb), 0.55),
-      0 0 0 3px rgba(var(--brand-rgb), 0.12);
+      inset 0 0 0 1.5px rgba(var(--brand-rgb), 0.55),
+      0 0 0 3px rgba(var(--brand-rgb), 0.12),
+      var(--glass-lip);
   }
 }
 
@@ -617,15 +625,13 @@ useEventListener(window, 'keydown', onKeydown)
   }
 }
 
-/* 分段控件：排序 / 密度共用 */
+/* 分段控件：排序 / 密度共用（底色与描边来自 .frosted-surface） */
 .segmented {
   flex: none;
   display: flex;
   gap: 2px;
   padding: 2px;
   border-radius: var(--radius-pill);
-  background: var(--el-bg-color);
-  box-shadow: inset 0 0 0 1px var(--el-border-color-light);
 
   &--icon .segmented__item {
     width: fluid(28px, 30px);
@@ -672,17 +678,11 @@ useEventListener(window, 'keydown', onKeydown)
   font-variant-numeric: tabular-nums;
 }
 
-/* ===== 滚动区 ===== */
-.scrollbar-wrapper {
-  flex: 1;
-  min-height: 0;
-  /* 全局 .scrollbar-wrapper 是 height:100%，在纵向 flex 里会溢出，改由 flex 决定高度 */
-  height: auto;
-}
-
+/* ===== 滚动区 =====
+ * 满高单层：全局 .scrollbar-wrapper 就是 height:100%，不再由 flex 分配高度 */
 .members-container {
-  /* 顶部留白由工具条承担，这里只留内容间距；底部留卡片悬停上浮与阴影 */
-  padding: fluid(4px, 6px) var(--space-page-x) fluid(6px, 8px);
+  /* 顶部让开浮层工具条（--member-top-reserve）；底部留卡片悬停上浮与阴影 */
+  padding: var(--member-top-reserve) var(--space-page-x) fluid(6px, 8px);
 }
 
 /* 数据看板：工具条整条隐藏后，顶部让位改由这里的 --page-pad 承担（已含浮动 tab 栏高度） */
@@ -691,7 +691,8 @@ useEventListener(window, 'keydown', onKeydown)
 }
 
 .members-skeleton {
-  padding: fluid(4px, 6px) var(--space-page-x) fluid(6px, 8px);
+  /* 与列表同一处顶部预留，骨架换成卡片时不跳版 */
+  padding: var(--member-top-reserve) var(--space-page-x) fluid(6px, 8px);
 
   /* 骨架与卡片同构（透明底、92px 圆头像、文案行居中），加载完成时不跳版 */
   :deep(.skeleton-card) {
