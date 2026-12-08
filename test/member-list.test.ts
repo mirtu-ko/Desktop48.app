@@ -18,14 +18,21 @@ function teamG(realName: string, extra: Partial<Parameters<typeof makeMember>[0]
   return makeMember({ realName, groupId: 12, groupName: 'GNZ48', teamName: 'TEAM G', teamBadge: '/badge/g.png', teamColor: 'ABCA14', ...extra })
 }
 
-describe('memberMatchesNormalized（姓名 / 昵称 / 拼音缩写命中判定）', () => {
-  const member = makeMember({ realName: '张三', nickname: '小张', abbr: 'zs' })
+describe('memberMatchesNormalized（姓名 / 昵称 / 拼音命中判定）', () => {
+  const member = makeMember({ realName: '张三', nickname: '小张', abbr: 'zs', pinyin: 'Zhang San' })
 
-  it('三个字段任一包含关键词即命中', () => {
+  it('任一字段包含关键词即命中', () => {
     expect(memberMatches(member, '张')).toBe(true)
     expect(memberMatches(member, '小张')).toBe(true)
     expect(memberMatches(member, 'zs')).toBe(true)
     expect(memberMatches(member, '李')).toBe(false)
+  })
+
+  it('姓名拼音也参与命中（卡片第二行显示的就是它）', () => {
+    expect(memberMatches(member, 'zhang')).toBe(true)
+    expect(memberMatches(member, 'san')).toBe(true)
+    expect(memberMatches(member, 'ZHANG S')).toBe(true)
+    expect(memberMatches(member, 'wang')).toBe(false)
   })
 
   it('大小写不敏感（拼音缩写是小写字母，输入常是大写）', () => {

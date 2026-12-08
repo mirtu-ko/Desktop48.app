@@ -3,6 +3,7 @@ import type { MemberDetail } from '@renderer/utils/member-merge'
 import { Hide, Star, StarFilled, User, View } from '@element-plus/icons-vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { followStatus } from '@renderer/composables/use-pocket-follow'
+import { formatPinyin } from '@renderer/utils/member-text'
 import { segments } from '@renderer/utils/text-highlight'
 import Tools from '@renderer/utils/tools'
 import { computed } from 'vue'
@@ -38,10 +39,8 @@ const cardStyle = computed(() => {
   return style
 })
 
-/** 卡片第二行：昵称 + 期数（都为空的成员不渲染这一行） */
-const sub = computed(() =>
-  [props.member.nickname, props.member.periodName].filter(Boolean).join(' · '),
-)
+/** 卡片第二行：姓名拼音（全小写的补词首大写，取自 formatPinyin）；缺拼音时回退拼音缩写 */
+const sub = computed(() => formatPinyin(props.member.pinyin) || props.member.abbr)
 
 /** 总选前三名：皇冠走鎏金呼吸光，其余成员保持队色 */
 const topRank = computed(() => {

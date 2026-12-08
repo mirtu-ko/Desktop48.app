@@ -31,6 +31,10 @@ export interface MemberDetail {
   nickname: string
   /** 姓名拼音缩写（如 zyg） */
   abbr: string
+  /**
+   * 姓名拼音原始值（源数据大小写 / 分词并不统一，展示前过 formatPinyin）；缺失时卡片回退 abbr
+   */
+  pinyin: string
   /** 已归一化（相对路径 → source.48.cn） */
   avatar: string
   groupId?: number | string
@@ -203,6 +207,7 @@ function buildMember(
     realName: text(member.realName) || text(extra.sname),
     nickname: text(member.nickname) || text(extra.nickname),
     abbr: text(member.abbr) || text(extra.abbr),
+    pinyin: text(member.pinyin) || text(extra.pinyin),
     avatar: Tools.sourceUrl(text(member.avatar)) || (sid ? `${SNH48_AVATAR_PREFIX}${sid}.jpg` : ''),
     groupId,
     groupName: row?.groupName || groupNames.get(String(groupId)) || text(extra.gname),
@@ -376,6 +381,8 @@ export function buildAdjuncts(
         realName: own?.realName || text(a.starName),
         nickname: own?.nickname || text(a.nickname),
         abbr: own?.abbr || text(a.abbr),
+        // 兼职档案自身没有 pinyin 字段，只能取本人档案
+        pinyin: own?.pinyin || '',
         avatar: own?.avatar || Tools.sourceUrl(text(a.headImg)),
         sid: own?.sid || '',
         ranking: own?.ranking || '',

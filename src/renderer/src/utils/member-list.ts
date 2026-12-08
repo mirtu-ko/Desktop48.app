@@ -26,7 +26,7 @@ const GROUP_LOGO_BY_KEY = new Map(
 )
 
 /**
- * 命中判定：姓名 / 昵称 / 拼音缩写任一包含关键词即命中；成员 ID 只做隐藏检索条件。
+ * 命中判定：姓名 / 昵称 / 拼音（全拼与缩写）任一包含关键词即命中；成员 ID 只做隐藏检索条件。
  * 入参关键词需已过 normalizeKeyword（trim + 小写）——过滤循环里每条成员都重算一遍算是白做，
  * 归一化交给调用方做一次（见 composables/use-member-sections.ts）。
  */
@@ -36,6 +36,7 @@ export function memberMatchesNormalized(member: MemberDetail, normalizedKw: stri
   return (member.realName ? member.realName.toLowerCase().includes(normalizedKw) : false)
     || (member.nickname ? member.nickname.toLowerCase().includes(normalizedKw) : false)
     || (member.abbr ? member.abbr.toLowerCase().includes(normalizedKw) : false)
+    || (member.pinyin ? member.pinyin.toLowerCase().includes(normalizedKw) : false)
     || (member.userId !== undefined && String(member.userId).includes(normalizedKw))
     || (member.sid ? member.sid.toLowerCase().includes(normalizedKw) : false)
 }

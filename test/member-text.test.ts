@@ -1,5 +1,35 @@
-import { normalizeWeiboUid, resolveMemberWeibo } from '@renderer/utils/member-text'
+import { formatPinyin, normalizeWeiboUid, resolveMemberWeibo } from '@renderer/utils/member-text'
 import { describe, expect, it } from 'vitest'
+
+describe('formatPinyin（卡片第二行的姓名拼音）', () => {
+  it('整串全小写的补词首大写', () => {
+    expect(formatPinyin('zhang yuge')).toBe('Zhang Yuge')
+    expect(formatPinyin('chen guanhui')).toBe('Chen Guanhui')
+    expect(formatPinyin('wang zi')).toBe('Wang Zi')
+  })
+
+  it('已带大写的原样保留，不压平驼峰', () => {
+    expect(formatPinyin('Ju JingYi')).toBe('Ju JingYi')
+    expect(formatPinyin('Zhang Yuge')).toBe('Zhang Yuge')
+  })
+
+  it('只收空白、不改大小写（源数据里有 11 条双空格 / 首尾空格）', () => {
+    expect(formatPinyin('Bian  JiaNing')).toBe('Bian JiaNing')
+    expect(formatPinyin(' Cheng Yi ')).toBe('Cheng Yi')
+  })
+
+  it('空值一律返回空串，交由调用方回退 abbr', () => {
+    expect(formatPinyin(undefined)).toBe('')
+    expect(formatPinyin('')).toBe('')
+    expect(formatPinyin('   ')).toBe('')
+  })
+
+  it('不含拉丁字母的值当脏数据丢弃（样本里有 "-" 占位与误填中文的团体条目）', () => {
+    expect(formatPinyin('-')).toBe('')
+    expect(formatPinyin('—')).toBe('')
+    expect(formatPinyin('陆婷玉')).toBe('')
+  })
+})
 
 describe('normalizeWeiboUid', () => {
   it('保留非 0 开头的纯数字 uid', () => {
