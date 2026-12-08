@@ -71,6 +71,7 @@ mpegts 解析 FLV → MSE → <video> oncanplay → 解除 loading
 - **断流与静默故障**：
   - 主播连麦换签名时旧流结束不触发 mpegts `ERROR`（也不能用 `LOADING_COMPLETE`，worker 模式下会被丢弃），统一由媒体元素 `onended` 按网络错上抛进 `retry.schedule()`，并在 `oncanplay` 清零连续失败计数。
   - `main/stream-idle-guard.ts` 监控 `ffmpeg.stdout`，10s 无数据即结束响应（未发头回 `504`，已发头空结束触发 `ended`），把本机断网/推流静默挂死转入既有重试链。
+  - **播放期冻结守卫**（`use-live-player.ts`）：`stream-idle-guard` 只认「零字节」，数据以低于码率的速率细水长流时画面冻在最后一帧且无人报错。渲染层 canplay 后每 1s 采样播放位置（`readPlaybackProgress`），从位置最后一次前进的那一拍起连续 6s 不推进（`isPlaybackStarving`，判据是 `currentTime` 而非 `readyState`/前向缓冲——追帧与 seek 会让缓冲假性见底但位置仍在动）即按网络错误上抛进 `retry.schedule()`；6s 在正常抖动区间之上、10s 零字节守卫之下，先接管「变慢」类故障。起播超时仍归 15s stall 看门狗（守卫只在 canplay 后武装，慢起播不抢重试预算）；上报后守卫即自停，重建/销毁随实例自动注销。
   - 所有失败出口收敛至 `loadFailureKind`（`stream | detail | offline`）与 `markLoadFailed()`，离线直接短路详情与列表请求，`online` 事件自动触发 `retryAfterStall()`；`request()` 对随机 `{status:1017}` 与网络异常默认重试 3 次，业务结论不重试。
 - **下播结束态 vs 下架删除**：
   - `enterLiveEnded`（下播结束卡，不关窗）的入口：`CLOSELIVE` 推送、详情/换流（`handleLiveRestream`）判 `review=true` / VOD 地址 /「回放生成中」、重试耗尽后列表复核已无本场（仅 user 源）。进入后停流停计时停弹幕、广播 `live-unavailable` 刷新列表，并拉 `POST live/api/v1/live/result` 展示复盘（必须带登录 token，`liveTime`/`totalMoney`/`liveId` 按字符串宽松解析；拉不到降级简版卡）。
