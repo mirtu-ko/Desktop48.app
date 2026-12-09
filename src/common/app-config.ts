@@ -12,6 +12,9 @@ export type TrayOnClose = 'on' | 'off'
 /** 独立播放窗置顶策略：always = 始终置顶；playing = 仅播放时置顶；never = 从不置顶 */
 export type FloatTopmost = 'always' | 'playing' | 'never'
 
+/** 房间消息字号档位：紧凑 / 标准 / 大（房间聊天流与私信共用一套） */
+export type MessageFontSize = 'compact' | 'normal' | 'large'
+
 /**
  * 每个配置键的生效值类型。
  * 用映射类型而不是 `Record<ConfigKey, string>`：`getConfig('danmakuPlacement')` 直接拿到
@@ -23,6 +26,7 @@ export interface AppConfigTypes {
   danmakuPlacement: DanmakuPlacement
   trayOnClose: TrayOnClose
   floatTopmost: FloatTopmost
+  messageFontSize: MessageFontSize
 }
 
 /** 配置生效值类型：init() 补齐默认值后读取不会缺键 */
@@ -43,6 +47,8 @@ export const CONFIG_DEFAULTS: AppConfig = {
   trayOnClose: 'on',
   /** 独立播放窗置顶策略：默认沿用「播放中置顶、暂停让出层级」 */
   floatTopmost: 'playing',
+  /** 房间消息字号：标准档 = 与重构前硬编码的 13px 完全一致 */
+  messageFontSize: 'normal',
 }
 
 /** 枚举型配置的合法取值：载入与写入两侧共用，拦住脏值落盘 */
@@ -50,6 +56,22 @@ export const CONFIG_ENUMS: Partial<Record<ConfigKey, readonly string[]>> = {
   danmakuPlacement: ['video', 'left'],
   trayOnClose: ['on', 'off'],
   floatTopmost: ['always', 'playing', 'never'],
+  messageFontSize: ['compact', 'normal', 'large'],
+}
+
+/**
+ * 消息字号档位的展示表：设置页分段控件与 CSS 变量注入都读这一份，
+ * 避免 UI 上的「大」和实际 px 各自漂移。px 是正文基准，其余刻度在 app.scss 里从它派生。
+ */
+export const MESSAGE_FONT_TIERS: readonly { value: MessageFontSize, label: string, px: number }[] = [
+  { value: 'compact', label: '紧凑', px: 12 },
+  { value: 'normal', label: '标准', px: 13 },
+  { value: 'large', label: '大', px: 15 },
+]
+
+/** 档位 → 正文字号（px）。旧库 / 手改配置里的未知取值按标准档 */
+export function messageFontPx(value: unknown): number {
+  return MESSAGE_FONT_TIERS.find(tier => tier.value === value)?.px ?? 13
 }
 
 /** 取值收窄：跨 IPC 传来的裸字符串与旧配置都靠它兜住 */

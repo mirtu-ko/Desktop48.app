@@ -13,6 +13,7 @@ export function makeMember(overrides: Partial<MemberDetail> & { realName: string
     adjunctId: undefined,
     nickname: '',
     abbr: '',
+    pinyin: '',
     avatar: '',
     groupName: '',
     teamName: '',

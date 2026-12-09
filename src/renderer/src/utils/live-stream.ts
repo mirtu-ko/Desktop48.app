@@ -84,6 +84,53 @@ export function nextRetryAttempt(current: number, maxRetries: number): number | 
   return current < maxRetries ? current + 1 : null
 }
 
+/**
+ * 播放饥饿采样：结构匹配媒体元素，单测用普通对象即可构造，不依赖 DOM 类型。
+ */
+export interface PlaybackProgressSample {
+  paused: boolean
+  ended: boolean
+  currentTime: number
+  /** 最后一段已缓冲区间的结束时刻；无缓冲时为 0 */
+  bufferedEnd: number
+}
+
+/** 两次采样之间 currentTime 差小于该值即视为「画面没动」（1s 采样周期的 5%） */
+export const PLAYBACK_FROZEN_EPSILON_SECONDS = 0.05
+
+/** 从媒体元素读取饥饿判定所需的采样（纯读取，无副作用） */
+export function readPlaybackProgress(media: {
+  paused: boolean
+  ended: boolean
+  currentTime: number
+  buffered: { length: number, end: (index: number) => number }
+}): PlaybackProgressSample {
+  const { buffered } = media
+  return {
+    paused: media.paused,
+    ended: media.ended,
+    currentTime: media.currentTime,
+    bufferedEnd: buffered.length > 0 ? buffered.end(buffered.length - 1) : 0,
+  }
+}
+
+/**
+ * 两次采样之间是否处于「该播却没播」的饥饿态。
+ *
+ * 判据只用 currentTime 是否前进：readyState / 前向缓冲都不稳（追帧与 seek 会让缓冲
+ * 短暂见底但位置仍在动）；反过来位置冻住时无论成因是供给断还是解码卡死，都只能重建。
+ * 冻结即上报，具体成因交调用方日志。
+ */
+export function isPlaybackStarving(
+  previous: PlaybackProgressSample,
+  next: PlaybackProgressSample,
+): boolean {
+  // 用户暂停 / 已 ended / 尚未起播（起播由播放器组件的 15s 看门狗负责）都不算饥饿
+  if (next.paused || next.ended || next.currentTime <= 0)
+    return false
+  return Math.abs(next.currentTime - previous.currentTime) < PLAYBACK_FROZEN_EPSILON_SECONDS
+}
+
 /** 加载失败的来源：流本身 / 首次详情 / 本地网络断开 */
 export type LoadFailureKind = 'stream' | 'detail' | 'offline'
 

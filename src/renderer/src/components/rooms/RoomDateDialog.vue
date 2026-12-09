@@ -489,7 +489,7 @@ watch(
 }
 
 .date-nick {
-  font-size: 12px;
+  font-size: var(--msg-font-sm);
   font-weight: 600;
   color: var(--el-text-color-primary);
 
@@ -503,7 +503,7 @@ watch(
   height: 17px;
   padding: 0 6px;
   border-radius: var(--radius-pill);
-  font-size: 10px;
+  font-size: var(--msg-font-2xs);
   font-weight: 600;
   line-height: 17px;
   color: color-mix(in srgb, var(--color-rooms) 72%, #000);
@@ -512,7 +512,7 @@ watch(
 
 .date-time {
   margin-left: auto;
-  font-size: 11px;
+  font-size: var(--msg-font-xs);
   color: var(--el-text-color-placeholder);
   font-variant-numeric: tabular-nums;
 }
@@ -521,7 +521,7 @@ watch(
   margin: 0 0 4px;
   padding: 4px 7px;
   border-radius: var(--radius-sm);
-  font-size: 11px;
+  font-size: var(--msg-font-xs);
   line-height: 1.5;
   color: var(--el-text-color-secondary);
   background: var(--el-fill-color-light);
@@ -530,7 +530,7 @@ watch(
 
 .date-text {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--msg-font-sm);
   line-height: 1.65;
   color: var(--el-text-color-regular);
   white-space: pre-wrap;

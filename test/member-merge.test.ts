@@ -22,6 +22,7 @@ describe('mergeMembers（两数据源合并的纯函数）', () => {
               userId: 1,
               realName: '甲',
               nickname: '甲甲',
+              pinyin: 'Jia Jia',
               avatar: 'https://www.snh48.com/images/member/zp_10001.jpg',
               teamColor: '90CCEA',
               status: 1,
@@ -97,7 +98,7 @@ describe('mergeMembers（两数据源合并的纯函数）', () => {
       pname: 'SNH48 一期生',
     },
     // 头像 sid 才配得上（pocket_id 为 0）
-    { sid: '20030', sname: '乙', pocket_id: '0', gid: '20', status: '99', ranking: '0' },
+    { sid: '20030', sname: '乙', pocket_id: '0', gid: '20', status: '99', ranking: '0', pinyin: 'yi' },
     // 同名成员之一：分团就能对上（gid 30 → groupId 12）
     { sid: '30018', sname: '丙', pocket_id: '0', gid: '30', status: '99', ranking: '3', pname: 'GNZ48 五期生' },
     // 同名成员之二：gid 映射不出分团，只能靠头像 sid 40018 认领
@@ -125,6 +126,8 @@ describe('mergeMembers（两数据源合并的纯函数）', () => {
     expect(first.userId).toBe(1)
     expect(first.sid).toBe('10001')
     expect(first.nickname).toBe('甲甲')
+    // pinyin：starInfo 优先，官网记录只补空位
+    expect(first.pinyin).toBe('Jia Jia')
     expect(first.teamName).toBe('TEAM SII')
     expect(first.teamBadge).toBe('https://source.48.cn/backstage/sii.png')
     expect(first.teamColor).toBe('90CCEA')
@@ -137,6 +140,11 @@ describe('mergeMembers（两数据源合并的纯函数）', () => {
     expect(first.height).toBe('170')
     // starInfo 里生日为空 → 回退官网 birth_day
     expect(first.birthday).toBe('05.11')
+  })
+
+  it('pinyin 回退链：树里没有时取官网，两边都没有就是空串（卡片第二行回退 abbr）', () => {
+    expect(byName('乙')[0].pinyin).toBe('yi')
+    expect(byName('丙')[0].pinyin).toBe('')
   })
 
   it('接口用 \'0\' 表示「无」时归一化为空串（卡片不画皇冠）', () => {
@@ -229,6 +237,7 @@ describe('buildAdjuncts（兼任记录 = 本人档案 + 兼任队伍定位）', 
               userId: 1,
               realName: '甲',
               nickname: '甲甲',
+              pinyin: 'Jia Jia',
               avatar: 'https://www.snh48.com/images/member/zp_10001.jpg',
               teamColor: '90CCEA',
               status: 1,
@@ -356,5 +365,51 @@ describe('buildAdjuncts（兼任记录 = 本人档案 + 兼任队伍定位）', 
       ])
       expect(member.avatar).toBe(expected)
     }
+  })
+})
+
+/**
+ * 勘误表（src/renderer/src/data/member-fixes.ts）：上游 starInfo 的 abbr / pinyin 有少量脏值，
+ * 合并时按 userId 覆盖；未登记的成员与解析不出 userId 的补充记录一律不受影响。
+ */
+describe('memberFixes（上游脏值勘误）', () => {
+  const tree: MemberTreeLike[] = [
+    {
+      groupName: 'SNH48',
+      groupId: 10,
+      children: [
+        {
+          teamName: 'TEAM SII',
+          children: [
+            // 谭思慧：abbr 写错（tsy），拼音本身是对的
+            { userId: 89653513, realName: '谭思慧', abbr: 'tsy', pinyin: 'tan sihui', status: 1 },
+            // 刘弋菡：整条串成了邓倩（abbr + pinyin 双错）
+            { userId: 614750, realName: '刘弋菡', abbr: 'dq', pinyin: 'Deng Qian', status: 2 },
+            // 未登记勘误：原样保留
+            { userId: 100, realName: '庚', abbr: 'geng', pinyin: 'geng xin', status: 1 },
+          ],
+        },
+      ],
+    },
+  ]
+
+  const merged = mergeMembers(tree, undefined)
+  const byName = new Map(merged.map(member => [member.realName, member]))
+
+  it('只纠 abbr 时保留原拼音', () => {
+    expect(byName.get('谭思慧')).toMatchObject({ abbr: 'tsh', pinyin: 'tan sihui' })
+  })
+
+  it('abbr 与 pinyin 同时纠错', () => {
+    expect(byName.get('刘弋菡')).toMatchObject({ abbr: 'lyh', pinyin: 'Liu YiHan' })
+  })
+
+  it('未登记的成员不动', () => {
+    expect(byName.get('庚')).toMatchObject({ abbr: 'geng', pinyin: 'geng xin' })
+  })
+
+  it('没有 userId 的官网独有记录不受影响（取不到勘误键）', () => {
+    const [supplement] = mergeMembers([], [{ sname: '辛', abbr: 'XX', pinyin: 'xin', gid: 'SNH48', status: '99' }])
+    expect(supplement).toMatchObject({ userId: undefined, abbr: 'XX', pinyin: 'xin' })
   })
 })

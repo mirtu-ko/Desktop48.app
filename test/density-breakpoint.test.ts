@@ -25,6 +25,9 @@ const WIDTH_BREAKPOINTS = [
   'pages/Lives.vue:680px',
   'pages/Lives.vue:760px',
   'pages/Messages.vue:620px',
+  // Rooms.vue 这两档是 @container 查询，量的是聊天列宽而不是窗口宽：620 收起按钮文字、520 再收精华条
+  'pages/Rooms.vue:520px',
+  'pages/Rooms.vue:620px',
   'pages/Rooms.vue:960px',
   'pages/Setting.vue:1000px',
 ]

@@ -1,7 +1,9 @@
 import type { MemberDetail } from '@renderer/utils/member-merge'
 import type { SortKey } from '@renderer/utils/member-sort'
+import { MEMBER_FIXES } from '@renderer/data/member-fixes'
 import Constants from '@renderer/utils/constants'
 import { sortMembers } from '@renderer/utils/member-sort'
+import { pinyinLine } from '@renderer/utils/member-text'
 import Tools from '@renderer/utils/tools'
 
 /** 成员列表的命中判定 + 分区组织（纯函数）。分区内部排序见 utils/member-sort.ts */
@@ -26,18 +28,46 @@ const GROUP_LOGO_BY_KEY = new Map(
 )
 
 /**
- * 命中判定：姓名 / 昵称 / 拼音缩写任一包含关键词即命中；成员 ID 只做隐藏检索条件。
+ * 命中判定：姓名 / 昵称 / 拼音（全拼与缩写）任一包含关键词即命中；成员 ID 只做隐藏检索条件。
+ * 拼音同时比对「带空格」与「去掉空格」两种形态：拼音常被连写输入（zhangyuge），
+ * 且过滤必须与卡片第二行的展示文本同源（pinyinLine），否则会出现照着卡片搜不到的情况。
  * 入参关键词需已过 normalizeKeyword（trim + 小写）——过滤循环里每条成员都重算一遍算是白做，
  * 归一化交给调用方做一次（见 composables/use-member-sections.ts）。
  */
 export function memberMatchesNormalized(member: MemberDetail, normalizedKw: string): boolean {
   if (!normalizedKw)
     return true
+  const pinyin = pinyinLine(member).toLowerCase()
+  const compactKw = normalizedKw.replace(/\s+/g, '')
   return (member.realName ? member.realName.toLowerCase().includes(normalizedKw) : false)
     || (member.nickname ? member.nickname.toLowerCase().includes(normalizedKw) : false)
     || (member.abbr ? member.abbr.toLowerCase().includes(normalizedKw) : false)
+    || (!!pinyin && (pinyin.includes(normalizedKw) || (!!compactKw && pinyin.replace(/\s+/g, '').includes(compactKw))))
     || (member.userId !== undefined && String(member.userId).includes(normalizedKw))
     || (member.sid ? member.sid.toLowerCase().includes(normalizedKw) : false)
+}
+
+/**
+ * 级联选项（成员树叶节点）的命中判定：姓名 / 拼音 / 缩写任一命中即可。
+ * 与 memberMatchesNormalized 同一套口径——先过勘误表（上游 abbr / pinyin 有脏值，见 data/member-fixes.ts），
+ * 拼音同时比对「带空格」与「连写」两种形态（`tan sihui` 与 `tansihui` 都能搜到）。
+ * node 形态对齐 Element Plus 级联的 filter-method 入参：显示文本在 text（或 label）、原始数据在 data。
+ */
+export function memberOptionMatches(
+  node: { label?: string, text?: string, data?: { userId?: number | string, pinyin?: string, abbr?: string } },
+  keyword: string,
+): boolean {
+  const label = node.text || node.label || ''
+  const searchText = keyword.trim().toLowerCase()
+  if (!searchText)
+    return true
+  const fix = MEMBER_FIXES[Number(node.data?.userId)]
+  const pinyin = (fix?.pinyin || node.data?.pinyin || '').replace(/\s+/g, '').toLowerCase()
+  const abbr = (fix?.abbr || node.data?.abbr || '').replace(/\s+/g, '').toLowerCase()
+  const compactKw = searchText.replace(/\s+/g, '')
+  return (!!label && label.toLowerCase().includes(searchText))
+    || (!!pinyin && (pinyin.includes(searchText) || (!!compactKw && pinyin.includes(compactKw))))
+    || (!!abbr && abbr.includes(searchText))
 }
 
 /** 按队伍分区：入参已按树的顺序排好，用 Map 保住首现顺序；徽章缺失时用分团 logo 兜底 */

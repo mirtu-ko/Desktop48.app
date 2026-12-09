@@ -2,9 +2,11 @@
 // 口袋「房间」页：左栏关注成员房间列表，右栏房间消息流（成员在房间频道的留言，非直播间弹幕）。
 // 本页只做展示与交互：链路与接口见 docs/room-message-pipeline.md，编排见 composables/use-pocket-rooms.ts。
 
+import type { MessageFontSize } from '@common/app-config'
 import type { PocketRoom } from '@renderer/composables/use-pocket-rooms'
 import type { PocketRoomCopyKey, PocketRoomMessageKind, PocketRoomMessageView } from '@renderer/utils/pocket-room-message'
 import type { Component, ComponentPublicInstance } from 'vue'
+import { MESSAGE_FONT_TIERS } from '@common/app-config'
 import { pocketAccountKey } from '@common/pocket-accounts'
 import { ArrowRight, Calendar, ChatDotRound, Check, Delete, DocumentCopy, Lock, Microphone, Picture, Refresh, StarFilled, VideoCamera } from '@element-plus/icons-vue'
 import FanpaiComposer from '@renderer/components/rooms/FanpaiComposer.vue'
@@ -31,6 +33,7 @@ import { useUnreadSeenGuard } from '@renderer/composables/use-unread-seen'
 import { useMemberDirectoryStore } from '@renderer/stores/member-directory'
 import { useFollowedMembersStore } from '@renderer/stores/member-flags'
 import { useMemberTeamPromotionStore } from '@renderer/stores/member-team-promotion'
+import { ensureMessageFontSize, messageFontSize, setMessageFontSize } from '@renderer/stores/message-font'
 import { pocketAuthState } from '@renderer/stores/pocket-auth'
 import { markRoomRead, unreadChannelOf, unreadCountOf } from '@renderer/stores/pocket-unread'
 import { useRoomPinsStore } from '@renderer/stores/room-pins'
@@ -253,6 +256,14 @@ const essenceSummary = computed(() => {
   if (!message)
     return ''
   return message.text || '[消息]'
+})
+
+/** 精华条悬停提示：列窄时昵称与正文会被收起，全文只能从这里读到 */
+const essenceBarTitle = computed(() => {
+  const message = newestEssence.value
+  if (!message)
+    return '查看房间精华消息'
+  return `查看精华 · ${message.nick}：${essenceSummary.value}`
 })
 
 /** 左列房间未读角标文案：v-if 与插值共用同一出口，计数语义与封顶规则只此一处 */
@@ -1331,6 +1342,29 @@ function measureLongText(forceAll = false) {
 const measureLongTextDebounced = useDebounceFn(() => measureLongText(true), 150)
 useEventListener(window, 'resize', measureLongTextDebounced)
 
+// 字号变了等于列宽变了：折行数跟着变，已有的高度测量全部作废，必须全量重测，
+// 否则长文折叠按旧字号的高度判，会出现「明明超长却不折叠」。
+// 同时高度变了，原本贴底的列表会飘到半空，按 atBottom 补一次贴底（同 scrollToBottom 的语义）
+watch(messageFontSize, () => {
+  measuredTextIds.clear()
+  void nextTick(() => {
+    measureLongText(true)
+    if (atBottom.value)
+      scrollToBottom()
+  })
+})
+void ensureMessageFontSize()
+
+/** 当前档位的中文名：按钮上直接显示，不用点开才知道现在是哪一档 */
+const messageFontLabel = computed(
+  () => MESSAGE_FONT_TIERS.find(tier => tier.value === messageFontSize.value)?.label ?? '标准',
+)
+
+/** 就地切档：与设置页共用同一个 store，写盘失败会回滚（埋点也在 store 里） */
+function pickMessageFont(value: MessageFontSize) {
+  void setMessageFontSize(value)
+}
+
 // ===== 新消息到达高亮（只贴底时）=====
 /** 时长同时注入 CSS 变量：动画与类移除同一节拍，不会闪到一半被掐 */
 const ARRIVE_FLASH_MS = 1200
@@ -2133,7 +2167,7 @@ watch([chatStatus, chatStatusText], () => {
                   v-if="newestEssence"
                   type="button"
                   class="essence-bar"
-                  title="查看房间精华消息"
+                  :title="essenceBarTitle"
                   @click="essenceOpen = true"
                 >
                   <span class="essence-tag">
@@ -2147,14 +2181,51 @@ watch([chatStatus, chatStatusText], () => {
                 <button
                   type="button"
                   class="date-jump-btn"
+                  aria-label="按日期查看历史消息"
                   title="按日期查看历史消息"
                   @click="openDateDialog"
                 >
                   <el-icon :size="12">
                     <Calendar />
                   </el-icon>
-                  按日期
+                  <span class="tool-label">按日期</span>
                 </button>
+                <!-- 消息字号：与设置页「内容与可见性」同一个配置项，就地可试。
+                     popover 内容会 teleport 到 body，样式在文件末尾的非 scoped 块里 -->
+                <el-popover
+                  placement="bottom-end"
+                  :width="168"
+                  trigger="click"
+                  popper-class="msg-font-popper"
+                >
+                  <template #reference>
+                    <button
+                      type="button"
+                      class="font-btn"
+                      :aria-label="`消息字号：${messageFontLabel}`"
+                      :title="`消息字号：${messageFontLabel}，点击切换`"
+                    >
+                      <span class="font-btn-sample">Aa</span>
+                      <span class="tool-label">{{ messageFontLabel }}</span>
+                    </button>
+                  </template>
+                  <div class="msg-font-menu" role="radiogroup" aria-label="消息字号">
+                    <button
+                      v-for="tier in MESSAGE_FONT_TIERS"
+                      :key="tier.value"
+                      type="button"
+                      role="radio"
+                      class="msg-font-item"
+                      :class="{ 'is-active': messageFontSize === tier.value }"
+                      :aria-checked="messageFontSize === tier.value"
+                      @click="pickMessageFont(tier.value)"
+                    >
+                      <span class="msg-font-sample" :style="{ fontSize: `${tier.px}px` }">Aa</span>
+                      <span class="msg-font-name">{{ tier.label }}</span>
+                      <span class="msg-font-px">{{ tier.px }}px</span>
+                    </button>
+                  </div>
+                </el-popover>
                 <div class="scope-tabs" role="tablist" aria-label="消息范围">
                   <button
                     type="button"
@@ -2849,6 +2920,8 @@ watch([chatStatus, chatStatusText], () => {
   justify-content: flex-end;
   gap: fluid(8px, 12px);
   padding: fluid(6px, 10px) var(--chat-pad-x) 0;
+  /* 列窄时工具条收到最紧：实测未压缩时固定项约 325px（日期 76 + 字号 67 + 范围页签 152 + 间距），
+   * 精华条虽可压，但会碎成一条带省略号的细缝。容器查询阈值见下方 @container */
 }
 
 /* 顶部精华条：房间置顶精华消息的入口，展示最新一条。
@@ -2954,6 +3027,60 @@ watch([chatStatus, chatStatusText], () => {
   }
 }
 
+/* 消息字号入口：与「按日期」同一套药丸，左侧的 Aa 样例字跟随当前档位 */
+.font-btn {
+  @extend %pill-tab;
+
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  background: var(--el-fill-color-light);
+
+  &:hover {
+    color: var(--el-text-color-primary);
+    background: color-mix(in srgb, var(--color-rooms) 12%, transparent);
+  }
+}
+
+.font-btn-sample {
+  font-size: var(--msg-font-sm);
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* 工具条两段降级：先收按钮，再收精华条 —— 两件事不同时发生，否则窄窗一眼看去全是残骸。
+ *
+ * 阈值都是量出来的（列宽 = 聊天区实际宽度，可用 DevTools 量 .main-chat）：
+ *   日期 76 + 字号 68 + 范围页签 152 + 间距与内距 54 = 350  ← 文字版按钮的开销
+ *   日期 28 + 字号 31 + 范围页签 152 + 同上           = 265  ← 图标版按钮的开销
+ *   精华条完整显示「精华 昵称：正文 计数」                    约 262
+ *
+ * 620：文字版按钮 + 完整精华条 = 612，再窄一点昵称就会先被切成「桃…」
+ *      （.essence-bar-nick 是 flex 0 1 auto，栏窄时优先牺牲它），半截昵称不如整条让位
+ * 520：图标版按钮 + 完整精华条 = 527，到此为止精华条还完整；再窄才开始收它
+ * 最窄的 378 列（720 最小窗口）：265 + 精华条 83（只留标签与计数）= 348，余 30px */
+@container (max-width: 620px) {
+  .tool-label {
+    display: none;
+  }
+
+  /* 只有图标时左右内距不必留 12px：省下的 8px 全给精华条 */
+  .date-jump-btn,
+  .font-btn {
+    padding: 3px 8px;
+  }
+}
+
+@container (max-width: 520px) {
+  /* 昵称与正文让位，只留「精华 + 计数」：悬停 title 里有全文（见 essenceBarTitle） */
+  .essence-bar-nick,
+  .essence-bar-text {
+    display: none;
+  }
+}
+
 .main-live-tag {
   @extend %mini-pill;
 
@@ -2970,12 +3097,17 @@ watch([chatStatus, chatStatusText], () => {
   min-height: 0;
 }
 
+/* 聊天列：容器查询的度量单位。工具条按「列宽」而非「窗口宽」降级——右侧信息栏在 960px 出进，
+ * 窗口宽度和列宽不是一条线（1000px 窗口的列比 960px 的还窄）。
+ * 代价是 layout containment 会让这里成为 fixed/absolute 的包含块：列内浮层必须 Teleport 到 body
+ * （RoomMessageMenu 就是这么做的，右键菜单定位用视口坐标） */
 .main-chat {
   position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
+  container-type: inline-size;
 }
 
 /* 频道页签（大房间 / 小房间）：落在头部右侧，显示服务端真实频道名。强调色用房间主题青（页面里所有房间语义都用它），
@@ -3220,7 +3352,7 @@ watch([chatStatus, chatStatusText], () => {
 .msg-nick {
   flex: none;
   max-width: 50%;
-  font-size: 12px;
+  font-size: var(--msg-font-sm);
   font-weight: 600;
   color: var(--brand-primary);
 }
@@ -3248,7 +3380,7 @@ watch([chatStatus, chatStatusText], () => {
 .msg-time {
   flex: none;
   margin-left: auto;
-  font-size: 10px;
+  font-size: var(--msg-font-2xs);
   font-variant-numeric: tabular-nums;
   color: var(--el-text-color-placeholder);
 }
@@ -3326,7 +3458,7 @@ watch([chatStatus, chatStatusText], () => {
 }
 
 .msg-compact-time {
-  font-size: 10px;
+  font-size: var(--msg-font-2xs);
   line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--el-text-color-placeholder);
@@ -3362,7 +3494,7 @@ watch([chatStatus, chatStatusText], () => {
   max-width: min(760px, 100%);
   padding: 7px 12px;
   border-radius: var(--radius-xs) var(--msg-radius) var(--msg-radius) var(--msg-radius);
-  font-size: 13px;
+  font-size: var(--msg-font);
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
@@ -3431,7 +3563,7 @@ watch([chatStatus, chatStatusText], () => {
   padding: 2px 0 0;
   border: none;
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--msg-font-sm);
   line-height: 1.5;
   /* 房间青在浅底上太浅，压深才够读（与礼物金同一套处理） */
   color: color-mix(in srgb, var(--color-rooms) 60%, #000);
@@ -3455,7 +3587,7 @@ watch([chatStatus, chatStatusText], () => {
   /* 左侧竖线是引用块的视觉锚点（聊天软件通用语），颜色随房间色 */
   border-left: 2px solid color-mix(in srgb, var(--color-rooms) 45%, transparent);
   border-radius: var(--radius-xs) var(--msg-radius-sm) var(--msg-radius-sm) var(--radius-xs);
-  font-size: 12px;
+  font-size: var(--msg-font-sm);
   line-height: 1.5;
   text-align: left;
   color: var(--el-text-color-secondary);
@@ -3496,7 +3628,7 @@ watch([chatStatus, chatStatusText], () => {
   overflow: hidden;
   /* 收角一侧与头像同向，其余三面取气泡大档——与同层级的消息气泡对齐 */
   border-radius: var(--radius-xs) var(--msg-radius) var(--msg-radius) var(--msg-radius);
-  font-size: 13px;
+  font-size: var(--msg-font);
   line-height: 1.6;
   text-align: left;
   background: var(--el-fill-color-lighter);
@@ -3594,7 +3726,7 @@ watch([chatStatus, chatStatusText], () => {
 
 .msg-media-text {
   margin: 6px 0 0;
-  font-size: 13px;
+  font-size: var(--msg-font);
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
@@ -3610,7 +3742,7 @@ watch([chatStatus, chatStatusText], () => {
 .msg-system-pill {
   padding: 3px 10px;
   border-radius: var(--radius-pill);
-  font-size: 11px;
+  font-size: var(--msg-font-xs);
   color: var(--el-text-color-placeholder);
   background: var(--el-fill-color-lighter);
 }
@@ -3621,7 +3753,7 @@ watch([chatStatus, chatStatusText], () => {
   padding: 2px 10px;
   margin: fluid(8px, 10px) auto fluid(3px, 4px);
   border-radius: var(--radius-pill);
-  font-size: 11px;
+  font-size: var(--msg-font-xs);
   color: var(--el-text-color-placeholder);
 }
 
@@ -3632,7 +3764,7 @@ watch([chatStatus, chatStatusText], () => {
   align-items: center;
   gap: 8px;
   margin: fluid(10px, 14px) 0 fluid(5px, 6px);
-  font-size: 11px;
+  font-size: var(--msg-font-xs);
   line-height: 1;
   color: var(--brand-primary, var(--el-color-primary));
 
@@ -3815,5 +3947,64 @@ watch([chatStatus, chatStatusText], () => {
   .room-eq i {
     animation-play-state: paused;
   }
+}
+
+/* 消息字号弹层：内容由 el-popover teleport 到 body，scoped 规则够不着，故放非 scoped 块。
+   每档的 Aa 直接按该档 px 渲染，点之前就能看出差别 */
+.msg-font-popper.el-popover.el-popper {
+  padding: 6px;
+}
+
+.msg-font-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.msg-font-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-xs);
+  font-family: inherit;
+  font-size: var(--msg-font-2xs);
+  color: var(--el-text-color-regular);
+  text-align: left;
+  background: none;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--el-fill-color-light);
+  }
+
+  &.is-active {
+    color: var(--color-rooms);
+    background: color-mix(in srgb, var(--color-rooms) 12%, transparent);
+  }
+}
+
+/* 样例字：固定列宽让三档的文字起始对齐，字重拉开一眼可辨 */
+.msg-font-sample {
+  flex: none;
+  width: 26px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.msg-font-name {
+  flex: 1;
+}
+
+.msg-font-px {
+  color: var(--el-text-color-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 弹层里的样例字不受当前档位影响：它们要展示的是「选了会变成多大」 */
+.msg-font-item.is-active .msg-font-px {
+  color: inherit;
 }
 </style>
