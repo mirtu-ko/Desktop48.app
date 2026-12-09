@@ -373,17 +373,20 @@ watch(
 </template>
 
 <style scoped lang="scss">
-.date-card {
-  --accent: var(--color-rooms);
-  --detail-close-bg: color-mix(in srgb, var(--el-text-color-primary) 8%, transparent);
-  --detail-close-ink: var(--el-text-color-secondary);
-}
+@use './room-dialog-shared' as shared;
 
-.date-hint {
-  margin-left: auto;
-  font-size: 11px;
-  color: var(--el-text-color-placeholder);
-}
+/* 消息列表配方与精华弹层共用（room-dialog-shared）：本弹层头像 30px、正文字号小一档，
+   行距更紧，空态图标走房间青 */
+@include shared.room-message-list(
+  $prefix: date,
+  $avatar-size: 30px,
+  $font-size: var(--msg-font-sm),
+  $meta-margin: 3px,
+  $item-pad: 10px,
+  $owner-height: 17px,
+  $fallback-font-size: 12px,
+  $empty-icon-color: color-mix(in srgb, var(--color-rooms) 62%, var(--el-text-color-secondary))
+);
 
 .date-bar {
   flex: none;
@@ -440,83 +443,6 @@ watch(
   padding: 4px 10px 12px;
 }
 
-.date-item {
-  display: flex;
-  gap: 10px;
-  padding: 10px;
-  border-radius: var(--radius-md);
-  transition: background-color 0.18s ease;
-
-  &:hover {
-    background: color-mix(in srgb, var(--color-rooms) 6%, transparent);
-  }
-
-  & + .date-item {
-    border-top: 1px solid var(--el-border-color-extra-light);
-  }
-}
-
-.date-avatar {
-  flex: none;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  object-fit: cover;
-  background: var(--el-fill-color-light);
-  box-shadow: 0 0 0 1px var(--el-border-color-extra-light);
-}
-
-.date-avatar--fallback {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: 600;
-  color: #fff;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--color-rooms) 72%, #fff), var(--color-rooms));
-}
-
-.date-body {
-  flex: 1;
-  min-width: 0;
-}
-
-.date-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 3px;
-}
-
-.date-nick {
-  font-size: var(--msg-font-sm);
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-
-  &.is-member {
-    color: color-mix(in srgb, var(--color-rooms) 78%, #000);
-  }
-}
-
-.date-owner {
-  flex: none;
-  height: 17px;
-  padding: 0 6px;
-  border-radius: var(--radius-pill);
-  font-size: var(--msg-font-2xs);
-  font-weight: 600;
-  line-height: 17px;
-  color: color-mix(in srgb, var(--color-rooms) 72%, #000);
-  background: color-mix(in srgb, var(--color-rooms) 14%, transparent);
-}
-
-.date-time {
-  margin-left: auto;
-  font-size: var(--msg-font-xs);
-  color: var(--el-text-color-placeholder);
-  font-variant-numeric: tabular-nums;
-}
-
 .date-quote {
   margin: 0 0 4px;
   padding: 4px 7px;
@@ -528,19 +454,14 @@ watch(
   word-break: break-word;
 }
 
+/* 占位文案退到占位色，与精华弹层隐藏占位行的取法互补 */
 .date-text {
-  margin: 0;
-  font-size: var(--msg-font-sm);
-  line-height: 1.65;
-  color: var(--el-text-color-regular);
-  white-space: pre-wrap;
-  word-break: break-word;
-
   &.is-placeholder {
     color: var(--el-text-color-placeholder);
   }
 }
 
+/* 图片可点开全屏预览（PreviewImage 内置 viewer） */
 .date-image {
   display: block;
   max-width: min(260px, 100%);
@@ -552,43 +473,10 @@ watch(
   cursor: zoom-in;
 }
 
-.date-empty {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 24px;
-  text-align: center;
-  color: var(--el-text-color-secondary);
-
-  .el-icon {
-    color: color-mix(in srgb, var(--color-rooms) 62%, var(--el-text-color-secondary));
-  }
-
-  p {
-    margin: 0;
-    font-size: 13px;
-  }
-}
-
-/* 次级提示行特异度要压过上面的 p */
-.date-empty .date-empty-hint {
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--el-text-color-placeholder);
-}
-
 .date-more {
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 6px 0 10px;
-}
-
-.date-end {
-  font-size: 12px;
-  color: var(--el-text-color-placeholder);
 }
 </style>

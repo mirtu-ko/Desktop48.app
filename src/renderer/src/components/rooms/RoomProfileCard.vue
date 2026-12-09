@@ -183,6 +183,7 @@ function enterLive() {
         <span class="profile-avatar">
           <img
             v-if="cardAvatar"
+            class="media-fill"
             :src="cardAvatar"
             :alt="nickname"
             referrerpolicy="no-referrer"
@@ -198,6 +199,7 @@ function enterLive() {
         <span class="profile-avatar">
           <img
             v-if="cardAvatar"
+            class="media-fill"
             :src="cardAvatar"
             :alt="nickname"
             referrerpolicy="no-referrer"
@@ -318,7 +320,7 @@ function enterLive() {
   <!-- 直播状态：独立模块，与资料卡平级（间距由右栏 gap 提供） -->
   <button v-if="live" type="button" class="profile-live" :title="`打开直播播放窗：${live.title || '直播中'}`" @click="enterLive">
     <span class="profile-live-cover">
-      <img v-if="liveCover" :src="liveCover" alt="" referrerpolicy="no-referrer">
+      <img v-if="liveCover" class="media-fill" :src="liveCover" alt="" referrerpolicy="no-referrer">
       <span v-else class="profile-live-ph">LIVE</span>
     </span>
     <span class="profile-live-text">
@@ -405,13 +407,6 @@ function enterLive() {
   overflow: hidden;
   border-radius: 50%;
   background: var(--el-fill-color);
-
-  img {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
 }
 
 .profile-avatar-fallback {
@@ -720,13 +715,6 @@ function enterLive() {
   overflow: hidden;
   border-radius: 6px;
   background: var(--el-fill-color);
-
-  img {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
 }
 
 .profile-live-ph {

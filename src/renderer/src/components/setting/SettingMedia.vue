@@ -266,13 +266,6 @@ async function onPickFloatTopmost(value: string | number | boolean | undefined) 
 </template>
 
 <style scoped lang="scss">
-/* 置顶不可用时的说明：单选组仍可改（换到普通发行版会生效） */
-.topmost-unsupported {
-  display: block;
-  margin-top: 4px;
-  color: var(--el-color-warning);
-}
-
 /* FFmpeg 状态：圆点 + 结论 + 原因，broken 态补一条可直接照做的修复提示。
    行的横向骨架由 setting-shared 提供 */
 .ffmpeg-state {

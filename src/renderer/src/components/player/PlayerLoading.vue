@@ -86,19 +86,6 @@ const showBackground = computed(() => Boolean(props.background) && !bgFailed.val
   z-index: 0;
 }
 
-/* 中心轻暗角：模板当前未渲染 .loading-scrim，护字靠上面的 opacity 与文案 text-shadow */
-.loading-scrim {
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(
-    circle at center,
-    rgba(18, 19, 29, 0.36) 0%,
-    rgba(18, 19, 29, 0.06) 62%,
-    rgba(18, 19, 29, 0.2) 100%
-  );
-  z-index: 0;
-}
-
 .loading-spinner,
 .loading-text,
 .loading-hint {
