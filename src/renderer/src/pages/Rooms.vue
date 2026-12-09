@@ -40,6 +40,7 @@ import { useRoomPinsStore } from '@renderer/stores/room-pins'
 import { copyText } from '@renderer/utils/clipboard'
 import { debugLog } from '@renderer/utils/debug'
 import { isPlaceholderText, liveShareTitle, pocketRoomCopyTargets } from '@renderer/utils/pocket-room-message'
+import { arrivalIdsAfter } from '@renderer/utils/room-arrivals'
 import { resolveDateChannel, resolveRoomArchiveStart } from '@renderer/utils/room-date-jump'
 import { shouldTrackRoomEnter } from '@renderer/utils/room-enter-tracker'
 import { computeMessageDividers, EMPTY_IMAGE_LIST_STATE, formatClockTime, formatShortTime, syncMessageImageList } from '@renderer/utils/room-message-layout'
@@ -70,6 +71,7 @@ const {
   selectedRoom,
   selectedUserId,
   messages,
+  chatEpoch,
   messageTrimAllowed,
   messageScope,
   viewMode,
@@ -1385,22 +1387,21 @@ function flashArrivals(ids: string[]) {
 }
 
 /**
- * 上一条消息 id：只有「它仍在列表里」才把其后的消息当作新到。切房与换消息范围都先 clearChat（列表清空 → 记为 null），
- * 翻更早历史插在头部，三者都不会误判成「新到」；上翻浏览历史时不打扰阅读，交给浮标计数。
+ * 上一条消息 id：新到判定见 utils/room-arrivals。换消息范围是整批替换，
+ * 旧尾条仍在新列表里（房主发言在前、粉丝发言在后），必须靠 chatEpoch 排除，否则整屏闪绿。
  */
 let tailMessageId: string | null = null
+/** 上一轮看到的换批代号：不等 = 这次 messages 变化是整批替换 */
+let seenChatEpoch = chatEpoch.value
 
 watch(messages, (list) => {
   const prevTail = tailMessageId
+  const replaced = chatEpoch.value !== seenChatEpoch
+  seenChatEpoch = chatEpoch.value
   tailMessageId = list.length ? list[list.length - 1].id : null
-  if (!prevTail || !atBottom.value)
-    return
-  const index = list.findIndex(item => item.id === prevTail)
-  if (index < 0)
-    return
-  const appended = list.slice(index + 1)
-  if (appended.length)
-    flashArrivals(appended.map(item => item.id))
+  const arrivals = arrivalIdsAfter(prevTail, list, { replaced, atBottom: atBottom.value })
+  if (arrivals.length)
+    flashArrivals(arrivals)
 }, { flush: 'post' })
 
 // ===== 发言输入条（确认连接后在消息区底部常驻）=====

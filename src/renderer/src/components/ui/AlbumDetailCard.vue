@@ -303,7 +303,7 @@ function onVisibilityChange(value: boolean) {
   }
 }
 
-/* 播放全部 / 加入队列：左栏唯一的两个按钮，同一基础圆角（round 是 20px 胶囊，与上一行并排不齐） */
+/* 播放全部 / 加入队列：左栏唯一的两个按钮，等宽平分（圆角走全局胶囊，与卡内其他按钮一致） */
 .side-actions {
   display: flex;
   gap: 10px;
@@ -312,7 +312,6 @@ function onVisibilityChange(value: boolean) {
   :deep(.el-button) {
     flex: 1;
     margin-left: 0;
-    border-radius: var(--el-border-radius-base);
   }
 }
 
