@@ -134,10 +134,7 @@ function focusSmsMobile() {
   smsMobileRef.value?.focus()
 }
 
-/**
- * 密码登录入口默认隐藏：连续点击登录框标题图标 5 次（每次间隔不超过 2.5s）才出现。
- * 密码链路冷门且易被误用，默认不占 Tab 位置；解锁状态只在本次运行内有效，不落盘。
- */
+/** 密码登录默认隐藏：连点登录框标题图标 5 次（间隔 < 2.5s）才出现，解锁状态不落盘 */
 const passwordTabVisible = ref(false)
 const PASSWORD_TAB_CLICKS = 5
 const PASSWORD_TAB_CLICK_WINDOW = 2500
@@ -152,7 +149,6 @@ function resetPasswordTabClicks() {
   }
 }
 
-/** 超过间隔窗口即视为「不连续」，重新计数 */
 function handlePasswordTabTrigger() {
   if (passwordTabVisible.value)
     return
@@ -728,7 +724,7 @@ onBeforeUnmount(resetPasswordTabClicks)
 /* 品牌渐变主按钮已全局统一，见 app.scss */
 
 /* ===== 口袋48登录弹窗 ===== */
-/* 标题图标：连点 5 次解锁密码登录；默认不可选中，避免误触拖动 */
+/* 连点 5 次解锁密码登录；不可选中，避免拖选 */
 .login-head-icon {
   cursor: pointer;
   user-select: none;

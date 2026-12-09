@@ -24,6 +24,8 @@ const props = defineProps<{
   nameMetas?: Array<ImageNameMeta | undefined>
   /** 来源，仅用于埋点区分入口 */
   from: 'room' | 'essence' | 'date' | 'album'
+  /** 房主名，仅用于埋点 */
+  starName?: string
 }>()
 
 const downloading = ref(false)
@@ -35,11 +37,11 @@ async function onDownload() {
   downloading.value = true
   try {
     const name = await downloadImage(url, props.nameMetas?.[props.activeIndex])
-    trackEvent('image:save', { from: props.from, result: 'ok' })
+    trackEvent('image:save', { from: props.from, starName: props.starName ?? '', result: 'ok' })
     ElMessage.success(`已下载到下载目录：${name}`)
   }
   catch (error: unknown) {
-    trackEvent('image:save', { from: props.from, result: 'fail' })
+    trackEvent('image:save', { from: props.from, starName: props.starName ?? '', result: 'fail' })
     debugLog('rooms-page', '图片下载失败', url, error)
     ElMessage.error('图片下载失败，可能该图片所在域名未开放跨域读取')
   }

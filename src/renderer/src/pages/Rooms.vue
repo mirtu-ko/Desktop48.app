@@ -155,9 +155,8 @@ function trackRoomEnter(userId: number, from: 'list' | 'query') {
     trackEvent('rooms:enter', { starName, from })
 }
 
-/** 房间页关注上报：target 区分口袋账号关注与本机关注 */
-function trackRoomFollow(action: 'follow' | 'unfollow', target: 'pocket' | 'local', failed = false) {
-  const starName = selectedRoom.value?.nickname || ''
+/** 房间页关注上报：starName 必须由调用方传入——取关会 dropRoom 清空选中项 */
+function trackRoomFollow(action: 'follow' | 'unfollow', target: 'pocket' | 'local', starName: string, failed = false) {
   trackEvent('member:follow', { action, from: 'room', target, starName, ...(failed ? { result: 'fail' } : {}) })
 }
 
@@ -318,11 +317,11 @@ async function togglePocketFollow() {
       applyRoomFollowSource(room.userId, keepLocal ? 'both' : 'pocket')
     else
       applyRoomFollowSource(room.userId, keepLocal ? 'local' : undefined)
-    trackRoomFollow(willFollow ? 'follow' : 'unfollow', 'pocket')
+    trackRoomFollow(willFollow ? 'follow' : 'unfollow', 'pocket', room.nickname)
     ElMessage.success(willFollow ? '已在口袋账号关注' : '已取消口袋关注')
   }
   catch (error) {
-    trackRoomFollow(willFollow ? 'follow' : 'unfollow', 'pocket', true)
+    trackRoomFollow(willFollow ? 'follow' : 'unfollow', 'pocket', room.nickname, true)
     ElMessage.error(willFollow ? '口袋关注失败，请稍后重试' : '口袋取关失败，请稍后重试')
     debugLog('pocket-rooms', '口袋关注/取关失败', error)
   }
@@ -343,7 +342,7 @@ async function toggleLocalFollow() {
   try {
     if (willFollow) {
       const ok = await followMember({ userId: room.userId, realName: room.nickname, teamColor: room.teamColor })
-      trackRoomFollow('follow', 'local', !ok)
+      trackRoomFollow('follow', 'local', room.nickname, !ok)
       if (!ok) {
         ElMessage.error('本地关注失败，请稍后重试')
         return
@@ -354,7 +353,7 @@ async function toggleLocalFollow() {
       return
     }
     const ok = await unfollowMember(room.userId)
-    trackRoomFollow('unfollow', 'local', !ok)
+    trackRoomFollow('unfollow', 'local', room.nickname, !ok)
     if (!ok) {
       ElMessage.error('本地取关失败，请稍后重试')
       return

@@ -96,6 +96,7 @@ const boxStyle = computed<CSSProperties>(() => {
         :active-index="activeIndex"
         :name-metas="nameMetas"
         :from="from"
+        :star-name="ownerName"
       />
     </template>
   </el-image>
