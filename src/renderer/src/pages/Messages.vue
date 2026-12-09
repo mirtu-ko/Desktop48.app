@@ -8,6 +8,7 @@ import LoginGate from '@renderer/components/ui/LoginGate.vue'
 import MessageVideo from '@renderer/components/ui/MessageVideo.vue'
 import { usePocketMessages } from '@renderer/composables/use-pocket-messages'
 import { useSettingsNav } from '@renderer/composables/use-settings-nav'
+import { ensureMessageFontSize, messageFontSize } from '@renderer/stores/message-font'
 import { pocketAccountKey, pocketAuthState, refreshPocketAuthState } from '@renderer/stores/pocket-auth'
 import { formatRelativeDate } from '@renderer/utils/relative-date'
 import Tools from '@renderer/utils/tools'
@@ -33,6 +34,21 @@ const { items: sessions, loading: sessionsLoading, error: sessionsError, cursor:
 const { loading: historyLoading, error: historyError, cursor: historyCursor } = history
 
 const messages = computed(() => [...history.items.value].reverse().sort((a, b) => a.timestamp - b.timestamp))
+
+// 消息字号：档位存在 store 里（房间页与设置页共用），这里只负责初始化一次
+void ensureMessageFontSize()
+
+// 字号变了气泡会重新折行：停在底部就继续贴底，否则按高度差平移视口，
+// 保住用户正在看的那屏内容（不然会凭空跳到别处）
+watch(messageFontSize, async () => {
+  const viewport = historyList.value
+  if (!viewport)
+    return
+  const { scrollTop, scrollHeight, clientHeight } = viewport
+  const pinnedBottom = scrollHeight - scrollTop - clientHeight < 8
+  await nextTick()
+  viewport.scrollTop = pinnedBottom ? viewport.scrollHeight : scrollTop + (viewport.scrollHeight - scrollHeight)
+})
 
 function refreshVisibleSessions() {
   if (ready.value && active.value && pocketAuthState.value.loggedIn)
@@ -434,9 +450,11 @@ time {
   gap: 8px;
   align-items: baseline;
   color: var(--el-text-color-secondary);
-  font-size: 12px;
+  font-size: var(--msg-font-sm);
 }
 
+/* 气泡字号跟随设置项（--msg-font 系，见 stores/message-font）：
+ * 左栏会话列表保持固定字号——那一栏宽 clamp(138px, 31vw, 190px)，标题跟着放大只会挤掉预览行 */
 .chat-bubble {
   max-width: min(82%, 560px);
   overflow: hidden;
@@ -444,7 +462,7 @@ time {
   border-radius: var(--radius-md);
   background: var(--el-fill-color-light);
   color: var(--el-text-color-primary);
-  font-size: 13px;
+  font-size: var(--msg-font);
   line-height: 1.6;
 
   p {
@@ -473,7 +491,7 @@ time {
   justify-content: center;
   gap: 8px;
   color: var(--el-text-color-secondary);
-  font-size: 13px;
+  font-size: var(--msg-font);
 }
 
 .message-state {

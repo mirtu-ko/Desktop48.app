@@ -7,7 +7,7 @@
  */
 import type { App } from 'vue'
 
-import { ElAvatar, ElButton, ElCarousel, ElCarouselItem, ElCascader, ElDatePicker, ElDialog, ElEmpty, ElIcon, ElImage, ElInput, ElInputNumber, ElOption, ElProgress, ElRadio, ElRadioButton, ElRadioGroup, ElScrollbar, ElSelect, ElTabPane, ElTabs, ElTag, ElText, ElTooltip } from 'element-plus'
+import { ElAvatar, ElButton, ElCarousel, ElCarouselItem, ElCascader, ElDatePicker, ElDialog, ElEmpty, ElIcon, ElImage, ElInput, ElInputNumber, ElOption, ElPopover, ElProgress, ElRadio, ElRadioButton, ElRadioGroup, ElScrollbar, ElSelect, ElTabPane, ElTabs, ElTag, ElText, ElTooltip } from 'element-plus'
 
 import 'element-plus/es/components/avatar/style/css'
 import 'element-plus/es/components/button/style/css'
@@ -22,6 +22,7 @@ import 'element-plus/es/components/image/style/css'
 import 'element-plus/es/components/input/style/css'
 import 'element-plus/es/components/input-number/style/css'
 import 'element-plus/es/components/option/style/css'
+import 'element-plus/es/components/popover/style/css'
 import 'element-plus/es/components/progress/style/css'
 import 'element-plus/es/components/radio/style/css'
 import 'element-plus/es/components/radio-button/style/css'
@@ -58,6 +59,7 @@ export const ELEMENT_COMPONENTS = {
   ElInput,
   ElInputNumber,
   ElOption,
+  ElPopover,
   ElProgress,
   ElRadio,
   ElRadioButton,

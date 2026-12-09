@@ -225,7 +225,7 @@ const essenceImageMetas = computed(() =>
 }
 
 .essence-nick {
-  font-size: 13px;
+  font-size: var(--msg-font);
   font-weight: 600;
   color: var(--el-text-color-primary);
 
@@ -240,7 +240,7 @@ const essenceImageMetas = computed(() =>
   height: 18px;
   padding: 0 6px;
   border-radius: var(--radius-pill);
-  font-size: 10px;
+  font-size: var(--msg-font-2xs);
   font-weight: 600;
   line-height: 18px;
   color: color-mix(in srgb, var(--color-rooms) 72%, #000);
@@ -249,14 +249,14 @@ const essenceImageMetas = computed(() =>
 
 .essence-time {
   margin-left: auto;
-  font-size: 11px;
+  font-size: var(--msg-font-xs);
   color: var(--el-text-color-placeholder);
   font-variant-numeric: tabular-nums;
 }
 
 .essence-text {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--msg-font);
   line-height: 1.65;
   color: var(--el-text-color-regular);
   white-space: pre-wrap;

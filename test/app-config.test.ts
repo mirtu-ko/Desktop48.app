@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
-import { CONFIG_DEFAULTS, isConfigKey, isConfigValueAllowed, isFloatTopmost, parseConfigValue } from '../src/common/app-config'
+import { CONFIG_DEFAULTS, CONFIG_ENUMS, isConfigKey, isConfigValueAllowed, isFloatTopmost, MESSAGE_FONT_TIERS, messageFontPx, parseConfigValue } from '../src/common/app-config'
 
 describe('parseConfigValue（配置值运行时收窄）', () => {
   it('枚举型键：登记过的取值原样返回，并收窄成精确类型', () => {
@@ -52,5 +52,34 @@ describe('配置校验辅助函数', () => {
     expect(isFloatTopmost('playing')).toBe(true)
     expect(isFloatTopmost('legacy')).toBe(false)
     expect(isFloatTopmost(null)).toBe(false)
+  })
+})
+
+/** 消息字号：档位表是「UI 文案 / 配置枚举 / 实际 px」的唯一来源，三者不许各说各话 */
+describe('消息字号档位', () => {
+  it('三档分别映射到 12 / 13 / 15，且与 CONFIG_ENUMS 登记值一致', () => {
+    expect(MESSAGE_FONT_TIERS.map(tier => tier.value)).toEqual(['compact', 'normal', 'large'])
+    expect(MESSAGE_FONT_TIERS.map(tier => tier.px)).toEqual([12, 13, 15])
+    expect(CONFIG_ENUMS.messageFontSize).toEqual(MESSAGE_FONT_TIERS.map(tier => tier.value))
+  })
+
+  it('默认标准档与重构前的硬编码正文字号一致', () => {
+    expect(CONFIG_DEFAULTS.messageFontSize).toBe('normal')
+    expect(messageFontPx(CONFIG_DEFAULTS.messageFontSize)).toBe(13)
+  })
+
+  it('messageFontPx 对旧库脏值 / 未知档位回落标准档', () => {
+    expect(messageFontPx('compact')).toBe(12)
+    expect(messageFontPx('large')).toBe(15)
+    expect(messageFontPx('huge')).toBe(13)
+    expect(messageFontPx(undefined)).toBe(13)
+    expect(messageFontPx(15)).toBe(13)
+  })
+
+  it('配置值校验：只认三档，写入前拦住非法值', () => {
+    expect(parseConfigValue('messageFontSize', 'large')).toBe('large')
+    expect(() => parseConfigValue('messageFontSize', 'huge')).toThrow('Invalid config value for messageFontSize')
+    expect(isConfigValueAllowed('messageFontSize', 'compact')).toBe(true)
+    expect(isConfigValueAllowed('messageFontSize', '15px')).toBe(false)
   })
 })

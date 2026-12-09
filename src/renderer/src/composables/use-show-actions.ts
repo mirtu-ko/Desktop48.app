@@ -99,10 +99,18 @@ export function useShowActions() {
     })
   }
 
-  /** 排期卡片点击：进行中直接开播；其余弹提示说明原因，避免点了没反应 */
+  /**
+   * 排期卡片点击：进行中直接开播；已结束弹提示说明原因。
+   * 未开播（计划中 / 已过点但未推流）静默忽略——封面上已有 hint 文案与 hover tooltip，
+   * 再弹 toast 属于重复告知。
+   */
   async function onShowClick(show: OpenLive): Promise<void> {
     if (isShowLive(show)) {
       await openShowLive(show)
+      return
+    }
+    if (show.status === Constants.ShowStatus.Scheduled) {
+      debugLog('show', `公演选路: ${show.liveId} 未开播，静默忽略（封面已标注原因）`)
       return
     }
     debugLog('show', `公演选路: ${show.liveId} 状态=${show.status}（非进行中），提示用户原因`)
