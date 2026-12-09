@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Tools from '@renderer/utils/tools'
 import { computed, nextTick, ref, watch } from 'vue'
 
 export interface FloatingTabItem {
@@ -24,17 +25,43 @@ const activeColor = computed(
   () => props.tabs.find(tab => tab.key === props.active)?.color || '',
 )
 
+/** CSS 变量 → 真实色值（`var(--color-shows)` → `#f59e0b`），下面要按色值算亮度 */
+function resolveColor(value: string): string {
+  const name = /^var\(\s*(--[\w-]+)\s*\)$/.exec(value.trim())?.[1]
+  if (!name || typeof document === 'undefined')
+    return value
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || value
+}
+
+/** 色值按 ratio 混白，得到渐变的高光端（选墨色要按它算，不是按原色） */
+function tint(value: string, ratio: number): string {
+  const matched = /^#([\da-f]{3}|[\da-f]{6})$/i.exec(value)
+  if (!matched)
+    return value
+  const raw = matched[1]
+  const full = raw.length === 3 ? raw.replace(/./g, char => char + char) : raw
+  const mixed = [0, 2, 4].map((offset) => {
+    const channel = Number.parseInt(full.slice(offset, offset + 2), 16)
+    return Math.round(channel * ratio + 255 * (1 - ratio)).toString(16).padStart(2, '0')
+  })
+  return `#${mixed.join('')}`
+}
+
 function tabStyle(key: string) {
   if (key !== props.active)
     return undefined
   if (!activeColor.value) {
     return {
       background: 'var(--gradient-brand)',
+      color: '#fff',
+      boxShadow: '0 2px 8px -2px rgba(var(--brand-rgb), 0.36)',
     }
   }
+  /* 激活态用混白浅渐变而非实色，墨色按混白后的亮度自选 */
   return {
-    background: `linear-gradient(135deg, ${activeColor.value}, ${activeColor.value})`,
-    boxShadow: `0 4px 12px -4px color-mix(in srgb, ${activeColor.value} 80%, transparent)`,
+    background: `linear-gradient(135deg, color-mix(in srgb, ${activeColor.value} 78%, #fff), ${activeColor.value})`,
+    color: Tools.readableInk(tint(resolveColor(activeColor.value), 0.78)),
+    boxShadow: `0 2px 8px -2px color-mix(in srgb, ${activeColor.value} 46%, transparent)`,
   }
 }
 
@@ -196,7 +223,7 @@ function dblClick(tab: FloatingTabItem) {
   font-size: fluid(13px, 15px);
   font-weight: 500;
   line-height: 1;
-  color: var(--el-text-color-primary);
+  color: var(--el-text-color-secondary);
   background: transparent;
   cursor: pointer;
   user-select: none;
@@ -205,13 +232,10 @@ function dblClick(tab: FloatingTabItem) {
     color 0.2s ease,
     box-shadow 0.2s ease;
 
-  /* 悬浮片：品牌紫淡染 + 同色环。条压在白底上已接近全白、亮度没有余量；
-   * 淡染 20% 是上限，再深会压掉深底上的文字对比 */
+  /* 悬浮片：品牌紫淡染。淡染 11% 是上限——条压在白底上已接近全白、亮度没有余量，
+   * 再深会压掉深底上的文字对比；不在胶囊内叠环和光晕，激活态才用阴影浮起 */
   &:hover {
-    background: rgba(var(--brand-rgb), 0.2);
-    box-shadow:
-      0 0 0 1px rgba(var(--brand-rgb), 0.1),
-      0 0 8px rgba(var(--brand-rgb), 0.2);
+    background: rgba(var(--brand-rgb), 0.11);
     color: var(--brand-primary-dark);
   }
 
@@ -220,10 +244,8 @@ function dblClick(tab: FloatingTabItem) {
   }
 
   &.is-active {
-    color: #fff;
     font-weight: 600;
-    /* 激活态背景由内联 tabStyle 提供 */
-    box-shadow: var(--shadow-glow);
+    /* 文字色与背景、阴影一并由内联 tabStyle 提供（要跟着团体色亮度走） */
   }
 }
 

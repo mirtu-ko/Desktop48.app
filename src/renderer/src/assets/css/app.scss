@@ -212,13 +212,30 @@ html:root {
   --el-border-radius-small: 8px;
   --el-border-radius-round: 20px;
 
-  /* 页面底色与边框：带一点紫调的冷灰，边缘与层级更清晰 */
-  --el-bg-color-page: #eef0f8;
-  --el-border-color: #c9cbe0;
-  --el-border-color-light: #dcddeb;
-  --el-border-color-lighter: #e7e7f2;
-  --el-border-color-extra-light: #f1f2fa;
+  /* 页面底色：浅珠光薰衣草 */
+  --el-bg-color-page: #f6f4fc;
+  /* 边框族：色相统一到品牌紫（#7467c7 混白），明度沿用原值，免得滚动条描边一淡就散 */
+  --el-border-color: #c7c2e6;
+  --el-border-color-dark: #bdb7dc;
+  --el-border-color-darker: #b0a9d3;
+  --el-border-color-light: #d9d5ef;
+  --el-border-color-lighter: #e6e2f5;
+  --el-border-color-extra-light: #f1f0f9;
+  --el-border-color-hover: #b6aedb;
+  /* 填充族：EP 默认冷灰压在薰衣草底上发青，换成三档紫灰 */
+  --el-fill-color-darker: #f0eef8;
+  --el-fill-color-dark: #e7e4f3;
+  --el-fill-color: #ece9f6;
+  --el-fill-color-light: #f3f1fa;
+  --el-fill-color-lighter: #f8f6fd;
+  --el-fill-color-extra-light: #fbfaff;
   --el-card-border-radius: 14px;
+
+  /* 文字阶梯：带紫调的四档墨色，与底色同色相；EP 默认的次级 / 占位色压在浅底上只有 2.7:1 / 2.0:1 */
+  --el-text-color-primary: #1f1b2e;
+  --el-text-color-regular: #433d57;
+  --el-text-color-secondary: #68617c;
+  --el-text-color-placeholder: #8e87a3;
 }
 
 html,

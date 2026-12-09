@@ -275,7 +275,8 @@ onMounted(async () => {
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.95),
       /* 落在板面上的接触阴影：图标要「压」在板上，不能飘着 */ 0 6px 12px -5px rgba(var(--shadow-rgb), 0.42);
-    color: var(--el-text-color-regular);
+    /* 图标默认就带自己的主题色（混一档深墨提清晰度），悬浮时回到满色 */
+    color: color-mix(in srgb, var(--item-color) 85%, var(--el-text-color-primary));
     transition:
       transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1),
       background 0.25s ease,

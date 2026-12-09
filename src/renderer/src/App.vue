@@ -241,10 +241,12 @@ onErrorCaptured((error, instance, info) => {
   display: flex;
   flex-direction: column;
 
-  /* 整窗唯一的画布背景：淡紫氛围；页面内容与底部 Dock、右上浮层都透明地叠在它之上，彼此无色差 */
+  /* 整窗唯一的画布背景：淡薰衣草紫 + 右上暖粉柔光；
+   * 页面内容与底部 Dock、右上浮层都透明地叠在它之上，彼此无色差 */
   background:
-    radial-gradient(1100px 520px at 88% -10%, rgba(var(--brand-rgb), 0.065), transparent 62%),
-    linear-gradient(180deg, #f4f3fc 0%, var(--el-bg-color-page) 46%);
+    radial-gradient(640px 360px at 8% 0%, rgba(var(--brand-rgb), 0.085), transparent 72%),
+    radial-gradient(560px 340px at 92% 4%, rgba(236, 72, 153, 0.065), transparent 70%),
+    linear-gradient(180deg, #faf8fe 0%, #f4f1fb 100%);
 
   > * {
     flex: 1;
