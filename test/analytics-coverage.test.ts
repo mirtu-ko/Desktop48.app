@@ -102,9 +102,9 @@ describe('房间入口与关注要能分清来源', () => {
 
   it('房间页关注/取关上报，并区分口袋关注与本机关注', () => {
     expect(ROOMS).toContain('trackEvent(\'member:follow\', { action, from: \'room\', target, starName')
-    // 两个开关各自的失败分支都要带 result
-    expect(ROOMS).toContain('trackRoomFollow(willFollow ? \'follow\' : \'unfollow\', \'pocket\', true)')
-    expect(ROOMS).toMatch(/trackRoomFollow\('(?:follow|unfollow)', 'local', !ok\)/)
+    // 两个开关各自的失败分支都要带 result；starName 由调用方传（取关会清空选中项）
+    expect(ROOMS).toContain('trackRoomFollow(willFollow ? \'follow\' : \'unfollow\', \'pocket\', room.nickname, true)')
+    expect(ROOMS).toMatch(/trackRoomFollow\('(?:follow|unfollow)', 'local', room\.nickname, !ok\)/)
   })
 
   it('置顶/取消置顶两个入口都上报，区分来源且带房主名 starName', () => {

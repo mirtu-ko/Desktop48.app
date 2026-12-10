@@ -243,12 +243,11 @@ const danmakuRoomMissing = computed(() =>
   && danmakuRoomId.value === undefined
   && !liveEnded.value)
 
-/** 弹幕开关：翻转并上报使用率（只记用户主动切换，不记初始状态） */
+/** 弹幕开关：翻转显隐，关掉时收起输入框 */
 function toggleDanmaku() {
   danmakuEnabled.value = !danmakuEnabled.value
   if (!danmakuEnabled.value)
     composing.value = false
-  trackEvent('danmaku:toggle', { enabled: danmakuEnabled.value ? 'on' : 'off' })
 }
 
 // ── 互动榜单（口袋 LIVEUPDATE 消息）─────────────────────────────

@@ -184,6 +184,7 @@ async function cancelPromotion() {
           <span class="stage-avatar">
             <img
               v-if="avatar"
+              class="media-fill"
               :src="avatar"
               :alt="nickname"
               referrerpolicy="no-referrer"
@@ -390,13 +391,6 @@ async function cancelPromotion() {
   box-shadow:
     0 0 0 1px var(--el-border-color-lighter),
     0 6px 14px -10px rgba(var(--shadow-rgb), 0.5);
-
-  img {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
 }
 
 /* 队标是方形徽章：圆角方框，等比缩入（与成员页分区标题的徽章盒子同款取法） */
@@ -404,6 +398,7 @@ async function cancelPromotion() {
   border-radius: 14px;
 
   img {
+    display: block;
     box-sizing: border-box;
     width: auto;
     height: auto;

@@ -378,6 +378,12 @@ function submit() {
   gap: 6px;
 }
 
+/* 分段组只按内容宽：column flex 默认 stretch 会把 EP 的 inline-flex 组拉满整列，
+ * 原生无底色时看不出来，胶囊容器有了白底描边后就成了一条空长条 */
+.fanpai-field :deep(.el-radio-group) {
+  align-self: flex-start;
+}
+
 /* 宽版两列：回答形式与公开范围并排，右半边不再空着；
  * 弹窗被窗口压窄（92vw 时）回落单列，radio 组不至于挤成两行 */
 .fanpai-row {

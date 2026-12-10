@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { useDanmakuLayer } from '@renderer/composables/use-danmaku-layer'
+import { findBarrageIndex } from '@renderer/composables/use-danmaku-overlay'
 import useMediaDownload from '@renderer/composables/use-media-download'
 import { useMediaShortcuts } from '@renderer/composables/use-media-shortcuts'
 import { usePlaybackDanmaku } from '@renderer/composables/use-playback-danmaku'
@@ -18,7 +19,7 @@ import Tools from '@renderer/utils/tools'
 import { trackEvent } from '@renderer/utils/umami'
 import { useEventListener } from '@vueuse/core'
 import dayjs from 'dayjs'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import DanmakuBubbles from './DanmakuBubbles.vue'
 import MiniControls from './MiniControls.vue'
 import PlayerLoading from './PlayerLoading.vue'
@@ -67,6 +68,9 @@ const keyword = ref('')
 const trimmedKeyword = computed(() => keyword.value.trim().toLowerCase())
 
 const videoBoxRef = ref<HTMLElement | null>(null)
+
+// 「全部」面板的滚动容器：打开面板时定位到播放头附近条目
+const danmakuAllBodyRef = ref<HTMLElement | null>(null)
 
 // 录播页只做两件事：按播放地址选 HLS / 原生 MP4（use-playback-engine）；
 // 按录播资源加载弹幕，并在回退 / 重播时重置弹幕状态。
@@ -146,6 +150,150 @@ const displayEntries = computed(() => {
 // 开播时间，与观看人数同处面板头部 meta 行
 const startDate = computed(() => dayjs(props.startTime).format('YYYY-MM-DD HH:mm'))
 
+// ===== 「全部」列表窗口渲染（热门直播间弹幕可达万级，全量同步渲染打开时必卡）=====
+// 只渲染当前播放头附近一段，其余用上下占位撑高滚动条；滚动接近已渲染段边缘时再按块扩展。
+// 窗外行高按文本长度粗估，只影响滚动条比例与占位高度，段内行全部真实布局、定位锚点不靠估算。
+const DANMAKU_WINDOW_BEFORE = 100
+const DANMAKU_WINDOW_AFTER = 300
+/** 搜索态从头看起，初始段只给前向行数 */
+const DANMAKU_WINDOW_SEARCH_FORWARD = 400
+/** 滚动扩展每次增删的行数 */
+const DANMAKU_WINDOW_CHUNK = 300
+/** 距已渲染段边缘不足此像素时提前扩展，避免滚到头需要等待。
+ * 约束：打开居中时视窗顶距段上沿 ≈ BEFORE×28 − clientHeight/2，须大于阈值；
+ * 若把 BEFORE 调小到该值以下，程序化滚到锚点那次 scroll 事件会立刻自触发
+ * 上行扩展（补偿后无感，但白渲染一块） */
+const DANMAKU_WINDOW_EXPAND_THRESHOLD = 1200
+
+const danmakuWindowStart = ref(0)
+const danmakuWindowEnd = ref(0)
+
+/** 当前列表窗口段（绝对下标 [start, end)） */
+const danmakuWindowEntries = computed(() =>
+  displayEntries.value.slice(danmakuWindowStart.value, danmakuWindowEnd.value),
+)
+
+/** 单行估高：上下内边距 10px + 每行约 18px；超过约一行宽度的文本按每 20 字折一行（封顶八行，
+ * 超长弹幕实际可达十余行，封顶太低会把占位总高估得过于离谱） */
+function estimateDanmakuRowHeight(item: { content: string, username: string }): number {
+  const chars = item.content.length + Math.min(item.username.length, 10)
+  const lines = chars <= 20 ? 1 : Math.min(8, 1 + Math.ceil((chars - 20) / 20))
+  return lines * 18 + 10
+}
+
+function sumEstimatedDanmakuHeight(entries: Array<{ content: string, username: string }>, from: number, to: number): number {
+  let total = 0
+  for (let i = Math.max(0, from); i < Math.min(entries.length, to); i++)
+    total += estimateDanmakuRowHeight(entries[i])
+  return total
+}
+
+const danmakuTopSpacerHeight = computed(() =>
+  sumEstimatedDanmakuHeight(displayEntries.value, 0, danmakuWindowStart.value),
+)
+const danmakuBottomSpacerHeight = computed(() =>
+  sumEstimatedDanmakuHeight(displayEntries.value, danmakuWindowEnd.value, displayEntries.value.length),
+)
+
+/** 已播出的最后一条下标（还没播到第一条时为 0），定位与窗口重置共用；atTime 缺省取实时播放头 */
+function danmakuAnchorIndex(entries: Array<{ seconds: number }>, atTime?: number): number {
+  const now = atTime ?? getActiveMediaElement()?.currentTime ?? currentTime.value
+  return Math.min(entries.length - 1, Math.max(0, findBarrageIndex(entries, now) - 1))
+}
+
+/** 把渲染窗口重置到播放头附近（搜索态从头开始），须在渲染前同步调用才能省下全量渲染 */
+function resetDanmakuWindow(atTime?: number) {
+  const entries = displayEntries.value
+  if (trimmedKeyword.value || entries.length === 0) {
+    danmakuWindowStart.value = 0
+    danmakuWindowEnd.value = Math.min(entries.length, DANMAKU_WINDOW_SEARCH_FORWARD)
+    return
+  }
+  const anchor = danmakuAnchorIndex(entries, atTime)
+  danmakuWindowStart.value = Math.max(0, anchor - DANMAKU_WINDOW_BEFORE)
+  danmakuWindowEnd.value = Math.min(entries.length, anchor + DANMAKU_WINDOW_AFTER)
+}
+
+let expandingDanmakuWindow = false
+async function onDanmakuAllScroll() {
+  const body = danmakuAllBodyRef.value
+  if (!body || expandingDanmakuWindow || danmakuMode.value !== 'all')
+    return
+  const entries = displayEntries.value
+  // 触发点按已渲染段边缘算、不是总滚动高度：总高含上下占位块，按总高触发要先滚穿整段
+  // 占位空白才扩展（实测的「滚到边缘是空白」）。段上沿在 topSpacer 之下、段下沿在
+  // bottomSpacer 之上，视窗距段沿的余量不足阈值就提前扩展；已滚进占位时余量为负同样触发
+  const gapAboveSegment = body.scrollTop - danmakuTopSpacerHeight.value
+  const gapBelowSegment = (body.scrollHeight - danmakuBottomSpacerHeight.value) - (body.scrollTop + body.clientHeight)
+  // 跳转模式：拖滚动条到尽头时 scrollTop 一次落进占位区（整个视窗都在未渲染行里），
+  // 只按块扩展要滚很多下才追得上、且 scrollTop 不变不再触发滚动事件——直接按 scrollTop
+  // 的估高坐标反算目标行并重置窗口（纯估高总长与含实际行高的 scrollHeight 略有差，
+  // 落点差几行属跳转可接受范围），再按行内偏移把落点对齐回去
+  if (entries.length > 0 && (gapAboveSegment < -body.clientHeight || gapBelowSegment < -body.clientHeight)) {
+    expandingDanmakuWindow = true
+    try {
+      let target = entries.length - 1
+      let intra = -1
+      let offset = 0
+      for (let i = 0; i < entries.length; i++) {
+        const height = estimateDanmakuRowHeight(entries[i])
+        if (offset + height > body.scrollTop) {
+          target = i
+          intra = body.scrollTop - offset
+          break
+        }
+        offset += height
+      }
+      danmakuWindowStart.value = Math.max(0, target - DANMAKU_WINDOW_BEFORE)
+      danmakuWindowEnd.value = Math.min(entries.length, target + DANMAKU_WINDOW_AFTER)
+      await nextTick()
+      const bodyAfter = danmakuAllBodyRef.value
+      const row = bodyAfter?.querySelector<HTMLElement>(`[data-danmaku-index="${target}"]`)
+      if (bodyAfter && row) {
+        // wanted 超出纯估高总长（拖到底）时 intra 仍为 -1：直接贴底
+        bodyAfter.scrollTop = intra >= 0
+          ? row.getBoundingClientRect().top - bodyAfter.getBoundingClientRect().top + bodyAfter.scrollTop - intra
+          : bodyAfter.scrollHeight
+      }
+    }
+    finally {
+      expandingDanmakuWindow = false
+    }
+    return
+  }
+  const expandUp = danmakuWindowStart.value > 0 && gapAboveSegment < DANMAKU_WINDOW_EXPAND_THRESHOLD
+  const expandDown = danmakuWindowEnd.value < entries.length && gapBelowSegment < DANMAKU_WINDOW_EXPAND_THRESHOLD
+  if (!expandUp && !expandDown)
+    return
+  expandingDanmakuWindow = true
+  try {
+    const oldStart = danmakuWindowStart.value
+    // 向上扩展会顶起已有行：先记住旧首行相对视窗的位置，渲染后按同一行位移把 scrollTop 补回去
+    const oldFirstRow = expandUp
+      ? body.querySelector<HTMLElement>(`[data-danmaku-index="${oldStart}"]`)
+      : null
+    const oldDelta = oldFirstRow
+      ? oldFirstRow.getBoundingClientRect().top - body.getBoundingClientRect().top
+      : 0
+    if (expandUp)
+      danmakuWindowStart.value = Math.max(0, oldStart - DANMAKU_WINDOW_CHUNK)
+    if (expandDown)
+      danmakuWindowEnd.value = Math.min(entries.length, danmakuWindowEnd.value + DANMAKU_WINDOW_CHUNK)
+    await nextTick()
+    const bodyAfter = danmakuAllBodyRef.value
+    if (expandUp && bodyAfter && oldFirstRow) {
+      const newFirstRow = bodyAfter.querySelector<HTMLElement>(`[data-danmaku-index="${oldStart}"]`)
+      if (newFirstRow) {
+        const newDelta = newFirstRow.getBoundingClientRect().top - bodyAfter.getBoundingClientRect().top
+        bodyAfter.scrollTop += newDelta - oldDelta
+      }
+    }
+  }
+  finally {
+    expandingDanmakuWindow = false
+  }
+}
+
 function toggleDanmakuMode() {
   if (!hasBarrage.value)
     return
@@ -155,6 +303,131 @@ function toggleDanmakuMode() {
     trackEvent('danmaku:mode')
   danmakuMode.value = next
 }
+
+/**
+ * 打开面板时锚点行的闪烁：时长同时注入 CSS 变量，动画与类移除同一节拍，
+ * 不会闪到一半被掐（与 Rooms 的新消息到达高亮同一范式）。
+ * 闪烁直接写 DOM 类而非响应式绑定：定位时本就已拿到行元素，响应式下标会
+ * 触发对全列表的第二次 patch（打开时这笔开销与首次渲染叠加，白添一段延迟）
+ */
+const DANMAKU_CURRENT_FLASH_MS = 1200
+let danmakuFlashTimer: ReturnType<typeof setTimeout> | undefined
+let danmakuFlashRow: HTMLElement | null = null
+
+function clearDanmakuCurrentFlash() {
+  if (danmakuFlashTimer)
+    clearTimeout(danmakuFlashTimer)
+  danmakuFlashTimer = undefined
+  danmakuFlashRow?.classList.remove('is-current-flash')
+  danmakuFlashRow = null
+}
+
+function flashDanmakuCurrent(row: HTMLElement) {
+  clearDanmakuCurrentFlash()
+  // 同行重复定位（清空搜索词补定位等）要重跑动画：先撤类并强制一次样式重算再挂回
+  row.classList.remove('is-current-flash')
+  void row.offsetHeight
+  row.classList.add('is-current-flash')
+  danmakuFlashRow = row
+  danmakuFlashTimer = setTimeout(clearDanmakuCurrentFlash, DANMAKU_CURRENT_FLASH_MS)
+}
+
+/**
+ * 把「全部」列表定位到播放头附近：锚点取已播出条目的最后一条
+ * （seconds <= 当前时间；还没播到第一条则锚第一条），纵向居中于面板视窗，
+ * 锚点前后的条目一并可见，并让锚点行闪烁一下以便一眼确认位置。
+ * 搜索态不定位——检索结果从首条看起更符合预期；清空搜索词回到全量列表时
+ * 由 trimmedKeyword 的 watch 补一次定位，否则滚动位置还停在搜索结果那段。
+ * 打开时弹幕可能尚在加载（列表为空），此时由 barrageLoaded 的 watch 补定位。
+ */
+function scrollDanmakuAllToCurrent(atTime?: number) {
+  if (trimmedKeyword.value)
+    return
+  const body = danmakuAllBodyRef.value
+  const entries = displayEntries.value
+  if (!body || entries.length === 0)
+    return
+  const index = danmakuAnchorIndex(entries, atTime)
+  const row = body.querySelector<HTMLElement>(`[data-danmaku-index="${index}"]`)
+  if (!row)
+    return
+  const rowTopInBody = row.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop
+  body.scrollTop = rowTopInBody - (body.clientHeight - row.offsetHeight) / 2
+  flashDanmakuCurrent(row)
+}
+
+/**
+ * 面板开着时拖/点进度条松手后跟一次定位：锚点已在当前窗口内只滚动+闪烁、
+ * 不重置窗口，跳出窗口才把窗口重置到新播放头附近再滚。搜索态不跟——
+ * 结果列表不按播放头排布，拖进度时切走它会打断检索浏览。
+ * 用松手时的目标时刻算锚点：媒体 seek 完成前 media.currentTime 可能仍滞后
+ */
+async function followDanmakuToCurrentAfterSeek(value: number) {
+  if (danmakuMode.value !== 'all' || trimmedKeyword.value)
+    return
+  const entries = displayEntries.value
+  if (entries.length === 0)
+    return
+  const anchor = danmakuAnchorIndex(entries, value)
+  if (anchor < danmakuWindowStart.value || anchor >= danmakuWindowEnd.value)
+    resetDanmakuWindow(value)
+  await nextTick()
+  scrollDanmakuAllToCurrent(value)
+}
+
+/** 行点击走容器事件委托：整表行数以千计，逐行绑 @click 要多建上千个闭包并逐个 attach */
+function onDanmakuAllRowClick(event: MouseEvent) {
+  const row = (event.target as HTMLElement).closest<HTMLElement>('[data-danmaku-index]')
+  if (!row)
+    return
+  const item = displayEntries.value[Number(row.dataset.danmakuIndex)]
+  if (item)
+    onMiniSeek(item.seconds)
+}
+
+watch(danmakuMode, async (mode) => {
+  if (mode !== 'all') {
+    // 关面板即收掉闪烁与计时器：重开时重新完整闪一次，不吃上次的剩余时长。
+    // 窗口一并收回空区间：下次打开若先于重置渲染，不会沿用上次扩大的窗口又渲染全量
+    clearDanmakuCurrentFlash()
+    danmakuWindowStart.value = 0
+    danmakuWindowEnd.value = 0
+    return
+  }
+  // 先同步把窗口重置到播放头附近再等渲染：全量行会先渲染一遍才收窄，窗口优化就白做了
+  resetDanmakuWindow()
+  await nextTick()
+  scrollDanmakuAllToCurrent()
+})
+
+watch(barrageLoaded, async (loaded) => {
+  if (!loaded || danmakuMode.value !== 'all')
+    return
+  resetDanmakuWindow()
+  await nextTick()
+  scrollDanmakuAllToCurrent()
+})
+
+// 搜索词变化回到全量/子集的起点：先同步重置窗口再等渲染，效果见 resetDanmakuWindow。
+// 清空（非空 → 空）补一次定位到播放头（含闪烁），否则滚动位置还停在搜索结果那段；
+// 输入/修改关键词则回到结果头部（窗口重置后 scrollTop 归零）
+watch(trimmedKeyword, async (now, prev) => {
+  if (danmakuMode.value !== 'all')
+    return
+  resetDanmakuWindow()
+  await nextTick()
+  if (now) {
+    if (danmakuAllBodyRef.value)
+      danmakuAllBodyRef.value.scrollTop = 0
+  }
+  else if (prev) {
+    scrollDanmakuAllToCurrent()
+  }
+})
+
+// 行按 index 复用 DOM：列表内容一换（搜索词变化 / 弹幕源替换）同一节点会换条目，
+// 先在渲染前收掉闪烁类，免得新条目顶着上次的类平白闪；加载完成后的定位在 nextTick 里重新置位，不受此影响
+watch(displayEntries, () => clearDanmakuCurrentFlash())
 
 // ── 录播倍速（记忆上次选择） ────────────────────────────────────
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2]
@@ -281,9 +554,10 @@ const {
   videoRect: () => videoRect.value,
   compact: () => props.compact,
   fullscreen: () => isFullscreen.value,
-  // 「全部弹幕」面板是气泡层的子元素（宽度随它），面板展开时强制回画面内，
-  // 否则窄黑边里塞不下列表。气泡此时本就隐藏，看不见这次位置切换
-  placement: () => (danmakuMode.value === 'live' ? danmakuPlacement.value : 'video'),
+  // 面板位置跟随「弹幕位置」设置，与气泡层同锚点：left 时气泡层铺满窗口宽、面板
+  // （min(420px, 100%)）贴屏幕左沿，video 时锚视频渲染区左沿；黑边不够宽成栏时
+  // 由布局层自动回落画面内，两种模式下都成立。面板展开时切换设置，面板随之移动
+  placement: () => danmakuPlacement.value,
   controlsVisible: () => controlsVisible.value,
 })
 
@@ -324,6 +598,8 @@ function seekBy(deltaSeconds: number) {
   const next = Math.min(max, Math.max(0, mediaElement.currentTime + deltaSeconds))
   mediaElement.currentTime = next
   currentTime.value = next
+  // 面板开着时与进度条松手一致跟一次定位+闪烁（键盘连按时每次都跟，FIFO 落在最后一次目标）
+  void followDanmakuToCurrentAfterSeek(next)
   showShortcutHint(deltaSeconds > 0 ? `快进 ${deltaSeconds}s` : `快退 ${Math.abs(deltaSeconds)}s`)
 }
 
@@ -370,6 +646,12 @@ function onMiniSeek(value: number) {
     return
   mediaElement.currentTime = value
   currentTime.value = value
+}
+
+/** 进度条拖/点松手（change 事件才真正 seek）：面板开着时顺势跟一次定位+闪烁 */
+function onProgressSeek(value: number) {
+  onMiniSeek(value)
+  void followDanmakuToCurrentAfterSeek(value)
 }
 
 /**
@@ -468,6 +750,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   disposed = true
+  clearDanmakuCurrentFlash()
   flushPlayDuration()
   debugLog('playback', `⑤录播会话结束（liveId=${props.liveId}）: 销毁播放引擎 → 释放防休眠`)
   destroyPlayer()
@@ -522,51 +805,66 @@ onUnmounted(() => {
               :hidden="danmakuMode !== 'live'"
               :plain="danmakuFloating"
             />
-            <!-- 全部模式：外壳常驻（同上），内部行用 v-if 懒渲染，避免上千行长期挂在 DOM 上 -->
+            <!-- 全部模式：外壳随模式挂载/卸载，关闭即销毁内部行、打开是全新元素，
+                 淡入动画天然每次重跑（不再需要 key 强制重挂） -->
             <div
-              v-show="danmakuMode === 'all'"
+              v-if="danmakuMode === 'all'"
               class="danmaku-all"
             >
-              <template v-if="danmakuMode === 'all'">
-                <div class="danmaku-all__head">
-                  <div class="danmaku-all__title">
-                    <span>全部弹幕</span>
-                    <span class="danmaku-all__count">{{ displayEntries.length }} 条</span>
-                  </div>
-                  <div class="danmaku-all__meta">
-                    观看人数：{{ onlineNumber }} · {{ startDate }}
-                  </div>
-                  <label class="danmaku-all__search">
-                    <MediaIcon name="search" :size="13" />
-                    <input
-                      v-model="keyword"
-                      type="text"
-                      placeholder="搜索内容或用户名，点击结果可跳转"
-                    >
-                  </label>
+              <div class="danmaku-all__head">
+                <div class="danmaku-all__title">
+                  <span>全部弹幕</span>
+                  <span class="danmaku-all__count">{{ displayEntries.length }} 条</span>
                 </div>
-                <div class="danmaku-all__body">
-                  <div
-                    v-for="(item, index) in displayEntries"
-                    :key="index"
-                    class="danmaku-all__row"
-                    @click="onMiniSeek(item.seconds)"
+                <div class="danmaku-all__meta">
+                  观看人数：{{ onlineNumber }} · {{ startDate }}
+                </div>
+                <label class="danmaku-all__search">
+                  <MediaIcon name="search" :size="13" />
+                  <input
+                    v-model="keyword"
+                    type="text"
+                    placeholder="搜索内容或用户名，点击结果可跳转"
                   >
-                    <template v-if="item.username">
-                      <span class="danmaku-author">{{ item.username }}</span>
-                      <span class="danmaku-text">{{ item.content }}</span>
-                    </template>
-                    <span v-else class="danmaku-text">{{ item.content }}</span>
-                    <span class="danmaku-all__time">{{ formatMediaTime(item.seconds) }}</span>
-                  </div>
-                  <div v-if="!barrageLoaded" class="danmaku-all__hint">
-                    弹幕加载中…
-                  </div>
-                  <div v-else-if="displayEntries.length === 0" class="danmaku-all__hint">
-                    {{ trimmedKeyword ? '没有匹配的弹幕' : '暂无弹幕' }}
-                  </div>
+                </label>
+              </div>
+              <div
+                ref="danmakuAllBodyRef"
+                class="danmaku-all__body"
+                :style="{ '--danmaku-current-flash': `${DANMAKU_CURRENT_FLASH_MS}ms` }"
+                @click="onDanmakuAllRowClick"
+                @scroll.passive="onDanmakuAllScroll"
+              >
+                <div
+                  v-if="danmakuTopSpacerHeight > 0"
+                  class="danmaku-all__spacer"
+                  :style="{ height: `${danmakuTopSpacerHeight}px` }"
+                />
+                <div
+                  v-for="(item, offset) in danmakuWindowEntries"
+                  :key="danmakuWindowStart + offset"
+                  class="danmaku-all__row"
+                  :data-danmaku-index="danmakuWindowStart + offset"
+                >
+                  <template v-if="item.username">
+                    <span class="danmaku-author">{{ item.username }}</span>
+                    <span class="danmaku-text">{{ item.content }}</span>
+                  </template>
+                  <span v-else class="danmaku-text">{{ item.content }}</span>
+                  <span class="danmaku-all__time">{{ formatMediaTime(item.seconds) }}</span>
                 </div>
-              </template>
+                <div
+                  v-if="danmakuBottomSpacerHeight > 0"
+                  class="danmaku-all__spacer"
+                  :style="{ height: `${danmakuBottomSpacerHeight}px` }"
+                />
+                <div v-if="!barrageLoaded" class="danmaku-all__hint">
+                  弹幕加载中…
+                </div>
+                <div v-else-if="displayEntries.length === 0" class="danmaku-all__hint">
+                  {{ trimmedKeyword ? '没有匹配的弹幕' : '暂无弹幕' }}
+                </div>
+              </div>
             </div>
           </div>
 
@@ -655,7 +953,7 @@ onUnmounted(() => {
             @toggle-mute="toggleMute"
             @volume-change="onVolumeSliderInput"
             @toggle-fullscreen="toggleFullscreen"
-            @seek="onMiniSeek"
+            @seek="onProgressSeek"
             @rate-change="onRateChange"
             @control-enter="onControlEnter"
             @control-leave="onControlLeave"
@@ -673,9 +971,9 @@ onUnmounted(() => {
               </button>
 
               <!-- 摆放切换：左侧黑边够宽时出现（窗口态竖屏回放同样适用）。
-                   「全部弹幕」面板展开时黑边用不上（面板本身是宽列表），一并隐藏 -->
+                   面板展开时同样显示：面板跟随该设置定位，展开状态下切换可直接看到面板移动 -->
               <button
-                v-if="canFloatDanmaku && danmakuMode === 'live'"
+                v-if="canFloatDanmaku"
                 class="player-capsule__btn danmaku-float-toggle"
                 :class="{ 'is-on': danmakuFloating }"
                 :title="danmakuFloating ? '弹幕移回画面内' : '弹幕移到左侧黑边'"
@@ -747,6 +1045,9 @@ onUnmounted(() => {
   flex-direction: column;
   width: min(420px, 100%);
   max-height: 90%;
+  /* 打开时的淡入：面板外壳随模式切换重挂（见模板 key 注释），动画每次打开重跑；
+   * 只淡入不位移——列表内容已瞬时定位好，移动会糊掉锚点行的闪烁。fade-in 为全局 keyframes */
+  animation: fade-in 0.15s ease-out;
   font-size: 13px;
   border-radius: 14px;
   background: var(--player-glass-bg);
@@ -814,7 +1115,15 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* 窗口向上扩展时手动按旧首行位置补偿 scrollTop，关掉浏览器自动锚定避免双重修正 */
+  overflow-anchor: none;
   padding: 6px 0;
+}
+
+/* 窗口渲染的上下占位：撑起未渲染段的滚动高度（估高见脚本 estimateDanmakuRowHeight）；
+ * body 是普通块容器，占位块只需给高度，不要 flex 语义 */
+.danmaku-all__spacer {
+  width: 100%;
 }
 
 /* 整行可点：点击跳转到该条弹幕出现的时刻 */
@@ -831,6 +1140,41 @@ onUnmounted(() => {
 
 .danmaku-all__row:hover {
   background: rgba(255, 255, 255, 0.06);
+}
+
+/* 打开面板时的锚点行：品牌粉底闪两下后渐隐，闪完类被脚本收掉、行回归常态；
+ * reduced-motion 下不闪、只留一拍静态底色（时长内），锚点提示不丢 */
+.danmaku-all__row.is-current-flash {
+  animation: danmaku-current-flash var(--danmaku-current-flash, 1200ms) ease-out both;
+}
+
+@keyframes danmaku-current-flash {
+  0% {
+    background-color: color-mix(in srgb, var(--brand-secondary) 34%, transparent);
+  }
+
+  35% {
+    background-color: color-mix(in srgb, var(--brand-secondary) 8%, transparent);
+  }
+
+  70% {
+    background-color: color-mix(in srgb, var(--brand-secondary) 26%, transparent);
+  }
+
+  100% {
+    background-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .danmaku-all {
+    animation: none;
+  }
+
+  .danmaku-all__row.is-current-flash {
+    animation: none;
+    background-color: color-mix(in srgb, var(--brand-secondary) 22%, transparent);
+  }
 }
 
 /* 面板行是满宽固定宽度，可以给正文留固定额度（气泡宽度由内容撑出，留不得） */

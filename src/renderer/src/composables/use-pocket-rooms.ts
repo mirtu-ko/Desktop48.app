@@ -298,6 +298,8 @@ export function usePocketRooms() {
   let historyCursor = 0
   /** 上翻连续零新增计数，达 HISTORY_MISS_LIMIT 判到头；任何切房/换口径/有新增都归零 */
   let historyMissStreak = 0
+  /** 消息整批换掉的代号（清空 / replace 拉取各 +1）：消费方据此区分「追加」与「换了一批」 */
+  const chatEpoch = ref(0)
   /** 消息范围（见 PocketRoomMessageScope）；切房时官方号默认 all，其余默认 member */
   const messageScope = ref<PocketRoomMessageScope>('member')
   /** 大房间 / 小房间视图（见 PocketRoomViewMode）；切换时换频道重拉 */
@@ -907,6 +909,7 @@ export function usePocketRooms() {
     historyCursor = 0
     historyMissStreak = 0
     messages.value = []
+    chatEpoch.value++
     historyExhausted.value = false
     essenceMessages.value = []
     essenceCursor = 0
@@ -952,6 +955,7 @@ export function usePocketRooms() {
     if (mode === 'replace') {
       // 以本页为准，空页也要落成空列表：提前 return 会让上一档的消息留在新档位下
       messages.value = fresh.slice().sort((a, b) => a.msgTime - b.msgTime)
+      chatEpoch.value++
       return fresh.length
     }
     if (!fresh.length)
@@ -2034,6 +2038,7 @@ export function usePocketRooms() {
     selectedRoom,
     temporaryRoom,
     messages,
+    chatEpoch,
     messageTrimAllowed,
     messageScope,
     viewMode,

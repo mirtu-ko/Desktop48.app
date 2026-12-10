@@ -5,7 +5,8 @@ import { POCKET_CLIENT_LABEL } from '@common/pocket-client-profile'
 import { Close, Lock, User, WarningFilled } from '@element-plus/icons-vue'
 import { pocketAuthState } from '@renderer/stores/pocket-auth'
 import Tools from '@renderer/utils/tools'
-import { computed, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { computed, onBeforeUnmount, ref } from 'vue'
 
 /**
  * 账号组：口袋48账号卡 + 登录弹窗 + 登录状态验证弹窗。
@@ -132,6 +133,40 @@ function formatCount(value: string): string {
 function focusSmsMobile() {
   smsMobileRef.value?.focus()
 }
+
+/** 密码登录默认隐藏：连点登录框标题图标 5 次（间隔 < 2.5s）才出现，解锁状态不落盘 */
+const passwordTabVisible = ref(false)
+const PASSWORD_TAB_CLICKS = 5
+const PASSWORD_TAB_CLICK_WINDOW = 2500
+let passwordTabClicks = 0
+let passwordTabClickTimer: ReturnType<typeof setTimeout> | null = null
+
+function resetPasswordTabClicks() {
+  passwordTabClicks = 0
+  if (passwordTabClickTimer) {
+    clearTimeout(passwordTabClickTimer)
+    passwordTabClickTimer = null
+  }
+}
+
+function handlePasswordTabTrigger() {
+  if (passwordTabVisible.value)
+    return
+
+  passwordTabClicks += 1
+  if (passwordTabClickTimer)
+    clearTimeout(passwordTabClickTimer)
+  passwordTabClickTimer = setTimeout(resetPasswordTabClicks, PASSWORD_TAB_CLICK_WINDOW)
+
+  if (passwordTabClicks < PASSWORD_TAB_CLICKS)
+    return
+
+  resetPasswordTabClicks()
+  passwordTabVisible.value = true
+  ElMessage.success('已显示密码登录')
+}
+
+onBeforeUnmount(resetPasswordTabClicks)
 </script>
 
 <template>
@@ -298,7 +333,11 @@ function focusSmsMobile() {
     <div class="detail-card">
       <div class="detail-pane">
         <div class="detail-pane-head">
-          <span class="icon-tile" :style="{ '--tile-color': 'var(--brand-primary)' }">
+          <span
+            class="icon-tile login-head-icon"
+            :style="{ '--tile-color': 'var(--brand-primary)' }"
+            @click="handlePasswordTabTrigger"
+          >
             <el-icon :size="16"><Lock /></el-icon>
           </span>
           <span class="detail-pane-title">登录口袋48账号</span>
@@ -387,6 +426,7 @@ function focusSmsMobile() {
               </div>
             </el-tab-pane>
             <el-tab-pane
+              v-if="passwordTabVisible"
               label="密码登录"
               name="password"
             >
@@ -684,6 +724,12 @@ function focusSmsMobile() {
 /* 品牌渐变主按钮已全局统一，见 app.scss */
 
 /* ===== 口袋48登录弹窗 ===== */
+/* 连点 5 次解锁密码登录；不可选中，避免拖选 */
+.login-head-icon {
+  cursor: pointer;
+  user-select: none;
+}
+
 /* 登录方式 Tab：等宽平分弹窗宽度，视觉重心稳定 */
 .login-tabs {
   :deep(.el-tabs__nav) {

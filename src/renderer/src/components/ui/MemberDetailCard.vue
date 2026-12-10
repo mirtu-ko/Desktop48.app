@@ -926,7 +926,7 @@ function openRoom() {
   height: 34px;
   padding: 0 14px;
   border: none;
-  border-radius: var(--el-border-radius-base);
+  border-radius: var(--radius-pill);
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;

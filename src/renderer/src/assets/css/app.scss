@@ -170,6 +170,12 @@
     padding: 6px 13px;
   }
 
+  /* 分段单选跟按钮同呼吸：紧凑档里芯片收到 24px，加容器 2px 内距正好也是 28px；
+   * 否则同一行的按钮与分段控件会差 4px，右对齐看着错位 */
+  .el-radio-group > .el-radio-button .el-radio-button__inner {
+    height: 24px;
+  }
+
   /* 字号默认是台阶（连续缩放下会落在非整数字号上），
    * 例外只有决定浮层高度的那两处（tab 栏、Dock 标签），它们必须与高度契约同曲线 */
   .section-title {
@@ -212,13 +218,30 @@ html:root {
   --el-border-radius-small: 8px;
   --el-border-radius-round: 20px;
 
-  /* 页面底色与边框：带一点紫调的冷灰，边缘与层级更清晰 */
-  --el-bg-color-page: #eef0f8;
-  --el-border-color: #c9cbe0;
-  --el-border-color-light: #dcddeb;
-  --el-border-color-lighter: #e7e7f2;
-  --el-border-color-extra-light: #f1f2fa;
+  /* 页面底色：浅珠光薰衣草 */
+  --el-bg-color-page: #f6f4fc;
+  /* 边框族：色相统一到品牌紫（#7467c7 混白），明度沿用原值，免得滚动条描边一淡就散 */
+  --el-border-color: #c7c2e6;
+  --el-border-color-dark: #bdb7dc;
+  --el-border-color-darker: #b0a9d3;
+  --el-border-color-light: #d9d5ef;
+  --el-border-color-lighter: #e6e2f5;
+  --el-border-color-extra-light: #f1f0f9;
+  --el-border-color-hover: #b6aedb;
+  /* 填充族：EP 默认冷灰压在薰衣草底上发青，换成三档紫灰 */
+  --el-fill-color-darker: #f0eef8;
+  --el-fill-color-dark: #e7e4f3;
+  --el-fill-color: #ece9f6;
+  --el-fill-color-light: #f3f1fa;
+  --el-fill-color-lighter: #f8f6fd;
+  --el-fill-color-extra-light: #fbfaff;
   --el-card-border-radius: 14px;
+
+  /* 文字阶梯：带紫调的四档墨色，与底色同色相；EP 默认的次级 / 占位色压在浅底上只有 2.7:1 / 2.0:1 */
+  --el-text-color-primary: #1f1b2e;
+  --el-text-color-regular: #433d57;
+  --el-text-color-secondary: #68617c;
+  --el-text-color-placeholder: #8e87a3;
 }
 
 html,
@@ -271,6 +294,87 @@ body,
   &:hover {
     background: var(--gradient-brand-hover);
   }
+}
+
+/* ===== 设置页胶囊语言：按钮与分段单选同一套形状 =====
+ * 设置页右侧一列控件里，按钮是 10px 圆角、分段单选若也是 10px 就变成「一排灰盒子撞一排灰盒子」；
+ * 两项都换成胶囊后，形状语言只剩一种，靠底色与描边区分主次。
+ * is-text / is-link / is-circle 不是块状控件，跳过。 */
+.el-button:not(.is-text):not(.is-link):not(.is-circle) {
+  border-radius: var(--radius-pill);
+}
+
+/* 分段单选（el-radio-button）本体：白底胶囊容器 + 内嵌芯片。
+ * EP 原生是「白底方块 + 相邻 1px 描边拼接 + 品牌色实底选中」，拼接缝和方角在玻璃卡里最扎眼；
+ * 这里容器只负责白底与 1px 描边，选中由渐变芯片表达——与设置页唯一的渐变主按钮同材质。
+ * 只覆盖「含 el-radio-button 的 .el-radio-group」：表单里的圆形 el-radio 语义不同，保持原生。 */
+.el-radio-group:has(> .el-radio-button) {
+  flex-wrap: nowrap;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--el-fill-color-blank);
+  /* 用内阴影而非 border：border 会多撑 2px，与同一行 32px 的按钮就差了一个像素级的边 */
+  box-shadow: inset 0 0 0 1px var(--el-border-color);
+  vertical-align: middle;
+}
+
+.el-radio-group > .el-radio-button {
+  /* 选中态改由下面的渐变芯片表达，EP 那三个「实底 + 边框 + 白字」变量不再需要 */
+  --el-radio-button-checked-bg-color: transparent;
+  --el-radio-button-checked-border-color: transparent;
+  --el-radio-button-checked-text-color: #fff;
+}
+
+/* 芯片 28px + 容器 2px 内距 = 32px，与行内默认档 el-button / el-input 同高，右对齐时不参差 */
+.el-radio-group > .el-radio-button .el-radio-button__inner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 14px;
+  border: none;
+  /* EP 的描边写在 outline 上（不参与布局），这里必须一起清掉，否则芯片外还套一圈方框 */
+  outline: none;
+  /* 抵消 EP 的「首/末段各留半边圆角、中段直角」拼接，胶囊里每一格都是完整胶囊 */
+  border-radius: var(--radius-pill) !important;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--el-text-color-regular);
+  /* EP 用 -1px 侧投影掩盖相邻描边的拼接缝；这里改用 gap 隔开，投影只会让芯片外沿发脏 */
+  box-shadow: none !important;
+  transition:
+    color 0.16s ease,
+    background-color 0.16s ease;
+}
+
+/* 悬浮提示挂在 label 上而非 inner：整格都是可点区域，命中面与视觉反馈才会一致 */
+.el-radio-group > .el-radio-button:not(.is-active):not(.is-disabled):hover .el-radio-button__inner {
+  color: var(--el-text-color-primary);
+  background: var(--el-fill-color);
+}
+
+/* 选中芯片：品牌渐变 + 白字。落影用 filter 而非 box-shadow ——
+ * EP 给首段的 .el-radio-button__inner 写了 box-shadow: none !important，
+ * filter 不受那条规则影响，也不依赖「谁在第一位」这种结构假设。 */
+.el-radio-group > .el-radio-button.is-active .el-radio-button__original-radio:not(:disabled) + .el-radio-button__inner {
+  color: #fff;
+  background: var(--gradient-brand);
+  filter: drop-shadow(0 3px 7px color-mix(in srgb, var(--brand-primary) 42%, transparent));
+}
+
+/* 禁用：文字退到占位色，选中格留一层中性淡底，
+ * “已被禁用”和“当前值是什么”要能同时读出来 */
+.el-radio-group > .el-radio-button .el-radio-button__original-radio:disabled + .el-radio-button__inner {
+  color: var(--el-text-color-placeholder);
+  background: transparent;
+  filter: none;
+}
+
+.el-radio-group > .el-radio-button .el-radio-button__original-radio:disabled:checked + .el-radio-button__inner {
+  background: var(--el-fill-color-light);
 }
 
 /* 列表页统一滚动容器：占满高度并裁掉横向溢出 */
@@ -399,18 +503,6 @@ body,
   background: var(--glass-sheen), var(--glass-fill);
   backdrop-filter: var(--glass-blur);
   box-shadow: var(--glass-shadow), var(--glass-lip);
-}
-
-/* 深玻璃变体：独立播放窗（FloatWindowApp 的标题栏）用。背后是视频画面，底色要更实才压得住，
- * 光带同步收敛，否则大片高光会糊住画面。只覆写 token，不重写上面那三条声明 */
-.frosted-surface--deep {
-  --glass-fill: color-mix(in srgb, var(--el-bg-color) 88%, transparent);
-  --glass-sheen: linear-gradient(
-    170deg,
-    rgba(255, 255, 255, 0.44) 0%,
-    rgba(255, 255, 255, 0.08) 42%,
-    rgba(255, 255, 255, 0) 68%
-  );
 }
 
 /* 磨砂玻璃卡片（设置页等内容卡片统一外观） */
@@ -1478,47 +1570,6 @@ body,
   }
 }
 
-/* 确认弹窗正文：引导句 + 要点列表。弹窗挂在 body 下，类名只能写在全局样式里 */
-.app-confirm-body {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.app-confirm-lead {
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-
-.app-confirm-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: var(--radius-sm);
-  list-style: none;
-  background: var(--el-fill-color-lighter);
-
-  li {
-    position: relative;
-    padding-left: 14px;
-    line-height: 1.6;
-    color: var(--el-text-color-regular);
-
-    &::before {
-      content: '';
-      position: absolute;
-      top: 0.68em;
-      left: 3px;
-      width: 4px;
-      height: 4px;
-      border-radius: 50%;
-      background: color-mix(in srgb, var(--brand-primary) 60%, transparent);
-    }
-  }
-}
-
 /* ===== 主题色渐变图标磁贴（设置行 / 下载中心等共用） =====
  * 深色底白字款：颜色由 --tile-color 注入，尺寸/圆角/图标字号按需覆写 */
 .icon-tile {
@@ -1941,62 +1992,6 @@ body,
 
   &.is-visible {
     visibility: visible;
-  }
-}
-
-/* ===== 首页新版本 toast =====
- * ElMessage 由 JS 挂到 body，样式必须放全局层；customClass 只命中这一条消息，不影响其他 ElMessage 提示。
- * 颜色走主题变量 */
-.el-message.update-toast-message {
-  --el-message-bg-color: var(--el-bg-color);
-  --el-message-text-color: var(--el-text-color-primary);
-
-  min-width: 360px;
-  max-width: min(440px, calc(100vw - 40px));
-  padding: 14px 16px;
-  border: 1px solid color-mix(in srgb, var(--brand-primary) 28%, var(--el-border-color-lighter));
-  border-left: 3px solid var(--brand-primary);
-  border-radius: 12px;
-  box-shadow:
-    var(--shadow-lg),
-    0 10px 26px -14px rgba(var(--brand-rgb), 0.5);
-  align-items: flex-start;
-
-  .el-message__icon.el-message-icon--info {
-    margin-top: 2px;
-    color: var(--brand-primary);
-    font-size: 18px;
-  }
-
-  .el-message__content {
-    flex: 1;
-    min-width: 0;
-    line-height: 1.5;
-  }
-
-  .el-message__closeBtn {
-    margin-top: 2px;
-  }
-}
-
-.update-toast {
-  &__title {
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--el-text-color-primary);
-  }
-
-  &__desc {
-    margin-top: 4px;
-    font-size: 12px;
-    color: var(--el-text-color-secondary);
-  }
-
-  &__actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-top: 10px;
   }
 }
 

@@ -304,6 +304,7 @@ async function downloadAll() {
             :active-index="activeIndex"
             :name-metas="nameMetas"
             from="album"
+            :star-name="props.ownerName ?? ''"
           />
         </template>
       </el-image>

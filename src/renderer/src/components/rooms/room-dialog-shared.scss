@@ -1,0 +1,152 @@
+// 房间消息弹层共用配方：精华消息（RoomEssenceDialog）与按日期查看（RoomDateDialog）
+// 是同一套骨架——详情卡头（标题头复用 app.scss 全局）之下是头像+正文的消息列表、
+// 居中空态与翻页尾。两者的类前缀与若干尺寸不同，故做成带参 mixin，而非直接抄两份：
+// 前缀（essence/date）、头像边长、正文字号基准、行距、房主标高、兜底字号、空态图标色。
+// 其余配方（hover 底色、房主标、时刻、空态几何等）只有一份真源，改观感改这里。
+
+@mixin room-message-list(
+  $prefix,
+  $avatar-size,
+  $font-size,
+  $meta-margin,
+  $item-pad,
+  $owner-height,
+  $fallback-font-size,
+  $empty-icon-color
+) {
+  /* 卡片只注入主题色：投影跟房间青走（--accent），关闭钮落在浅色标题头上（几何与悬停态走全局） */
+  .#{$prefix}-card {
+    --accent: var(--color-rooms);
+    --detail-close-bg: color-mix(in srgb, var(--el-text-color-primary) 8%, transparent);
+    --detail-close-ink: var(--el-text-color-secondary);
+  }
+
+  /* 标题头右侧提示：左推靠关闭钮 */
+  .#{$prefix}-hint {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--el-text-color-placeholder);
+  }
+
+  .#{$prefix}-item {
+    display: flex;
+    gap: 10px;
+    padding: $item-pad;
+    border-radius: var(--radius-md);
+    transition: background-color 0.18s ease;
+
+    &:hover {
+      background: color-mix(in srgb, var(--color-rooms) 6%, transparent);
+    }
+
+    & + .#{$prefix}-item {
+      border-top: 1px solid var(--el-border-color-extra-light);
+    }
+  }
+
+  .#{$prefix}-avatar {
+    flex: none;
+    width: $avatar-size;
+    height: $avatar-size;
+    border-radius: 50%;
+    object-fit: cover;
+    background: var(--el-fill-color-light);
+    box-shadow: 0 0 0 1px var(--el-border-color-extra-light);
+  }
+
+  /* 头像兜底：房间主题青渐变圆（圆角由基类给出，元素上总是两个类同在） */
+  .#{$prefix}-avatar--fallback {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: $fallback-font-size;
+    font-weight: 600;
+    color: #fff;
+    background: linear-gradient(135deg, color-mix(in srgb, var(--color-rooms) 72%, #fff), var(--color-rooms));
+  }
+
+  .#{$prefix}-body {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .#{$prefix}-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: $meta-margin;
+  }
+
+  .#{$prefix}-nick {
+    font-size: $font-size;
+    font-weight: 600;
+    color: var(--el-text-color-primary);
+
+    &.is-member {
+      color: color-mix(in srgb, var(--color-rooms) 78%, #000);
+    }
+  }
+
+  /* 房主标：与消息流的「房主」小标同义，靠房间青区分 */
+  .#{$prefix}-owner {
+    flex: none;
+    height: $owner-height;
+    padding: 0 6px;
+    border-radius: var(--radius-pill);
+    font-size: var(--msg-font-2xs);
+    font-weight: 600;
+    line-height: $owner-height;
+    color: color-mix(in srgb, var(--color-rooms) 72%, #000);
+    background: color-mix(in srgb, var(--color-rooms) 14%, transparent);
+  }
+
+  .#{$prefix}-time {
+    margin-left: auto;
+    font-size: var(--msg-font-xs);
+    color: var(--el-text-color-placeholder);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .#{$prefix}-text {
+    margin: 0;
+    font-size: $font-size;
+    line-height: 1.65;
+    color: var(--el-text-color-regular);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  /* 空态：占满标题头以下的整块区域，与消息区的空态同一套语言 */
+  .#{$prefix}-empty {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 24px;
+    text-align: center;
+    color: var(--el-text-color-secondary);
+
+    .el-icon {
+      color: $empty-icon-color;
+    }
+
+    p {
+      margin: 0;
+      font-size: 13px;
+    }
+
+    /* 次级提示行：压过上面的 p */
+    .#{$prefix}-empty-hint {
+      font-size: 11px;
+      line-height: 1.6;
+      color: var(--el-text-color-placeholder);
+    }
+  }
+
+  .#{$prefix}-end {
+    font-size: 12px;
+    color: var(--el-text-color-placeholder);
+  }
+}

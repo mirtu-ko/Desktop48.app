@@ -1515,12 +1515,15 @@ describe('use-pocket-rooms / 选中连房与消息流', () => {
     await api.selectRoom(10001)
     // 默认 member 档：官方系统账号被过滤
     expect(digest()).toEqual([['粉丝甲', '成员发言', 200]])
+    const epochBefore = api.chatEpoch.value
 
     api.messageScope.value = 'all'
     // watch 回调里重载有 await，须把微任务队列冲干净再断言
     await vi.advanceTimersByTimeAsync(0)
     // 同频道两接口口径不同，切档即重拉（去重键/游标随重载复位）
     expect(api.chatStatus.value).toBe('ready')
+    // 新口径是整批替换而非追加：换批代号要推进，房间页据此不把整屏闪成「刚到」
+    expect(api.chatEpoch.value).toBe(epochBefore + 1)
     expect(digest()).toEqual([
       ['口袋官方', '官方通知', 100],
       ['粉丝甲', '成员发言', 200],
