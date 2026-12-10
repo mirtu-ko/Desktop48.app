@@ -9,6 +9,38 @@ export function trackKey(album: MusicAlbum, song: AlbumSong): string {
   return `${album.sid}:${song.songs_id}`
 }
 
+/**
+ * 一份 music_*.json 响应 → 专辑列表：只认 `all` 数组并滤掉空占位/残缺条目。
+ * bej/gnz 文件的 ep/zj/sg 分组里各有 1 个空占位对象（无 sid、song 是空字符串不是数组），
+ * 改走分组拼接兜底会炸掉到处读 album.song 的代码，故只取 all 且逐条校验 sid 与 song 数组。
+ */
+export function parseMusicAlbums(data: unknown): MusicAlbum[] {
+  if (!data || typeof data !== 'object')
+    return []
+  const all = (data as { all?: unknown }).all
+  if (!Array.isArray(all))
+    return []
+  return all.filter((album): album is MusicAlbum => {
+    if (!album || typeof album !== 'object')
+      return false
+    const a = album as MusicAlbum
+    return String(a.sid ?? '') !== '' && Array.isArray(a.song)
+  })
+}
+
+/** 多份曲库按 sid 合并去重（先到先得，调用方按来源优先级排序传入） */
+export function mergeMusicAlbums(lists: MusicAlbum[][]): MusicAlbum[] {
+  const bySid = new Map<string, MusicAlbum>()
+  for (const list of lists) {
+    for (const album of list) {
+      const key = String(album.sid)
+      if (key && !bySid.has(key))
+        bySid.set(key, album)
+    }
+  }
+  return [...bySid.values()]
+}
+
 /** 单曲 → 播放列表条目 */
 export function toTrack(album: MusicAlbum, song: AlbumSong): AudioTrack {
   return {

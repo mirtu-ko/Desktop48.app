@@ -771,6 +771,9 @@ type TaskInvokeMap = {
   [K in TaskChannelPrefix as `${K}List`]: InvokeSpec<[], TaskSnapshot[]>
 } & {
   [K in TaskChannelPrefix as `${K}Remove`]: InvokeSpec<[liveId: string], void>
+} & {
+  /** 回填该 liveId 的最新源地址：主进程续录前索要（见 `${prefix}NeedUrl`），地址同样过白名单 */
+  [K in TaskChannelPrefix as `${K}SupplyUrl`]: InvokeSpec<[liveId: string, url: string], void>
 }
 
 export type IpcInvokeMap = StaticIpcInvokeMap & TaskInvokeMap
@@ -801,6 +804,12 @@ type TaskEventMap = {
    * 否则各窗口的镜像列表会分叉。
    */
   [K in TaskChannelPrefix as `${K}Started`]: [snapshot: TaskSnapshot]
+} & {
+  /**
+   * 主进程续录前索要该 liveId 的最新源地址（广播给全部窗口）：直播的 RTMP 地址会随推流轮换，
+   * 拿旧地址重连多半拉不到流。持有该直播会话的窗口用 `${prefix}SupplyUrl` 回填；无人应答则退回原地址。
+   */
+  [K in TaskChannelPrefix as `${K}NeedUrl`]: [liveId: string]
 }
 
 export type IpcEventMap = {

@@ -58,31 +58,59 @@ describe('taskRegistry（快照 + closePromise 注册表）', () => {
   it('markFinish/markError 只更新已存在的快照，不存在时静默', () => {
     const registry = new TaskRegistry()
     registry.put(snapshotOf('a'))
-    registry.markFinish('a')
+    const claimOfA = registry.claim('a', '/d/a.mp4', Promise.resolve())
+    registry.markFinish('a', claimOfA)
     expect(registry.get('a')!.status).toBe('finish')
 
     registry.put(snapshotOf('b'))
-    registry.markError('b', 'boom')
+    const claimOfB = registry.claim('b', '/d/b.mp4', Promise.resolve())
+    registry.markError('b', claimOfB, 'boom')
     expect(registry.get('b')!.status).toBe('error')
     expect(registry.get('b')!.error).toBe('boom')
     // 不存在的 liveId 不抛错
-    expect(() => registry.markFinish('ghost')).not.toThrow()
-    expect(() => registry.markError('ghost', 'x')).not.toThrow()
+    const ghost = registry.claim('ghost', '/d/ghost.mp4', Promise.resolve())
+    expect(() => registry.markFinish('ghost', ghost)).not.toThrow()
+    expect(() => registry.markError('ghost', ghost, 'x')).not.toThrow()
   })
 
-  it('closePromise 注册/等待/清除（同 liveId 重启串行保护）', async () => {
+  it('凭据失效的旧回调不得改到接任的新占用 / 新快照', () => {
     const registry = new TaskRegistry()
-    expect(registry.waitForClose('a')).toBeUndefined()
+    registry.put(snapshotOf('a'))
+    const old = registry.claim('a', '/d/a.mp4', Promise.resolve())
+    registry.release('a', old)
+
+    // 新任务接管同一 liveId
+    registry.put({ ...snapshotOf('a'), filePath: '/d/a (2).mp4' })
+    const fresh = registry.claim('a', '/d/a (2).mp4', Promise.resolve())
+
+    // 旧进程迟到的 close / stop 回调
+    registry.markFinish('a', old)
+    registry.markError('a', old, 'boom')
+    registry.markStopping('a', old)
+    registry.release('a', old)
+
+    expect(registry.get('a')!.status).toBe('running')
+    expect(registry.getClaim('a')).toBe(fresh)
+    expect(fresh.stopping).toBe(false)
+    expect(registry.isPathClaimed('/d/a (2).mp4')).toBe(true)
+  })
+
+  it('占用登记 / 释放（同 liveId 重启串行保护）', async () => {
+    const registry = new TaskRegistry()
+    expect(registry.getClaim('a')).toBeUndefined()
 
     let release!: () => void
     const gate = new Promise<void>((resolve) => {
       release = resolve
     })
-    registry.registerClose('a', gate)
-    expect(registry.waitForClose('a')).toBe(gate)
+    registry.claim('a', '/d/a.mp4', gate)
+    const claim = registry.getClaim('a')!
+    expect(claim.close).toBe(gate)
+    expect(claim.filePath).toBe('/d/a.mp4')
+    expect(claim.stopping).toBe(false)
 
     let closed = false
-    void registry.waitForClose('a')!.then(() => {
+    void claim.close.then(() => {
       closed = true
     })
     await Promise.resolve()
@@ -91,7 +119,45 @@ describe('taskRegistry（快照 + closePromise 注册表）', () => {
     await gate
     expect(closed).toBe(true)
 
-    registry.clearClose('a')
-    expect(registry.waitForClose('a')).toBeUndefined()
+    registry.release('a', claim)
+    expect(registry.getClaim('a')).toBeUndefined()
+    // 凭据已失效 / 无占用时静默
+    expect(() => registry.release('a', claim)).not.toThrow()
+    expect(() => registry.release('ghost', claim)).not.toThrow()
+  })
+
+  it('markStopping 只标记已存在的占用', () => {
+    const registry = new TaskRegistry()
+    const foreign = registry.claim('x', '/d/x.mp4', Promise.resolve())
+    expect(() => registry.markStopping('ghost', foreign)).not.toThrow()
+    const claim = registry.claim('a', '/d/a.mp4', Promise.resolve())
+    registry.markStopping('a', claim)
+    expect(registry.getClaim('a')!.stopping).toBe(true)
+  })
+
+  it('isPathClaimed：占用表按路径查重（文件落盘前磁盘查不到）', () => {
+    const registry = new TaskRegistry()
+    expect(registry.isPathClaimed('/d/a.mp4')).toBe(false)
+    registry.claim('a', '/d/a.mp4', Promise.resolve())
+    expect(registry.isPathClaimed('/d/a.mp4')).toBe(true)
+    expect(registry.isPathClaimed('/d/a (2).mp4')).toBe(false)
+    registry.release('a', registry.getClaim('a')!)
+    expect(registry.isPathClaimed('/d/a.mp4')).toBe(false)
+  })
+
+  it('resumeClaim：续录沿用同一凭据，换新分段路径并累计次数', () => {
+    const registry = new TaskRegistry()
+    const claim = registry.claim('a', '/d/a.mp4', Promise.resolve())
+    expect(claim.attempts).toBe(0)
+
+    const second = Promise.resolve()
+    registry.resumeClaim(claim, '/d/a (2).mp4', second)
+    expect(registry.getClaim('a')).toBe(claim)
+    expect(claim.filePath).toBe('/d/a (2).mp4')
+    expect(claim.close).toBe(second)
+    expect(claim.attempts).toBe(1)
+    // 旧分段路径不再算占用，新分段路径算
+    expect(registry.isPathClaimed('/d/a.mp4')).toBe(false)
+    expect(registry.isPathClaimed('/d/a (2).mp4')).toBe(true)
   })
 })

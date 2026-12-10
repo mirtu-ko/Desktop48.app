@@ -19,6 +19,9 @@ interface TaskKindConfig {
   channels: TaskChannelAdapter
   /** 主进程「任务已登记」广播：其它窗口据此把任务补进本地镜像列表 */
   started: (_callback: (_snapshot: TaskSnapshot) => void) => () => void
+  /** 主进程续录前索要该 liveId 的最新源地址（广播）；本窗口持有会话时回填 */
+  needUrl: (_callback: (_liveId: string) => void) => () => void
+  supplyUrl: (_liveId: string, _url: string) => Promise<void>
   list: Ref<TaskState[]>
   listApi: () => Promise<TaskSnapshot[]>
   removeApi: (_liveId: string) => Promise<void>
@@ -48,6 +51,8 @@ const taskConfigs: Record<TaskKind, TaskKindConfig> = {
     },
     list: downloadTasks,
     started: window.mainAPI.downloadTaskStarted,
+    needUrl: window.mainAPI.downloadTaskNeedUrl,
+    supplyUrl: window.mainAPI.downloadTaskSupplyUrl,
     listApi: () => window.mainAPI.downloadTaskList(),
     removeApi: liveId => window.mainAPI.downloadTaskRemove(liveId),
     runningMessage: '该回放正在下载',
@@ -66,6 +71,8 @@ const taskConfigs: Record<TaskKind, TaskKindConfig> = {
     },
     list: recordTasks,
     started: window.mainAPI.recordTaskStarted,
+    needUrl: window.mainAPI.recordTaskNeedUrl,
+    supplyUrl: window.mainAPI.recordTaskSupplyUrl,
     listApi: () => window.mainAPI.recordTaskList(),
     removeApi: liveId => window.mainAPI.recordTaskRemove(liveId),
     runningMessage: '该直播正在录制',
@@ -226,6 +233,22 @@ function stopTaskByLiveId(kind: TaskKind, liveId: string) {
   config.channels.stop(liveId)
 }
 
+/**
+ * 最新源地址解析器：持有该直播会话的播放器（useMediaDownload）按 liveId 注册。
+ * 主进程续录前广播索要，命中即回填——直播的 RTMP 地址随推流轮换，旧地址多半拉不到流。
+ */
+const urlResolvers = new Map<string, () => Promise<string | null>>()
+
+/** 注册解析器，返回注销函数（组件卸载时调用；同 key 后注册的覆盖先注册的） */
+export function registerTaskUrlResolver(kind: TaskKind, liveId: string, resolver: () => Promise<string | null>): () => void {
+  const key = `${kind}:${liveId}`
+  urlResolvers.set(key, resolver)
+  return () => {
+    if (urlResolvers.get(key) === resolver)
+      urlResolvers.delete(key)
+  }
+}
+
 let restored = false
 let installed = false
 
@@ -245,6 +268,17 @@ export function installTasks(options: { silent?: boolean } = {}) {
   // 订阅「任务已登记」广播：其它窗口发起的任务补进本窗口
   for (const config of Object.values(taskConfigs))
     config.started(snapshot => mergeStartedTask(snapshot, config))
+  // 订阅「索要最新源地址」广播：只有持有该直播会话的窗口能回答，拿不到就不回填（主进程超时后退回原地址）
+  for (const [kind, config] of Object.entries(taskConfigs) as [TaskKind, TaskKindConfig][]) {
+    config.needUrl((liveId) => {
+      const resolver = urlResolvers.get(`${kind}:${liveId}`)
+      if (!resolver)
+        return
+      void resolver()
+        .then(url => url ? config.supplyUrl(liveId, url) : undefined)
+        .catch(error => console.error(`[tasks] 回填 ${kind} 最新源地址失败`, liveId, error))
+    })
+  }
   // 应用启动即恢复一次：播放器可能在下载页从未挂载时进入，也要能显示「录制中」并能停止
   void ensureRestored(options.silent ?? false).catch((error: any) => {
     console.error('[stores/tasks] 恢复任务列表失败:', error)

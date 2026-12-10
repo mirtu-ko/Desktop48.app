@@ -22,7 +22,13 @@ const ApiUrls = {
   // 成员名单：静态快照为主、jsonp 接口为备（两者同构，见 apis.ts 的 ALL_MEMBER_SOURCES）
   ALL_MEMBER_SNAPSHOT_URL,
   ALL_MEMBER_URL,
-  MUSIC_LIST_URL: 'https://www.cgt48.com/json/music_snh.json',
+  // 专辑曲库三团官方静态 JSON（同主机 cgt48.com 为最新快照，其他主机旧文件缺 sid=13/20 两张；
+  // sid 全团共享编号三份零重叠。music_ckg.json/music_cgt.json 是 SNH 专辑元数据旧快照（song 全空），切勿并入，见 apis.ts musicAlbums）
+  MUSIC_LIST_URLS: [
+    'https://www.cgt48.com/json/music_snh.json',
+    'https://www.cgt48.com/json/music_bej.json',
+    'https://www.cgt48.com/json/music_gnz.json',
+  ],
 }
 
 export default ApiUrls
