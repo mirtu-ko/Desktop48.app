@@ -13,8 +13,16 @@ export const MAX_CONCURRENT_FFMPEG_TASKS = 5
 /** 运行中的任务进程（跨实例共享），供退出时统一收尾 */
 const activeProcesses = new Set<FfmpegProcess>()
 
+/** 应用退出收尾中：此后不再拉起新进程（含续录），否则退出时可能留下孤儿 ffmpeg */
+let shuttingDown = false
+
+export function isFfmpegShuttingDown(): boolean {
+  return shuttingDown
+}
+
 /** 退出时对所有 ffmpeg 写 'q' 优雅收尾，避免残留孤儿进程；超时强杀兜底在 gracefulStop 内。 */
 export function stopAllFfmpegTasks(): void {
+  shuttingDown = true
   for (const proc of activeProcesses) {
     try {
       proc.gracefulStop()

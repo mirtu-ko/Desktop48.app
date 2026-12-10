@@ -1,6 +1,6 @@
 import type { AlbumSong, MusicAlbum } from '../src/renderer/src/services/api-types'
 import { describe, expect, it } from 'vitest'
-import { pickRandomTracks, playableCount, RANDOM_PICK_COUNT, releaseDate, songSeconds, tagClass, tagLabel, totalTime, toTrack, toTracks, trackKey } from '../src/renderer/src/utils/album'
+import { mergeMusicAlbums, parseMusicAlbums, pickRandomTracks, playableCount, RANDOM_PICK_COUNT, releaseDate, songSeconds, tagClass, tagLabel, totalTime, toTrack, toTracks, trackKey } from '../src/renderer/src/utils/album'
 
 function makeSong(extra: Partial<AlbumSong> = {}): AlbumSong {
   return { songs_id: '1001', songs_name: '夜风', songs_time: '3:45', url: 'https://cdn/1001.mp3', ...extra }
@@ -203,5 +203,35 @@ describe('album.pickRandomTracks', () => {
     // 未在 exclude 中的 5 首（16..20）必须全部入选，再从 exclude 中补 3 首
     const freshCount = picked.filter(t => !exclude.has(t.key)).length
     expect(freshCount).toBe(5)
+  })
+})
+
+describe('album.parseMusicAlbums', () => {
+  it('只取 all 数组，滤掉 bej/gnz 式空占位（无 sid、song 为字符串）与残缺条目', () => {
+    const good = makeAlbum({ sid: '37' })
+    const placeholder = { title: '', singer: '', tag: '', image: '', href: '', bgimg: '', song: '' }
+    const noSongArray = { ...makeAlbum({ sid: '38' }), song: '' }
+    const parsed = parseMusicAlbums({ all: [good, placeholder, noSongArray, null, 'x'], ep: [makeAlbum({ sid: '99' })] })
+    expect(parsed).toEqual([good])
+  })
+
+  it('data 非对象或 all 缺失/非数组时返回空数组，不走 ep/zj/sg 分组拼接', () => {
+    expect(parseMusicAlbums(null)).toEqual([])
+    expect(parseMusicAlbums('nope')).toEqual([])
+    expect(parseMusicAlbums({ ep: [makeAlbum()] })).toEqual([])
+    expect(parseMusicAlbums({ all: 'nope' })).toEqual([])
+  })
+})
+
+describe('album.mergeMusicAlbums', () => {
+  it('按 sid 合并三团曲库，重复 sid 先到先得', () => {
+    const snh = makeAlbum({ sid: '1', title: 'SNH专辑' })
+    const dup = makeAlbum({ sid: '1', title: '重复快照' })
+    const bej = makeAlbum({ sid: '37', title: 'BEJ EP' })
+    const gnz = makeAlbum({ sid: '47', title: 'GNZ EP' })
+    expect(mergeMusicAlbums([[snh], [bej, dup], [gnz]]).map(a => a.sid)).toEqual(['1', '37', '47'])
+    expect(mergeMusicAlbums([[snh], [dup]])[0].title).toBe('SNH专辑')
+    expect(mergeMusicAlbums([])).toEqual([])
+    expect(mergeMusicAlbums([[], []])).toEqual([])
   })
 })

@@ -106,6 +106,8 @@ const api = {
   downloadTaskStop: (liveId: string) => ipcRenderer.send(`downloadTaskStop:${liveId}`),
   downloadTaskList: () => invokeIpc('downloadTaskList'),
   downloadTaskRemove: (liveId: string) => invokeIpc('downloadTaskRemove', liveId),
+  downloadTaskNeedUrl: (callback: (_liveId: string) => void) => onIpc('downloadTaskNeedUrl', callback),
+  downloadTaskSupplyUrl: (liveId: string, url: string) => invokeIpc('downloadTaskSupplyUrl', liveId, url),
 
   // ===== 录制任务 =====
   // 对端：main/ipc/register-task-ipc.ts，通用任务机制在 main/ffmpeg/register-ffmpeg-task.ts
@@ -122,6 +124,9 @@ const api = {
   recordTaskStop: (liveId: string) => ipcRenderer.send(`recordTaskStop:${liveId}`),
   recordTaskList: () => invokeIpc('recordTaskList'),
   recordTaskRemove: (liveId: string) => invokeIpc('recordTaskRemove', liveId),
+  // 续录前主进程索要最新源地址（广播）；本窗口持有该直播会话时回填
+  recordTaskNeedUrl: (callback: (_liveId: string) => void) => onIpc('recordTaskNeedUrl', callback),
+  recordTaskSupplyUrl: (liveId: string, url: string) => invokeIpc('recordTaskSupplyUrl', liveId, url),
 
   // ===== 独立播放窗口 =====
   // 对端：main/ipc/register-float-window-ipc.ts，窗口生命周期在 main/window/float-window.ts

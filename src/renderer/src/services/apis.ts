@@ -9,6 +9,7 @@ import type {
   OpenLiveDetail,
   SyncInfoContent,
 } from './api-types'
+import { mergeMusicAlbums, parseMusicAlbums } from '@renderer/utils/album'
 import { debugLog } from '@renderer/utils/debug'
 import { isLiveEndedMessage } from '@renderer/utils/live-stream'
 import { ElMessage } from 'element-plus'
@@ -168,28 +169,46 @@ function barrage(barrageUrl: string): Promise<string> {
   return Request.get(barrageUrl)
 }
 
-/** 音乐专辑列表（CDN 静态 JSON，tag：ep=EP / zj=专辑 / sg=单曲） */
+/**
+ * 专辑曲库：SNH48/BEJ48/GNZ48 三团官方静态 JSON 并行拉取后按 sid 合并
+ * （sid 全团共享编号、三份零重叠，见 api-urls 的 MUSIC_LIST_URLS；
+ * music_ckg.json/music_cgt.json 是 SNH 专辑元数据旧快照（song 全空），不在来源内）。
+ * 各源只认 `all` 并滤掉空占位，绝不拼接 ep/zj/sg 分组兜底，见 utils/album.parseMusicAlbums。
+ * tag：ep=EP / zj=专辑 / sg=单曲。一源拉取失败或为空只告警跳过，三源全无货才抛错。
+ */
 async function musicAlbums(): Promise<MusicAlbum[]> {
-  let data: unknown
-  try {
-    data = await Request.get(ApiUrls.MUSIC_LIST_URL)
-  }
-  catch (e: any) {
-    toastApiError(`获取专辑列表失败：${e?.message || '网络错误'}`)
-    throw e
-  }
-  if (typeof data === 'string') {
-    try {
+  const urls = ApiUrls.MUSIC_LIST_URLS
+  const results = await Promise.allSettled(urls.map(async (url) => {
+    let data: unknown = await Request.get(url)
+    if (typeof data === 'string')
       data = JSON.parse(data)
+    return parseMusicAlbums(data)
+  }))
+  const lists: MusicAlbum[][] = []
+  let firstError: unknown
+  results.forEach((result, i) => {
+    if (result.status === 'fulfilled') {
+      if (result.value.length > 0)
+        lists.push(result.value)
+      else
+        debugLog('net', `[apis.ts]musicAlbums 源返回空专辑列表，跳过: ${urls[i]}`)
     }
-    catch (e) {
-      console.error('[apis.ts]musicAlbums 响应不是 JSON', e)
-      toastApiError('专辑接口返回数据异常，请稍后重试')
-      throw new Error('[apis.ts]音乐专辑接口返回非JSON')
+    else {
+      firstError ??= result.reason
+      console.error(`[apis.ts]musicAlbums 源拉取失败，跳过: ${urls[i]}`, result.reason)
     }
+  })
+  const albums = mergeMusicAlbums(lists)
+  if (albums.length > 0)
+    return albums
+  if (firstError instanceof SyntaxError) {
+    console.error('[apis.ts]musicAlbums 响应不是 JSON', firstError)
+    toastApiError('专辑接口返回数据异常，请稍后重试')
+    throw new Error('[apis.ts]音乐专辑接口返回非JSON')
   }
-  const albumData = data as { all?: MusicAlbum[], ep?: MusicAlbum[], zj?: MusicAlbum[], sg?: MusicAlbum[] }
-  return albumData?.all || [...(albumData?.ep || []), ...(albumData?.zj || []), ...(albumData?.sg || [])]
+  const e = firstError as { message?: string } | undefined
+  toastApiError(`获取专辑列表失败：${e?.message || '网络错误'}`)
+  throw firstError instanceof Error ? firstError : new Error('[apis.ts]音乐专辑接口无可用数据')
 }
 
 /**

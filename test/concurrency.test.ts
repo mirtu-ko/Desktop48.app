@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mapWithConcurrency } from '../src/common/concurrency'
+import { createMutex, mapWithConcurrency } from '../src/common/concurrency'
 
 /** 手动门控的 Promise：精确控制在途数量 */
 function deferred<T>() {
@@ -76,5 +76,45 @@ describe('mapWithConcurrency（保序有界并发映射）', () => {
     expect(started.sort()).toEqual([1, 2, 3])
     await new Promise(resolve => setTimeout(resolve, 10))
     expect(finished.sort()).toEqual([1, 2, 3])
+  })
+})
+
+describe('createMutex（临界区串行）', () => {
+  it('临界区不交错：后到的等前一个结束', async () => {
+    const mutex = createMutex()
+    const order: string[] = []
+    let releaseFirst!: () => void
+    const first = mutex(async () => {
+      order.push('first:enter')
+      await new Promise<void>((resolve) => {
+        releaseFirst = resolve
+      })
+      order.push('first:leave')
+    })
+    const second = mutex(async () => {
+      order.push('second:enter')
+    })
+
+    await Promise.resolve()
+    expect(order).toEqual(['first:enter'])
+
+    releaseFirst()
+    await Promise.all([first, second])
+    expect(order).toEqual(['first:enter', 'first:leave', 'second:enter'])
+  })
+
+  it('返回临界区的返回值，同步任务也照常排队', async () => {
+    const mutex = createMutex()
+    await expect(mutex(() => 42)).resolves.toBe(42)
+    await expect(mutex(async () => 'x')).resolves.toBe('x')
+  })
+
+  it('前一个抛错不影响后续调用', async () => {
+    const mutex = createMutex()
+    const failing = mutex(async () => {
+      throw new Error('boom')
+    })
+    await expect(failing).rejects.toThrow('boom')
+    await expect(mutex(() => 'ok')).resolves.toBe('ok')
   })
 })

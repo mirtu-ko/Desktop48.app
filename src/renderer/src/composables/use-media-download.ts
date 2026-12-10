@@ -1,9 +1,9 @@
 import type { TaskPayload } from '@renderer/services/task-payload'
 import type { TaskKind } from '@renderer/stores/tasks'
-import useTasksStore from '@renderer/stores/tasks'
+import useTasksStore, { registerTaskUrlResolver } from '@renderer/stores/tasks'
 import Tools from '@renderer/utils/tools'
 import { ElMessage } from 'element-plus'
-import { computed } from 'vue'
+import { computed, onScopeDispose } from 'vue'
 import { trackEvent } from '../utils/umami'
 import { useDownloadGuard } from './use-download-guard'
 
@@ -28,6 +28,9 @@ export function useMediaDownload(options: {
 }) {
   const { checkDownloadDirectory } = useDownloadGuard()
   const { handleTask, isTaskRunning, stopTaskByLiveId } = useTasksStore()
+
+  // 主进程断流续录前会索要最新源地址：getUrl 本来就是「重新拉详情」，直接复用；播放器卸载即注销
+  onScopeDispose(registerTaskUrlResolver(options.kind, options.liveId(), options.getUrl))
 
   const running = computed(() => isTaskRunning(options.kind, options.liveId()))
 
