@@ -2,7 +2,7 @@
   "name": "Desktop48",
   "type": "module",
   "version": "0.3.3",
-  "description": "Desktop48",
+  "description": "A cross-platform desktop application for Pocket48.",
   "author": "Zack",
   "license": "MIT",
   "homepage": "https://github.com/mirtu-ko/Desktop48.app",
