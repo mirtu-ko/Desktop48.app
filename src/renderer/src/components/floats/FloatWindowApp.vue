@@ -7,6 +7,7 @@ import PlaybackPlayer from '@renderer/components/player/PlaybackPlayer.vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import EventBus from '@renderer/services/event-bus'
 import { ensureTopmostSupport, topmostSupported } from '@renderer/stores/topmost-support'
+import { copyText } from '@renderer/utils/clipboard'
 import { debugLog } from '@renderer/utils/debug'
 import { flushPlayDuration, openPlayDuration } from '@renderer/utils/play-duration'
 import { useEventListener } from '@vueuse/core'
@@ -43,6 +44,8 @@ const topmost = ref<FloatTopmost>('playing')
 let disposeTopmostChange: (() => void) | undefined
 // null = 播放器还没上报；图钉亮灭要以「此刻是否真的置顶」为准，缺了它「仅播放时」算不出来
 const playing = ref<boolean | null>(null)
+// 播放器上报的原始流地址（直播 rtmp / 回放 m3u8·mp4）：详情解析后才有值，下播后为空
+const streamUrl = ref('')
 
 /** 图钉点亮 = 窗口当前实际在最前（含「仅播放时」策略下的播放中）；平台不支持置顶时永不变亮 */
 const pinned = computed(() => topmostSupported.value && isFloatTopmostPinned(topmost.value, playing.value))
@@ -119,6 +122,11 @@ function onAvatar(url: string) {
     avatarUrl.value = url
 }
 
+/** 子播放器上报原始播放地址，空串 = 已失效，复制入口随之置灰 */
+function onSource(url: string) {
+  streamUrl.value = url
+}
+
 /** 播放状态变化 → 主进程据此决定置顶：播放中置顶，暂停 / 结束取消；本地留一份决定图钉亮灭 */
 function onPlaying(value: boolean) {
   playing.value = value
@@ -148,14 +156,25 @@ const topmostTitle = computed(() => {
 
 /** 切换提示：浮窗尺寸小，用画面顶部的一条胶囊，1.8s 后自动消失 */
 const hint = ref('')
+// 提示图标随语义换：图钉对应置顶，链环对应复制地址
+const hintIcon = ref<'pushpinFilled' | 'link'>('pushpinFilled')
 let hintTimer: ReturnType<typeof setTimeout> | undefined
 
-function showHint(text: string) {
+function showHint(text: string, icon: 'pushpinFilled' | 'link' = 'pushpinFilled') {
+  hintIcon.value = icon
   hint.value = text
   clearTimeout(hintTimer)
   hintTimer = setTimeout(() => {
     hint.value = ''
   }, 1800)
+}
+
+/** 复制原始播放地址，供 VLC 等外部播放器直接打开 */
+async function onCopyStreamUrl() {
+  if (!streamUrl.value)
+    return
+  const copied = await copyText(streamUrl.value)
+  showHint(copied ? '播放地址已复制' : '复制失败，请重试', 'link')
 }
 
 /** 播放窗与主窗口不共享 EventBus：上报主进程转发给主窗口，列表页才能刷新 */
@@ -208,9 +227,18 @@ useEventListener(document, 'fullscreenchange', () => {
       >
         <MediaIcon name="pushpinFilled" />
       </button>
-      <span class="fw-kind" :class="{ 'is-playback': kind === 'playback' }">
-        {{ kind === 'live' ? '直播' : '回放' }}
-      </span>
+      <!-- kind 徽章兼作复制入口：hover 浮现链环，点击复制；无地址时仅当纯标识 -->
+      <button
+        class="fw-kind"
+        :class="{ 'is-playback': kind === 'playback' }"
+        :disabled="!streamUrl"
+        :title="streamUrl ? `复制${kind === 'live' ? '直播流' : '回放'}地址` : '播放地址尚未就绪'"
+        @click.stop="onCopyStreamUrl"
+        @dblclick.stop
+      >
+        <span class="fw-kind-label">{{ kind === 'live' ? '直播' : '回放' }}</span>
+        <MediaIcon name="link" class="fw-kind-icon" />
+      </button>
       <img v-if="avatarUrl" :src="avatarUrl" alt="avatar" class="fw-avatar" draggable="false">
       <span class="fw-title ellipsis" :title="barTitle">{{ barTitle }}</span>
       <!-- 双击标题栏同效；按钮区拦住冒泡，免得双击按钮时顺带切换最大化 -->
@@ -243,6 +271,7 @@ useEventListener(document, 'fullscreenchange', () => {
         @avatar="onAvatar"
         @aspect="onAspect"
         @playing="onPlaying"
+        @source="onSource"
         @close="onClose"
       />
       <!-- PlaybackPlayer 无 close emit（回放不依赖「直播下架」关闭路径），故不绑 @close：
@@ -258,6 +287,7 @@ useEventListener(document, 'fullscreenchange', () => {
         @avatar="onAvatar"
         @aspect="onAspect"
         @playing="onPlaying"
+        @source="onSource"
       />
       <div v-else-if="payload === null" class="fw-hint">
         播放信息已失效，请关闭后重新打开
@@ -266,10 +296,10 @@ useEventListener(document, 'fullscreenchange', () => {
         正在打开播放窗口…
       </div>
 
-      <!-- 图钉切换的即时反馈：不挡住播放器控制（pointer-events: none），1.8s 后自消 -->
+      <!-- 图钉 / 复制地址的即时反馈：不挡住播放器控制（pointer-events: none），1.8s 后自消 -->
       <Transition name="fw-toast">
         <div v-if="hint" class="fw-toast" role="status">
-          <MediaIcon name="pushpinFilled" />
+          <MediaIcon :name="hintIcon" />
           <span>{{ hint }}</span>
         </div>
       </Transition>
@@ -310,8 +340,8 @@ useEventListener(document, 'fullscreenchange', () => {
   -webkit-app-region: no-drag;
 }
 
-/* 置顶图钉：本窗二态（钉住 / 未钉住），hover 给品牌色、按下缩一圈，
-   与右侧窗口按钮的整块底色反馈区分开 */
+/* 标题栏工具按钮（置顶图钉）：圆形无底色规格，
+   hover 给品牌色、按下缩一圈，与右侧窗口按钮的整块底色反馈区分开 */
 .fw-pin {
   flex-shrink: 0;
   display: inline-flex;
@@ -354,18 +384,62 @@ useEventListener(document, 'fullscreenchange', () => {
   }
 }
 
+/* kind 徽章兼作复制入口：hover 时文字与链环交叉淡换，无地址时仅当标识 */
 .fw-kind {
+  position: relative;
   flex-shrink: 0;
   padding: 2px fp(6px, 8px);
+  border: none;
   border-radius: var(--radius-pill);
   font-size: fp(10px, 11px);
+  font-family: inherit;
   line-height: 1.4;
   color: #fff;
   background: var(--gradient-brand);
+  /* 标题栏整条是拖拽区，按钮必须让出 */
+  -webkit-app-region: no-drag;
+  cursor: pointer;
+  transition: filter 0.15s ease;
+
+  /* 渐变底已是 hover 反馈，只轻轻提亮 */
+  &:hover:not(:disabled) {
+    filter: brightness(1.12);
+  }
+
+  &:active:not(:disabled) {
+    filter: brightness(0.95);
+  }
+
+  &:disabled {
+    cursor: default;
+  }
 
   &.is-playback {
     background: linear-gradient(135deg, var(--brand-secondary), #ffb0c8);
   }
+}
+
+/* 文字与链环同位交叉淡换，徽章尺寸不跳 */
+.fw-kind-label {
+  transition: opacity 0.15s ease;
+}
+
+.fw-kind-icon {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 1.1em;
+  height: 1.1em;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.fw-kind:hover:not(:disabled) .fw-kind-label {
+  opacity: 0;
+}
+
+.fw-kind:hover:not(:disabled) .fw-kind-icon {
+  opacity: 1;
 }
 
 .fw-avatar {

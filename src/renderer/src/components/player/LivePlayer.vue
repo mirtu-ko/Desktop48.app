@@ -62,7 +62,7 @@ const props = defineProps({
   bilibiliHint: { type: Object as PropType<BilibiliRoomHint | undefined>, default: undefined },
 })
 
-const emit = defineEmits(['close', 'avatar', 'aspect', 'playing'])
+const emit = defineEmits(['close', 'avatar', 'aspect', 'playing', 'source'])
 
 const nativeVideo = ref<HTMLVideoElement | null>(null)
 // 电台模式的 audio 元素由 RadioStage 挂载/卸载时经 @audio 事件回传
@@ -228,6 +228,13 @@ const session = useLiveSession({
 
 // 详情展示状态直接解构给模板（解构出的仍是 ref，不丢响应性）
 const { localPlaybackUrl, coverImage, realName, carousels, carouselTime, chatroomId, ownerUserId, activeRtmpUrl } = session
+
+// 复制入口以原始 RTMP 为源（本机 127.0.0.1 地址只对自己有意义）；下播后地址已失效，一并清空
+watch(
+  [activeRtmpUrl, liveEnded],
+  ([url, ended]) => emit('source', ended ? '' : url),
+  { immediate: true },
+)
 
 // 弹幕订阅须在 session 之后创建：口袋源读 session.chatroomId，同步时立即求值
 const pocketChatroomId = computed(() =>

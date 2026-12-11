@@ -39,9 +39,13 @@ const props = defineProps({
   compact: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['avatar', 'aspect', 'playing'])
+const emit = defineEmits(['avatar', 'aspect', 'playing', 'source'])
 
 const playStreamPath = ref('')
+
+// 复制入口需要回放原始 VOD 地址（m3u8 / mp4），详情解析后上报
+watch(playStreamPath, url => emit('source', url), { immediate: true })
+
 const isRadio = ref(false)
 const nativeVideo = ref<HTMLVideoElement | null>(null)
 // 电台模式的 audio 元素由 RadioStage 挂载/卸载时经 @audio 事件回传
