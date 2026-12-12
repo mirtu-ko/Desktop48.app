@@ -27,6 +27,7 @@ import { buildAdjuncts, mergeMembers } from '@renderer/utils/member-merge'
 import { applyElectionRanks } from '@renderer/utils/member-ranking'
 import { SORT_OPTIONS } from '@renderer/utils/member-sort'
 import { STATS_ALL_SCOPE } from '@renderer/utils/member-stats'
+import { readStoredRaw, writeStoredRaw } from '@renderer/utils/storage'
 import { trackEvent } from '@renderer/utils/umami'
 import { useDebounceFn, useEventListener } from '@vueuse/core'
 import { ElMessage } from 'element-plus'
@@ -127,24 +128,15 @@ const sortKey = ref<SortKey>('default')
 const DENSITY_STORAGE_KEY = 'members:density'
 const compact = ref(readDensity())
 
+/** 存储不可用（隐私模式等）时按默认密度走 */
 function readDensity(): boolean {
-  try {
-    return localStorage.getItem(DENSITY_STORAGE_KEY) === 'compact'
-  }
-  catch {
-    // 存储不可用（隐私模式等）时按默认密度走
-    return false
-  }
+  return readStoredRaw(DENSITY_STORAGE_KEY) === 'compact'
 }
 
+/** 写不进去就退化成「本次会话内生效」，不影响功能 */
 function setCompact(value: boolean) {
   compact.value = value
-  try {
-    localStorage.setItem(DENSITY_STORAGE_KEY, value ? 'compact' : 'comfortable')
-  }
-  catch {
-    // 写不进去就退化成「本次会话内生效」，不影响功能
-  }
+  writeStoredRaw(DENSITY_STORAGE_KEY, value ? 'compact' : 'comfortable')
 }
 
 const { normalizedKeyword, sections, activeCount, inactiveCount, memberCount } = useMemberSections({
