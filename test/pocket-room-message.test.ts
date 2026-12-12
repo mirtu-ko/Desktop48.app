@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
  * QChat 推送改写成 HTTP 链路原始形状后复用同一套归一。
  */
 
-import { isPlaceholderText, liveShareTitle, normalizePocketRoomMessage, normalizePocketRoomPreview, normalizePocketRoomQChatMessage, pocketRoomCopyTargets } from '../src/renderer/src/utils/pocket-room-message'
+import { isPlaceholderText, liveShareTitle, normalizePocketRoomMessage, normalizePocketRoomPreview, normalizePocketRoomQChatMessage, pocketRoomCopyTargets, resolvePocketRoomQuoteTone } from '../src/renderer/src/utils/pocket-room-message'
 
 /** 构造一条房间消息：bodys 可传对象（自动 JSON 化），extInfo 随 user 一并拼成 JSON 串 */
 function roomMessage(msgType: string, options: {
@@ -180,11 +180,11 @@ describe('pocket-room-message / 文本与多媒体', () => {
 describe('pocket-room-message / 回复与翻牌', () => {
   it('reply 正文取 replyInfo.text（回复自己的话），被引用内容进 quote', () => {
     const view = normalizePocketRoomMessage(roomMessage('REPLY', {
-      bodys: { replyInfo: { replyName: '成员乙', replyText: '谢谢应援', text: '不客气～' } },
+      bodys: { replyInfo: { replyName: '成员乙', replyText: '谢谢应援', replyMessageId: 'target-1', text: '不客气～' } },
     }))!
     expect(view.kind).toBe('reply')
     expect(view.text).toBe('不客气～')
-    expect(view.quote).toEqual({ nick: '成员乙', text: '谢谢应援', isGift: false })
+    expect(view.quote).toEqual({ nick: '成员乙', text: '谢谢应援', isGift: false, messageId: 'target-1' })
   })
 
   it('giftReply 归 reply，quote 同样从 giftReplyInfo 取', () => {
@@ -193,7 +193,8 @@ describe('pocket-room-message / 回复与翻牌', () => {
     }))!
     expect(view.kind).toBe('reply')
     expect(view.text).toBe('收到小心心')
-    expect(view.quote).toMatchObject({ nick: '成员丙', text: '送你花花', isGift: false })
+    // giftReplyInfo 即礼物回复：即使没有内嵌 giftInfo，也应取礼物色
+    expect(view.quote).toMatchObject({ nick: '成员丙', text: '送你花花', isGift: true })
   })
 
   it('replyInfo.text 缺失时正文兜底占位，不再拿被引用内容充数', () => {
@@ -210,7 +211,7 @@ describe('pocket-room-message / 回复与翻牌', () => {
     }))!
     expect(view.kind).toBe('reply')
     expect(view.text).toBe('[语音回复消息]')
-    expect(view.quote).toEqual({ nick: '成员丁', text: '', isGift: false })
+    expect(view.quote).toEqual({ nick: '成员丁', text: '', isGift: false, messageId: '' })
   })
 
   it('被引用礼物消息：replyText 为空时 quote 用 giftInfo 生成摘要并标记 isGift', () => {
@@ -222,7 +223,26 @@ describe('pocket-room-message / 回复与翻牌', () => {
       } },
     }))!
     expect(view.text).toBe('谢谢姐姐')
-    expect(view.quote).toEqual({ nick: '成员丙', text: '[礼物] 荧光棒 x3', isGift: true })
+    expect(view.quote).toEqual({ nick: '成员丙', text: '[礼物] 荧光棒 x3', isGift: true, messageId: '' })
+  })
+
+  it('被引用礼物：giftReplyInfo 带非空 replyText 且无 giftInfo 时仍标记 isGift', () => {
+    const view = normalizePocketRoomMessage(roomMessage('GIFTREPLY', {
+      bodys: { giftReplyInfo: {
+        replyName: '存星星',
+        replyText: '送给 贺宇晨 1个荧光棒-NIII',
+        replyMessageId: '67cf02bb-72b5-4525-9859-d6413266abcb',
+        text: '谢谢存星星小宝的荧光棒呀',
+      } },
+    }))!
+    expect(view.quote).toEqual({
+      nick: '存星星',
+      text: '送给 贺宇晨 1个荧光棒-NIII',
+      isGift: true,
+      messageId: '67cf02bb-72b5-4525-9859-d6413266abcb',
+    })
+    // 原消息不在窗口内也能独立判定礼物色
+    expect(resolvePocketRoomQuoteTone(view.quote!, null, 184483894)).toBe('gift')
   })
 
   it('replyInfo 全空 / 非回复消息：quote 为 null，不渲染空引用块', () => {
@@ -252,7 +272,7 @@ describe('pocket-room-message / 回复与翻牌', () => {
       bodys: { flipCardInfo: { question: '今晚几点睡', answer: '不睡' } },
     }))!
     expect(text.text).toBe('不睡')
-    expect(text.quote).toEqual({ nick: '提问', text: '今晚几点睡', isGift: false })
+    expect(text.quote).toEqual({ nick: '提问', text: '今晚几点睡', isGift: false, messageId: '' })
 
     // 语音/视频翻牌：正文只剩占位（内容在语音条 / 视频里），提问就是唯一的文字上下文
     const audio = normalizePocketRoomMessage(roomMessage('FLIPCARD_AUDIO', {
@@ -648,7 +668,7 @@ describe('pocket-room-message / QChat 实时推送（24/11）', () => {
 
     expect(view.kind).toBe('reply')
     expect(view.text).toBe('不客气～')
-    expect(view.quote).toEqual({ nick: '成员乙', text: '谢谢应援', isGift: false })
+    expect(view.quote).toEqual({ nick: '成员乙', text: '谢谢应援', isGift: false, messageId: '' })
   })
 
   it('线路类型 100 = 礼物回复：giftReplyInfo → 礼物摘要引用', () => {
@@ -667,7 +687,7 @@ describe('pocket-room-message / QChat 实时推送（24/11）', () => {
 
     expect(view.kind).toBe('reply')
     expect(view.text).toBe('收到小心心')
-    expect(view.quote).toEqual({ nick: '成员丙', text: '[礼物] 小心心 x3', isGift: true })
+    expect(view.quote).toEqual({ nick: '成员丙', text: '[礼物] 小心心 x3', isGift: true, messageId: '' })
   })
 
   it('线路类型 1/2/3 = 图片/语音/视频：正文在 attachment，媒体直链照常提取', () => {
@@ -741,5 +761,25 @@ describe('pocket-room-message / QChat 实时推送（24/11）', () => {
     expect(objView.text).toBe('{"a": 1}')
     expect(arrView.text).toBe('[1, 2, 3]')
     expect(emptyShell.text).toBe('')
+  })
+})
+
+describe('pocket-room-message / 引用块配色', () => {
+  const quote = { nick: '成员甲', text: '原消息', isGift: false, messageId: 'm1' }
+
+  it('按被回复消息的身份取色：房主 / 串门成员 / 粉丝', () => {
+    expect(resolvePocketRoomQuoteTone(quote, { kind: 'text', isMember: true, userId: '42' }, 42)).toBe('host')
+    expect(resolvePocketRoomQuoteTone(quote, { kind: 'text', isMember: true, userId: '7' }, 42)).toBe('member')
+    expect(resolvePocketRoomQuoteTone(quote, { kind: 'text', isMember: false, userId: '9' }, 42)).toBe('fan')
+  })
+
+  it('被回复的是礼物消息时优先取礼物色', () => {
+    expect(resolvePocketRoomQuoteTone({ ...quote, isGift: true }, null, 42)).toBe('gift')
+    expect(resolvePocketRoomQuoteTone(quote, { kind: 'gift', isMember: true, userId: '42' }, 42)).toBe('gift')
+  })
+
+  it('原消息不在窗口内时保守落到粉丝色（协议只给昵称，无法判定身份）', () => {
+    expect(resolvePocketRoomQuoteTone(quote, null, 42)).toBe('fan')
+    expect(resolvePocketRoomQuoteTone(quote, null, null)).toBe('fan')
   })
 })
