@@ -69,14 +69,14 @@ async function postFollow(url: string, userId: number, action: string): Promise<
 }
 
 /**
- * 取直播的网易云信聊天室 id。
- * 无 token 的 getLiveOne 不返回 chatroomId（roomId 恒 0），必须带 token；
- * 未登录返回空串，token 失效抛「登录已过期」。
+ * 补取直播的网易云信聊天室 id 和公告。
+ * 无 token 的 getLiveOne 不返回 chatroomId（roomId 恒 0），必须带登录 token 请求；
+ * 未登录返回 null，token 失效抛「登录已过期」。
  */
-export async function getChatroomId(liveId: string): Promise<string> {
+export async function getLiveRoom(liveId: string) {
   const token = getToken()
   if (!token)
-    return ''
+    return null
   const envelope = await postPocket<Record<string, unknown>>(
     LIVE_ONE_URL,
     { type: 1, userId: '0', liveId: String(liveId) },
@@ -88,11 +88,12 @@ export async function getChatroomId(liveId: string): Promise<string> {
     throw new Error(envelope.message || '获取直播聊天室 ID 失败')
   const content = envelope.content || {}
   const chatroomId = String(content.chatroomId || '').trim()
-  if (chatroomId)
-    return chatroomId
-  // 兜底 roomId：0 表示无聊天室，绝不能当真值——'0' 去连聊天室必然失败
+  // 兜底 roomId（yaya 同款）：0 表示无聊天室，绝不能当真值——'0' 去连聊天室必然失败
   const roomId = Number(content.roomId)
-  return Number.isFinite(roomId) && roomId > 0 ? String(roomId) : ''
+  return {
+    chatroomId: chatroomId || (Number.isFinite(roomId) && roomId > 0 ? String(roomId) : ''),
+    announcement: typeof content.announcement === 'string' ? content.announcement.trim() : undefined,
+  }
 }
 
 /**

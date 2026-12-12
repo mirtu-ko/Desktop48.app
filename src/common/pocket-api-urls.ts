@@ -13,7 +13,7 @@
 /** pocketapi 统一 origin：域名变更只需改这一处 */
 const ORIGIN = 'https://pocketapi.48.cn'
 
-// ===== 直播 / 回放（渲染层 Apis.* 调用；LIVE_ONE_URL 同时被主进程 getChatroomId 使用） =====
+// ===== 直播 / 回放（渲染层 Apis.* 调用；LIVE_ONE_URL 同时被主进程 getLiveRoom 使用） =====
 
 export const LIVE_LIST_URL = `${ORIGIN}/live/api/v1/live/getLiveList`
 /** 公演排期列表 */

@@ -1,4 +1,5 @@
 import type { LiveDanmaku } from '../src/common/live-danmaku'
+import type { PocketChatSessionOptions } from '../src/renderer/src/services/pocket-chatroom'
 import type { PocketChatMessage } from '../src/renderer/src/utils/pocket-chat-message'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, ref } from 'vue'
@@ -18,13 +19,16 @@ const { pocketStub } = vi.hoisted(() => ({
   pocketStub: {
     /** 每次建会话时的 onMessage 回调 */
     handlers: [] as Array<(message: PocketChatMessage) => void>,
+    statuses: [] as Array<NonNullable<PocketChatSessionOptions['onStatus']>>,
     /** 发送回执：默认沿用同一 ID，用例可改 */
     send: vi.fn(async (): Promise<{ uuid: string, time: number }> => ({ uuid: 'sent-1', time: 0 })),
   },
 }))
 vi.mock('@renderer/services/pocket-chatroom', () => ({
-  connectPocketChatroom: (options: { onMessage: (message: PocketChatMessage) => void }) => {
+  connectPocketChatroom: (options: PocketChatSessionOptions) => {
     pocketStub.handlers.push(options.onMessage)
+    if (options.onStatus)
+      pocketStub.statuses.push(options.onStatus)
   },
   disconnectPocketChatroom: () => {},
   sendPocketBarrage: pocketStub.send,
@@ -89,9 +93,13 @@ function setup(options: { roomId?: number, pocketRoomId?: string, liveId?: strin
     },
   })
 
+  const onAnnouncement = vi.fn()
+  const onPocketReconnected = vi.fn()
   const scope = effectScope()
   const danmaku = scope.run(() => useLiveDanmaku({
     getRetainedCount: () => options.retainedCount ?? 0,
+    onAnnouncement,
+    onPocketReconnected,
     roomId: () => roomId.value,
     pocketRoomId: () => pocketRoomId.value,
     liveId: () => options.liveId ?? '',
@@ -102,6 +110,8 @@ function setup(options: { roomId?: number, pocketRoomId?: string, liveId?: strin
     roomId,
     pocketRoomId,
     enabled,
+    onAnnouncement,
+    onPocketReconnected,
     danmakuItems: danmaku.danmakuItems,
     sendBarrage: danmaku.sendBarrage,
     api,
@@ -409,6 +419,37 @@ describe('useLiveDanmaku / 自发弹幕回推认领', () => {
   /** 每个用例自己收摊：泄漏实例会留着 watch 与节拍，后被登录态变化唤醒 */
   const stops: Array<() => void> = []
 
+  it('公告独立送达，不进入气泡，换房后忽略旧回调', async () => {
+    const { onAnnouncement, danmakuItems, pocketRoomId } = setupPocket()
+    const announcement = { text: '新公告', time: 123 }
+    const message = { kind: 'system', text: '', nick: '', userId: '', announcement } as const
+    pocketStub.handlers[0](message)
+    expect(onAnnouncement).toHaveBeenCalledWith(announcement)
+    expect(danmakuItems.value).toHaveLength(0)
+    pocketRoomId.value = 'room-10'
+    await nextTick()
+    pocketStub.handlers[0](message)
+    expect(onAnnouncement).toHaveBeenCalledTimes(1)
+  })
+
+  it('仅聊天室重连成功触发公告补拉，初连、重复通知和旧房间回调不触发', async () => {
+    const { onPocketReconnected, pocketRoomId } = setupPocket()
+    const status = pocketStub.statuses[0]
+    status('connecting')
+    status('connected')
+    expect(onPocketReconnected).not.toHaveBeenCalled()
+    status('reconnecting')
+    status('reconnecting')
+    status('connected')
+    status('connected')
+    expect(onPocketReconnected).toHaveBeenCalledTimes(1)
+    pocketRoomId.value = 'room-10'
+    await nextTick()
+    status('reconnecting')
+    status('connected')
+    expect(onPocketReconnected).toHaveBeenCalledTimes(1)
+  })
+
   function setupPocket(retainedCount = 0) {
     const ctx = setup({ pocketRoomId: 'room-9', liveId: 'live-9', retainedCount })
     stops.push(ctx.stop)
@@ -418,6 +459,7 @@ describe('useLiveDanmaku / 自发弹幕回推认领', () => {
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
     pocketStub.handlers.length = 0
+    pocketStub.statuses.length = 0
     pocketStub.send.mockClear()
     pocketStub.send.mockImplementation(async () => ({ uuid: 'sent-1', time: 0 }))
     // 发送与认领都用登录态里的口袋 userId

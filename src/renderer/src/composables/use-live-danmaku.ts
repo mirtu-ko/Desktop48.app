@@ -1,5 +1,5 @@
 import type { PocketChatStatus } from '@renderer/services/pocket-chatroom'
-import type { PocketChatMessage, PocketDisableNotice, PocketRankUser, SelfEchoClaim } from '@renderer/utils/pocket-chat-message'
+import type { LiveAnnouncement, PocketChatMessage, PocketDisableNotice, PocketRankUser, SelfEchoClaim } from '@renderer/utils/pocket-chat-message'
 import { useLiveDanmakuOverlay } from '@renderer/composables/use-danmaku-overlay'
 import { connectPocketChatroom, disconnectPocketChatroom, sendPocketBarrage } from '@renderer/services/pocket-chatroom'
 import { ensurePocketAuthState, pocketAccountKey, pocketAuthState } from '@renderer/stores/pocket-auth'
@@ -27,6 +27,9 @@ export function useLiveDanmaku(options: {
   liveId?: () => string
   /** 口袋聊天室 ID；undefined/空串 = 无口袋源（未登录 / 公演 / 回放） */
   pocketRoomId?: () => string | undefined
+  onAnnouncement?: (announcement: LiveAnnouncement) => void
+  onPocketReconnected?: () => void
+  /** 是否开启弹幕 */
   enabled: () => boolean
   /** 互动榜单（LIVEUPDATE）：路由到右上角面板，不进气泡层；空数组 = 清空 */
   onRank?: (users: PocketRankUser[]) => void
@@ -128,7 +131,12 @@ export function useLiveDanmaku(options: {
       // 锚点必须是真 liveId：传聊天室 ID 会比不过消息扩展里的 liveId，整条流被丢光
       liveId: options.liveId?.() || '',
       onStatus: (status, message) => {
+        if (activePocketRoomId !== roomId)
+          return
+        const reconnected = status === 'connected' && pocketStatus.value === 'reconnecting'
         pocketStatus.value = status
+        if (reconnected)
+          options.onPocketReconnected?.()
         if (import.meta.env.DEV)
           debugLog('live', `口袋弹幕: ${status}`, message || '')
         if (status === 'connected' && !pocketConnectedTracked) {
@@ -143,7 +151,13 @@ export function useLiveDanmaku(options: {
         }
       },
       onMessage: (message) => {
-        // 榜单与实时字段同报文，但不进气泡层；实时字段可独立变化，无榜单时也要下发
+        if (message.announcement) {
+          if (activePocketRoomId === roomId)
+            options.onAnnouncement?.(message.announcement)
+          return
+        }
+        // 榜单消息单独路由：右上角榜单面板，不进气泡层。
+        // 实时字段与榜单同报文但可独立变化：无榜单时也要下发在线人数
         if (message.kind === 'rank') {
           if (message.rankUsers?.length)
             options.onRank?.(message.rankUsers)

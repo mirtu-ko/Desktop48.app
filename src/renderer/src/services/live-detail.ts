@@ -51,6 +51,7 @@ export interface LiveDetailView {
    * 缺失 / 公演恒 undefined。
    */
   chatroomId?: string
+  announcement?: string
   /** 房主 userId（仅 user 源）：禁言/拉黑通知门控比对管理员操作者用 */
   ownerUserId?: string
 }
@@ -97,6 +98,7 @@ function fromUserLive(
     realName: raw.user.userName,
     userAvatar: Tools.sourceUrl(raw.user.userAvatar),
     onlineNum: raw.onlineNum,
+    announcement: typeof raw.announcement === 'string' ? raw.announcement.trim() : undefined,
     liveType: raw.liveType,
     carouselImages: (raw.carousels?.carousels || []).map(url => Tools.sourceUrl(url)),
     carouselTime: normalizeCarouselTime(raw.carousels?.carouselTime),

@@ -108,8 +108,8 @@ export type {
 // ===== 关注 / 直播 =====
 export {
   followMember,
-  getChatroomId,
   getFollowedIds,
   getLiveResult,
+  getLiveRoom,
   unfollowMember,
 } from './pocket-social-api'
