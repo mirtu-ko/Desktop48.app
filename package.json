@@ -1,7 +1,7 @@
 {
   "name": "Desktop48",
   "type": "module",
-  "version": "0.3.3",
+  "version": "0.3.4-beta.1",
   "description": "A cross-platform desktop application for Pocket48.",
   "author": "Zack",
   "license": "MIT",

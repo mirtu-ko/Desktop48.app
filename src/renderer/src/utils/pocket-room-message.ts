@@ -40,6 +40,18 @@ export interface PocketRoomQuote {
   text: string
   /** 被引用的是一条礼物消息（replyInfo.giftInfo）：摘要走礼物文案 */
   isGift: boolean
+  /** 被引用消息 ID（replyInfo.replyMessageId）；空串 = 协议未回 / 翻牌。UI 按它回查原消息以判定被回复者身份 */
+  messageId: string
+}
+
+/** 引用块配色：被回复消息的发送者身份，房主 / 串门成员 / 粉丝，以及被回复的是礼物消息 */
+export type PocketRoomQuoteTone = 'host' | 'member' | 'gift' | 'fan'
+
+/** 回查原消息只需这三个字段，避免把整个视图类型塞进纯函数 */
+export interface PocketRoomQuoteTarget {
+  kind: PocketRoomMessageKind
+  isMember: boolean
+  userId: string
 }
 
 export interface PocketRoomMessageView {
@@ -345,9 +357,13 @@ function messageText(msgType: string, msg: Record<string, unknown>, body: Record
  * 解析引用（回复）信息：bodys 的 replyInfo / giftReplyInfo → PocketRoomQuote。
  * 只认 replyName / replyText / giftInfo——一个都没有（接口演进）时返回 null，不渲染空引用块。
  * 被引用内容优先 replyText；原消息是礼物时 replyText 为空，用 giftInfo 生成摘要。
+ * giftReplyInfo 本身即「礼物回复」：服务端只把礼物文案写进 replyText（如「送给 X 1个荧光棒」），
+ * 并不会再嵌 giftInfo，所以不能只看 giftInfo 判定礼物。
+ * replyMessageId 用于 UI 回查原消息：协议本身不带被回复者的角色，只能靠这条 ID 找发送者。
  */
 function parseReplyQuote(body: Record<string, unknown> | null): PocketRoomQuote | null {
-  const info = parseJson(body?.replyInfo) || parseJson(body?.giftReplyInfo)
+  const giftReply = parseJson(body?.giftReplyInfo)
+  const info = parseJson(body?.replyInfo) || giftReply
   if (!info)
     return null
   const replyName = str(info.replyName)
@@ -359,8 +375,26 @@ function parseReplyQuote(body: Record<string, unknown> | null): PocketRoomQuote 
   return {
     nick: replyName || '用户',
     text: replyText || giftSummary(gift),
-    isGift: !replyText && !!gift,
+    isGift: !!giftReply || (!replyText && !!gift),
+    messageId: str(info.replyMessageId),
   }
+}
+
+/**
+ * 引用块配色：按被回复消息的类型/身份分级。
+ * replyInfo 只给昵称与 replyMessageId，不带角色，所以由调用方按 messageId 回查已加载的原消息；
+ * 回查不到（原消息已滚出窗口 / 历史接口未回 ID）时保守落到粉丝色，只有礼物信息能独立判定。
+ */
+export function resolvePocketRoomQuoteTone(
+  quote: PocketRoomQuote,
+  target: PocketRoomQuoteTarget | null,
+  roomOwnerId: number | null,
+): PocketRoomQuoteTone {
+  if (quote.isGift || target?.kind === 'gift')
+    return 'gift'
+  if (target?.isMember)
+    return roomOwnerId !== null && target.userId === String(roomOwnerId) ? 'host' : 'member'
+  return 'fan'
 }
 
 /**
@@ -369,7 +403,7 @@ function parseReplyQuote(body: Record<string, unknown> | null): PocketRoomQuote 
  */
 function parseFlipQuote(body: Record<string, unknown> | null): PocketRoomQuote | null {
   const question = replacePocketEmoji(jsonText(flipCardInfo(body), 'question'))
-  return question ? { nick: '提问', text: question, isGift: false } : null
+  return question ? { nick: '提问', text: question, isGift: false, messageId: '' } : null
 }
 
 /**
