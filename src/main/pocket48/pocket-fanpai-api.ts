@@ -10,6 +10,7 @@
 import type { PocketFanpaiCost, PocketFanpaiQuestionInput, PocketFanpaiQuestionResult, PocketSpeakPermission } from '@preload/ipc-contract'
 import { FANPAI_COST_URL, FANPAI_QUESTION_URL, TOKEN_CHECK_URL, USER_MONEY_URL } from '@common/pocket-api-urls'
 import { toApiId } from '@common/pocket-ids'
+import { isRecord } from '@common/type-guards'
 import { debug } from '../logger'
 import { getToken, isEnvelopeOk, postPocket, throwAuthExpired, TOKEN_INVALID_STATUSES } from './pocket-auth-core'
 
@@ -34,10 +35,6 @@ const SPEAK_REALNAME = 1
 const SPEAK_NEED_PROFILE = 0
 
 const recentSubmissions = new Map<string, number>()
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value)
-}
 
 /** 读取非负整数字段；服务端可能以 number 或数字字符串返回 */
 function natural(value: unknown): number {

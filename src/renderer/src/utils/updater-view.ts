@@ -1,5 +1,8 @@
 /** 更新界面的文案与按钮推导（纯函数）：主进程只管状态，说什么话由这里决定 */
 import type { UpdaterProgress, UpdaterState } from '@preload/ipc-contract'
+import { formatBytes } from '@renderer/utils/format-bytes'
+
+export { formatBytes }
 
 /** 官网下载页：manual 态的落地页，也是下载失败时的逃生门 */
 export const DOWNLOAD_PAGE_URL = 'https://48.v2ing.com/'
@@ -95,15 +98,6 @@ export function downloadSizeText(progress: UpdaterProgress | null): string {
   if (!progress || progress.total <= 0)
     return ''
   return `${formatBytes(progress.transferred)} / ${formatBytes(progress.total)} · ${formatBytes(progress.bytesPerSecond)}/s`
-}
-
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0)
-    return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB']
-  const exponent = Math.min(units.length - 1, Math.floor(Math.log2(bytes) / 10))
-  const value = bytes / 1024 ** exponent
-  return `${exponent === 0 || value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[exponent]}`
 }
 
 export function relativeCheckedAt(checkedAt: number | null, now = Date.now()): string {

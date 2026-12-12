@@ -4,8 +4,8 @@ import { MESSAGE_FONT_TIERS } from '@common/app-config'
 import { ChatLineSquare, Hide } from '@element-plus/icons-vue'
 import { messageFontSize, setMessageFontSize } from '@renderer/stores/message-font'
 import { pocketAuthState } from '@renderer/stores/pocket-auth'
+import { confirmDanger } from '@renderer/utils/confirm'
 import Tools from '@renderer/utils/tools'
-import { ElMessageBox } from 'element-plus'
 import { computed } from 'vue'
 
 /**
@@ -27,18 +27,8 @@ const loggedIn = computed(() => pocketAuthState.value.loggedIn)
 
 /** 清空名单前二次确认 */
 async function onClear(): Promise<void> {
-  try {
-    await ElMessageBox.confirm(`确定清空全部 ${props.blockedMembers.length} 个屏蔽成员？`, '清空屏蔽名单', {
-      type: 'warning',
-      customClass: 'app-confirm',
-      modalClass: 'detail-card-overlay',
-      confirmButtonText: '清空',
-      cancelButtonText: '取消',
-    })
-  }
-  catch {
+  if (!await confirmDanger(`确定清空全部 ${props.blockedMembers.length} 个屏蔽成员？`, '清空屏蔽名单', { confirmButtonText: '清空' }))
     return // 用户取消
-  }
   emit('clearAll')
 }
 

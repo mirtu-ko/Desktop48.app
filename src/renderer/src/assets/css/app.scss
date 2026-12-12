@@ -1142,9 +1142,7 @@ body,
 }
 
 /* 宽度只保留两档：默认 680 给表单/列表/诊断网格，窄版 480 给短内容（账号列表、登录状态、登录表单） */
-.detail-card-dialog.detail-dialog.account-switch-dialog.el-dialog,
-.detail-card-dialog.detail-dialog.login-dialog.el-dialog,
-.detail-card-dialog.detail-dialog.verify-dialog.el-dialog {
+.detail-card-dialog.detail-dialog.is-narrow.el-dialog {
   width: min(92vw, 480px);
 }
 
@@ -1157,7 +1155,8 @@ body,
   padding: fluid(12px, 16px) fluid(16px, 20px) fluid(14px, 18px);
 }
 
-/* 底部操作条：一条发丝线 + 右对齐按钮；.is-split 把次操作放到左侧 */
+/* 底部操作条：一条发丝线 + 右对齐按钮；.is-split 把次操作放到左侧。
+ * 没有按钮时整条隐藏；用 :empty 而不是模板里的 slots.actions 判定，见 DetailDialog */
 .detail-dialog-actions {
   flex: none;
   display: flex;
@@ -1166,6 +1165,10 @@ body,
   gap: 8px;
   padding: fluid(10px, 12px) fluid(16px, 20px) fluid(12px, 14px);
   border-top: 1px solid var(--el-border-color-extra-light);
+
+  &:empty {
+    display: none;
+  }
 
   &.is-split {
     justify-content: space-between;

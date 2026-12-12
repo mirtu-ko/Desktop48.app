@@ -38,17 +38,18 @@ import { pocketAuthState } from '@renderer/stores/pocket-auth'
 import { markRoomRead, unreadChannelOf, unreadCountOf } from '@renderer/stores/pocket-unread'
 import { useRoomPinsStore } from '@renderer/stores/room-pins'
 import { copyText } from '@renderer/utils/clipboard'
+import { confirmDanger } from '@renderer/utils/confirm'
 import { debugLog } from '@renderer/utils/debug'
+import { pocketAvatarUrl } from '@renderer/utils/pocket-avatar'
 import { isPlaceholderText, liveShareTitle, pocketRoomCopyTargets, resolvePocketRoomQuoteTone } from '@renderer/utils/pocket-room-message'
 import { arrivalIdsAfter } from '@renderer/utils/room-arrivals'
 import { resolveDateChannel, resolveRoomArchiveStart } from '@renderer/utils/room-date-jump'
 import { shouldTrackRoomEnter } from '@renderer/utils/room-enter-tracker'
 import { computeMessageDividers, EMPTY_IMAGE_LIST_STATE, formatClockTime, formatShortTime, syncMessageImageList } from '@renderer/utils/room-message-layout'
 import { unreadShownText, unreadBadgeText as unreadText } from '@renderer/utils/room-unread'
-import Tools from '@renderer/utils/tools'
 import { trackEvent } from '@renderer/utils/umami'
 import { useDebounceFn, useDocumentVisibility, useEventListener, useIntersectionObserver, useResizeObserver } from '@vueuse/core'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { computed, h, nextTick, onActivated, onDeactivated, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -297,17 +298,11 @@ async function togglePocketFollow() {
   // 本地状态在 await 前截下：回包期间可能已切房
   const keepLocal = selectedLocalFollowed.value
   if (!willFollow) {
-    const ok = await ElMessageBox.confirm(
+    const ok = await confirmDanger(
       `确定在口袋账号取消关注「${room.nickname}」吗？该操作会同步到你的口袋账号。`,
       '取消口袋关注',
-      {
-        type: 'warning',
-        customClass: 'app-confirm',
-        modalClass: 'detail-card-overlay',
-        confirmButtonText: '取消关注',
-        cancelButtonText: '再想想',
-      },
-    ).then(() => true).catch(() => false)
+      { confirmButtonText: '取消关注', cancelButtonText: '再想想' },
+    )
     if (!ok)
       return
   }
@@ -1212,10 +1207,6 @@ watch(unreadIndex, (index) => {
 })
 
 /** 头像 URL：口袋扩展给的是相对/完整路径混杂，统一过 sourceUrl */
-function avatarUrl(avatar: string) {
-  return avatar ? Tools.sourceUrl(avatar) : ''
-}
-
 /** 是否当前房间的房主本人：`isMember` 只表示「发言者是成员（roleId>1）」，「全部消息」档下串门成员也满足，标成「房主」是错的，这里按 userId 与房间成员比对区分 */
 function isRoomOwner(message: PocketRoomMessageView): boolean {
   return selectedUserId.value !== null && message.userId === String(selectedUserId.value)
@@ -1620,18 +1611,8 @@ async function onSendClick(via: 'enter' | 'button') {
 
 /** 删除自己消息：破坏性操作二次确认，成功后本地摘除（主进程已删） */
 async function confirmDeleteOwn(message: PocketRoomMessageView) {
-  try {
-    await ElMessageBox.confirm('删除后所有人都看不到这条消息，确定删除吗？', '删除消息', {
-      type: 'warning',
-      customClass: 'app-confirm',
-      modalClass: 'detail-card-overlay',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-    })
-  }
-  catch {
+  if (!await confirmDanger('删除后所有人都看不到这条消息，确定删除吗？', '删除消息', { confirmButtonText: '删除' }))
     return
-  }
   const result = await deleteOwnMessage(message)
   if (result.ok)
     ElMessage.success('消息已删除')
@@ -2386,7 +2367,7 @@ watch([chatStatus, chatStatusText], () => {
                       <img
                         v-else-if="message.avatar"
                         class="msg-avatar"
-                        :src="avatarUrl(message.avatar)"
+                        :src="pocketAvatarUrl(message.avatar)"
                         :alt="message.nick"
                         referrerpolicy="no-referrer"
                       >

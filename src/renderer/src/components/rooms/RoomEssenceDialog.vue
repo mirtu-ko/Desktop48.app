@@ -5,8 +5,8 @@ import { Close, StarFilled } from '@element-plus/icons-vue'
 // 外壳 / 标题头 / 滚动列复用 app.scss 的「详情卡片共用」；图片预览与下载走 PreviewImage（与消息流同一套工具条）。
 // 本组件只做展示与「加载更早」上抛。
 import PreviewImage from '@renderer/components/ui/PreviewImage.vue'
+import { pocketAvatarUrl } from '@renderer/utils/pocket-avatar'
 import { isPlaceholderText } from '@renderer/utils/pocket-room-message'
-import Tools from '@renderer/utils/tools'
 import dayjs from 'dayjs'
 import { computed } from 'vue'
 
@@ -31,10 +31,6 @@ const visible = computed({
 })
 
 /** 头像 URL：口袋扩展给的是相对/完整路径混杂，统一过 sourceUrl */
-function avatarUrl(avatar: string) {
-  return avatar ? Tools.sourceUrl(avatar) : ''
-}
-
 /** 条目时刻（MM-DD HH:mm） */
 function shortTime(msgTime: number) {
   return msgTime ? dayjs(msgTime).format('MM-DD HH:mm') : ''
@@ -82,7 +78,7 @@ const essenceImageMetas = computed(() =>
             <img
               v-if="item.avatar"
               class="essence-avatar"
-              :src="avatarUrl(item.avatar)"
+              :src="pocketAvatarUrl(item.avatar)"
               :alt="item.nick"
               referrerpolicy="no-referrer"
             >

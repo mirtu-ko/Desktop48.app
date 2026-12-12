@@ -2,10 +2,11 @@
 import type { PocketRoomMessageView } from '@renderer/utils/pocket-room-message'
 import { Download, Filter, Loading } from '@element-plus/icons-vue'
 import ImageViewerToolbar from '@renderer/components/ui/ImageViewerToolbar.vue'
+import { confirmDanger } from '@renderer/utils/confirm'
 import { debugLog } from '@renderer/utils/debug'
 import { isSmallImage, SMALL_IMAGE_MIN_SIDE } from '@renderer/utils/image-download'
 import { countBucket, trackEvent } from '@renderer/utils/umami'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { computed, h, onMounted, onUnmounted, reactive, ref } from 'vue'
 
 const props = defineProps<{
@@ -189,18 +190,8 @@ async function downloadAll() {
     ]),
   ])
 
-  try {
-    await ElMessageBox.confirm(message, '下载相册图片', {
-      type: 'info',
-      customClass: 'app-confirm',
-      modalClass: 'detail-card-overlay',
-      confirmButtonText: '下载',
-      cancelButtonText: '取消',
-    })
-  }
-  catch {
+  if (!await confirmDanger(message, '下载相册图片', { type: 'info', confirmButtonText: '下载' }))
     return
-  }
 
   downloadProgress.value = { done: 0, total: snapshot.length }
   try {

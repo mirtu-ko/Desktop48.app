@@ -54,7 +54,6 @@ const { findMemberByUserId } = useMemberDirectoryStore()
 
 /** 名录反查结果：查不到（成员库未同步）时卡片降级只用房间自带字段 */
 const member = ref<MemberDetail | null>(null)
-const memberLoading = ref(false)
 
 watch(
   () => props.userId,
@@ -62,15 +61,11 @@ watch(
     member.value = null
     if (!Number.isFinite(Number(userId)))
       return
-    memberLoading.value = true
     try {
       member.value = await findMemberByUserId(userId)
     }
     catch {
       member.value = null
-    }
-    finally {
-      memberLoading.value = false
     }
   },
   { immediate: true },

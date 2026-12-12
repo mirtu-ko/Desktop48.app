@@ -1,4 +1,5 @@
 import type { ClearCacheResult, StorageUsage } from '@preload/ipc-contract'
+import { formatBytes } from '@renderer/utils/format-bytes'
 import { computed, ref } from 'vue'
 
 /**
@@ -9,16 +10,6 @@ import { computed, ref } from 'vue'
 const usage = ref<StorageUsage | null>(null)
 const loading = ref(false)
 const clearing = ref(false)
-
-/** 字节数转可读文本；整数档不带小数点 */
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0)
-    return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB']
-  const exp = Math.min(units.length - 1, Math.floor(Math.log2(bytes) / 10))
-  const value = bytes / 1024 ** exp
-  return `${exp === 0 || value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[exp]}`
-}
 
 /** 缓存大小；读取未回来时显示占位符而非 0 B */
 const cacheText = computed(() => (usage.value ? formatBytes(usage.value.cacheBytes) : '—'))
@@ -75,7 +66,6 @@ export function useCacheCleanup() {
     cacheText,
     limitText,
     otherText,
-    formatBytes,
     refresh,
     clear,
   }

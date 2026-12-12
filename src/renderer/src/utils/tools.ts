@@ -43,7 +43,7 @@ function pictureUrls(picturesStr: string) {
   return picturesStr.split(',').map(picture => toSourceUrl(picture))
 }
 
-function sourceUrl(sourcePath: string) {
+export function sourceUrl(sourcePath: string) {
   return toSourceUrl(sourcePath)
 }
 

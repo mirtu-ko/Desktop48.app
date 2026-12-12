@@ -13,10 +13,11 @@ import {
   switchPocketAccount,
   verifyPocketLogin,
 } from '@renderer/stores/pocket-auth'
+import { confirmDanger } from '@renderer/utils/confirm'
 import { debugLog } from '@renderer/utils/debug'
 import Tools from '@renderer/utils/tools'
 import { trackEvent } from '@renderer/utils/umami'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { computed, getCurrentInstance, onBeforeUnmount, onScopeDispose, reactive, ref, watch } from 'vue'
 
 /**
@@ -384,18 +385,8 @@ export function usePocketAccount(onLoginSuccess?: () => void) {
   }
 
   async function confirmLogout() {
-    try {
-      await ElMessageBox.confirm('退出后直播互动消息将不可用，确定退出？', '退出登录', {
-        type: 'warning',
-        customClass: 'app-confirm',
-        modalClass: 'detail-card-overlay',
-        confirmButtonText: '退出',
-        cancelButtonText: '取消',
-      })
-    }
-    catch {
+    if (!await confirmDanger('退出后直播互动消息将不可用，确定退出？', '退出登录', { confirmButtonText: '退出' }))
       return
-    }
     try {
       await logoutPocket()
       // 登录有 pocket:login，登出同样要有：否则账号留存 / 主动登出率永远算不出来

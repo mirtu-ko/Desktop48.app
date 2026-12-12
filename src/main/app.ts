@@ -1,6 +1,5 @@
 import type { WebContents } from 'electron'
 import { fileURLToPath } from 'node:url'
-import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import { app, BrowserWindow, powerSaveBlocker, screen, shell } from 'electron'
 import iconWin from '../../resources/icon-win.ico?asset'
 import icon from '../../resources/icon.png?asset'
@@ -11,6 +10,7 @@ import { cleanupDanmakuSessions } from './bilibili/danmaku-session'
 import { DISK_CACHE_LIMIT_BYTES, scheduleCacheAutoClean } from './cache-storage'
 import { ConfigStore } from './config-store'
 import { Database } from './database'
+import { isDev, setAppUserModelId, watchWindowShortcuts } from './electron-platform'
 import { stopAllFfmpegTasks } from './ffmpeg/ffmpeg-process'
 import { startLocalStreamServer, stopLocalStreamServer } from './http-server'
 import { registerAllIPC } from './ipc'
@@ -62,7 +62,7 @@ log('[app.ts] Chromium 版本:', process.versions.chrome)
 /** 开发环境渲染页自身的 origin（ELECTRON_RENDERER_URL），生产环境为空串；进程内不变，模块加载时算一次 */
 const devRendererOrigin = (() => {
   const url = process.env.ELECTRON_RENDERER_URL
-  if (!is.dev || !url)
+  if (!isDev || !url)
     return ''
   try {
     return new URL(url).origin
@@ -231,7 +231,7 @@ function createWindow(): void {
   })
 
   // 开发环境加载远程 URL（electron-vite HMR），生产环境加载本地 HTML
-  if (is.dev && process.env.ELECTRON_RENDERER_URL) {
+  if (isDev && process.env.ELECTRON_RENDERER_URL) {
     win.loadURL(process.env.ELECTRON_RENDERER_URL)
   }
   else {
@@ -278,18 +278,18 @@ app.whenReady().then(async () => {
   // 异步加密器在 ready 之后才初始化：先载入凭证，再开窗口与轮询，避免首个请求被判未登录
   await ensureAuthLoaded()
 
-  electronApp.setAppUserModelId('com.electron.desktop48')
+  setAppUserModelId('com.electron.desktop48')
 
-  // dev 按 F12 开 DevTools、prod 屏蔽 Ctrl+R（electron-toolkit optimizer）
+  // dev 按 F12 开 DevTools、prod 屏蔽 Ctrl+R
   app.on('browser-window-created', (_, window) => {
-    optimizer.watchWindowShortcuts(window)
+    watchWindowShortcuts(window)
   })
 
   createWindow()
   screen.on('display-metrics-changed', refitMainWindowToDisplay)
 
   // macOS dev 模式运行的是原生 Electron.app，需手动设置 Dock 图标；打包版由 build/icon.icns 提供
-  if (process.platform === 'darwin' && app.dock && icon && is.dev)
+  if (process.platform === 'darwin' && app.dock && icon && isDev)
     app.dock.setIcon(icon)
 
   // 系统托盘 / 菜单栏常驻：Windows 用 ico；macOS 两张纯黑模板图，颜色由系统按菜单栏明暗反色

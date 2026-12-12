@@ -6,7 +6,7 @@
  * - verbose 级别记「决策点与状态流转」，不记高频心跳（如任务 progress，
  *   逐帧输出会淹没真正有用的片段）；门控由各进程在模块加载时注入：
  *   - 渲染层 src/renderer/src/utils/debug.ts → import.meta.env.DEV（生产构建后恒为 false）
- *   - 主进程 src/main/logger.ts → @electron-toolkit/utils 的 is.dev
+ *   - 主进程 src/main/logger.ts → src/main/electron-platform.ts 的 isDev
  * - 主动用 console.log 而非 console.debug：后者默认被 DevTools 的 Verbose 过滤器隐藏，
  *   排查时会「以为没日志」；[DBG] 前缀保证默认面板即可见、可一键过滤
  * - 通用级别 log/warn/error/debug 供主进程沿用（消息内自带模块前缀，如 [stream.ts]）

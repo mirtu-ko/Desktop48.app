@@ -6,6 +6,8 @@
  * 判定（未读 / 关闭态 / 排序仍在各自的地方算）。
  */
 
+import { isRecord } from '@common/type-guards'
+
 /** localStorage 键（带版本后缀：格式不兼容时换键即可，不必写迁移） */
 export const ROOM_LIST_SNAPSHOT_KEY = 'rooms:list-snapshot:v1'
 
@@ -23,10 +25,6 @@ export interface RoomSnapshotRow {
   serverId: string
   channelId: string
   preview: string
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function toText(value: unknown): string {

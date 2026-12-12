@@ -33,7 +33,6 @@
     "release": "npm run build && electron-builder --publish always"
   },
   "dependencies": {
-    "@electron-toolkit/utils": "^4.0.0",
     "electron-updater": "^6.8.11",
     "ws": "^8.23.1"
   },

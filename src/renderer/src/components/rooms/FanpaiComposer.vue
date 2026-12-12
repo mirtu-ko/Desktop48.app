@@ -5,11 +5,13 @@
 // 外壳在 app.scss 的 .detail-card-dialog.detail-dialog 下（走默认 680 宽档）：
 // el-dialog Teleport 到 body，scoped 样式够不到根节点。
 import type { PocketFanpaiCost } from '@preload/ipc-contract'
-import { ChatLineSquare, Close, Refresh } from '@element-plus/icons-vue'
+import { ChatLineSquare, Refresh } from '@element-plus/icons-vue'
+import DetailDialog from '@renderer/components/ui/DetailDialog.vue'
 import { pocketAuthErrorMessage } from '@renderer/stores/pocket-auth'
+import { confirmDanger } from '@renderer/utils/confirm'
 import { loadFanpaiPreference, saveFanpaiPreference } from '@renderer/utils/fanpai-preference'
 import { trackEvent } from '@renderer/utils/umami'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { computed, ref, shallowRef, watch } from 'vue'
 
 const props = defineProps<{
@@ -179,7 +181,7 @@ watch(() => props.modelValue, (open) => {
   void prepare()
 })
 
-function submit() {
+async function submit() {
   if (!canSubmit.value)
     return
   // 客户端先按 Android 的顺序挡一遍，剩下的交给主进程
@@ -204,152 +206,130 @@ function submit() {
 
   const answerLabel = ANSWER_TYPES.find(option => option.value === answerType.value)?.label ?? ''
   const visibilityLabel = VISIBILITIES.find(option => option.value === type.value)?.label ?? ''
-  ElMessageBox.confirm(
+  if (!await confirmDanger(
     `以${visibilityLabel}方式向${props.memberName || '该成员'}提问需要 ${cost.value} 个鸡腿，回答形式为${answerLabel}。`,
     '确认提问',
-    {
-      confirmButtonText: '确定',
-      cancelButtonText: '取消',
-      type: 'warning',
-      customClass: 'app-confirm',
-      modalClass: 'detail-card-overlay',
-    },
-  ).then(async () => {
-    submitting.value = true
-    try {
-      await window.mainAPI.pocketSubmitFanpaiQuestion({
-        memberId: props.memberId,
-        content: content.value.trim(),
-        answerType: answerType.value,
-        type: type.value,
-        cost: cost.value,
-      }, costs.value.map(item => ({ ...item })))
-      saveFanpaiPreference({ answerType: answerType.value, type: type.value })
-      trackEvent('fanpai:submit', { starName: props.memberName, result: 'ok', answerType: answerType.value, type: type.value })
-      ElMessage.success('提问成功')
-      emit('sent')
-      visible.value = false
-    }
-    catch (error) {
-      // 不带提问内容与鸡腿数额
-      trackEvent('fanpai:submit', { starName: props.memberName, result: 'fail', answerType: answerType.value, type: type.value })
-      ElMessage.error(pocketAuthErrorMessage(error))
-    }
-    finally {
-      submitting.value = false
-    }
-  }).catch(() => {})
+  )) {
+    return
+  }
+
+  submitting.value = true
+  try {
+    await window.mainAPI.pocketSubmitFanpaiQuestion({
+      memberId: props.memberId,
+      content: content.value.trim(),
+      answerType: answerType.value,
+      type: type.value,
+      cost: cost.value,
+    }, costs.value.map(item => ({ ...item })))
+    saveFanpaiPreference({ answerType: answerType.value, type: type.value })
+    trackEvent('fanpai:submit', { starName: props.memberName, result: 'ok', answerType: answerType.value, type: type.value })
+    ElMessage.success('提问成功')
+    emit('sent')
+    visible.value = false
+  }
+  catch (error) {
+    // 不带提问内容与鸡腿数额
+    trackEvent('fanpai:submit', { starName: props.memberName, result: 'fail', answerType: answerType.value, type: type.value })
+    ElMessage.error(pocketAuthErrorMessage(error))
+  }
+  finally {
+    submitting.value = false
+  }
 }
 </script>
 
 <template>
-  <el-dialog
+  <DetailDialog
     v-model="visible"
     title="发翻牌"
-    class="detail-card-dialog detail-dialog"
-    modal-class="detail-card-overlay"
-    :show-close="false"
+    :busy="submitting"
+    dialog-class="fanpai-card"
     :close-on-click-modal="false"
-    :close-on-press-escape="!submitting"
-    align-center
-    append-to-body
   >
-    <div class="detail-card fanpai-card">
-      <div class="detail-pane">
-        <div class="detail-pane-head">
-          <span class="icon-tile" :style="{ '--tile-color': 'var(--color-messages)' }">
-            <el-icon :size="16"><ChatLineSquare /></el-icon>
-          </span>
-          <span class="detail-pane-title">发翻牌</span>
-          <span class="detail-pane-sub">{{ memberName || '成员' }}</span>
-          <span class="fanpai-head-hint">价格由成员设定</span>
+    <template #header>
+      <span class="icon-tile" :style="{ '--tile-color': 'var(--color-messages)' }">
+        <el-icon :size="16"><ChatLineSquare /></el-icon>
+      </span>
+      <span class="detail-pane-title">发翻牌</span>
+      <span class="detail-pane-sub">{{ memberName || '成员' }}</span>
+      <span class="fanpai-head-hint">价格由成员设定</span>
+    </template>
+
+    <div v-if="blocked" class="detail-dialog-state">
+      <span>{{ blocked }}</span>
+    </div>
+    <div v-else-if="loading" class="detail-dialog-state">
+      <el-icon class="is-loading">
+        <Refresh />
+      </el-icon>
+      <span>正在读取价格…</span>
+    </div>
+    <div v-else-if="loadError" class="detail-dialog-state is-error">
+      <span>{{ loadError }}</span>
+      <el-button size="small" @click="loadCosts">
+        重试
+      </el-button>
+    </div>
+    <div v-else-if="!availableAnswers.length" class="detail-dialog-state">
+      该成员的翻牌已关闭
+    </div>
+
+    <template v-else>
+      <label class="fanpai-field">
+        <span class="fanpai-label">翻牌内容</span>
+        <el-input
+          v-model="content"
+          type="textarea"
+          :rows="8"
+          :maxlength="MAX_LENGTH"
+          show-word-limit
+          placeholder="在这里写下你的内容吧~"
+        />
+      </label>
+
+      <div class="fanpai-row fanpai-gap">
+        <div class="fanpai-field">
+          <span class="fanpai-label">回答形式</span>
+          <el-radio-group v-model="answerType">
+            <el-radio-button v-for="option in availableAnswers" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </el-radio-button>
+          </el-radio-group>
         </div>
 
-        <div class="detail-dialog-body detail-scroll">
-          <div v-if="blocked" class="detail-dialog-state">
-            <span>{{ blocked }}</span>
-          </div>
-          <div v-else-if="loading" class="detail-dialog-state">
-            <el-icon class="is-loading">
-              <Refresh />
-            </el-icon>
-            <span>正在读取价格…</span>
-          </div>
-          <div v-else-if="loadError" class="detail-dialog-state is-error">
-            <span>{{ loadError }}</span>
-            <el-button size="small" @click="loadCosts">
-              重试
-            </el-button>
-          </div>
-          <div v-else-if="!availableAnswers.length" class="detail-dialog-state">
-            该成员的翻牌已关闭
-          </div>
-
-          <template v-else>
-            <label class="fanpai-field">
-              <span class="fanpai-label">翻牌内容</span>
-              <el-input
-                v-model="content"
-                type="textarea"
-                :rows="8"
-                :maxlength="MAX_LENGTH"
-                show-word-limit
-                placeholder="在这里写下你的问题"
-              />
-            </label>
-
-            <div class="fanpai-row">
-              <div class="fanpai-field">
-                <span class="fanpai-label">回答形式</span>
-                <el-radio-group v-model="answerType">
-                  <el-radio-button v-for="option in availableAnswers" :key="option.value" :value="option.value">
-                    {{ option.label }}
-                  </el-radio-button>
-                </el-radio-group>
-              </div>
-
-              <div class="fanpai-field">
-                <span class="fanpai-label">公开范围</span>
-                <el-radio-group v-model="type">
-                  <el-radio-button v-for="option in VISIBILITIES" :key="option.value" :value="option.value">
-                    {{ option.label }}
-                  </el-radio-button>
-                </el-radio-group>
-              </div>
-            </div>
-
-            <div class="fanpai-field">
-              <span class="fanpai-label">鸡腿</span>
-              <div class="fanpai-price">
-                <el-input-number v-model="cost" :min="Math.max(1, minimum)" :step="1" :precision="0" controls-position="right" />
-                <span class="fanpai-hint">最低 {{ minimum }} 个鸡腿</span>
-              </div>
-            </div>
-          </template>
-        </div>
-
-        <div class="detail-dialog-actions">
-          <el-button :disabled="submitting" @click="close">
-            取消
-          </el-button>
-          <el-button type="primary" :loading="submitting" :disabled="!canSubmit" @click="submit">
-            发送
-          </el-button>
+        <div class="fanpai-field">
+          <span class="fanpai-label">公开范围</span>
+          <el-radio-group v-model="type">
+            <el-radio-button v-for="option in VISIBILITIES" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </el-radio-button>
+          </el-radio-group>
         </div>
       </div>
 
-      <button class="detail-close" title="关闭" :disabled="submitting" @click="close">
-        <el-icon :size="15">
-          <Close />
-        </el-icon>
-      </button>
-    </div>
-  </el-dialog>
+      <div class="fanpai-field fanpai-gap">
+        <span class="fanpai-label">鸡腿</span>
+        <div class="fanpai-price">
+          <el-input-number v-model="cost" :min="Math.max(1, minimum)" :step="1" :precision="0" controls-position="right" />
+          <span class="fanpai-hint">最低 {{ minimum }} 个鸡腿</span>
+        </div>
+      </div>
+    </template>
+    <template #actions>
+      <el-button :disabled="submitting" @click="close">
+        取消
+      </el-button>
+      <el-button type="primary" :loading="submitting" :disabled="!canSubmit" @click="submit">
+        发送
+      </el-button>
+    </template>
+  </DetailDialog>
 </template>
 
 <style scoped lang="scss">
-/* 关闭钮落在浅色标题头上，给深色图标 */
-.fanpai-card {
+/* 关闭钮落在浅色标题头上，给深色图标（变量挂在 el-dialog 根上，经 .detail-card 继承到 .detail-close） */
+:global(.el-dialog.fanpai-card) {
   --detail-close-bg: color-mix(in srgb, var(--el-text-color-primary) 8%, transparent);
   --detail-close-ink: var(--el-text-color-secondary);
 }
@@ -360,13 +340,7 @@ function submit() {
   color: var(--el-text-color-placeholder);
 }
 
-/* 共享内距之外再补一层纵向排布：正文只有表单项，给它们统一间距 */
-.detail-dialog-body {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-
-  /* 输入框右下角是字数统计，拖拽柄会压在「0/200」上 */
+.detail-dialog-content {
   :deep(.el-textarea__inner) {
     resize: none;
   }
@@ -376,6 +350,11 @@ function submit() {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+/* 块间距落在自己身上：外层是 <template v-else>，编译成 Fragment，父级 gap 够不到 */
+.fanpai-gap {
+  margin-top: 14px;
 }
 
 /* 分段组只按内容宽：column flex 默认 stretch 会把 EP 的 inline-flex 组拉满整列，
