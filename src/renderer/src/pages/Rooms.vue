@@ -1580,11 +1580,14 @@ async function onSendClick(via: 'enter' | 'button') {
   const text = draft.value.trim()
   if (!text)
     return
+  // 回复态必须在发送前取材：发送成功会清空 replyTarget，await 之后再读永远是 no，
+  // 回复成功会被记成「没在回复」，报表里就只剩失败样本带 hasReply=yes
+  const hasReply = replyTarget.value ? 'yes' : 'no'
   const result = await sendMessage(text)
   trackEvent('room:send', {
     result: result.ok ? 'ok' : 'fail',
     via,
-    hasReply: replyTarget.value ? 'yes' : 'no',
+    hasReply,
   })
   if (result.ok) {
     // 按发送前截下的频道键清理草稿，避免发送在途切房时误清目标房间的草稿

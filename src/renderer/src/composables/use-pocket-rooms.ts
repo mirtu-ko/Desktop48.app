@@ -1017,6 +1017,25 @@ export function usePocketRooms() {
     replyTarget.value = null
   }
 
+  /**
+   * 回复态 → IPC 入参快照。replyTarget 是 ref，赋进去的对象会被 Vue 包成响应式 Proxy，
+   * 而 Proxy 过不了 Electron IPC 的结构化克隆（抛「An object could not be cloned.」）：
+   * 直接把 replyTarget.value 传下去，回复会 100% 发不出去（纯文本不带该参数，所以只有回复失败）。
+   */
+  function replyPayloadOf(target: PocketRoomReplyTarget | null): PocketRoomReplyTarget | undefined {
+    if (!target)
+      return undefined
+    const payload: PocketRoomReplyTarget = {
+      msgIdClient: target.msgIdClient,
+      senderName: target.senderName,
+      text: target.text,
+    }
+    // giftInfo 目前无入口写入，留着也要脱掉嵌套响应式，避免以后接礼物回复时再踩一次
+    if (target.giftInfo)
+      payload.giftInfo = JSON.parse(JSON.stringify(target.giftInfo)) as Record<string, unknown>
+    return payload
+  }
+
   /** 开冷却倒数（自调度 setTimeout，到点自行收尾；切房/卸载由 clearCooldown 收） */
   function startSendCooldown(): void {
     const cdMs = Math.max(SEND_COOLDOWN_MS, (roomPermission.value?.cdTime ?? 0) * 1000)
@@ -1131,7 +1150,7 @@ export function usePocketRooms() {
     const body = text.trim()
     if (!body)
       return { ok: false }
-    const reply = replyTarget.value
+    const reply = replyPayloadOf(replyTarget.value)
     sendBusy.value = true
     try {
       const result = await window.mainAPI.pocketSendRoomMessage(channel.serverId, channel.channelId, body, reply ?? undefined)
