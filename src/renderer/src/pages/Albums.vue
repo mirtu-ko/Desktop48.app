@@ -3,17 +3,25 @@ import type { AlbumSong, MusicAlbum } from '@renderer/services/api-types'
 import { Headset, Link, ShoppingCart, VideoPlay } from '@element-plus/icons-vue'
 import AlbumDetailCard from '@renderer/components/ui/AlbumDetailCard.vue'
 import CoverImage from '@renderer/components/ui/CoverImage.vue'
+import FavoriteButton from '@renderer/components/ui/FavoriteButton.vue'
 import FloatingRefreshDock from '@renderer/components/ui/FloatingRefreshDock.vue'
 import FloatingTabBar from '@renderer/components/ui/FloatingTabBar.vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import BaseSkeleton from '@renderer/components/ui/skeleton/BaseSkeleton.vue'
+import { useAlbumFavorites } from '@renderer/composables/use-album-favorites'
 import { useAlbumPlayer } from '@renderer/composables/use-album-player'
 import Apis from '@renderer/services/apis'
-import { RANDOM_PICK_COUNT, tagClass, tagLabel, totalTime } from '@renderer/utils/album'
+import { RANDOM_PICK_COUNT, tagClass, tagLabel, totalTime, trackKey } from '@renderer/utils/album'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 
 const albumList = ref<MusicAlbum[]>([])
 const loading = ref(false)
+const route = useRoute()
+const router = useRouter()
+
+/** 收藏：列表页只负责「收藏这首歌」与快照对齐，浏览面板挂在全局（左下角 / 播放条） */
+const { isFavorited, toggleFromSong, refreshSnapshots } = useAlbumFavorites()
 
 /** 年份筛选：全部 + 数据中出现的年份（新→旧） */
 const yearFilter = ref('0')
@@ -37,6 +45,8 @@ async function fetchAlbums() {
     const list: MusicAlbum[] = await Apis.musicAlbums()
     list.sort((a, b) => Number(b.start_time) - Number(a.start_time))
     albumList.value = list
+    // 收藏快照对齐实时曲库（改名 / 换封面 / 换音源 / 补时长），无变化不写盘
+    refreshSnapshots(list)
   }
   catch (error) {
     console.error('获取专辑信息失败:', error)
@@ -63,6 +73,10 @@ interface SongSearchEntry {
   album: MusicAlbum
   songKey: string
   albumKey: string
+}
+
+function onToggleSongFavorite(entry: SongSearchEntry) {
+  void toggleFromSong(entry.album, entry.song, 'search')
 }
 
 /** 全曲库扁平索引：小写键预计算，输入时只做 includes */
@@ -201,6 +215,24 @@ function openDetail(album: MusicAlbum) {
   currentAlbum.value = album
 }
 
+/**
+ * 全局收藏面板的「打开专辑」深链：/albums?album=<sid> 打开详情后清掉 query。
+ * 不 immediate：首次进页面时曲库还没回来，等 albumList 落定后 watcher 自然会补一次。
+ */
+function consumeAlbumQuery() {
+  const sid = typeof route.query.album === 'string' ? route.query.album : ''
+  if (!sid || !albumList.value.length)
+    return
+  const album = albumList.value.find(item => item.sid === sid)
+  if (album)
+    currentAlbum.value = album
+  const query = { ...route.query }
+  delete query.album
+  void router.replace({ path: route.path, query })
+}
+
+watch([() => route.query.album, albumList], consumeAlbumQuery)
+
 /** 按当前可见顺序（年份筛选后）铺平，切专辑不跳出当前年份 tab */
 const selectedIndex = computed(() =>
   currentAlbum.value
@@ -326,6 +358,11 @@ onBeforeUnmount(() => {
                 <span> · {{ entry.album.year }}</span>
               </div>
             </div>
+            <FavoriteButton
+              :active="isFavorited(trackKey(entry.album, entry.song))"
+              size="sm"
+              @toggle="onToggleSongFavorite(entry)"
+            />
             <span class="song-result-time">{{ entry.song.songs_time || '--:--' }}</span>
             <span v-if="!isBrokenTrack(entry.song)" class="song-result-play">
               <el-icon><VideoPlay /></el-icon>
@@ -687,6 +724,17 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: var(--el-text-color-placeholder);
   font-variant-numeric: tabular-nums;
+}
+
+/* 搜索结果星标：未收藏由行 hover 唤醒，已收藏常显 */
+.song-result-row :deep(.fav-btn) {
+  opacity: 0;
+}
+
+.song-result-row:hover :deep(.fav-btn),
+.song-result-row :deep(.fav-btn.is-active),
+.song-result-row :deep(.fav-btn:focus-visible) {
+  opacity: 1;
 }
 
 .song-result-play {

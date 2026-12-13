@@ -1,3 +1,4 @@
+import type { FavoriteTrack } from '@common/album-favorites'
 import type { AppConfig, ConfigKey, FloatTopmost } from '@common/app-config'
 import type { FeedbackInput } from '@common/feedback'
 import type { DanmakuBatch, FfmpegDownloadProgress, FloatPlayerKind, FloatPlayerPayload, IpcEventArgs, IpcEventChannel, IpcInvokeArgs, IpcInvokeChannel, IpcInvokeReturn, mainAPI, MemberDataContent, MemberFlagKind, MemberTeamPromotion, NetRequestOptions, PocketAuthState, PocketDanmakuBatch, PocketFanpaiCost, PocketFanpaiQuestionInput, PocketRoomBatch, PocketRoomReplyTarget, PocketUnreadBatch, RoomAlbumDownloadProgress, RoomAlbumDownloadSource, TaskSnapshot, UpdaterState } from './ipc-contract'
@@ -48,6 +49,11 @@ const api = {
   getMemberTeamPromotions: () => invokeIpc('getMemberTeamPromotions'),
   setMemberTeamPromotion: (promotion: MemberTeamPromotion) => invokeIpc('setMemberTeamPromotion', promotion),
   removeMemberTeamPromotion: (userId: number) => invokeIpc('removeMemberTeamPromotion', userId),
+
+  // ===== 曲目收藏 =====
+  // 对端：main/ipc/register-album-favorites-ipc.ts（收藏存 userData/album-favorites.json）
+  getAlbumFavorites: () => invokeIpc('getAlbumFavorites'),
+  setAlbumFavorites: (items: FavoriteTrack[]) => invokeIpc('setAlbumFavorites', items),
 
   // ===== 应用配置 =====
   // 对端：main/ipc/register-config-ipc.ts（配置存 userData/app-config.json）

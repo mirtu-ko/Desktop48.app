@@ -6,6 +6,7 @@ import icon from '../../resources/icon.png?asset'
 import trayIco from '../../resources/tray.ico?asset'
 import trayTemplate from '../../resources/trayTemplate.png?asset'
 import trayUnread from '../../resources/trayUnread.png?asset'
+import { AlbumFavoritesStore } from './album-favorites-store'
 import { cleanupDanmakuSessions } from './bilibili/danmaku-session'
 import { DISK_CACHE_LIMIT_BYTES, scheduleCacheAutoClean } from './cache-storage'
 import { ConfigStore } from './config-store'
@@ -46,6 +47,9 @@ function defaultDownloadDirectory(): string {
 // 配置（app-config.json）与成员库（database.json）分开存放：改设置不再重写整库。
 const database = Database.instance()
 database.init()
+// 曲目收藏独立落盘（album-favorites.json），同样 300 ms 防抖，退出前 flush
+const albumFavorites = AlbumFavoritesStore.instance()
+albumFavorites.init()
 // 升级迁移：先写新文件成功后再清旧字段；app-config.json 已存在时 ConfigStore 忽略 legacy，重复启动不会用旧值覆盖新值。
 ConfigStore.instance().init({ downloadDirectory: defaultDownloadDirectory() }, database.takeLegacyConfig())
 database.dropLegacyConfig()
@@ -344,6 +348,13 @@ app.on('before-quit', () => {
   }
   catch (error) {
     log('[app.ts] 退出前落盘失败:', error)
+  }
+  // 收藏与成员名单分开写盘：一个失败不能拖累另一个
+  try {
+    albumFavorites.flush()
+  }
+  catch (error) {
+    log('[app.ts] 退出前收藏落盘失败:', error)
   }
   closeSplashWindow()
   destroyTray()
