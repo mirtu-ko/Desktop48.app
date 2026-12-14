@@ -2,6 +2,7 @@ import type { FavoriteTrack } from '@common/album-favorites'
 import type { AppConfig, ConfigKey, FloatTopmost } from '@common/app-config'
 import type { FeedbackInput } from '@common/feedback'
 import type { DanmakuBatch, FfmpegDownloadProgress, FloatPlayerKind, FloatPlayerPayload, IpcEventArgs, IpcEventChannel, IpcInvokeArgs, IpcInvokeChannel, IpcInvokeReturn, mainAPI, MemberDataContent, MemberFlagKind, MemberTeamPromotion, NetRequestOptions, PocketAuthState, PocketDanmakuBatch, PocketFanpaiCost, PocketFanpaiQuestionInput, PocketRoomBatch, PocketRoomReplyTarget, PocketUnreadBatch, RoomAlbumDownloadProgress, RoomAlbumDownloadSource, TaskSnapshot, UpdaterState } from './ipc-contract'
+import { describeUncloneableIpcArgs } from '@common/ipc-clone-guard'
 import { contextBridge, ipcRenderer } from 'electron'
 
 /** 类型化 invoke：通道与参数/返回值由 IpcInvokeMap 约束 */
@@ -9,6 +10,13 @@ function invokeIpc<Channel extends IpcInvokeChannel>(
   channel: Channel,
   ...args: IpcInvokeArgs<Channel>
 ): Promise<IpcInvokeReturn<Channel>> {
+  // 开发期护栏：响应式 Proxy 会让结构化克隆抛 DataCloneError，Electron 的报错里没有通道名，
+  // 只能凭现象猜功能。这里先试克隆一次把错误说清楚；生产构建 import.meta.env.DEV 恒为 false，整段被剪掉
+  if (import.meta.env.DEV) {
+    const problem = describeUncloneableIpcArgs(channel, args)
+    if (problem)
+      return Promise.reject(new Error(problem))
+  }
   return ipcRenderer.invoke(channel, ...args)
 }
 
@@ -22,8 +30,12 @@ function onIpc<Channel extends IpcEventChannel>(
   return () => ipcRenderer.removeListener(channel, listener)
 }
 /**
- * 渲染进程 API —— **进程边界**：参数与返回值必须可序列化（结构化克隆）；分组顺序同 ipc-contract.d.ts，
- * `satisfies mainAPI` 在编译期强制实现与契约一致。
+ * 渲染进程 API —— **进程边界**：参数与返回值必须可序列化（结构化克隆）。
+ * ⚠️ 对象 / 数组入参不能是 Vue 的响应式值：ref.value、reactive 的对象与数组都是 Proxy，
+ * 克隆会抛 DataCloneError（Electron 只说「An object could not be cloned.」，看不出是哪个功能；
+ * 房间回复曾因此 100% 发不出去）。要传状态先在调用方摊平成纯对象 / 数组，
+ * 参考 use-pocket-rooms 的 replyPayloadOf、album-favorites 的 snapshot。
+ * 分组顺序同 ipc-contract.d.ts，`satisfies mainAPI` 在编译期强制实现与契约一致。
  */
 const api = {
   // ===== 网络请求 =====
