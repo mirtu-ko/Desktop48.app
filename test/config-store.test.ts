@@ -1,14 +1,14 @@
 import type { AppConfig, ConfigKey } from '../src/common/app-config'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { CONFIG_DEFAULTS } from '../src/common/app-config'
 import { ConfigStore } from '../src/main/config-store'
 import { Database } from '../src/main/database'
+import { createTempDir } from './helpers/temp-dir'
 
 function tempFile(name: string): string {
-  return join(mkdtempSync(join(tmpdir(), 'desktop48-config-')), name)
+  return join(createTempDir('desktop48-config-'), name)
 }
 
 /** 绕开编译期类型，模拟 IPC 传进来的裸字符串 */

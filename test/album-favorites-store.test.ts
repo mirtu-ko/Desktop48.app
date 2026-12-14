@@ -1,12 +1,12 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AlbumFavoritesStore } from '../src/main/album-favorites-store'
+import { createTempDir } from './helpers/temp-dir'
 
 /** 曲目收藏落盘：读盘清洗、300 ms 防抖合并写盘、内容没变不写、flush 强制落盘 */
 function tempFavoritesFile(): string {
-  return join(mkdtempSync(join(tmpdir(), 'desktop48-favorites-')), 'album-favorites.json')
+  return join(createTempDir('desktop48-favorites-'), 'album-favorites.json')
 }
 
 function readItems(filePath: string): unknown[] {

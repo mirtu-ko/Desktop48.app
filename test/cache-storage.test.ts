@@ -1,6 +1,5 @@
 import { Buffer } from 'node:buffer'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -11,6 +10,7 @@ import {
   directorySize,
   DISK_CACHE_LIMIT_BYTES,
 } from '../src/main/cache-storage'
+import { createTempDir } from './helpers/temp-dir'
 
 // mock electron：用可控的 clearData 把两次调用卡在同一时刻，验证并发守卫
 const electronMock = vi.hoisted(() => {
@@ -30,7 +30,7 @@ vi.mock('electron', () => ({
 }))
 
 function tempDir(): string {
-  return mkdtempSync(join(tmpdir(), 'desktop48-cache-'))
+  return createTempDir('desktop48-cache-')
 }
 
 /** 造一个指定大小的文件（内容为填充字节，大小即体积） */

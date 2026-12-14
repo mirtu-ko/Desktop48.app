@@ -1,8 +1,8 @@
-import { mkdtempSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { Database } from '../src/main/database'
+import { createTempDir } from './helpers/temp-dir'
 
 /**
  * Database.getMemberFlagIds：名单 id 的轻量读法。
@@ -12,7 +12,7 @@ import { Database } from '../src/main/database'
  * 旧库存过字符串形式的 id（见 DatabaseShape 的字段注释），这里要归一回数字。
  */
 function tempDatabaseFile(): string {
-  return join(mkdtempSync(join(tmpdir(), 'desktop48-db-flags-')), 'database.json')
+  return join(createTempDir('desktop48-db-flags-'), 'database.json')
 }
 
 describe('database 名单 id 读取', () => {
