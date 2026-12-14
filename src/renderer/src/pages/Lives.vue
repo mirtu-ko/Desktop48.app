@@ -400,12 +400,13 @@ onUnmounted(() => {
                 class="idle-playback"
                 @click="openPlaybackItem(item)"
               >
-                <!-- enrichLiveItem 已在取数阶段补全 cover/date/member，渲染时必然就绪 -->
+                <!-- enrichLiveItem 已在取数阶段补全 cover/date/member，渲染时必然就绪。
+                     空态回放只作等待期消遣，不传 followed：去掉关注成员的黄色描边与徽章，
+                     关注来源由分区标题「看看回放 · 你关注的成员」说明 -->
                 <LiveItem
                   :item="item"
                   :image-version="imageVersion"
                   date-mode="relative"
-                  :followed="isFollowed(item.userInfo.userId)"
                   @select-member="id => openMemberDetail(id, 'live')"
                 />
               </div>
