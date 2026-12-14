@@ -3,12 +3,8 @@ import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { computed } from 'vue'
 
 /**
- * 曲目收藏星标：详情卡曲目行 / 搜索结果行 / 收藏面板行 / 面板「正在播放」行共用。
- *
- * 三个统一约束：
- * - 一律 `@click.stop`：星标永远嵌在可点击的行里，点星不能顺带触发播放；
- * - `aria-pressed` 表达两态，不靠颜色单独承载语义；
- * - 已收藏用专辑色 `--color-albums`（品红），与「正在播放」的品牌紫区分开。
+ * 曲目收藏星标：详情卡、搜索结果、队列、收藏面板共用。
+ * 统一 `@click.stop`（嵌在可点击行里）；激活色用品红，区别于播放中的品牌紫。
  */
 const props = withDefaults(defineProps<{
   active: boolean

@@ -3,9 +3,9 @@ import type { AlbumSong, MusicAlbum } from '@renderer/services/api-types'
 import type { AudioTrack } from '@renderer/stores/audio-player'
 import { trackKey } from '@renderer/utils/album'
 
-/** 收藏的纯函数层（可脱离 Electron 单测）：曲目 ↔ 收藏项 ↔ 播放条目、快照对齐、时长合计 */
+/** 收藏纯函数层：曲目 ↔ 收藏项 ↔ 播放条目、快照对齐、时长合计（可脱离 Electron 单测） */
 
-/** 曲库里的曲目 → 收藏项（快照） */
+/** 曲库曲目 → 收藏快照 */
 export function toFavoriteTrack(album: MusicAlbum, song: AlbumSong, now: number = Date.now()): FavoriteTrack {
   return {
     key: trackKey(album, song),
@@ -21,10 +21,7 @@ export function toFavoriteTrack(album: MusicAlbum, song: AlbumSong, now: number 
   }
 }
 
-/**
- * 播放队列条目 → 收藏项：队列里只有 AudioTrack，没有时长快照，
- * time 落 null，等下次进专辑页由 refreshFavoriteSnapshots 补齐。
- */
+/** 队列条目没有时长，time 落 null，进专辑页后由快照刷新补齐 */
 export function favoriteFromTrack(track: AudioTrack, now: number = Date.now()): FavoriteTrack {
   return {
     key: track.key,
@@ -40,7 +37,7 @@ export function favoriteFromTrack(track: AudioTrack, now: number = Date.now()): 
   }
 }
 
-/** 收藏项 → 播放条目（专辑已下架 / 曲库未加载时的兜底播放入口） */
+/** 收藏快照 → 播放条目（专辑下架 / 曲库未加载时的兜底） */
 export function favoriteToAudioTrack(favorite: FavoriteTrack): AudioTrack {
   return {
     key: favorite.key,
@@ -59,7 +56,7 @@ export interface FavoriteLookupEntry {
   song: AlbumSong
 }
 
-/** 全曲库索引：key 与收藏项同口径，一次建表后刷新快照是 O(收藏数) */
+/** 全曲库索引，key 与收藏项同口径 */
 export function buildFavoriteLookup(albums: readonly MusicAlbum[]): Map<string, FavoriteLookupEntry> {
   const lookup = new Map<string, FavoriteLookupEntry>()
   for (const album of albums) {
@@ -69,10 +66,7 @@ export function buildFavoriteLookup(albums: readonly MusicAlbum[]): Map<string, 
   return lookup
 }
 
-/**
- * 用实时曲库对齐收藏快照：命中才更新，未命中（下架 / 未加载）保持原样。
- * 无变化返回 changed=false，调用方据此跳过写盘，进页面不产生无谓 IO。
- */
+/** 实时曲库对齐快照：命中才更新，未命中保持原样；无变化时 changed=false */
 export function refreshFavoriteSnapshots(
   items: readonly FavoriteTrack[],
   lookup: ReadonlyMap<string, FavoriteLookupEntry>,
@@ -83,8 +77,7 @@ export function refreshFavoriteSnapshots(
     if (!hit)
       return item
     const fresh = toFavoriteTrack(hit.album, hit.song, item.favoritedAt)
-    // 音源只在拿到新地址时覆盖：实时曲库缺源（伴奏 url 为 null）多为占位，
-    // 抹掉旧快照会让本可播放的收藏直接失效；旧地址真死了由 brokenUrls 置灰兜底
+    // 实时曲库缺源（url 为 null）多为占位，保留旧地址；真失效由 brokenUrls 兜底
     if (!fresh.url)
       fresh.url = item.url
     const same = fresh.name === item.name
@@ -101,7 +94,7 @@ export function refreshFavoriteSnapshots(
   return { items: next, changed }
 }
 
-/** 'm:ss' / 'h:mm:ss' → 秒；缺失或不可解析按 0 */
+/** 'm:ss' / 'h:mm:ss' → 秒 */
 export function favoriteTimeSeconds(time: string | null): number {
   if (!time)
     return 0
@@ -111,7 +104,7 @@ export function favoriteTimeSeconds(time: string | null): number {
   return parts.reduce((sum, part) => sum * 60 + part, 0)
 }
 
-/** 收藏列表总时长（秒）：只累计能解析出时长的条目 */
+/** 只累计能解析出时长的条目 */
 export function favoriteTotalSeconds(items: readonly FavoriteTrack[]): number {
   return items.reduce((sum, item) => sum + favoriteTimeSeconds(item.time), 0)
 }

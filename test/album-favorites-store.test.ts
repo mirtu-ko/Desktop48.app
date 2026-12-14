@@ -4,12 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AlbumFavoritesStore } from '../src/main/album-favorites-store'
 
-/**
- * 曲目收藏落盘（album-favorites.json）：
- * - 读盘时清洗脏数据、按 key 去重、按收藏时间倒序；
- * - 改动先进内存（读立刻可见），300 ms 内合并成一次写盘；
- * - 内容没变不写盘，退出流程由 flush() 强制落盘。
- */
+/** 曲目收藏落盘：读盘清洗、300 ms 防抖合并写盘、内容没变不写、flush 强制落盘 */
 function tempFavoritesFile(): string {
   return join(mkdtempSync(join(tmpdir(), 'desktop48-favorites-')), 'album-favorites.json')
 }

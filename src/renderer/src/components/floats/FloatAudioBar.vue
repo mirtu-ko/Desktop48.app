@@ -10,7 +10,7 @@ import Constants from '@renderer/utils/constants'
 import { formatMediaTime } from '@renderer/utils/time-format'
 import { useEventListener } from '@vueuse/core'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 const {
   playlist,
@@ -34,7 +34,7 @@ const {
   isBroken,
 } = useAudioPlayerStore()
 
-/** 收藏入口：播放条出现时胶囊让位给这里，面板开合状态与左下角共用 */
+/** 收藏入口与左下角胶囊共用同一份面板状态 */
 const {
   count: favCount,
   panelOpen: favPanelOpen,
@@ -43,7 +43,11 @@ const {
   closePanel: closeFavPanel,
   togglePanel: toggleFavPanel,
 } = useAlbumFavorites()
+const route = useRoute()
 const router = useRouter()
+
+/** 收藏入口仅在专辑页提供 */
+const favoritesAvailable = computed(() => route.path === Constants.Menu.ALBUMS)
 
 /** 队列面板展开态 */
 const panelVisible = ref(false)
@@ -244,7 +248,7 @@ function onTrackClick(index: number, url: string) {
   playAt(index)
 }
 
-/** 队列行收藏：队列条目没有时长快照，进专辑页后由快照刷新补齐 */
+/** 队列行收藏（时长快照进专辑页后补） */
 function onToggleQueueFavorite(track: AudioTrack) {
   void toggleFromAudio(track, 'queue')
 }
@@ -258,14 +262,14 @@ function onInfoKeydown(event: KeyboardEvent) {
   }
 }
 
-/** 收藏入口：打开收藏面板时收起队列面板（两个面板同一个锚点，不能同时开） */
+/** 打开收藏面板时收起队列面板（同一锚点互斥） */
 function onToggleFavorites() {
   if (!favPanelOpen.value)
     panelVisible.value = false
   toggleFavPanel()
 }
 
-/** 收藏面板「打开专辑」：跳到专辑页并打开详情，面板先收起 */
+/** 跳专辑页并打开详情 */
 function onOpenFavoriteAlbum(sid: string) {
   closeFavPanel()
   void router.push({ path: Constants.Menu.ALBUMS, query: { album: sid } })
@@ -300,7 +304,7 @@ watch(() => playlist.value.length, (length) => {
   }
 })
 
-// 队列面板与收藏面板互斥：谁打开谁把对方收起
+// 两个面板互斥
 watch(panelVisible, (visible) => {
   if (visible)
     closeFavPanel()
@@ -314,7 +318,7 @@ watch(panelVisible, async (visible) => {
   panelRef.value?.querySelector('.panel-row.is-current')?.scrollIntoView({ block: 'nearest' })
 })
 
-// 点面板与播放条外部区域自动收起（队列面板与收藏面板同一处理）
+// 点外部收起面板
 useEventListener(document, 'pointerdown', (event: PointerEvent) => {
   if (!panelVisible.value && !favPanelOpen.value)
     return
@@ -324,7 +328,7 @@ useEventListener(document, 'pointerdown', (event: PointerEvent) => {
   }
 })
 
-// 按 Esc 收起面板：收藏面板优先，其次队列面板（跳过输入法组词态）
+// Esc 逐层收起：收藏面板优先
 useEventListener(window, 'keydown', (event: KeyboardEvent) => {
   if (event.isComposing)
     return
@@ -394,9 +398,9 @@ onUnmounted(() => {
       </div>
     </transition>
 
-    <!-- 收藏面板：与队列面板同一锚点、互斥；开合状态与左下角胶囊共用 -->
+    <!-- 收藏面板：与队列面板同一锚点、互斥 -->
     <transition name="panel-pop">
-      <div v-if="favPanelOpen" class="fav-panel-shell">
+      <div v-if="favPanelOpen && favoritesAvailable" class="fav-panel-shell">
         <AlbumFavoritesPanel @close="closeFavPanel" @open-album="onOpenFavoriteAlbum" />
       </div>
     </transition>
@@ -559,6 +563,7 @@ onUnmounted(() => {
         </div>
 
         <button
+          v-if="favoritesAvailable"
           class="ctrl-btn ctrl-fav"
           :class="{ 'is-active': favPanelOpen }"
           :title="favPanelOpen ? '收起收藏' : `我的收藏${favCount ? `（${favCount} 首）` : ''}`"
@@ -667,7 +672,7 @@ onUnmounted(() => {
   }
 }
 
-/* 队列行收藏：未收藏随行 hover 浮现，已收藏常显（与移除钮同一套出现逻辑） */
+/* 队列行星标：hover 浮现，已收藏常显 */
 .panel-row :deep(.fav-btn) {
   opacity: 0;
 }
@@ -1176,7 +1181,7 @@ onUnmounted(() => {
   }
 }
 
-/* 收藏入口：星标常驻专辑色，右上角挂收藏数角标（窄窗口隐藏角标，给标题留宽度） */
+/* 收藏入口：星标 + 计数角标（窄窗隐藏角标） */
 .ctrl-fav {
   position: relative;
 
@@ -1204,7 +1209,7 @@ onUnmounted(() => {
   pointer-events: none;
 }
 
-/* 收藏面板：与队列面板同一锚点（播放条上方），宽度由面板自身决定 */
+/* 收藏面板：与队列面板同一锚点 */
 .fav-panel-shell {
   position: absolute;
   left: 0;
@@ -1329,7 +1334,7 @@ onUnmounted(() => {
     gap: 6px;
   }
 
-  /* 窄窗口下角标会压住标题，收藏数在面板头部仍可见 */
+  /* 窄窗隐藏角标，收藏数在面板里仍可见 */
   .ctrl-fav__badge {
     display: none;
   }

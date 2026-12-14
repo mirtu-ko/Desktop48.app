@@ -33,7 +33,7 @@ const {
   openAlbumShop,
 } = useAlbumPlayer()
 
-/** 收藏：曲目行右侧星标，点星不触发行播放（按钮内部已 stop） */
+/** 曲目行收藏星标 */
 const { isFavorited, toggleFromSong } = useAlbumFavorites()
 
 function onToggleFavorite(album: MusicAlbum, song: AlbumSong) {
@@ -436,7 +436,7 @@ function onVisibilityChange(value: boolean) {
   }
 }
 
-/* 收藏星标：未收藏时由行 hover 唤醒，已收藏常显（与「加入播放列表」同一套出现逻辑） */
+/* 星标：hover 浮现，已收藏常显 */
 .track-row :deep(.fav-btn) {
   opacity: 0;
 }

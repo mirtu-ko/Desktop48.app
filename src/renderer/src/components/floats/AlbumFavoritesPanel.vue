@@ -12,12 +12,8 @@ import { formatMediaTime } from '@renderer/utils/time-format'
 import { computed } from 'vue'
 
 /**
- * 收藏面板：左下角胶囊与播放条共用的唯一列表视图（挂在哪个锚点上由外壳决定）。
- *
- * 结构固定为「合计 + 操作 → 正在播放 → 收藏列表」：
- * - 正在播放行是面板内的当前曲目收藏入口，收藏为空时也保留；
- * - 列表排除正在播放的那首，避免同一首歌在面板里出现两次；
- * - 列表用快照渲染，曲库没加载 / 专辑下架也能展示，能播就播。
+ * 收藏面板：左下角胶囊与播放条共用的唯一列表视图。
+ * 结构为「合计 + 操作 → 正在播放 → 收藏列表」；列表排除正在播放那首，按快照渲染。
  */
 const emit = defineEmits<{ close: [], openAlbum: [sid: string] }>()
 
@@ -345,7 +341,7 @@ function onPlay(favorite: FavoriteTrack) {
     }
   }
 
-  /* 正在播放行只作信息与收藏入口，不响应整行点击 */
+  /* 正在播放行不响应整行点击 */
   &.fav-row--now {
     background: color-mix(in srgb, var(--brand-primary) 6%, transparent);
     cursor: default;
@@ -382,7 +378,7 @@ function onPlay(favorite: FavoriteTrack) {
   color: var(--el-text-color-secondary);
 }
 
-/* 专辑名是可点入口（跳专辑详情），做轻按下划线，不抢整行的播放语义 */
+/* 专辑名可点（跳详情），不抢整行播放语义 */
 .fav-row__album {
   display: inline;
   padding: 0;

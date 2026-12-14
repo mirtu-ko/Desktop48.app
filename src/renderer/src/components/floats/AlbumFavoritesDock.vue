@@ -5,26 +5,28 @@ import { useAlbumFavorites } from '@renderer/composables/use-album-favorites'
 import useAudioPlayerStore from '@renderer/stores/audio-player'
 import Constants from '@renderer/utils/constants'
 import { useEventListener } from '@vueuse/core'
-import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 
 /**
- * 左下角收藏入口：没有播放条时是一枚「★ 收藏 · N」胶囊，点开在胶囊上方弹出收藏面板。
- *
- * 播放条出现时本组件整体卸载，入口换成播放条里的按钮（同一个 panelOpen 状态，
- * 所以从面板里起播后，面板会无缝换到播放条上方继续显示）。
+ * 左下角收藏入口（仅专辑页）：无播放条时为胶囊，点开在胶囊上方弹出面板。
+ * 播放条出现时本组件卸载，入口换成播放条里的按钮，panelOpen 状态共享。
  */
 const { playlist } = useAudioPlayerStore()
 const { count, panelOpen, closePanel, togglePanel } = useAlbumFavorites()
+const route = useRoute()
 const router = useRouter()
 const rootRef = ref<HTMLElement | null>(null)
+
+/** 收藏入口只属于专辑 Dock，路由切走时 App.vue 会关闭面板 */
+const isAlbumsPage = computed(() => route.path === Constants.Menu.ALBUMS)
 
 function onOpenAlbum(sid: string) {
   closePanel()
   void router.push({ path: Constants.Menu.ALBUMS, query: { album: sid } })
 }
 
-// 点面板与胶囊外部关闭（面板本身在 rootRef 内，点面板不触发）
+// 点外部关闭：面板在 rootRef 内，点面板不触发
 useEventListener(document, 'pointerdown', (event: PointerEvent) => {
   if (!panelOpen.value)
     return
@@ -42,7 +44,7 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
 </script>
 
 <template>
-  <div v-if="!playlist.length" ref="rootRef" class="favorites-dock">
+  <div v-if="isAlbumsPage && !playlist.length" ref="rootRef" class="favorites-dock">
     <transition name="fav-panel-pop">
       <div v-if="panelOpen" class="favorites-dock__panel">
         <AlbumFavoritesPanel @close="closePanel" @open-album="onOpenAlbum" />

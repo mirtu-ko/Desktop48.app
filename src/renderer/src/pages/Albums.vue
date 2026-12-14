@@ -20,7 +20,7 @@ const loading = ref(false)
 const route = useRoute()
 const router = useRouter()
 
-/** 收藏：列表页只负责「收藏这首歌」与快照对齐，浏览面板挂在全局（左下角 / 播放条） */
+/** 搜索行收藏入口 + 快照对齐 */
 const { isFavorited, toggleFromSong, refreshSnapshots } = useAlbumFavorites()
 
 /** 年份筛选：全部 + 数据中出现的年份（新→旧） */
@@ -45,7 +45,7 @@ async function fetchAlbums() {
     const list: MusicAlbum[] = await Apis.musicAlbums()
     list.sort((a, b) => Number(b.start_time) - Number(a.start_time))
     albumList.value = list
-    // 收藏快照对齐实时曲库（改名 / 换封面 / 换音源 / 补时长），无变化不写盘
+    // 对齐收藏快照（无变化不写盘）
     refreshSnapshots(list)
   }
   catch (error) {
@@ -215,10 +215,7 @@ function openDetail(album: MusicAlbum) {
   currentAlbum.value = album
 }
 
-/**
- * 全局收藏面板的「打开专辑」深链：/albums?album=<sid> 打开详情后清掉 query。
- * 不 immediate：首次进页面时曲库还没回来，等 albumList 落定后 watcher 自然会补一次。
- */
+/** 收藏面板的「打开专辑」深链：/albums?album=<sid> 打开详情后清掉 query（不 immediate，等曲库落定） */
 function consumeAlbumQuery() {
   const sid = typeof route.query.album === 'string' ? route.query.album : ''
   if (!sid || !albumList.value.length)
@@ -726,7 +723,7 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
 }
 
-/* 搜索结果星标：未收藏由行 hover 唤醒，已收藏常显 */
+/* 星标：hover 浮现，已收藏常显 */
 .song-result-row :deep(.fav-btn) {
   opacity: 0;
 }

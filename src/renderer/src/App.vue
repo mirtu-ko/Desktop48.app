@@ -10,6 +10,7 @@ import AlbumFavoritesDock from '@renderer/components/floats/AlbumFavoritesDock.v
 import FloatAudioBar from '@renderer/components/floats/FloatAudioBar.vue'
 import DownloadsCard from '@renderer/components/ui/DownloadsCard.vue'
 import UpdateBanner from '@renderer/components/updater/UpdateBanner.vue'
+import { closeFavoritesPanel } from '@renderer/composables/use-album-favorites'
 import { useMemberSync } from '@renderer/composables/use-member-sync'
 import { useNativeTitle } from '@renderer/composables/use-native-title'
 import EventBus from '@renderer/services/event-bus'
@@ -123,6 +124,10 @@ watch(
   () => route.path,
   (newPath) => {
     activeIndex.value = resolveActiveMenu(newPath)
+
+    // 离开专辑页收起收藏面板，避免回到专辑页时自动弹出
+    if (resolveActiveMenu(newPath) !== Constants.Menu.ALBUMS)
+      closeFavoritesPanel()
 
     // 只记 path，不携带临时 query
     const menu = resolveActiveMenu(newPath)
