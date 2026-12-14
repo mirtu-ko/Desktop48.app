@@ -197,7 +197,7 @@ onUnmounted(() => {
   clearTimeout(hintTimer)
 })
 
-// 全屏时标题栏虽不可见，其原生拖拽区仍可能吞点击（与 AppTitleBar 同款问题）：全屏期间停用 drag
+// 全屏时整条标题栏收起（窗口按钮与原生拖拽区一并让出）
 const htmlFullscreen = ref(false)
 useEventListener(document, 'fullscreenchange', () => {
   htmlFullscreen.value = !!document.fullscreenElement
@@ -336,8 +336,9 @@ useEventListener(document, 'fullscreenchange', () => {
   padding: 0 0 0 6px;
 }
 
+/* 容器全屏时整条标题栏收起：高度归画面，按钮与拖拽区一并让出 */
 .fw-bar.is-html-fullscreen {
-  -webkit-app-region: no-drag;
+  display: none;
 }
 
 /* 标题栏工具按钮（置顶图钉）：圆形无底色规格，
@@ -395,7 +396,8 @@ useEventListener(document, 'fullscreenchange', () => {
   font-family: inherit;
   line-height: 1.4;
   color: #fff;
-  background: var(--gradient-brand);
+  /* 直播取语义色，品牌紫让给回放，两档才分得开 */
+  background: var(--color-lives);
   /* 标题栏整条是拖拽区，按钮必须让出 */
   -webkit-app-region: no-drag;
   cursor: pointer;
@@ -415,7 +417,7 @@ useEventListener(document, 'fullscreenchange', () => {
   }
 
   &.is-playback {
-    background: linear-gradient(135deg, var(--brand-secondary), #ffb0c8);
+    background: var(--gradient-brand);
   }
 }
 
@@ -466,7 +468,7 @@ useEventListener(document, 'fullscreenchange', () => {
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  background: #000;
+  background: var(--stage-bg);
 }
 
 /* 切换提示：压在画面顶部居中，深底浅字保证在亮暗画面上都读得清；

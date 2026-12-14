@@ -113,7 +113,7 @@ function startTaskErrorMessage(error: unknown): string {
 }
 
 /**
- * 入列 + 启动 + 提示。先同步入列再异步启动：handleTask 查重与 isTaskRunning 都依赖列表，等 start
+ * 入列 + 启动 + 提示。先同步入列再异步启动：handleTask 的查重依赖列表，等 start
  * （多次串行 IPC，数百毫秒）返回再入列的话，窗口期的重复触发会查不到任务、创建同 liveId 的重复任务。
  */
 async function launchTask(task: TaskState, config: TaskKindConfig, message: string) {
@@ -216,9 +216,9 @@ async function restoreTasks(kind: TaskKind, silent: boolean) {
   }
 }
 
-/** 该任务是否正在运行：供播放器按钮展示状态 */
-function isTaskRunning(kind: TaskKind, liveId: string): boolean {
-  return taskConfigs[kind].list.value.some(task => task.liveId === liveId && task.status === 'running')
+/** 该直播/回放的任务状态（没有任务时为 undefined）：按钮要区分「启动中」与「运行中」 */
+function getTaskStatus(kind: TaskKind, liveId: string): TaskState['status'] | undefined {
+  return taskConfigs[kind].list.value.find(task => task.liveId === liveId)?.status
 }
 
 /** 按 liveId 停止任务：下载页卡片与播放器按钮共用；优先走列表任务对象，状态与卡片同一份真相 */
@@ -292,7 +292,7 @@ export function useTasksStore() {
     recordTasks,
     handleTask,
     removeTask,
-    isTaskRunning,
+    getTaskStatus,
     stopTaskByLiveId,
     /** 打开保存目录；task-runtime 保持无 UI 依赖，失败提示由这里注入 */
     openSaveDirectory: (task: TaskState) => openSaveDirectory(task, () => {

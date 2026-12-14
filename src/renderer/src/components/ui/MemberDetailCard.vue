@@ -497,7 +497,7 @@ function openRoom() {
   /* 队色兜底：没有队伍色时退回品牌紫，后续所有强调色都读这两个变量 */
   --ring: var(--brand-primary);
   /* 亮色队色（如 SNH48 的浅蓝）直接当文字色对比度不够，混深后再用于文字 */
-  --accent-ink: color-mix(in srgb, var(--accent) 62%, #24223a);
+  --accent-ink: color-mix(in srgb, var(--accent) 62%, var(--ink-deep));
 
   flex-direction: column;
 }

@@ -297,7 +297,10 @@ function onFanpaiSent() {
                   <span>{{ isOutgoing(message) ? '我' : message.senderName || selected.name }}</span>
                   <time v-if="message.timestamp">{{ formatRelativeDate(message.timestamp) }}</time>
                 </span>
-                <div class="chat-bubble">
+                <div
+                  class="chat-bubble"
+                  :class="{ 'is-media': !message.text && (message.image || message.audio || message.video) }"
+                >
                   <p v-if="message.text">
                     {{ message.text }}
                   </p>
@@ -368,11 +371,6 @@ function onFanpaiSent() {
     background: var(--el-fill-color-light);
   }
 
-  &:focus-visible {
-    outline: 2px solid var(--color-messages);
-    outline-offset: -2px;
-  }
-
   &.is-active {
     background: color-mix(in srgb, var(--color-messages) 14%, transparent);
     strong {
@@ -438,10 +436,6 @@ time {
 
   &.is-outgoing {
     align-items: flex-end;
-
-    .chat-bubble {
-      background: color-mix(in srgb, var(--color-messages) 15%, transparent);
-    }
   }
 }
 
@@ -456,11 +450,15 @@ time {
 /* 气泡字号跟随设置项（--msg-font 系，见 stores/message-font）：
  * 左栏会话列表保持固定字号——那一栏宽 clamp(138px, 31vw, 190px)，标题跟着放大只会挤掉预览行 */
 .chat-bubble {
-  max-width: min(82%, 560px);
+  /* 行宽按 em 绑字号：1em = 当前正文字号，三档设置下都是约 42 字/行 */
+  max-width: min(82%, 42em);
   overflow: hidden;
-  padding: 8px 12px;
-  border-radius: var(--radius-md);
-  background: var(--el-fill-color-light);
+  padding: 10px 14px;
+  /* 指向说话人的那个角收小：我方在右，收右上 */
+  border-radius: var(--radius-md) var(--radius-xs) var(--radius-md) var(--radius-md);
+  /* 底色用实色而非叠在玻璃上：气泡不该随背后的画面浓淡变化 */
+  background: var(--el-bg-color);
+  box-shadow: inset 0 0 0 1px var(--el-border-color-lighter);
   color: var(--el-text-color-primary);
   font-size: var(--msg-font);
   line-height: 1.6;
@@ -482,6 +480,36 @@ time {
   p + .chat-video {
     margin-top: 6px;
   }
+}
+
+/* 成员发言是主角：页面强调色铺底 + 描边，与房间页的 .msg-row--member 同一套语言；
+ * 我的发言保持中性白卡。浅色主题里靠「1px 描边 + 收角」定形，不靠加深底色 */
+.chat-message:not(.is-outgoing) {
+  .chat-bubble {
+    background: color-mix(in srgb, var(--color-messages) 12%, var(--el-bg-color));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-messages) 40%, transparent);
+    border-radius: var(--radius-xs) var(--radius-md) var(--radius-md) var(--radius-md);
+  }
+
+  /* 名字也走身份色，头像位缺席时这是「谁在说」的唯一着落点 */
+  .chat-meta > span:first-child {
+    color: var(--color-messages);
+    font-weight: 600;
+  }
+}
+
+/* 纯媒体消息不套气泡：图片 / 语音 / 视频自带圆角与底色，再包一层只会多一圈色框 */
+.chat-message .chat-bubble.is-media {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+}
+
+/* 媒体卡没有外壳，图的圆角就是卡片的圆角，应与文字气泡同一档（视频的圆角写在子组件里，走 :deep） */
+.chat-message .chat-bubble.is-media img,
+.chat-message .chat-bubble.is-media :deep(video) {
+  border-radius: var(--radius-md);
 }
 
 .message-state,

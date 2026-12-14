@@ -121,11 +121,6 @@ const cardStyle = computed(() => {
   animation: rank-in 0.34s ease backwards;
   animation-delay: calc(var(--i, 0) * 0.022s);
   cursor: pointer;
-
-  &:focus-visible {
-    outline: 2px solid color-mix(in srgb, var(--avatar-accent, var(--brand-primary)) 70%, transparent);
-    outline-offset: 2px;
-  }
 }
 
 /* 名次变动挂在卡片右上角，不挤占名字与票数那一行 */

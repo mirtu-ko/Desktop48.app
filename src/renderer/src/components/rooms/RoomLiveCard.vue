@@ -200,7 +200,8 @@ const emit = defineEmits<{ open: [] }>()
   }
 
   &.msg-live-badge--screen {
-    background: var(--color-shows);
+    /* 与 LiveItem 的录屏徽章同一配方：琥珀压深一档，白字才读得清 */
+    background: color-mix(in srgb, var(--color-shows) 82%, #000);
   }
 
   &.msg-live-badge--playback {

@@ -221,7 +221,7 @@ const summary = computed(() => {
 .bday__title {
   font-size: 13px;
   font-weight: 600;
-  color: color-mix(in srgb, var(--bday-accent) 68%, #1c1a2e);
+  color: color-mix(in srgb, var(--bday-accent) 68%, var(--ink-deep));
 }
 
 .bday__meta {
@@ -428,7 +428,7 @@ const summary = computed(() => {
   font-size: 10px;
   font-weight: 600;
   line-height: 1.7;
-  color: color-mix(in srgb, var(--bday-accent) 72%, #1c1a2e);
+  color: color-mix(in srgb, var(--bday-accent) 72%, var(--ink-deep));
   background: color-mix(in srgb, var(--bday-accent) 14%, transparent);
 }
 

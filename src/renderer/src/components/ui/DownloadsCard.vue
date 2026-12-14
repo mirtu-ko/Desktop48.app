@@ -198,7 +198,7 @@ function onVisibilityChange(value: boolean) {
 <style scoped lang="scss">
 .downloads-card {
   /* 亮色主题色（如录制玫红）直接当文字色对比度不够，混深后再用于文字 */
-  --accent-ink: color-mix(in srgb, var(--accent) 62%, #24223a);
+  --accent-ink: color-mix(in srgb, var(--accent) 62%, var(--ink-deep));
   /* 骨架变量：栏宽比专辑卡窄；左栏内容不足时居中、超出时退回顶端（不会像裸 center 那样裁掉顶部），
    * 间距略大 */
   --side-basis: clamp(200px, 26%, 260px);
@@ -260,7 +260,7 @@ function onVisibilityChange(value: boolean) {
   }
 
   &.is-active {
-    color: color-mix(in srgb, var(--kind-color) 62%, #24223a);
+    color: color-mix(in srgb, var(--kind-color) 62%, var(--ink-deep));
     background: color-mix(in srgb, var(--kind-color) 12%, var(--el-bg-color));
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--kind-color) 42%, transparent);
   }
@@ -289,7 +289,7 @@ function onVisibilityChange(value: boolean) {
     font-size: 11px;
     font-weight: 600;
     background: color-mix(in srgb, var(--kind-color) 14%, transparent);
-    color: color-mix(in srgb, var(--kind-color) 62%, #24223a);
+    color: color-mix(in srgb, var(--kind-color) 62%, var(--ink-deep));
   }
 }
 

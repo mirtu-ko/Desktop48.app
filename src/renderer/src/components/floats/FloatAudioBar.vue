@@ -825,7 +825,7 @@ onUnmounted(() => {
   border-radius: var(--radius-pill);
   background:
     radial-gradient(110% 160% at 0% 50%, rgba(var(--brand-rgb), 0.11), transparent 56%),
-    radial-gradient(90% 150% at 100% 50%, rgba(255, 143, 184, 0.08), transparent 52%), var(--glass-sheen),
+    radial-gradient(90% 150% at 100% 50%, rgba(236, 72, 153, 0.08), transparent 52%), var(--glass-sheen),
     var(--glass-fill);
   box-shadow:
     0 12px 28px -10px rgba(var(--brand-rgb), 0.22),

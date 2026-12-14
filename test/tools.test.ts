@@ -175,7 +175,7 @@ describe('tools.colorVarStyle（队色 → 内联 CSS 变量）', () => {
 })
 
 describe('tools.readableInk（按底色亮度挑前景色）', () => {
-  const DARK = '#2b2440'
+  const DARK = '#24223a'
 
   it('浅色团体色给深墨：实心药丸上白字会糊成一片', () => {
     expect(Tools.readableInk('#8FD3F6')).toBe(DARK) // SNH48 浅蓝
