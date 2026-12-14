@@ -13,6 +13,7 @@ import {
   pickPreferredVodStream,
   readPlaybackProgress,
   resolveCarouselImages,
+  resolveRecordSourceUrl,
 } from '../src/renderer/src/utils/live-stream'
 
 describe('pickPreferredStream（开放公演流选择）', () => {
@@ -159,6 +160,28 @@ describe('isEndedLiveDetail（详情状态判决）', () => {
   it('open 源恒不判结束（详情归一后 review 恒 true）', () => {
     expect(isEndedLiveDetail({ review: true, playStreamPath: 'https://vod/abc.m3u8' }, 'open')).toBe(false)
     expect(isEndedLiveDetail({ review: true, playStreamPath: 'rtmp://live/abc' }, 'open')).toBe(false)
+  })
+})
+
+describe('resolveRecordSourceUrl（录制取源判决）', () => {
+  it('仍在直播中的 rtmp 地址原样返回', () => {
+    expect(resolveRecordSourceUrl({ review: false, playStreamPath: 'rtmp://idol.tv.48.cn/live/abc' }, 'user'))
+      .toBe('rtmp://idol.tv.48.cn/live/abc')
+  })
+
+  it('下播后的回放 VOD 返回空串，表示应结束录制', () => {
+    expect(resolveRecordSourceUrl({ review: true, playStreamPath: 'https://idol-vod.48.cn/a.m3u8' }, 'user')).toBe('')
+    expect(resolveRecordSourceUrl({ review: true, playStreamPath: 'rtmp://idol.tv.48.cn/live/abc' }, 'user')).toBe('')
+    expect(resolveRecordSourceUrl({ review: false, playStreamPath: 'https://idol-vod.48.cn/a.m3u8' }, 'user')).toBe('')
+  })
+
+  it('暂时拿不到地址返回 null（交给主进程按无人应答回退旧地址）', () => {
+    expect(resolveRecordSourceUrl({ review: false, playStreamPath: '' }, 'user')).toBeNull()
+    expect(resolveRecordSourceUrl({ review: false, playStreamPath: '' }, 'open')).toBeNull()
+  })
+
+  it('open 源恒不判结束，直播流地址照常返回', () => {
+    expect(resolveRecordSourceUrl({ review: true, playStreamPath: 'rtmp://live/abc' }, 'open')).toBe('rtmp://live/abc')
   })
 })
 

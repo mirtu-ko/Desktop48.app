@@ -55,6 +55,21 @@ export function isEndedLiveDetail(
   return view.review === true || /^https?:\/\//i.test(view.playStreamPath)
 }
 
+/**
+ * 录制取源判决：返回可继续录制的直播地址。
+ * - ''：直播已下播（详情已转回放 VOD）/ 已被删除，应结束录制，不能拿 VOD 当直播续录；
+ * - null：暂时拿不到地址（详情未返回 / 网络错误），交给主进程按“无人应答”回到旧地址重试；
+ * - 其它：仍在直播中的源地址。
+ */
+export function resolveRecordSourceUrl(
+  view: { review: boolean, playStreamPath: string },
+  source: string,
+): string | null {
+  if (isEndedLiveDetail(view, source))
+    return ''
+  return view.playStreamPath || null
+}
+
 /** 电台轮播切换间隔（毫秒）：接口缺省或非法时回退 5 秒 */
 export function normalizeCarouselTime(raw: number | string | undefined | null): number {
   if (raw === undefined || raw === null || raw === '')

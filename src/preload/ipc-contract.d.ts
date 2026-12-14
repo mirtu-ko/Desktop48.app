@@ -779,7 +779,10 @@ type TaskInvokeMap = {
 } & {
   [K in TaskChannelPrefix as `${K}Remove`]: InvokeSpec<[liveId: string], void>
 } & {
-  /** 回填该 liveId 的最新源地址：主进程续录前索要（见 `${prefix}NeedUrl`），地址同样过白名单 */
+  /**
+   * 回填该 liveId 的最新源地址：主进程续录前索要（见 `${prefix}NeedUrl`），地址同样过白名单。
+   * 空串 = 直播已结束，主进程按正常结束收尾，不再续录。
+   */
   [K in TaskChannelPrefix as `${K}SupplyUrl`]: InvokeSpec<[liveId: string, url: string], void>
 }
 

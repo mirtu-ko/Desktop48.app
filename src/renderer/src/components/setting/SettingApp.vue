@@ -69,10 +69,16 @@ const readyNotes = computed(() =>
 /** 下载进度百分比：进度条与文字共用 */
 const updaterPercent = computed(() => Math.min(100, downloadingUpdate.value?.percent ?? 0))
 
-/** 「重新检查」只在已经查过一次的阶段出现 */
-const canRecheck = computed(() =>
-  ['up-to-date', 'available', 'ready', 'error'].includes(state.value.phase),
-)
+/**
+ * 次要「重新检查」只在主按钮不是检查动作时出现：
+ * up-to-date / 手动更新的 error 阶段主按钮本身就是检查，再放一个就重复了；
+ * available / ready / 自动下载失败的 error 阶段主按钮是去下载 / 立即重启 / 重试下载，
+ * 才需要这个次要入口单独重新检查。
+ */
+const showRecheck = computed(() => (
+  ['up-to-date', 'available', 'ready', 'error'].includes(state.value.phase)
+  && action.value.kind !== 'check'
+))
 
 /** 打开下载页：经 window.open 走主进程 setWindowOpenHandler，转交系统浏览器 */
 function openReleasePage(url: string) {
@@ -320,7 +326,7 @@ async function clearCache() {
       </div>
       <div class="row-actions">
         <el-button
-          v-if="canRecheck"
+          v-if="showRecheck"
           :disabled="checking"
           @click="check"
         >

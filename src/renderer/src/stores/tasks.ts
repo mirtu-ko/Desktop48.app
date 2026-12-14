@@ -275,7 +275,8 @@ export function installTasks(options: { silent?: boolean } = {}) {
       if (!resolver)
         return
       void resolver()
-        .then(url => url ? config.supplyUrl(liveId, url) : undefined)
+        // null = 暂时拿不到（等主进程超时后回退旧地址）；'' = 直播已结束，要回填让主进程收尾
+        .then(url => url === null ? undefined : config.supplyUrl(liveId, url))
         .catch(error => console.error(`[tasks] 回填 ${kind} 最新源地址失败`, liveId, error))
     })
   }

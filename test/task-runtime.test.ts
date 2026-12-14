@@ -1,6 +1,6 @@
 import type { TaskChannelAdapter } from '../src/renderer/src/services/task-runtime'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createTaskState, startTask, stopTask } from '../src/renderer/src/services/task-runtime'
+import { createTaskState, decideMediaTaskClick, startTask, stopTask } from '../src/renderer/src/services/task-runtime'
 
 /**
  * 任务启动的状态流转：startTask 一进入就是 starting，直到确认 running；窗口内重复发起必须
@@ -126,5 +126,27 @@ describe('startTask / stopTask（任务状态机）', () => {
     stopTask(task, channels, 'test')
 
     expect(stop).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('decideMediaTaskClick（录制/下载单按钮点击判决）', () => {
+  const base = { running: false, busy: false, now: 10_000, startedAt: 0, stoppedAt: 0 }
+
+  it('空闲时点击即启动', () => {
+    expect(decideMediaTaskClick(base)).toBe('start')
+  })
+
+  it('启动中（busy）忽略点击', () => {
+    expect(decideMediaTaskClick({ ...base, busy: true })).toBe('ignore')
+  })
+
+  it('启动完成后 600ms 内忽略停止，避免双击误取消刚发起的任务', () => {
+    expect(decideMediaTaskClick({ ...base, running: true, now: 10_300, startedAt: 10_000 })).toBe('ignore')
+    expect(decideMediaTaskClick({ ...base, running: true, now: 10_600, startedAt: 10_000 })).toBe('stop')
+  })
+
+  it('停止完成后 600ms 内忽略启动，避免双击“结束”的第二下重新拉起任务', () => {
+    expect(decideMediaTaskClick({ ...base, now: 10_300, stoppedAt: 10_000 })).toBe('ignore')
+    expect(decideMediaTaskClick({ ...base, now: 10_600, stoppedAt: 10_000 })).toBe('start')
   })
 })
