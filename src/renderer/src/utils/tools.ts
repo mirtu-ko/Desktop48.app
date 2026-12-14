@@ -43,7 +43,7 @@ function pictureUrls(picturesStr: string) {
   return picturesStr.split(',').map(picture => toSourceUrl(picture))
 }
 
-function sourceUrl(sourcePath: string) {
+export function sourceUrl(sourcePath: string) {
   return toSourceUrl(sourcePath)
 }
 
@@ -128,7 +128,8 @@ function colorVarStyle(name: string, color: string | undefined): Record<string, 
   return hex ? { [name]: hex } : undefined
 }
 
-const DARK_INK = '#2b2440'
+/** 亮底上的深墨：与 app.scss 的 --ink-deep 同值（JS 侧不读 CSS 变量，保持返回纯色值） */
+const DARK_INK = '#24223a'
 
 /**
  * 依据背景亮度挑可读的前景色：亮底给深墨，暗底给纯白。

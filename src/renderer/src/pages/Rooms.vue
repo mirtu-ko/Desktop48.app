@@ -38,17 +38,18 @@ import { pocketAuthState } from '@renderer/stores/pocket-auth'
 import { markRoomRead, unreadChannelOf, unreadCountOf } from '@renderer/stores/pocket-unread'
 import { useRoomPinsStore } from '@renderer/stores/room-pins'
 import { copyText } from '@renderer/utils/clipboard'
+import { confirmDanger } from '@renderer/utils/confirm'
 import { debugLog } from '@renderer/utils/debug'
+import { pocketAvatarUrl } from '@renderer/utils/pocket-avatar'
 import { isPlaceholderText, liveShareTitle, pocketRoomCopyTargets, resolvePocketRoomQuoteTone } from '@renderer/utils/pocket-room-message'
 import { arrivalIdsAfter } from '@renderer/utils/room-arrivals'
 import { resolveDateChannel, resolveRoomArchiveStart } from '@renderer/utils/room-date-jump'
 import { shouldTrackRoomEnter } from '@renderer/utils/room-enter-tracker'
 import { computeMessageDividers, EMPTY_IMAGE_LIST_STATE, formatClockTime, formatShortTime, syncMessageImageList } from '@renderer/utils/room-message-layout'
-import { unreadShownText, unreadBadgeText as unreadText } from '@renderer/utils/room-unread'
-import Tools from '@renderer/utils/tools'
+import { unreadBadgeText, unreadShownText } from '@renderer/utils/room-unread'
 import { trackEvent } from '@renderer/utils/umami'
 import { useDebounceFn, useDocumentVisibility, useEventListener, useIntersectionObserver, useResizeObserver } from '@vueuse/core'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { computed, h, nextTick, onActivated, onDeactivated, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -172,7 +173,7 @@ const {
   toggleFollowMember,
   toggleBlockMember,
 } = useMemberDetail()
-/** 本地关注名单：资料卡「本地关注」开关的写入口（见 toggleLocalFollow） */
+/** 本地关注名单：资料卡「本地关注」开关（toggleFollow 的 local 分支）的写入口 */
 const { followMember, unfollowMember } = useFollowedMembersStore()
 
 /** 房间展示队伍：整列一次派生，模板只读 displayTeam；服务端原值仍留在 room 上 */
@@ -187,16 +188,20 @@ function onToggleRoomPin(userId: number, from: 'menu' | 'header') {
   const starName = rooms.value.find(room => room.userId === userId)?.nickname || ''
   trackEvent('room:pin', { action, from, starName })
 }
-const displayRooms = computed(() => rooms.value.map(room => ({
-  ...room,
-  pinned: isRoomPinned(room.userId),
-  displayTeam: displayTeamOf(room.userId, room.teamName, room.teamColor),
-  // 以下四项是入口组件要的展示结果，在这里一次算好：组件不该为了未读/关闭态去读各 store
-  unreadText: unreadCountOf(room.userId) ? roomUnreadText(room.userId) : '',
-  hint: roomItemHint(room),
-  closed: isRoomClosedOf(room.userId),
-  official: isOfficialAccount(room.userId),
-})))
+const displayRooms = computed(() => rooms.value.map((room) => {
+  // 未读数只取一次：v-if 与文案必须同源，且别让滚动列表每行多调一遍
+  const unread = unreadCountOf(room.userId)
+  return {
+    ...room,
+    pinned: isRoomPinned(room.userId),
+    displayTeam: displayTeamOf(room.userId, room.teamName, room.teamColor),
+    // 以下四项是入口组件要的展示结果，在这里一次算好：组件不该为了未读/关闭态去读各 store
+    unreadText: unread ? unreadBadgeText(unread) : '',
+    hint: roomItemHint(room),
+    closed: isRoomClosedOf(room.userId),
+    official: isOfficialAccount(room.userId),
+  }
+}))
 const selectedRoomTeam = computed(() => selectedRoom.value
   ? displayTeamOf(selectedRoom.value.userId, selectedRoom.value.teamName, selectedRoom.value.teamColor)
   : { teamName: '', teamColor: '' })
@@ -267,11 +272,6 @@ const essenceBarTitle = computed(() => {
   return `查看精华 · ${message.nick}：${essenceSummary.value}`
 })
 
-/** 左列房间未读角标文案：v-if 与插值共用同一出口，计数语义与封顶规则只此一处 */
-function roomUnreadText(userId: number): string {
-  return unreadText(unreadCountOf(userId))
-}
-
 /** 是否在口袋账号侧有关注（pocket / both 都算；本地独有的不算） */
 function isPocketFollowed(source: PocketRoom['followSource']): boolean {
   return source === 'pocket' || source === 'both'
@@ -288,81 +288,71 @@ const selectedLocalFollowed = computed(() => isLocallyFollowed(selectedRoom.valu
 const pocketFollowBusy = ref(false)
 const localFollowBusy = ref(false)
 
-async function togglePocketFollow() {
+/** 关注开关（口袋账号同步 / 本机收藏共用入口） */
+async function toggleFollow(kind: 'pocket' | 'local') {
   const room = selectedRoom.value
-  if (!room || loading.value || pocketFollowError.value || pocketFollowBusy.value || localFollowBusy.value)
+  // 口袋账号不可用时只拦口袋路径：本机收藏不依赖它，仍应可点
+  const pocketUnavailable = kind === 'pocket' && !!pocketFollowError.value
+  if (!room || loading.value || pocketFollowBusy.value || localFollowBusy.value || pocketUnavailable)
     return
   const owner = pocketAccountKey(pocketAuthState.value)
-  const willFollow = !selectedPocketFollowed.value
-  // 本地状态在 await 前截下：回包期间可能已切房
-  const keepLocal = selectedLocalFollowed.value
-  if (!willFollow) {
-    const ok = await ElMessageBox.confirm(
-      `确定在口袋账号取消关注「${room.nickname}」吗？该操作会同步到你的口袋账号。`,
-      '取消口袋关注',
-      {
-        type: 'warning',
-        customClass: 'app-confirm',
-        modalClass: 'detail-card-overlay',
-        confirmButtonText: '取消关注',
-        cancelButtonText: '再想想',
-      },
-    ).then(() => true).catch(() => false)
-    if (!ok)
-      return
+  if (kind === 'pocket') {
+    const willFollow = !selectedPocketFollowed.value
+    // 本地状态在 await 前截下：回包期间可能已切房
+    const keepLocal = selectedLocalFollowed.value
+    if (!willFollow) {
+      const ok = await confirmDanger(
+        `确定在口袋账号取消关注「${room.nickname}」吗？该操作会同步到你的口袋账号。`,
+        '取消口袋关注',
+        { confirmButtonText: '取消关注', cancelButtonText: '再想想' },
+      )
+      if (!ok)
+        return
+    }
+    pocketFollowBusy.value = true
+    try {
+      if (!await setPocketFollow(room.userId, willFollow, owner))
+        return
+      const nextSource = willFollow
+        ? (keepLocal ? 'both' : 'pocket')
+        : (keepLocal ? 'local' : undefined)
+      applyRoomFollowSource(room.userId, nextSource)
+      trackRoomFollow(willFollow ? 'follow' : 'unfollow', 'pocket', room.nickname)
+      ElMessage.success(willFollow ? '已在口袋账号关注' : '已取消口袋关注')
+    }
+    catch (error) {
+      trackRoomFollow(willFollow ? 'follow' : 'unfollow', 'pocket', room.nickname, true)
+      ElMessage.error(willFollow ? '口袋关注失败，请稍后重试' : '口袋取关失败，请稍后重试')
+      debugLog('pocket-rooms', '口袋关注/取关失败', error)
+    }
+    finally {
+      pocketFollowBusy.value = false
+    }
+    return
   }
-  pocketFollowBusy.value = true
-  try {
-    if (!await setPocketFollow(room.userId, willFollow, owner))
-      return
-    if (willFollow)
-      applyRoomFollowSource(room.userId, keepLocal ? 'both' : 'pocket')
-    else
-      applyRoomFollowSource(room.userId, keepLocal ? 'local' : undefined)
-    trackRoomFollow(willFollow ? 'follow' : 'unfollow', 'pocket', room.nickname)
-    ElMessage.success(willFollow ? '已在口袋账号关注' : '已取消口袋关注')
-  }
-  catch (error) {
-    trackRoomFollow(willFollow ? 'follow' : 'unfollow', 'pocket', room.nickname, true)
-    ElMessage.error(willFollow ? '口袋关注失败，请稍后重试' : '口袋取关失败，请稍后重试')
-    debugLog('pocket-rooms', '口袋关注/取关失败', error)
-  }
-  finally {
-    pocketFollowBusy.value = false
-  }
-}
 
-/** 本机收藏可跨账号使用。 */
-async function toggleLocalFollow() {
-  const room = selectedRoom.value
-  if (!room || localFollowBusy.value || pocketFollowBusy.value || loading.value)
-    return
-  const owner = pocketAccountKey(pocketAuthState.value)
   const inPocket = selectedPocketFollowed.value
   const willFollow = !selectedLocalFollowed.value
   localFollowBusy.value = true
   try {
-    if (willFollow) {
-      const ok = await followMember({ userId: room.userId, realName: room.nickname, teamColor: room.teamColor })
+    const ok = willFollow
+      ? await followMember({ userId: room.userId, realName: room.nickname, teamColor: room.teamColor })
+      : await unfollowMember(room.userId)
+    if (willFollow)
       trackRoomFollow('follow', 'local', room.nickname, !ok)
-      if (!ok) {
-        ElMessage.error('本地关注失败，请稍后重试')
-        return
-      }
-      if (owner === pocketAccountKey(pocketAuthState.value))
-        applyRoomFollowSource(room.userId, inPocket ? 'both' : 'local')
-      ElMessage({ message: '已在本机关注该成员', type: 'success' })
-      return
-    }
-    const ok = await unfollowMember(room.userId)
-    trackRoomFollow('unfollow', 'local', room.nickname, !ok)
+    else
+      trackRoomFollow('unfollow', 'local', room.nickname, !ok)
     if (!ok) {
-      ElMessage.error('本地取关失败，请稍后重试')
+      ElMessage.error(willFollow ? '本地关注失败，请稍后重试' : '本地取关失败，请稍后重试')
       return
     }
-    if (owner === pocketAccountKey(pocketAuthState.value))
-      applyRoomFollowSource(room.userId, inPocket ? 'pocket' : undefined)
-    ElMessage({ message: '已移出本机收藏', type: 'success' })
+    if (owner === pocketAccountKey(pocketAuthState.value)) {
+      const nextSource = willFollow
+        ? (inPocket ? 'both' : 'local')
+        : (inPocket ? 'pocket' : undefined)
+      applyRoomFollowSource(room.userId, nextSource)
+    }
+    ElMessage({ message: willFollow ? '已在本机关注该成员' : '已移出本机收藏', type: 'success' })
   }
   finally {
     localFollowBusy.value = false
@@ -574,12 +564,8 @@ const smallGateHint = computed(() => {
 /** 小房间暗号输入层（锁定态展示） */
 const smallAnswer = ref('')
 const smallSubmitting = ref(false)
+/** 输入即清错误（见模板 @input）：改一个字的成本应当低于重读一次报错 */
 const smallAnswerError = ref('')
-
-/** 输入即清错误：改一个字的成本应当低于重读一次报错 */
-function onSmallAnswerInput() {
-  smallAnswerError.value = ''
-}
 
 /** 提交暗号：只有校验通过才解锁并加载小房间消息，未通过一律停留在锁定层并如实展示失败原因 */
 async function submitSmallAnswer() {
@@ -1212,10 +1198,6 @@ watch(unreadIndex, (index) => {
 })
 
 /** 头像 URL：口袋扩展给的是相对/完整路径混杂，统一过 sourceUrl */
-function avatarUrl(avatar: string) {
-  return avatar ? Tools.sourceUrl(avatar) : ''
-}
-
 /** 是否当前房间的房主本人：`isMember` 只表示「发言者是成员（roleId>1）」，「全部消息」档下串门成员也满足，标成「房主」是错的，这里按 userId 与房间成员比对区分 */
 function isRoomOwner(message: PocketRoomMessageView): boolean {
   return selectedUserId.value !== null && message.userId === String(selectedUserId.value)
@@ -1246,10 +1228,6 @@ const quoteToneByMessageId = computed(() => {
   }
   return tones
 })
-
-function quoteToneOf(message: PocketRoomMessageView): PocketRoomQuoteTone {
-  return quoteToneByMessageId.value.get(message.id) ?? 'fan'
-}
 
 // ===== 长文折叠：成员小作文超过 10 行先收起来 =====
 /** 折叠行数：注入 CSS 变量 --collapse-lines，由 .msg-text.is-clamped 按行高换算成 max-height */
@@ -1602,11 +1580,14 @@ async function onSendClick(via: 'enter' | 'button') {
   const text = draft.value.trim()
   if (!text)
     return
+  // 回复态必须在发送前取材：发送成功会清空 replyTarget，await 之后再读永远是 no，
+  // 回复成功会被记成「没在回复」，报表里就只剩失败样本带 hasReply=yes
+  const hasReply = replyTarget.value ? 'yes' : 'no'
   const result = await sendMessage(text)
   trackEvent('room:send', {
     result: result.ok ? 'ok' : 'fail',
     via,
-    hasReply: replyTarget.value ? 'yes' : 'no',
+    hasReply,
   })
   if (result.ok) {
     // 按发送前截下的频道键清理草稿，避免发送在途切房时误清目标房间的草稿
@@ -1620,18 +1601,8 @@ async function onSendClick(via: 'enter' | 'button') {
 
 /** 删除自己消息：破坏性操作二次确认，成功后本地摘除（主进程已删） */
 async function confirmDeleteOwn(message: PocketRoomMessageView) {
-  try {
-    await ElMessageBox.confirm('删除后所有人都看不到这条消息，确定删除吗？', '删除消息', {
-      type: 'warning',
-      customClass: 'app-confirm',
-      modalClass: 'detail-card-overlay',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-    })
-  }
-  catch {
+  if (!await confirmDanger('删除后所有人都看不到这条消息，确定删除吗？', '删除消息', { confirmButtonText: '删除' }))
     return
-  }
   const result = await deleteOwnMessage(message)
   if (result.ok)
     ElMessage.success('消息已删除')
@@ -1890,20 +1861,9 @@ function videoBoxStyle(message: PocketRoomMessageView) {
   return { height, width: `calc(${height} * ${(message.videoWidth / message.videoHeight).toFixed(4)})` }
 }
 
-/** 消息时刻（HH:mm:ss）：原生 Date + Map 缓存，避免重渲染时反复 dayjs 解析 */
-const timeTextCache = new Map<number, string>()
+/** 消息时刻（HH:mm:ss）：formatClockTime 走原生 Date、无 dayjs 解析开销，故不再自建缓存 */
 function messageTime(msgTime: number) {
-  if (!msgTime)
-    return ''
-  const hit = timeTextCache.get(msgTime)
-  if (hit !== undefined)
-    return hit
-  const text = formatClockTime(msgTime)
-  // 逐条消息的 msgTime 近乎唯一，缓存只用于「重渲染同一批行」，不必无界保留
-  if (timeTextCache.size > 2_000)
-    timeTextCache.clear()
-  timeTextCache.set(msgTime, text)
-  return text
+  return msgTime ? formatClockTime(msgTime) : ''
 }
 
 /**
@@ -1920,11 +1880,6 @@ watch(messages, (list) => {
 const messageImageUrls = computed(() => messageImageState.value.urls)
 const messageImageMetas = computed(() => messageImageState.value.metas)
 const messageImageIndex = computed(() => messageImageState.value.indexMap)
-
-/** 短时刻（MM-DD HH:mm）：直播分享卡的时刻行 */
-function shortTime(ts: number | string) {
-  return formatShortTime(ts)
-}
 
 /**
  * 分隔条预计算：消息下标 → 文案。跨天用日期（今天/昨天/M月D日），同一天内断档超过 5 分钟用时刻（HH:mm）。
@@ -1969,7 +1924,7 @@ const compactSet = computed(() => {
   return set
 })
 
-/** 聚合消息左侧 hover 展示的精简时刻（HH:mm）：直接切片复用 messageTime 缓存 */
+/** 聚合消息左侧 hover 展示的精简时刻（HH:mm）：直接切片复用 messageTime 的口径 */
 function compactTime(msgTime: number) {
   return msgTime ? messageTime(msgTime).slice(0, 5) : ''
 }
@@ -2169,7 +2124,7 @@ watch([chatStatus, chatStatusText], () => {
                   <Lock />
                 </el-icon>
                 <span class="room-tab-name">{{ tab.name }}</span>
-                <span v-if="tab.unread" class="unread-badge">{{ unreadText(tab.unread) }}</span>
+                <span v-if="tab.unread" class="unread-badge">{{ unreadBadgeText(tab.unread) }}</span>
               </button>
             </div>
 
@@ -2386,7 +2341,7 @@ watch([chatStatus, chatStatusText], () => {
                       <img
                         v-else-if="message.avatar"
                         class="msg-avatar"
-                        :src="avatarUrl(message.avatar)"
+                        :src="pocketAvatarUrl(message.avatar)"
                         :alt="message.nick"
                         referrerpolicy="no-referrer"
                       >
@@ -2401,11 +2356,12 @@ watch([chatStatus, chatStatusText], () => {
                         </div>
 
                         <!-- 引用块：被回复消息的摘要（昵称 + 内容），只读展示；翻牌不走这里（见 .msg-flip）
-                             配色按被回复消息的类型/身份区分，见 quoteToneOf -->
+                             配色按被回复消息的类型/身份区分（与 .msg-row--member-* 同一套身份判定，
+                             由 quoteToneByMessageId 给出；查不到原消息时保守按粉丝色 fan 渲染） -->
                         <div
                           v-if="message.quote && message.kind !== 'flip'"
                           class="msg-quote"
-                          :class="`msg-quote--${quoteToneOf(message)}`"
+                          :class="`msg-quote--${quoteToneByMessageId.get(message.id) ?? 'fan'}`"
                         >
                           <span class="msg-quote-nick">{{ message.quote.nick }}</span>
                           <span class="msg-quote-text">{{ message.quote.text || '引用了一条消息' }}</span>
@@ -2493,7 +2449,7 @@ watch([chatStatus, chatStatusText], () => {
                             :badge="liveCardBadge(message)"
                             :hint="liveCardHint(message)"
                             :title="liveShareTitle(message.text)"
-                            :start-time-text="message.liveStartTime ? shortTime(message.liveStartTime) : ''"
+                            :start-time-text="message.liveStartTime ? formatShortTime(message.liveStartTime) : ''"
                             @open="openSharedLive(message)"
                           />
                           <template v-else>
@@ -2568,7 +2524,7 @@ watch([chatStatus, chatStatusText], () => {
                       clearable
                       autofocus
                       :disabled="smallSubmitting"
-                      @input="onSmallAnswerInput"
+                      @input="smallAnswerError = ''"
                       @keyup.enter="submitSmallAnswer"
                     />
                     <el-button
@@ -2690,8 +2646,8 @@ watch([chatStatus, chatStatusText], () => {
                 :pocket-follow-busy="pocketFollowBusy"
                 :local-follow-busy="localFollowBusy"
                 :pocket-unavailable="loading || !!pocketFollowError"
-                @toggle-pocket-follow="togglePocketFollow"
-                @toggle-local-follow="toggleLocalFollow"
+                @toggle-pocket-follow="toggleFollow('pocket')"
+                @toggle-local-follow="toggleFollow('local')"
                 @open-detail="openMemberDetail(selectedRoom.userId, 'room')"
                 @open-fanpai="fanpaiOpen = true"
               />

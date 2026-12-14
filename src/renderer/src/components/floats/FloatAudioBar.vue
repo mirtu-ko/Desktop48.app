@@ -1,10 +1,16 @@
 <script setup lang="ts">
+import type { AudioTrack } from '@renderer/stores/audio-player'
+import AlbumFavoritesPanel from '@renderer/components/floats/AlbumFavoritesPanel.vue'
 import CoverImage from '@renderer/components/ui/CoverImage.vue'
+import FavoriteButton from '@renderer/components/ui/FavoriteButton.vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
+import { useAlbumFavorites } from '@renderer/composables/use-album-favorites'
 import useAudioPlayerStore from '@renderer/stores/audio-player'
+import Constants from '@renderer/utils/constants'
 import { formatMediaTime } from '@renderer/utils/time-format'
 import { useEventListener } from '@vueuse/core'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 
 const {
   playlist,
@@ -27,6 +33,21 @@ const {
   isCurrent,
   isBroken,
 } = useAudioPlayerStore()
+
+/** 收藏入口与左下角胶囊共用同一份面板状态 */
+const {
+  count: favCount,
+  panelOpen: favPanelOpen,
+  isFavorited,
+  toggleFromAudio,
+  closePanel: closeFavPanel,
+  togglePanel: toggleFavPanel,
+} = useAlbumFavorites()
+const route = useRoute()
+const router = useRouter()
+
+/** 收藏入口仅在专辑页提供 */
+const favoritesAvailable = computed(() => route.path === Constants.Menu.ALBUMS)
 
 /** 队列面板展开态 */
 const panelVisible = ref(false)
@@ -227,6 +248,11 @@ function onTrackClick(index: number, url: string) {
   playAt(index)
 }
 
+/** 队列行收藏（时长快照进专辑页后补） */
+function onToggleQueueFavorite(track: AudioTrack) {
+  void toggleFromAudio(track, 'queue')
+}
+
 function onInfoKeydown(event: KeyboardEvent) {
   if (event.isComposing)
     return
@@ -236,11 +262,25 @@ function onInfoKeydown(event: KeyboardEvent) {
   }
 }
 
+/** 打开收藏面板时收起队列面板（同一锚点互斥） */
+function onToggleFavorites() {
+  if (!favPanelOpen.value)
+    panelVisible.value = false
+  toggleFavPanel()
+}
+
+/** 跳专辑页并打开详情 */
+function onOpenFavoriteAlbum(sid: string) {
+  closeFavPanel()
+  void router.push({ path: Constants.Menu.ALBUMS, query: { album: sid } })
+}
+
 /** 切换折叠态（折叠时同步收起队列面板与音量浮层） */
 function toggleCollapsed() {
   collapsed.value = !collapsed.value
   if (collapsed.value) {
     panelVisible.value = false
+    closeFavPanel()
     volumeOpen.value = false
   }
 }
@@ -250,6 +290,7 @@ function onCloseBar() {
   clearVolumeCloseTimer()
   volumeOpen.value = false
   panelVisible.value = false
+  closeFavPanel()
   collapsed.value = false
   clearAll()
 }
@@ -258,8 +299,15 @@ function onCloseBar() {
 watch(() => playlist.value.length, (length) => {
   if (length === 0) {
     panelVisible.value = false
+    closeFavPanel()
     collapsed.value = false
   }
+})
+
+// 两个面板互斥
+watch(panelVisible, (visible) => {
+  if (visible)
+    closeFavPanel()
 })
 
 // 展开面板时自动滚动到当前播放行
@@ -270,19 +318,27 @@ watch(panelVisible, async (visible) => {
   panelRef.value?.querySelector('.panel-row.is-current')?.scrollIntoView({ block: 'nearest' })
 })
 
-// 点面板与播放条外部区域自动收起
+// 点外部收起面板
 useEventListener(document, 'pointerdown', (event: PointerEvent) => {
-  if (!panelVisible.value)
+  if (!panelVisible.value && !favPanelOpen.value)
     return
-  if (rootRef.value && !rootRef.value.contains(event.target as Node))
+  if (rootRef.value && !rootRef.value.contains(event.target as Node)) {
     panelVisible.value = false
+    closeFavPanel()
+  }
 })
 
-// 按 Esc 收起队列面板（跳过输入法组词态）
+// Esc 逐层收起：收藏面板优先
 useEventListener(window, 'keydown', (event: KeyboardEvent) => {
   if (event.isComposing)
     return
-  if (event.key === 'Escape' && panelVisible.value)
+  if (event.key !== 'Escape')
+    return
+  if (favPanelOpen.value) {
+    closeFavPanel()
+    return
+  }
+  if (panelVisible.value)
     panelVisible.value = false
 })
 
@@ -329,11 +385,23 @@ onUnmounted(() => {
                 {{ track.singer }} · {{ track.albumTitle }}
               </div>
             </div>
+            <FavoriteButton
+              :active="isFavorited(track.key)"
+              size="sm"
+              @toggle="onToggleQueueFavorite(track)"
+            />
             <button class="row-remove" title="移除" @click.stop="removeAt(index)">
               <MediaIcon name="close" :size="13" />
             </button>
           </div>
         </el-scrollbar>
+      </div>
+    </transition>
+
+    <!-- 收藏面板：与队列面板同一锚点、互斥 -->
+    <transition name="panel-pop">
+      <div v-if="favPanelOpen && favoritesAvailable" class="fav-panel-shell">
+        <AlbumFavoritesPanel @close="closeFavPanel" @open-album="onOpenFavoriteAlbum" />
       </div>
     </transition>
 
@@ -495,6 +563,19 @@ onUnmounted(() => {
         </div>
 
         <button
+          v-if="favoritesAvailable"
+          class="ctrl-btn ctrl-fav"
+          :class="{ 'is-active': favPanelOpen }"
+          :title="favPanelOpen ? '收起收藏' : `我的收藏${favCount ? `（${favCount} 首）` : ''}`"
+          :aria-label="`我的收藏，共 ${favCount} 首`"
+          :aria-expanded="favPanelOpen"
+          @click="onToggleFavorites"
+        >
+          <MediaIcon name="starFilled" :size="14" />
+          <span v-if="favCount" class="ctrl-fav__badge">{{ favCount > 99 ? '99+' : favCount }}</span>
+        </button>
+
+        <button
           class="ctrl-btn ctrl-list"
           :class="{ 'is-active': panelVisible }"
           :title="panelVisible ? '收起播放列表' : '播放列表'"
@@ -589,6 +670,17 @@ onUnmounted(() => {
     opacity: 0.45;
     cursor: not-allowed;
   }
+}
+
+/* 队列行星标：hover 浮现，已收藏常显 */
+.panel-row :deep(.fav-btn) {
+  opacity: 0;
+}
+
+.panel-row:hover :deep(.fav-btn),
+.panel-row :deep(.fav-btn.is-active),
+.panel-row :deep(.fav-btn:focus-visible) {
+  opacity: 1;
 }
 
 .row-index {
@@ -733,7 +825,7 @@ onUnmounted(() => {
   border-radius: var(--radius-pill);
   background:
     radial-gradient(110% 160% at 0% 50%, rgba(var(--brand-rgb), 0.11), transparent 56%),
-    radial-gradient(90% 150% at 100% 50%, rgba(255, 143, 184, 0.08), transparent 52%), var(--glass-sheen),
+    radial-gradient(90% 150% at 100% 50%, rgba(236, 72, 153, 0.08), transparent 52%), var(--glass-sheen),
     var(--glass-fill);
   box-shadow:
     0 12px 28px -10px rgba(var(--brand-rgb), 0.22),
@@ -1089,6 +1181,42 @@ onUnmounted(() => {
   }
 }
 
+/* 收藏入口：星标 + 计数角标（窄窗隐藏角标） */
+.ctrl-fav {
+  position: relative;
+
+  .media-icon {
+    color: var(--color-albums);
+  }
+}
+
+.ctrl-fav__badge {
+  position: absolute;
+  top: -2px;
+  right: -3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--gradient-brand);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 1.5px var(--el-bg-color);
+  pointer-events: none;
+}
+
+/* 收藏面板：与队列面板同一锚点 */
+.fav-panel-shell {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 12px);
+  z-index: 2;
+}
+
 /* 音量：锚住喇叭钮，向上浮出浅色磨砂竖向滑块，交互与 MiniControls 一致 */
 .bar-volume {
   position: relative;
@@ -1204,6 +1332,11 @@ onUnmounted(() => {
   .audio-bar {
     width: clamp(260px, 25vw, 292px);
     gap: 6px;
+  }
+
+  /* 窄窗隐藏角标，收藏数在面板里仍可见 */
+  .ctrl-fav__badge {
+    display: none;
   }
 }
 

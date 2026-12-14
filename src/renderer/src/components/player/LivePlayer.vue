@@ -914,7 +914,7 @@ async function handleLiveRestream() {
 // ── 录制 ─────────────────────────────────────────────────────────
 // 录制走原始 RTMP 直存文件，与页面 HTTP-FLV 链路解耦；目录校验 / 文件名 / 任务下发归 useMediaDownload。
 // 状态查询与停止取共享任务 store，与下载页是否挂载无关
-const { running: recording, onActionClick: onRecordClick } = useMediaDownload({
+const { running: recording, busy: recordBusy, onActionClick: onRecordClick } = useMediaDownload({
   kind: 'record',
   liveId: () => props.liveId,
   getRealName: () => realName.value,
@@ -1171,7 +1171,8 @@ onUnmounted(() => {
         <button
           class="action-btn action-btn--record"
           :class="{ 'is-active': recording }"
-          :title="recording ? '录制中，点击结束' : '录制'"
+          :disabled="recordBusy"
+          :title="recording ? '录制中，点击结束' : recordBusy ? '正在启动录制…' : '录制'"
           :aria-label="recording ? '结束录制' : '录制'"
           @click="onRecordClick"
         >
@@ -1332,7 +1333,7 @@ onUnmounted(() => {
 }
 
 .video-box-background {
-  background: #12131d;
+  background: var(--stage-bg);
 }
 
 /* 实色深底不用磨砂：悬在视频上的 backdrop-filter 每帧成本高（与榜单面板同一理由） */
@@ -1348,7 +1349,7 @@ onUnmounted(() => {
   justify-content: center;
   gap: calc(var(--fp-gap) * 2);
   padding: fp(13px, 22px);
-  background: #12131d;
+  background: var(--stage-bg);
   color: #fff;
   text-align: center;
   user-select: none;
@@ -1542,9 +1543,11 @@ onUnmounted(() => {
 }
 
 .danmaku-float-toggle {
-  color: var(--brand-secondary);
+  /* 开启才转玫粉 */
+  color: rgba(255, 255, 255, 0.72);
+
   &.is-on {
-    color: var(--brand-primary-light);
+    color: var(--brand-secondary);
   }
 }
 
@@ -1742,13 +1745,13 @@ onUnmounted(() => {
   width: fp(7px, 10px);
   height: fp(7px, 10px);
   border-radius: 50%;
-  background: #f56c6c;
-  animation: live-pulse 1.2s ease-in-out infinite;
+  /* 与标题栏「直播」徽章同色 */
+  background: var(--color-lives);
+  animation: live-pulse 1.6s ease-in-out infinite;
 }
 
 .live-label {
   font-weight: 600;
-  letter-spacing: 0.5px;
 }
 
 .live-elapsed {
@@ -1760,11 +1763,12 @@ onUnmounted(() => {
   0%,
   100% {
     opacity: 1;
-    box-shadow: 0 0 0 0 rgba(245, 108, 108, 0.5);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-lives) 50%, transparent);
   }
+
   50% {
-    opacity: 0.6;
-    box-shadow: 0 0 0 4px rgba(245, 108, 108, 0);
+    opacity: 0.72;
+    box-shadow: 0 0 0 4px transparent;
   }
 }
 </style>

@@ -67,13 +67,19 @@ export function medalColor(rank: number): string | undefined {
   return MEDAL_COLORS[rank]
 }
 
+/**
+ * 票数千分位格式器（复用一个实例，避免每次渲染都构造）。
+ * 小数位给到 20 是上限而非业务预期：官方最多公布两位小数，取 20 是为了「官方给出的每一位小数都原样保留」。
+ * 与旧的手写正则相比，唯一差异在 JSON 无法精确表达的量级：≥1e21 与 <1e-6 的值旧实现会漏出科学计数法（1e+21），
+ * 这里始终展开成普通十进制——对票数这种非负计数是纯粹的修正。
+ */
+const VOTE_NUMBER_FORMAT = new Intl.NumberFormat('en-US', { maximumFractionDigits: 20 })
+
 /** 票数千分位展示，保留官方公布的小数位（如 230752.7） */
 export function formatVotes(votes: number): string {
   if (!Number.isFinite(votes))
     return ''
-  const [int, decimal] = votes.toString().split('.')
-  const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-  return decimal ? `${grouped}.${decimal}` : grouped
+  return VOTE_NUMBER_FORMAT.format(votes)
 }
 
 /** 结果公布日期：YYYY-MM-DD → YYYY.MM.DD；无法解析时原样返回 */

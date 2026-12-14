@@ -5,9 +5,9 @@ import type { PocketRoomMessageView } from '@renderer/utils/pocket-room-message'
 import { OFFICIAL_POCKET_USER_ID } from '@common/pocket-rooms'
 import { Calendar, Close } from '@element-plus/icons-vue'
 import PreviewImage from '@renderer/components/ui/PreviewImage.vue'
+import { pocketAvatarUrl } from '@renderer/utils/pocket-avatar'
 import { isPlaceholderText, normalizePocketRoomMessage } from '@renderer/utils/pocket-room-message'
 import { classifyRoomDateError, dateToNextTime, hasMessageOnDay, isRoomDateQueryable, mergeRoomMessagePages, nextRoomPageCursor, ROOM_ARCHIVE_START } from '@renderer/utils/room-date-jump'
-import Tools from '@renderer/utils/tools'
 import dayjs from 'dayjs'
 import { computed, nextTick, ref, watch } from 'vue'
 
@@ -83,10 +83,6 @@ const emptyText = computed(() => {
 /** 本房间起点之前与未来都禁用：前者没有房间消息，后者服务端会回空页 */
 function disableDate(date: Date): boolean {
   return !isRoomDateQueryable(date, Date.now(), props.archiveStart)
-}
-
-function avatarUrl(avatar: string): string {
-  return avatar ? Tools.sourceUrl(avatar) : ''
 }
 
 /** 跨年回看要带年份，不能只用 MM-DD HH:mm */
@@ -316,7 +312,7 @@ watch(
             <img
               v-if="item.avatar"
               class="date-avatar"
-              :src="avatarUrl(item.avatar)"
+              :src="pocketAvatarUrl(item.avatar)"
               :alt="item.nick"
               referrerpolicy="no-referrer"
             >

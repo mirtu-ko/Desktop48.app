@@ -1,7 +1,7 @@
 {
   "name": "Desktop48",
   "type": "module",
-  "version": "0.3.4-beta.1",
+  "version": "0.3.4-beta.2",
   "description": "A cross-platform desktop application for Pocket48.",
   "author": "Zack",
   "license": "MIT",
@@ -33,7 +33,6 @@
     "release": "npm run build && electron-builder --publish always"
   },
   "dependencies": {
-    "@electron-toolkit/utils": "^4.0.0",
     "electron-updater": "^6.8.11",
     "ws": "^8.23.1"
   },

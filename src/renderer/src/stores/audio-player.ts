@@ -2,6 +2,7 @@
  * ⚠️ 全局单例 store（模块作用域共享）：播放列表、进度与唯一那个 HTML5 Audio 都定义在模块作用域，
  * **不随任何组件卸载而销毁**；专辑页入队/点播、FloatAudioBar 展示与移除，两边 useAudioPlayerStore() 拿到同一份状态。
  */
+import { readStoredJson, writeStoredJson } from '@renderer/utils/storage'
 import { computed, ref, shallowRef } from 'vue'
 
 export interface AudioTrack {
@@ -27,28 +28,17 @@ interface StoredAudioPrefs {
 
 /** 读取本地记忆的音量与静音状态；无 localStorage（Node 测试）或脏数据时回退默认值 */
 function loadStoredAudioPrefs(): StoredAudioPrefs {
-  try {
-    const raw = globalThis.localStorage?.getItem(VOLUME_STORAGE_KEY)
-    if (!raw)
-      return { volume: 1, muted: false }
-    const parsed = JSON.parse(raw) as Partial<StoredAudioPrefs>
-    const vol = typeof parsed?.volume === 'number' && Number.isFinite(parsed.volume)
-      ? Math.round(Math.min(1, Math.max(0, parsed.volume)) * 100) / 100
-      : 1
-    return { volume: vol, muted: Boolean(parsed?.muted) }
-  }
-  catch {
+  const parsed = readStoredJson<StoredAudioPrefs>(VOLUME_STORAGE_KEY)
+  if (!parsed)
     return { volume: 1, muted: false }
-  }
+  const vol = typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
+    ? Math.round(Math.min(1, Math.max(0, parsed.volume)) * 100) / 100
+    : 1
+  return { volume: vol, muted: Boolean(parsed.muted) }
 }
 
 function saveStoredAudioPrefs(vol: number, isMuted: boolean) {
-  try {
-    globalThis.localStorage?.setItem(VOLUME_STORAGE_KEY, JSON.stringify({ volume: vol, muted: isMuted }))
-  }
-  catch {
-    // 忽略存储配额 / 隐私模式异常
-  }
+  writeStoredJson(VOLUME_STORAGE_KEY, { volume: vol, muted: isMuted })
 }
 
 const initialPrefs = loadStoredAudioPrefs()

@@ -2,6 +2,7 @@
  * preload IPC 契约的单一来源：IpcInvokeMap 约束 invokeIpc() 与主进程 handleTraced()，IpcEventMap 约束渲染层订阅，
  * 漏改任一侧都会 typecheck 报错；返回值以主进程真实 handler 为准（成员树 main/domain/member-tree.ts）。
  */
+import type { FavoriteTrack } from '@common/album-favorites'
 import type { AppConfig, ConfigKey, FloatTopmost } from '@common/app-config'
 import type { FeedbackInput, FeedbackMetaResponse } from '@common/feedback'
 import type { LiveDanmaku } from '@common/live-danmaku'
@@ -616,6 +617,12 @@ interface StaticIpcInvokeMap {
   getMemberTeamPromotions: InvokeSpec<[], MemberTeamPromotion[]>
   setMemberTeamPromotion: InvokeSpec<[promotion: MemberTeamPromotion], void>
   removeMemberTeamPromotion: InvokeSpec<[userId: number], void>
+
+  // ===== 曲目收藏（对端：main/ipc/register-album-favorites-ipc.ts） =====
+  /** 读整份收藏（按收藏时间倒序）；文件缺失或脏数据已在主进程清洗 */
+  getAlbumFavorites: InvokeSpec<[], FavoriteTrack[]>
+  /** 整份替换收藏：渲染层每次改动回传完整列表，主进程校验 + 清洗后 300 ms 防抖落盘 */
+  setAlbumFavorites: InvokeSpec<[items: FavoriteTrack[]], void>
   getConfig: InvokeSpec<[key: ConfigKey], string>
   setConfig: InvokeSpec<[key: ConfigKey, value: string], void>
   openPath: InvokeSpec<[filePath: string], void>

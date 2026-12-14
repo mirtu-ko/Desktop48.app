@@ -324,11 +324,6 @@ function jumpToYear(target: number) {
   &:hover {
     transform: translateY(-3px);
   }
-
-  &:focus-visible {
-    outline: 2px solid color-mix(in srgb, var(--medal) 70%, transparent);
-    outline-offset: 4px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

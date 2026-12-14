@@ -40,6 +40,11 @@ describe('formatVotes（票数千分位）', () => {
     expect(formatVotes(Number.NaN)).toBe('')
     expect(formatVotes(Number.POSITIVE_INFINITY)).toBe('')
   })
+
+  it('不输出科学计数法（旧手写正则在 1e21 / 1e-7 量级会漏出）', () => {
+    expect(formatVotes(1e21)).toBe('1,000,000,000,000,000,000,000')
+    expect(formatVotes(1.5e-7)).toBe('0.00000015')
+  })
 })
 
 describe('buildSections（名次分段）', () => {

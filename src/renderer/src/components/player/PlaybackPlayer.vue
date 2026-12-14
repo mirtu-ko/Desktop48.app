@@ -14,6 +14,7 @@ import { danmakuPlacement, ensureDanmakuPlacement, setDanmakuPlacement } from '@
 import { debugLog } from '@renderer/utils/debug'
 import { resolveCarouselImages } from '@renderer/utils/live-stream'
 import { flushPlayDuration, markPlayDurationStarted } from '@renderer/utils/play-duration'
+import { readStoredRaw, writeStoredRaw } from '@renderer/utils/storage'
 import { formatMediaTime } from '@renderer/utils/time-format'
 import Tools from '@renderer/utils/tools'
 import { trackEvent } from '@renderer/utils/umami'
@@ -437,15 +438,8 @@ watch(displayEntries, () => clearDanmakuCurrentFlash())
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2]
 const PLAYBACK_RATE_STORAGE_KEY = 'desktop48:playback:rate'
 function loadSavedPlaybackRate(): number {
-  try {
-    const raw = Number(globalThis.localStorage?.getItem(PLAYBACK_RATE_STORAGE_KEY))
-    if (PLAYBACK_RATES.includes(raw))
-      return raw
-  }
-  catch {
-    // 忽略存储读取失败
-  }
-  return 1
+  const raw = Number(readStoredRaw(PLAYBACK_RATE_STORAGE_KEY))
+  return PLAYBACK_RATES.includes(raw) ? raw : 1
 }
 const playbackRate = ref(loadSavedPlaybackRate())
 function applyPlaybackRate(target?: HTMLMediaElement | null) {
@@ -459,12 +453,7 @@ function onRateChange(rate: number) {
   playbackRate.value = rate
   applyPlaybackRate()
   showShortcutHint(`倍速 ${rate}x`)
-  try {
-    globalThis.localStorage?.setItem(PLAYBACK_RATE_STORAGE_KEY, String(rate))
-  }
-  catch {
-    // 忽略存储写入失败
-  }
+  writeStoredRaw(PLAYBACK_RATE_STORAGE_KEY, String(rate))
 }
 
 // 摆放偏好是全局单例，读一次即可（两个播放器并发调用共用同一次 IPC）
@@ -738,7 +727,7 @@ async function getLiveOne() {
 
 // 下载发起流程由 useMediaDownload 统一处理（目录校验 / 文件名 / 任务下发与直播录制共用）。
 // 回放地址用当前已解析的 playStreamPath（VOD 地址稳定，无需重新拉详情）
-const { running: downloading, onActionClick: onDownloadClick } = useMediaDownload({
+const { running: downloading, busy: downloadBusy, onActionClick: onDownloadClick } = useMediaDownload({
   kind: 'download',
   liveId: () => props.liveId,
   getRealName: () => realName.value,
@@ -900,9 +889,10 @@ onUnmounted(() => {
                 v-if="playStreamPath"
                 type="button"
                 class="playback-error__btn playback-error__btn--secondary"
+                :disabled="downloadBusy"
                 @click="onDownloadClick"
               >
-                {{ downloading ? '取消下载' : '去下载' }}
+                {{ downloading ? '取消下载' : downloadBusy ? '正在启动…' : '去下载' }}
               </button>
             </div>
           </div>
@@ -930,7 +920,8 @@ onUnmounted(() => {
               v-if="playStreamPath"
               class="action-btn action-btn--download"
               :class="{ 'is-active': downloading }"
-              :title="downloading ? '下载中，点击取消' : '下载'"
+              :disabled="downloadBusy"
+              :title="downloading ? '下载中，点击取消' : downloadBusy ? '正在启动下载…' : '下载'"
               :aria-label="downloading ? '取消下载' : '下载'"
               @click="onDownloadClick"
             >
@@ -1021,7 +1012,7 @@ onUnmounted(() => {
   min-width: 0;
   min-height: 0;
   display: flex;
-  background: #0c0c0c;
+  background: var(--stage-bg);
 }
 
 .video-box-inner {
@@ -1249,7 +1240,7 @@ onUnmounted(() => {
   justify-content: center;
   gap: calc(var(--fp-gap) * 2);
   padding: 18px;
-  background: #0c0c0c;
+  background: var(--stage-bg);
   color: #fff;
   text-align: center;
   user-select: none;
@@ -1299,6 +1290,16 @@ onUnmounted(() => {
 
   &:hover {
     filter: brightness(1.12);
+  }
+
+  /* 下载启动中（目录校验 / 取地址往返）：禁用并提示等待，防止第二下被当成取消 */
+  &:disabled {
+    cursor: progress;
+    opacity: 0.7;
+  }
+
+  &:disabled:hover {
+    filter: none;
   }
 }
 

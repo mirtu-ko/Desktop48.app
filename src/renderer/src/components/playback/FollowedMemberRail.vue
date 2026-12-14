@@ -348,7 +348,7 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
   height: 100%;
   font-size: 12px;
   font-weight: 600;
-  color: color-mix(in srgb, var(--chip-color, var(--brand-primary)) 68%, #2b2440);
+  color: color-mix(in srgb, var(--chip-color, var(--brand-primary)) 68%, var(--ink-deep));
   background: color-mix(in srgb, var(--chip-color, var(--brand-primary)) 14%, var(--el-bg-color));
 }
 

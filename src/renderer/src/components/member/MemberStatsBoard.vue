@@ -384,7 +384,7 @@ function pickScope(key: string) {
   font-family: inherit;
   font-size: 12px;
   font-weight: 600;
-  color: color-mix(in srgb, var(--scope-accent) 52%, #24223a);
+  color: color-mix(in srgb, var(--scope-accent) 52%, var(--ink-deep));
   background: color-mix(in srgb, var(--scope-accent) 7%, var(--el-bg-color));
   cursor: pointer;
   transition:
@@ -467,7 +467,7 @@ function pickScope(key: string) {
   font-size: 11px;
   font-weight: 600;
   line-height: 1.7;
-  color: color-mix(in srgb, var(--color-members) 62%, #24223a);
+  color: color-mix(in srgb, var(--color-members) 62%, var(--ink-deep));
   background: color-mix(in srgb, var(--color-members) 15%, var(--el-bg-color));
   font-variant-numeric: tabular-nums;
 }
@@ -537,7 +537,7 @@ function pickScope(key: string) {
   font-size: 24px;
   font-weight: 800;
   line-height: 1.1;
-  color: color-mix(in srgb, var(--tile-accent) 72%, #1c1a2e);
+  color: color-mix(in srgb, var(--tile-accent) 72%, var(--ink-deep));
   font-variant-numeric: tabular-nums;
 }
 
@@ -646,8 +646,9 @@ function pickScope(key: string) {
   font-variant-numeric: tabular-nums;
 
   &.is-top {
-    color: var(--color-follow);
-    text-shadow: 0 0 8px color-mix(in srgb, var(--color-follow) 50%, transparent);
+    /* 鎏金压深当字色（与 .section-count 同一做法）：纯金在浅底上只有 1.45:1，
+       光晕帮不上忙反而糊；压到 45% 后对页底约 4.6:1，仍读得出是金色 */
+    color: color-mix(in srgb, var(--color-follow) 45%, var(--ink-deep));
   }
 }
 

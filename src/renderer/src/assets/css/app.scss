@@ -6,12 +6,12 @@
   --brand-primary: #6d5ae0;
   --brand-primary-light: #a89df6;
   --brand-primary-dark: #4f3fc4;
-  --brand-secondary: #ff8fb8;
+  --brand-secondary: #ec4899;
   /* 需要带透明度的品牌紫时用 rgba(var(--brand-rgb), α)，不要重复写三元组 */
   --brand-rgb: 109, 90, 224;
   /* 品牌渐变：主按钮与各处激活态共用，避免逐处手写同一串渐变 */
   --gradient-brand: linear-gradient(135deg, var(--brand-primary), var(--brand-primary-light));
-  /* 品牌渐变的 hover 变体：两端向「更亮 / 更偏紫」方向各挪一档 */
+  /* 品牌渐变的 hover 变体 */
   --gradient-brand-hover: linear-gradient(135deg, var(--brand-primary-light), var(--brand-secondary));
 
   /* ===== 阴影体系：偏紫的柔和多层阴影 ===== */
@@ -53,8 +53,8 @@
   /* ===== 语义主题色 =====
    * 语义主题色的唯一来源；模板和脚本只传变量引用，不保存色值。*/
   --color-lives: #ff5e7e; // 直播 / 录制：玫红
-  --color-rooms: #14b8a6; // 房间（关注成员聊天室）：青
-  --color-messages: #ec4899; // 消息盒子：樱桃粉
+  --color-rooms: #06b6d4; // 房间：澄澈青
+  --color-messages: var(--brand-secondary); // 消息盒子：樱桃粉（与品牌副色同值，引用以免两处各写一个 hex）
   --color-shows: #f59e0b; // 公演：琥珀
   --color-albums: #d946ef; // 专辑：品红
   --color-members: #3b82f6; // 成员：蓝
@@ -62,8 +62,15 @@
   --color-member-guest: #ff7691;
   --color-elections: #d92b3f; // 总选：庆典红（冠军 / 名次分区的强调色）
   --color-downloads: #10b981; // 下载：绿
-  --color-setting: #6d5ae0; // 设置：品牌紫
-  --color-follow: #ffc53d; // 关注 / 已关注：鎏金（与 Element Plus warning 状态色语义解耦）
+  --color-setting: var(--brand-primary); // 设置：品牌紫（同上）
+  --color-follow: #ffc53d; // 关注 / 已关注：鎏金
+  --color-unread: #f56c6c; // 未读提示: 红（与 EP 默认 --el-color-danger 同值，本项目未覆写 danger）
+  --color-neutral: #909399; // 中性灰：未知类型 / 队伍色缺失时的徽章兜底
+
+  /* ===== 压深墨色：把主题色混深当字色用 =====
+   * 写法 color-mix(in srgb, var(--accent) N%, var(--ink-deep))：浅色 accent 直接当文字读不清。
+   * tools.ts 的 DARK_INK 与此同值（JS 侧不读 CSS 变量，保持返回纯色值） */
+  --ink-deep: #24223a;
 
   /* ===== 总选奖牌色：名次卡前三名与冠军皇冠共用，TS 侧只传 var() 引用 ===== */
   --medal-gold: #f7b500;
@@ -73,12 +80,15 @@
   /* ===== z-index 分层表：全项目堆叠层级一览，新增层先在此登记 =====
    * 1-9    组件内微层：卡片徽章/标签、播放器内 loading 与占位（局部堆叠，互不越界）
    * 10-35  播放器浮层（相对 video-box 定位）：loading/封面层(10) ≈ 弹幕气泡(10) < MiniControls 控制条(20)
-   *        < 弹幕输入条(22) < 旋转提示(25) < player-actions 悬浮按钮(30) < 下播结束卡(35)
+   *        < 弹幕输入条(22) < 旋转提示(25) < 互动榜(29) < player-actions 悬浮按钮与倍速/音量面板(30)
+   *        < 快捷键提示(31) < 进度时间气泡(32) < 下播结束卡(35)
    * 30-89  页内浮动件：弹幕侧栏开关(30)、页内磨砂浮动 Dock/TabBar(6 属容器内微层)
    * 90-99  全局固定浮层：FloatAudioBar 迷你播放条(99)、BackTopButton 回顶按钮(95)、DownloadsEntry 下载入口(96)
    * 0-2 / 100  AppDock：后仰玻璃板 .dock-board(0) < 板内氛围光 < 激活指示条(1) < 导航项(2)
    *        < 整条导航(100，页内最高固定层)
    * 1900   生日贺卡半透明蒙层 + 弹卡（低于 Element Plus 弹层 2000+，保证复制/保存提示可见）
+   * 3000   房间消息右键菜单（Teleport 到 body，高过页面内容）
+   * 99999  原生 title 替身浮层 .native-title-tip（fixed，最外层）
    * 注：直播 / 回放播放窗已是独立 BrowserWindow，不再参与本窗口的层叠体系 */
 
   /* ===== 浮层让位：页面内容为悬浮控件预留的空间 =====
@@ -152,12 +162,16 @@
   --glass-shadow:
     0 0 0 1px rgba(var(--glass-edge-rgb), 0.07), 0 2px 6px -1px rgba(var(--shadow-rgb), 0.1), var(--shadow-lg);
 
+  /* ===== 视频区近黑底：直播 / 回放播放器的画面底、下播结束卡、失败卡与播放窗主体共用 =====
+   * 取直播那一档偏紫的 #12131d（纯黑在紫调界面里显脏），改这一处三处同步 */
+  --stage-bg: #12131d;
+
   /* ===== 播放器深色玻璃 token：.action-btn / .player-capsule 体系共用 =====
    * 一律不带 backdrop-filter：这些元素都悬在视频上，每帧模糊在 DWM 合成退化（多屏 / 高刷致 MPO 关闭）时成本翻倍，
    * 改用加深的实色底压画面 */
-  --player-glass-bg: rgba(15, 17, 26, 0.68);
+  --player-glass-bg: rgba(18, 16, 28, 0.82);
   --player-glass-ring: rgba(255, 255, 255, 0.16);
-  --player-glass-hover: rgba(255, 255, 255, 0.12);
+  --player-glass-hover: rgba(255, 255, 255, 0.14);
 }
 
 /* ===== 紧凑档：html[data-density='compact'] 由 main.ts 按 src/common/density.ts 的断点写入 =====
@@ -207,12 +221,13 @@
  * 组件样式改为按需加载后顺序不再可控，提一级抛开顺序依赖。*/
 html:root {
   --el-color-primary: var(--brand-primary);
-  --el-color-primary-light-3: #8f82ee;
-  --el-color-primary-light-5: #b6abf6;
-  --el-color-primary-light-7: #ddd6fb;
-  --el-color-primary-light-8: #eae6fd;
-  --el-color-primary-light-9: #f3f0fe;
-  --el-color-primary-dark-2: #5946c7;
+  /* 浅 / 深阶由主色派生（与 EP 的 mix 比例一致）：改 --brand-primary 不必再手改这六个值 */
+  --el-color-primary-light-3: color-mix(in srgb, var(--brand-primary) 70%, #fff);
+  --el-color-primary-light-5: color-mix(in srgb, var(--brand-primary) 50%, #fff);
+  --el-color-primary-light-7: color-mix(in srgb, var(--brand-primary) 30%, #fff);
+  --el-color-primary-light-8: color-mix(in srgb, var(--brand-primary) 20%, #fff);
+  --el-color-primary-light-9: color-mix(in srgb, var(--brand-primary) 10%, #fff);
+  --el-color-primary-dark-2: color-mix(in srgb, var(--brand-primary) 80%, #000);
 
   --el-border-radius-base: 10px;
   --el-border-radius-small: 8px;
@@ -220,7 +235,7 @@ html:root {
 
   /* 页面底色：浅珠光薰衣草 */
   --el-bg-color-page: #f6f4fc;
-  /* 边框族：色相统一到品牌紫（#7467c7 混白），明度沿用原值，免得滚动条描边一淡就散 */
+  /* 边框族：色相统一到品牌紫（从品牌紫混白），明度沿用原值，免得滚动条描边一淡就散 */
   --el-border-color: #c7c2e6;
   --el-border-color-dark: #bdb7dc;
   --el-border-color-darker: #b0a9d3;
@@ -296,10 +311,10 @@ body,
   }
 }
 
-/* ===== 设置页胶囊语言：按钮与分段单选同一套形状 =====
- * 设置页右侧一列控件里，按钮是 10px 圆角、分段单选若也是 10px 就变成「一排灰盒子撞一排灰盒子」；
- * 两项都换成胶囊后，形状语言只剩一种，靠底色与描边区分主次。
- * is-text / is-link / is-circle 不是块状控件，跳过。 */
+/* ===== 按钮胶囊语言（全站，不限设置页）：按钮与分段单选同一套形状 =====
+ * 按钮与相邻的分段单选若都取 10px 圆角，会变成「一排灰盒子撞一排灰盒子」；
+ * 两者都胶囊化后形状语言只剩一种，靠底色与描边区分主次。
+ * is-text / is-link / is-circle 不是块状控件，跳过；个别弹窗（如确认框）会再覆写成小圆角。 */
 .el-button:not(.is-text):not(.is-link):not(.is-circle) {
   border-radius: var(--radius-pill);
 }
@@ -471,7 +486,7 @@ body,
 
 /* 标题变体：直播氛围暖粉（公演页“即将开始”） */
 .section-title--live {
-  --st-accent: #ff6f91;
+  --st-accent: color-mix(in srgb, var(--color-lives) 87%, #fff);
 }
 
 /* 标题变体：弱化灰（历史公演 / 成员页暂休退团） */
@@ -492,7 +507,7 @@ body,
   font-size: 11px;
   font-weight: 600;
   line-height: 1.7;
-  color: color-mix(in srgb, var(--st-accent) 62%, #24223a);
+  color: color-mix(in srgb, var(--st-accent) 62%, var(--ink-deep));
   background: color-mix(in srgb, var(--st-accent) 16%, var(--el-bg-color));
   font-variant-numeric: tabular-nums;
 }
@@ -619,11 +634,6 @@ body,
 
     &:active {
       transform: translateY(-1px);
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--brand-primary);
-      outline-offset: 2px;
     }
   }
 }
@@ -877,11 +887,11 @@ body,
 /* 专辑类型徽章：专辑网格卡片与专辑详情卡片共用。EP 玫粉 / 专辑 品牌紫 / 单曲 青绿，
  * 未知 tag 走中性灰兜底（语义色见本文件的 --color-* 变量） */
 .album-tag {
-  background: linear-gradient(135deg, #909399, color-mix(in srgb, #909399 70%, #fff));
-  box-shadow: 0 3px 8px -3px rgba(144, 147, 153, 0.55);
+  background: linear-gradient(135deg, var(--color-neutral), color-mix(in srgb, var(--color-neutral) 70%, #fff));
+  box-shadow: 0 3px 8px -3px color-mix(in srgb, var(--color-neutral) 55%, transparent);
 
   &.album-tag--ep {
-    background: linear-gradient(135deg, var(--color-lives), #ff8fb0);
+    background: linear-gradient(135deg, var(--color-lives), color-mix(in srgb, var(--color-lives) 67%, #fff));
     box-shadow: 0 3px 8px -3px color-mix(in srgb, var(--color-lives) 55%, transparent);
   }
 
@@ -911,7 +921,7 @@ body,
   font-variant-numeric: tabular-nums;
   line-height: 1;
   color: #fff;
-  background: var(--el-color-danger);
+  background: var(--color-unread);
 }
 
 /* 专辑封面：解码完成才淡入，铺满容器见 .media-fill */
@@ -1138,13 +1148,11 @@ body,
   width: 28px;
   height: 28px;
   margin-right: 2px;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
 }
 
 /* 宽度只保留两档：默认 680 给表单/列表/诊断网格，窄版 480 给短内容（账号列表、登录状态、登录表单） */
-.detail-card-dialog.detail-dialog.account-switch-dialog.el-dialog,
-.detail-card-dialog.detail-dialog.login-dialog.el-dialog,
-.detail-card-dialog.detail-dialog.verify-dialog.el-dialog {
+.detail-card-dialog.detail-dialog.is-narrow.el-dialog {
   width: min(92vw, 480px);
 }
 
@@ -1157,7 +1165,8 @@ body,
   padding: fluid(12px, 16px) fluid(16px, 20px) fluid(14px, 18px);
 }
 
-/* 底部操作条：一条发丝线 + 右对齐按钮；.is-split 把次操作放到左侧 */
+/* 底部操作条：一条发丝线 + 右对齐按钮；.is-split 把次操作放到左侧。
+ * 没有按钮时整条隐藏；用 :empty 而不是模板里的 slots.actions 判定，见 DetailDialog */
 .detail-dialog-actions {
   flex: none;
   display: flex;
@@ -1166,6 +1175,10 @@ body,
   gap: 8px;
   padding: fluid(10px, 12px) fluid(16px, 20px) fluid(12px, 14px);
   border-top: 1px solid var(--el-border-color-extra-light);
+
+  &:empty {
+    display: none;
+  }
 
   &.is-split {
     justify-content: space-between;
@@ -1254,7 +1267,8 @@ body,
   }
 }
 
-/* 卡内滚动列：细滚动条 + 键盘焦点环。
+/* 卡内滚动列：细滚动条走标准 scrollbar-width / scrollbar-color
+ * （Chromium 121+ 设了标准属性后 ::-webkit-scrollbar 规则不再生效，故不另写）。
  * ↑ / ↓ 已被卡片占用切上一条 / 下一条，键盘滚动靠聚焦后的 PgUp / PgDn */
 .detail-scroll {
   min-width: 0;
@@ -1264,22 +1278,6 @@ body,
   /* 卡片内的滚动条收细，避免打断卡面 */
   scrollbar-width: thin;
   scrollbar-color: var(--el-border-color) transparent;
-
-  &::-webkit-scrollbar {
-    width: 8px;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    border: 2px solid transparent;
-    border-radius: var(--radius-xs);
-    background-clip: content-box;
-    background-color: var(--el-border-color);
-  }
-
-  &:focus-visible {
-    outline: 2px solid color-mix(in srgb, var(--brand-primary) 45%, transparent);
-    outline-offset: -2px;
-  }
 }
 
 /* 卡片内容的入场：外壳不动，内部元素错峰上浮。
@@ -1577,7 +1575,7 @@ body,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 13px;
+  border-radius: var(--radius-md);
   color: #fff;
   background: linear-gradient(135deg, color-mix(in srgb, var(--tile-color) 72%, #fff), var(--tile-color));
   box-shadow: 0 6px 16px -6px color-mix(in srgb, var(--tile-color) 65%, transparent);
@@ -1586,7 +1584,7 @@ body,
 /* ===== 队伍徽章（直播/回放卡片、成员卡片、成员详情、公演卡片共用） =====
  * 药丸骨架与 .album-tag 共用上面的底座，底色配方自持；队伍主题色由 --tb-color 注入，缺省时中性灰 */
 .team-badge {
-  --tb-color: #909399;
+  --tb-color: var(--color-neutral);
 
   display: inline-flex;
   justify-content: center;
@@ -1742,6 +1740,11 @@ body,
   .player-actions {
     transition: none;
   }
+
+  .action-btn.is-active,
+  .action-btn.is-active .media-icon {
+    animation: none;
+  }
 }
 
 /* hover 白纱叠加层注册为可动画颜色，保证渐入渐出手感 */
@@ -1840,9 +1843,9 @@ body,
 
 /* 悬浮圆形操作按钮（录制 / 下载）：与 RotationControls 胶囊同一套视觉语言。底色两层：背景色是固定深色底、
  * 背景图是白纱叠加层（同 .rotate-btn）——直接换底色会让半透明白压到视频画面上泛白。
- * is-active = 任务进行中：--ab-active-bg 实底色、--ab-pulse 呼吸光圈 */
+ * is-active = 任务进行中：实色底 + 1px 内描边，外圈呼吸光环 + 图标缓闪 */
 .action-btn {
-  --ab-active-bg: rgba(255, 255, 255, 0.18);
+  --ab-active-bg: var(--brand-primary);
   --ab-pulse: rgba(255, 255, 255, 0.45);
   --ab-tint: transparent;
 
@@ -1868,25 +1871,32 @@ body,
     color 0.2s ease,
     transform 0.1s ease;
 
-  /* 与 .rotate-btn:hover 同值：12% 白叠加在同一个深色底上 */
-  &:hover {
+  /* 与胶囊内圆钮同用 --player-glass-hover 白纱；禁用态不响应 hover */
+  &:hover:not(:disabled) {
     --ab-tint: var(--player-glass-hover);
+    transform: scale(1.05);
   }
 
-  &:active {
-    transform: scale(0.92);
+  &:active:not(:disabled) {
+    transform: scale(0.95);
   }
 
-  /* 任务进行中：常亮实色底 + 呼吸光圈，切回播放器也能一眼看出状态。
-     只换 background-color，白纱层保留；图标随光圈同周期闪烁 */
+  /* 启动中的异步窗口禁用按钮：光标提示等待，避免第二下被当成取消 */
+  &:disabled {
+    cursor: progress;
+    opacity: 0.7;
+  }
+
+  /* 任务进行中：实色底 + 内描边，白纱层保留。
+   * 动效取 1.6s（旧版 1.4s）且只做柔和的透明度起伏，兼顾「看得出还在跑」与不抢画面 */
   &.is-active {
     color: #fff;
     background-color: var(--ab-active-bg);
-    animation: action-pulse 1.4s ease-in-out infinite;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+    animation: action-pulse 1.6s ease-in-out infinite;
 
-    /* 图标呼吸闪烁：与 action-pulse 同为 1.4s ease-in-out，同步启停 */
     .media-icon {
-      animation: icon-blink 1.4s ease-in-out infinite;
+      animation: action-icon-breathe 1.6s ease-in-out infinite;
     }
   }
 }
@@ -1895,48 +1905,48 @@ body,
   0%,
   100% {
     box-shadow:
-      inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.28),
       0 0 0 0 var(--ab-pulse);
   }
 
   50% {
     box-shadow:
-      inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.28),
       0 0 0 7px transparent;
   }
 }
 
-/* 进行中图标的同步闪烁：50% 处最淡，与光圈扩散到最大的时刻一致 */
-@keyframes icon-blink {
+/* 图标与光环同周期：光环扩到最大时图标最淡，两股动效互相呼应而不是各动各的 */
+@keyframes action-icon-breathe {
   0%,
   100% {
     opacity: 1;
   }
 
   50% {
-    opacity: 0.4;
+    opacity: 0.5;
   }
 }
 
 .action-btn--record {
-  --ab-active-bg: #ff5c7a;
-  --ab-pulse: rgba(255, 92, 122, 0.55);
+  --ab-active-bg: var(--color-lives);
+  --ab-pulse: color-mix(in srgb, var(--color-lives) 55%, transparent);
+  color: var(--color-lives);
 
-  color: #ff8fa3;
-
-  &:hover {
-    color: #ff5c7a;
+  &:hover:not(:disabled) {
+    color: #fff;
   }
 }
 
 .action-btn--download {
-  --ab-active-bg: #34c07c;
-  --ab-pulse: rgba(52, 192, 124, 0.45);
+  --ab-active-bg: var(--color-downloads);
+  --ab-pulse: color-mix(in srgb, var(--color-downloads) 45%, transparent);
 
-  color: #7dd8a4;
+  /* 下载绿的浅色档：由语义色混白派生，不再手写 hex */
+  color: color-mix(in srgb, var(--color-downloads) 52%, #fff);
 
-  &:hover {
-    color: #34c07c;
+  &:hover:not(:disabled) {
+    color: #fff;
   }
 }
 

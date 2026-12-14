@@ -6,12 +6,15 @@ import AppTitleBar from '@renderer/components/app/AppTitleBar.vue'
 import BackTopButton from '@renderer/components/app/BackTopButton.vue'
 import DownloadsEntry from '@renderer/components/app/DownloadsEntry.vue'
 import Initialize from '@renderer/components/app/Initialize.vue'
+import AlbumFavoritesDock from '@renderer/components/floats/AlbumFavoritesDock.vue'
 import FloatAudioBar from '@renderer/components/floats/FloatAudioBar.vue'
 import DownloadsCard from '@renderer/components/ui/DownloadsCard.vue'
 import UpdateBanner from '@renderer/components/updater/UpdateBanner.vue'
+import { closeFavoritesPanel } from '@renderer/composables/use-album-favorites'
 import { useMemberSync } from '@renderer/composables/use-member-sync'
 import { useNativeTitle } from '@renderer/composables/use-native-title'
 import EventBus from '@renderer/services/event-bus'
+import { ensureAlbumFavoritesLoaded } from '@renderer/stores/album-favorites'
 import { useMemberTeamPromotionStore } from '@renderer/stores/member-team-promotion'
 import { installPocketUnread, usePocketUnreadStore } from '@renderer/stores/pocket-unread'
 import Constants from '@renderer/utils/constants'
@@ -27,6 +30,9 @@ const route = useRoute()
 
 // 浏览器原生 title 在 Electron 里常不弹，全局改用静止 1 秒后的轻量浮层
 useNativeTitle()
+
+// 曲目收藏：启动即从主进程读盘（几毫秒），左下角胶囊/播放条入口随后拿到真实计数
+void ensureAlbumFavoritesLoaded()
 
 // 初始化门：Initialize 完成 ffmpeg 环境自检后 emit，之后才渲染主界面
 const isInitialized = ref(false)
@@ -118,6 +124,10 @@ watch(
   () => route.path,
   (newPath) => {
     activeIndex.value = resolveActiveMenu(newPath)
+
+    // 离开专辑页收起收藏面板，避免回到专辑页时自动弹出
+    if (resolveActiveMenu(newPath) !== Constants.Menu.ALBUMS)
+      closeFavoritesPanel()
 
     // 只记 path，不携带临时 query
     const menu = resolveActiveMenu(newPath)
@@ -223,6 +233,9 @@ onErrorCaptured((error, instance, info) => {
 
         <!-- 全局音乐迷你播放条：跨页面持续播放专辑歌曲 -->
         <FloatAudioBar />
+
+        <!-- 左下角收藏入口：没有播放条时以胶囊出现，播放条存在时入口收进播放条 -->
+        <AlbumFavoritesDock />
       </div>
     </div>
   </div>

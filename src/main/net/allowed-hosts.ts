@@ -19,13 +19,10 @@ const BILIBILI_SOCKET_SUFFIXES = ['.chat.bilibili.com']
 
 /** 解析并归一化 hostname；解析不了返回 null —— 白名单一律「解析不了不放行」 */
 function parseUrl(url: string): { protocol: string, hostname: string } | null {
-  try {
-    const { protocol, hostname } = new URL(url)
-    return { protocol, hostname: hostname.toLowerCase() }
-  }
-  catch {
+  if (!URL.canParse(url))
     return null
-  }
+  const { protocol, hostname } = new URL(url)
+  return { protocol, hostname: hostname.toLowerCase() }
 }
 
 /** hostname 须已小写（由 parseUrl 归一） */

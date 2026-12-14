@@ -1,12 +1,9 @@
 import type { PocketConversation, PocketDirectMessage } from '@preload/ipc-contract'
 import { MESSAGE_CONVERSATIONS_URL, MESSAGE_HISTORY_URL } from '@common/pocket-api-urls'
 import { toApiId, toMessageId } from '@common/pocket-ids'
+import { isRecord } from '@common/type-guards'
 import { isAllowedUrl } from '../net/allowed-hosts'
 import { getToken, isEnvelopeOk, postPocket, throwAuthExpired, TOKEN_INVALID_STATUSES } from './pocket-auth-core'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value)
-}
 
 function text(value: unknown): string {
   return typeof value === 'string' ? value : ''

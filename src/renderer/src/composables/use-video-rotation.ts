@@ -1,4 +1,5 @@
 import type { ComputedRef, Ref } from 'vue'
+import { readStoredJson, writeStoredRaw } from '@renderer/utils/storage'
 import { useFullscreen, useResizeObserver } from '@vueuse/core'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
@@ -187,19 +188,13 @@ export function useVideoRotation(options: UseVideoRotationOptions) {
   const playing = ref(false)
 
   function loadSavedVolume(): { volume: number, muted: boolean } {
-    try {
-      const raw = globalThis.localStorage?.getItem(FLOAT_PLAYER_VOLUME_KEY)
-      if (!raw)
-        return { volume: 1, muted: false }
-      const parsed = JSON.parse(raw) as { volume?: unknown, muted?: unknown }
-      const vol = typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
-        ? Math.min(1, Math.max(0, parsed.volume))
-        : 1
-      return { volume: vol, muted: parsed.muted === true }
-    }
-    catch {
+    const parsed = readStoredJson<{ volume?: unknown, muted?: unknown }>(FLOAT_PLAYER_VOLUME_KEY)
+    if (!parsed)
       return { volume: 1, muted: false }
-    }
+    const vol = typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
+      ? Math.min(1, Math.max(0, parsed.volume))
+      : 1
+    return { volume: vol, muted: parsed.muted === true }
   }
 
   const VOLUME_SAVE_THROTTLE_MS = 200
@@ -213,12 +208,7 @@ export function useVideoRotation(options: UseVideoRotationOptions) {
 
   function writeVolumeJson(json: string) {
     lastSavedVolumeJson = json
-    try {
-      globalThis.localStorage?.setItem(FLOAT_PLAYER_VOLUME_KEY, json)
-    }
-    catch {
-      // 忽略配额或受限环境写入失败
-    }
+    writeStoredRaw(FLOAT_PLAYER_VOLUME_KEY, json)
   }
 
   function flushVolumeSave() {

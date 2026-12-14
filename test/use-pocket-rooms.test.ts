@@ -2323,6 +2323,10 @@ describe('use-pocket-rooms / 房间发言（QChat 发送与删除）', () => {
       '我发的消息',
       { msgIdClient: 'a', senderName: '粉丝甲', text: '别人的留言' },
     )
+    // 回复入参必须是可结构化克隆的纯对象：响应式 Proxy 过 IPC 会抛
+    // 「An object could not be cloned.」，回复会 100% 发不出去
+    const replyArg = vi.mocked(window.mainAPI.pocketSendRoomMessage).mock.calls.at(-1)?.[3]
+    expect(() => structuredClone(replyArg)).not.toThrow()
 
     // 冷却到点归零（自调度 tick 收尾；末次 tick 落在 1600ms 档）
     await vi.advanceTimersByTimeAsync(1600)

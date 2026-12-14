@@ -438,33 +438,25 @@ function timeText(): string {
       var(--brand-primary) var(--fill, 0%),
       rgba(255, 255, 255, 0.2) var(--fill, 0%)
     );
-    transition: transform 0.15s ease;
   }
 
   &::-webkit-slider-thumb {
     -webkit-appearance: none;
+    box-sizing: border-box;
     width: var(--mini-thumb);
     height: var(--mini-thumb);
     margin-top: calc((var(--mini-track) - var(--mini-thumb)) / 2);
     border-radius: 50%;
-    background: var(--brand-primary);
-    transition:
-      transform 0.15s ease,
-      box-shadow 0.15s ease;
+    /* 白心 + 玫粉描边：紫实心会融进深色玻璃 */
+    background: #fff;
+    border: 2px solid var(--brand-secondary);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--brand-secondary) 45%, transparent);
+    transition: transform 0.14s ease;
   }
 
-  &:hover {
-    &::-webkit-slider-runnable-track {
-      transform: scaleY(1.3);
-    }
-    &::-webkit-slider-thumb {
-      transform: scaleX(1.3);
-      box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.15);
-    }
-  }
-
+  &:hover::-webkit-slider-thumb,
   &:active::-webkit-slider-thumb {
-    transform: scaleX(1.3);
+    transform: scale(1.18);
   }
 }
 
@@ -525,7 +517,7 @@ function timeText(): string {
   &__option {
     padding: fp(3px, 4px) fp(9px, 11px);
     border: none;
-    border-radius: var(--radius-pill);
+    border-radius: var(--radius-xs);
     font-family: inherit;
     font-size: var(--fp-font-sm);
     font-variant-numeric: tabular-nums;
@@ -569,7 +561,7 @@ function timeText(): string {
     display: flex;
     justify-content: center;
     padding: fp(4px, 5px);
-    border-radius: var(--radius-pill);
+    border-radius: var(--radius-sm);
     /* 与胶囊同一块玻璃；叠第二层同值半透明会发白，只补描边 */
     background: var(--player-glass-bg);
     box-shadow: inset 0 0 0 1px var(--player-glass-ring);
@@ -621,15 +613,15 @@ function timeText(): string {
       height: var(--vol-thumb);
       margin-left: calc((var(--vol-track) - var(--vol-thumb)) / 2);
       border-radius: 50%;
-      border: fp(2px, 2.5px) solid rgba(255, 255, 255, 0.92);
-      background: var(--brand-primary);
-      box-shadow: 0 fp(1px, 2px) fp(3px, 4px) rgba(0, 0, 0, 0.35);
-      transition: transform 0.15s ease;
+      border: fp(2px, 2.5px) solid #fff;
+      background: var(--brand-secondary);
+      box-shadow: 0 0 8px color-mix(in srgb, var(--brand-secondary) 45%, transparent);
+      transition: transform 0.14s ease;
     }
 
     &:hover::-webkit-slider-thumb,
     &:active::-webkit-slider-thumb {
-      transform: scale(1.12);
+      transform: scale(1.1);
     }
   }
 }

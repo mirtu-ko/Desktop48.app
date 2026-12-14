@@ -296,13 +296,14 @@ onMounted(async () => {
       justify-content: center;
       min-width: 17px;
       height: 17px;
-      padding: 0 4px;
+      padding: 0 2px;
       border-radius: var(--radius-pill);
       font-size: 10px;
       font-weight: 700;
       line-height: 1;
       color: #fff;
-      background: linear-gradient(135deg, color-mix(in srgb, var(--item-color) 80%, #000), var(--item-color));
+      border: 1px solid #fff;
+      background: var(--color-unread);
     }
   }
 

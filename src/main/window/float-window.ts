@@ -9,11 +9,11 @@ import type { WebContents } from 'electron'
 import { fileURLToPath } from 'node:url'
 import { isFloatTopmost } from '@common/app-config'
 import { computeInitialWindowSize, decideAutoFit, FLOAT_MIN_HEIGHT, FLOAT_MIN_WIDTH, FLOAT_WINDOW_HASH_PATH, initialFloatTopmost, MAX_FLOAT_WINDOWS, resolveFloatTopmost, resolveFloatWindowPosition, resolveFloatWindowScale, resolveInitialFloatAspect } from '@common/float-window'
-import { is } from '@electron-toolkit/utils'
 import { BrowserWindow, screen, shell } from 'electron'
 import iconWin from '../../../resources/icon-win.ico?asset'
 import icon from '../../../resources/icon.png?asset'
 import { ConfigStore } from '../config-store'
+import { isDev } from '../electron-platform'
 import { sendIpc } from '../ipc/send'
 import { log } from '../logger'
 import { isTopmostSupported } from './topmost-support'
@@ -112,7 +112,7 @@ function resolveAnchorDisplay(mainWindow: BrowserWindow | null) {
 function loadFloatWindow(win: BrowserWindow, kind: FloatPlayerKind, liveId: string): void {
   // encodeURIComponent 保证 liveId 里的 & # ? 与中文不会破坏 hash 结构
   const hash = `${FLOAT_WINDOW_HASH_PATH}?kind=${kind}&liveId=${encodeURIComponent(liveId)}`
-  if (is.dev && process.env.ELECTRON_RENDERER_URL) {
+  if (isDev && process.env.ELECTRON_RENDERER_URL) {
     void win.loadURL(`${process.env.ELECTRON_RENDERER_URL.replace(/\/$/, '')}#${hash}`)
   }
   else {

@@ -30,12 +30,26 @@ describe('constants.Menu 与路由表', () => {
 
 describe('app.scss 语义主题色', () => {
   const source = readFileSync(new URL('../src/renderer/src/assets/css/app.scss', import.meta.url), 'utf-8')
-  const matches = [...source.matchAll(/--color-([a-z]+):\s*(#[0-9a-f]{6})\b/gi)]
-  const themeColors = new Map(matches.map(match => [match[1].toLowerCase(), match[2]]))
+  // 语义色允许写成 var(--brand-secondary) 这类引用（与品牌色同值时免得两处各写一个 hex），断言前先解析一层。
+  // 引用解析不到时原样保留，下面的「六位十六进制」用例会失败，不会静默放过
+  const declarations = new Map([...source.matchAll(/(--[\w-]+):([^;]+);/g)].map(match => [match[1], match[2].trim()]))
+  const resolve = (value: string) => {
+    const reference = /^var\((--[\w-]+)\)$/.exec(value)
+    return reference ? (declarations.get(reference[1]) ?? value) : value
+  }
+  const matches = [...source.matchAll(/--color-([a-z]+):([^;]+);/gi)]
+  const themeColors = new Map(matches.map(match => [match[1].toLowerCase(), resolve(match[2].trim())]))
 
-  it('覆盖每个 Menu 页面与非菜单语义色（downloads / follow / messages），且键不重复', () => {
-    // downloads / messages 不是 Dock 菜单项，但仍保留语义色（右下角常驻件 / 房间子页）
-    const expectedKeys = [...Object.keys(Constants.Menu).map(key => key.toLowerCase()), 'downloads', 'follow', 'messages'].sort()
+  it('覆盖每个 Menu 页面与非菜单语义色（downloads / follow / messages / unread / neutral），且键不重复', () => {
+    // 这些不是 Dock 菜单项，但仍保留语义色：右下角常驻件、房间子页、未读角标、无队伍色兜底
+    const expectedKeys = [
+      ...Object.keys(Constants.Menu).map(key => key.toLowerCase()),
+      'downloads',
+      'follow',
+      'messages',
+      'unread',
+      'neutral',
+    ].sort()
     expect(themeColors.size).toBe(matches.length)
     expect([...themeColors.keys()].sort()).toEqual(expectedKeys)
   })

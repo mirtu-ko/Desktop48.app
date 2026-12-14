@@ -2,8 +2,10 @@
 import type { AlbumSong, MusicAlbum } from '@renderer/services/api-types'
 import { Close, Headset, Link, Plus, ShoppingCart, VideoPlay } from '@element-plus/icons-vue'
 import CoverImage from '@renderer/components/ui/CoverImage.vue'
+import FavoriteButton from '@renderer/components/ui/FavoriteButton.vue'
+import { useAlbumFavorites } from '@renderer/composables/use-album-favorites'
 import { useAlbumPlayer } from '@renderer/composables/use-album-player'
-import { playableCount, releaseDate, tagClass, tagLabel, totalTime } from '@renderer/utils/album'
+import { playableCount, releaseDate, tagClass, tagLabel, totalTime, trackKey } from '@renderer/utils/album'
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 
 /** 专辑详情卡片：左栏封面 / 黑胶 / 元信息 / 全部操作，右栏曲目列表独立滚动。播放规则见 composables/use-album-player */
@@ -30,6 +32,13 @@ const {
   openAlbumConcept,
   openAlbumShop,
 } = useAlbumPlayer()
+
+/** 曲目行收藏星标 */
+const { isFavorited, toggleFromSong } = useAlbumFavorites()
+
+function onToggleFavorite(album: MusicAlbum, song: AlbumSong) {
+  void toggleFromSong(album, song, 'detail')
+}
 
 const playable = computed(() => (props.album ? playableCount(props.album) : 0))
 const duration = computed(() => (props.album ? totalTime(props.album) : ''))
@@ -178,6 +187,10 @@ function onVisibilityChange(value: boolean) {
               <template v-else>{{ String(index + 1).padStart(2, '0') }}</template>
             </span>
             <span class="track-name ellipsis">{{ song.songs_name }}</span>
+            <FavoriteButton
+              :active="isFavorited(trackKey(album, song))"
+              @toggle="onToggleFavorite(album, song)"
+            />
             <button
               v-if="song.url"
               class="track-add"
@@ -421,6 +434,17 @@ function onVisibilityChange(value: boolean) {
     background: color-mix(in srgb, var(--brand-primary) 14%, transparent);
     color: var(--brand-primary);
   }
+}
+
+/* 星标：hover 浮现，已收藏常显 */
+.track-row :deep(.fav-btn) {
+  opacity: 0;
+}
+
+.track-row:hover :deep(.fav-btn),
+.track-row :deep(.fav-btn.is-active),
+.track-row :deep(.fav-btn:focus-visible) {
+  opacity: 1;
 }
 
 .track-index {

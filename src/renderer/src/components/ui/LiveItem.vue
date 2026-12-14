@@ -203,7 +203,8 @@ const liveBadge = computed(() => {
     }
 
     &.live-badge--Screen {
-      background: var(--color-shows);
+      /* 琥珀压深一档：原色上白字只有 2.15:1，是三枚徽章里最弱的；压到 82% 后约 3.1:1，与直播徽章齐平 */
+      background: color-mix(in srgb, var(--color-shows) 82%, #000);
     }
 
     &.live-badge--radio {
