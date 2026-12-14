@@ -36,6 +36,11 @@ function settle(key: string, url: string | null): void {
 /** 注册「渲染端回填最新源地址」通道（每个任务通道组一次，与 registerFfmpegTask 同批注册） */
 export function registerTaskUrlSupply(channelPrefix: TaskChannelPrefix): void {
   handleTraced(`${channelPrefix}SupplyUrl`, (_event, liveId: string, url: string) => {
+    // 空串是渲染端回报“直播已下播/已删除”：直接 settle，主进程据此收尾，不能当成非法地址忽略
+    if (url === '') {
+      settle(keyOf(channelPrefix, liveId), '')
+      return
+    }
     // 不合法地址直接忽略（等同无人应答），等超时退回原地址
     if (!isAllowedStreamUrl(url))
       return
@@ -43,7 +48,10 @@ export function registerTaskUrlSupply(channelPrefix: TaskChannelPrefix): void {
   })
 }
 
-/** 广播索要该 liveId 的最新源地址；首个合法回填即采纳，超时或无人应答返回 null（调用方退回原地址） */
+/**
+ * 广播索要该 liveId 的最新源地址；首个合法回填即采纳。
+ * 返回 '' = 渲染端明确回报直播已结束；返回 null = 超时/无人应答（调用方按原逻辑退回原地址）。
+ */
 export function requestFreshTaskUrl(channelPrefix: TaskChannelPrefix, liveId: string): Promise<string | null> {
   const key = keyOf(channelPrefix, liveId)
   return new Promise<string | null>((resolve) => {

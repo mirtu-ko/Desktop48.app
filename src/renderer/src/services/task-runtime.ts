@@ -17,6 +17,24 @@ export interface TaskChannelAdapter {
  */
 export type TaskStatus = 'starting' | 'running' | 'finished'
 
+/** 播放器“录制/下载”单按钮的点击判决 */
+export type MediaTaskClickAction = 'start' | 'stop' | 'ignore'
+
+/**
+ * 单按钮的点击语义：启动/停止异步窗口内禁用；启动完成后短暂忽略停止（防双击误取消）；
+ * 停止完成后同样短暂忽略启动（防双击“结束”的第二下落成重新开始）。
+ */
+export function decideMediaTaskClick(
+  input: { running: boolean, busy: boolean, now: number, startedAt: number, stoppedAt: number },
+  graceMs = 600,
+): MediaTaskClickAction {
+  if (input.busy)
+    return 'ignore'
+  if (input.running)
+    return input.now - input.startedAt < graceMs ? 'ignore' : 'stop'
+  return input.now - input.stoppedAt < graceMs ? 'ignore' : 'start'
+}
+
 /**
  * 一个下载/录制任务的完整状态：普通对象、无方法——靠放进 store 的 ref 列表由 Vue 建立依赖追踪。
  */

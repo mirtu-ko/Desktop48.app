@@ -40,15 +40,29 @@ function persist(): void {
 export function ensureAlbumFavoritesLoaded(): Promise<void> {
   if (ready.value)
     return Promise.resolve()
+  return loadAlbumFavorites()
+}
+
+/** 读失败后重试：清掉失败态重新拉一份，成功后写操作才重新放行 */
+export function reloadAlbumFavorites(): Promise<void> {
+  if (inflight)
+    return inflight
+  ready.value = false
+  loadFailed.value = false
+  return loadAlbumFavorites()
+}
+
+function loadAlbumFavorites(): Promise<void> {
   if (inflight)
     return inflight
 
   inflight = (async () => {
     try {
       if (typeof window === 'undefined' || !window.mainAPI?.getAlbumFavorites)
-        return
+        throw new Error('收藏接口不可用')
       const stored = await window.mainAPI.getAlbumFavorites()
       items.value = normalizeAlbumFavorites(stored)
+      loadFailed.value = false
     }
     catch (error) {
       // 读失败按空名单起步，不阻塞界面
@@ -64,6 +78,12 @@ export function ensureAlbumFavoritesLoaded(): Promise<void> {
   return inflight
 }
 
+/** 读盘失败时内存名单不可信：禁止用空/半截数据覆盖磁盘，必须等用户重试成功 */
+function assertWritable(): void {
+  if (loadFailed.value)
+    throw new Error('收藏列表读取失败，请重试')
+}
+
 /** 在 computed / 模板里调用可建立依赖 */
 export function isFavorited(key: string): boolean {
   return keySet.value.has(key)
@@ -72,6 +92,7 @@ export function isFavorited(key: string): boolean {
 /** 切换收藏，返回切换后的状态 */
 export async function toggleFavorite(favorite: FavoriteTrack): Promise<boolean> {
   await ensureAlbumFavoritesLoaded()
+  assertWritable()
   const exists = keySet.value.has(favorite.key)
   if (exists) {
     items.value = items.value.filter(item => item.key !== favorite.key)
@@ -86,6 +107,7 @@ export async function toggleFavorite(favorite: FavoriteTrack): Promise<boolean> 
 
 export async function removeFavorite(key: string): Promise<void> {
   await ensureAlbumFavoritesLoaded()
+  assertWritable()
   if (!keySet.value.has(key))
     return
   items.value = items.value.filter(item => item.key !== key)
@@ -94,6 +116,7 @@ export async function removeFavorite(key: string): Promise<void> {
 
 export async function clearFavorites(): Promise<void> {
   await ensureAlbumFavoritesLoaded()
+  assertWritable()
   if (!items.value.length)
     return
   items.value = []
@@ -107,7 +130,7 @@ export function refreshSnapshots(albums: readonly MusicAlbum[]): void {
     void ensureAlbumFavoritesLoaded().then(() => refreshSnapshots(albums))
     return
   }
-  if (!items.value.length)
+  if (loadFailed.value || !items.value.length)
     return
   const { items: next, changed } = refreshFavoriteSnapshots(items.value, buildFavoriteLookup(albums))
   if (!changed)
@@ -127,6 +150,7 @@ export function useAlbumFavoritesStore() {
     removeFavorite,
     clearFavorites,
     refreshSnapshots,
+    reloadAlbumFavorites,
   }
 }
 

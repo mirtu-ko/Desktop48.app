@@ -21,12 +21,14 @@ const {
   items,
   count,
   ready,
+  loadFailed,
   isFavorited,
   toggleFromAudio,
   unfavorite,
   playFavorite,
   playAllFavorites,
   clearAllFavorites,
+  retryLoad,
 } = useAlbumFavorites()
 const { currentTrack, playing, isBroken } = useAudioPlayerStore()
 
@@ -87,7 +89,16 @@ function onPlay(favorite: FavoriteTrack) {
       </button>
     </div>
 
-    <div v-if="!ready" class="fav-panel__loading" aria-busy="true">
+    <div v-if="loadFailed" class="fav-panel__empty" role="alert">
+      <MediaIcon name="star" :size="26" />
+      <p>收藏列表读取失败</p>
+      <span>磁盘上的收藏未被修改，请重试</span>
+      <button type="button" class="fav-action fav-action--primary fav-panel__retry" @click="retryLoad">
+        重试
+      </button>
+    </div>
+
+    <div v-else-if="!ready" class="fav-panel__loading" aria-busy="true">
       <BaseSkeleton
         v-for="placeholder in 3"
         :key="placeholder"
@@ -421,6 +432,10 @@ function onPlay(favorite: FavoriteTrack) {
   span {
     font-size: 11px;
   }
+}
+
+.fav-panel__retry {
+  margin-top: 4px;
 }
 
 .fav-panel__loading {

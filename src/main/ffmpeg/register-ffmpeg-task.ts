@@ -196,7 +196,11 @@ export function registerFfmpegTask(config: FfmpegTaskConfig): void {
     )
     runtime.resumeTimer = setTimeout(() => {
       runtime.resumeTimer = null
-      void resumeTask(runtime)
+      void resumeTask(runtime).catch((error) => {
+        // 续录链异常也要把任务收尾，不能把 claim 留成永远 running 的僵尸
+        warn(`[${logTag}]续录异常，任务收尾`, runtime.liveId, error)
+        finalize(runtime, { kind: 'error', message: `[${logTag}]续录异常: ${error instanceof Error ? error.message : error}` })
+      })
     }, delay)
     runtime.resumeTimer.unref?.()
   }
@@ -214,14 +218,25 @@ export function registerFfmpegTask(config: FfmpegTaskConfig): void {
     const fresh = await requestFreshTaskUrl(channelPrefix, liveId)
     if (!registry.isCurrentClaim(liveId, claim))
       return
-    if (claim.stopping) {
-      log(`[${logTag}]续录取消：等待地址期间用户已停止`, liveId)
+    if (claim.stopping || isFfmpegShuttingDown()) {
+      log(`[${logTag}]续录取消：${claim.stopping ? '等待地址期间用户已停止' : '应用退出收尾中'}`, liveId)
+      finalize(runtime, { kind: 'finish' })
+      return
+    }
+    // 渲染端回报直播已下播/已删除：不要把旧地址再拉起来，也不要把回放 VOD 当直播续录
+    if (fresh === '') {
+      log(`[${logTag}]续录取消：直播已结束`, liveId)
       finalize(runtime, { kind: 'finish' })
       return
     }
     await startMutex(async () => {
       if (!registry.isCurrentClaim(liveId, claim) || claim.stopping || runtime.activeProcess)
         return
+      if (isFfmpegShuttingDown()) {
+        log(`[${logTag}]续录取消：应用退出收尾中`, liveId)
+        finalize(runtime, { kind: 'finish' })
+        return
+      }
       if (!hasFfmpegSlot()) {
         warn(`[${logTag}]续录失败：并发任务已达上限（${MAX_CONCURRENT_FFMPEG_TASKS}）`, liveId)
         finalize(runtime, { kind: 'error', message: `[${logTag}]续录失败：并发任务已达上限（${MAX_CONCURRENT_FFMPEG_TASKS}）` })
@@ -241,6 +256,8 @@ export function registerFfmpegTask(config: FfmpegTaskConfig): void {
   }
 
   handleTraced(`${channelPrefix}Start`, async (_event, url: string, filename: string, liveId: string) => {
+    if (isFfmpegShuttingDown())
+      throw new Error('应用正在退出，无法启动新任务')
     // 输入地址白名单：url 直接交给 ffmpeg（-i），不经校验会形成 netRequest 之外的安全旁路
     if (!isAllowedStreamUrl(url))
       throw new Error(`任务源地址不在允许范围内: ${url}`)
@@ -260,10 +277,14 @@ export function registerFfmpegTask(config: FfmpegTaskConfig): void {
     // 更久；占着全局锁等会把其它任务、其它窗口的启动一起冻住。而 stop 监听不经锁，进锁后判定仍可能
     // 变成 stopping——那时松锁重来（RETRY），同样不在锁内等。
     for (;;) {
+      if (isFfmpegShuttingDown())
+        throw new Error('应用正在退出，无法启动新任务')
       const pending = registry.getClaim(liveId)
       if (pending?.stopping) {
         // 用户已停止、上一进程还在写文件尾：等它完全退出再覆盖同一文件
         await pending.close
+        if (isFfmpegShuttingDown())
+          throw new Error('应用正在退出，无法启动新任务')
         // 正常路径 onClose 已按凭据释放；仍挂在表上说明这次 close 不经过 onClose，
         // 就地处释放（凭据校验，不会误伤接任的新占用），否则下面的循环会原地空转
         registry.release(liveId, pending)
@@ -272,6 +293,8 @@ export function registerFfmpegTask(config: FfmpegTaskConfig): void {
 
       // 临界区：以下判定与登记一旦被 await 打断就会与并发的 Start 交错，故整体串行
       const attempt = await startMutex(async () => {
+        if (isFfmpegShuttingDown())
+          throw new Error('应用正在退出，无法启动新任务')
         const claim = registry.getClaim(liveId)
         if (claim) {
           // 进程还在跑、续录间隙占位未放、且无人请求停止 = 另一个窗口已发起同一任务；

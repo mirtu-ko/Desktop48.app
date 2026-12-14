@@ -26,7 +26,7 @@ import { danmakuPlacement, ensureDanmakuPlacement, setDanmakuPlacement } from '@
 import { useLiveStatusStore } from '@renderer/stores/live-status'
 import { pocketAuthState } from '@renderer/stores/pocket-auth'
 import { debugLog } from '@renderer/utils/debug'
-import { describeLoadFailure, isEndedLiveDetail, isLiveEndedMessage, isLiveRemovedMessage } from '@renderer/utils/live-stream'
+import { describeLoadFailure, isEndedLiveDetail, isLiveEndedMessage, isLiveRemovedMessage, resolveRecordSourceUrl } from '@renderer/utils/live-stream'
 import { flushPlayDuration, markPlayDurationStarted } from '@renderer/utils/play-duration'
 import { formatMediaTime } from '@renderer/utils/time-format'
 import Tools from '@renderer/utils/tools'
@@ -925,11 +925,16 @@ const { running: recording, busy: recordBusy, onActionClick: onRecordClick } = u
   getUrl: async () => {
     try {
       const detail = await session.fetchLiveDetail()
-      return detail.playStreamPath
+      // 下播后的详情是回放 VOD（review=true / https），不能喂给录制 ffmpeg；
+      // 返回 '' 让主进程按“直播已结束”正常收尾，而不是继续录回放或拿旧地址重试。
+      return resolveRecordSourceUrl(detail, props.source)
     }
     catch (error) {
       // 失败原因已由 apis.ts 的 request() 统一弹窗提示（直播已下架/网络错误）
       debugLog('live', `①直播:获取录制源地址失败 ${error}`)
+      // 下播/下架是终结态：通知主进程结束录制；普通网络错误返回 null，保留退回旧地址重试的机会
+      if (error instanceof Error && (isLiveEndedMessage(error.message) || isLiveRemovedMessage(error.message)))
+        return ''
       return null
     }
   },

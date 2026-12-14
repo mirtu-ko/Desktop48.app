@@ -1,5 +1,6 @@
 import type { TaskPayload } from '@renderer/services/task-payload'
 import type { TaskKind } from '@renderer/stores/tasks'
+import { decideMediaTaskClick } from '@renderer/services/task-runtime'
 import useTasksStore, { registerTaskUrlResolver } from '@renderer/stores/tasks'
 import Tools from '@renderer/utils/tools'
 import { ElMessage } from 'element-plus'
@@ -23,7 +24,10 @@ export function useMediaDownload(options: {
   startTime: () => number
   ext: () => string
   separator?: () => string
-  /** 源地址解析：null 表示失败（提示由调用链既有兜底负责，如 Apis 统一弹窗） */
+  /**
+   * 源地址解析：null 表示暂时失败/拿不到（等主进程按无人应答处理）；
+   * 空串表示直播已结束（续录时让主进程正常收尾，而不是继续录制回放或重试旧地址）。
+   */
   getUrl: () => Promise<string | null>
 }) {
   const { checkDownloadDirectory } = useDownloadGuard()
@@ -42,12 +46,9 @@ export function useMediaDownload(options: {
    */
   const startBusy = ref(false)
   const busy = computed(() => startBusy.value)
-  /**
-   * 启动刚完成后的宽限期：双击的第二下即使落在 running 变真之后也直接忽略。
-   * 取消是破坏性操作，宁可让用户多点一次，也不能让一次误触取消掉刚发起的任务
-   */
-  const START_GRACE_MS = 600
+  /** 启动/停止刚完成后的宽限期（防双击）：见 decideMediaTaskClick */
   let startedAt = 0
+  let stoppedAt = 0
 
   async function start() {
     if (startBusy.value)
@@ -90,17 +91,22 @@ export function useMediaDownload(options: {
 
   /** 未运行则发起，运行中则停止 */
   function onActionClick() {
-    if (busy.value)
-      return
-    if (!running.value) {
+    const action = decideMediaTaskClick({
+      running: running.value,
+      busy: startBusy.value,
+      now: Date.now(),
+      startedAt,
+      stoppedAt,
+    })
+    if (action === 'start') {
       void start()
       return
     }
-    // 刚启动的宽限期内忽略点击：双击的第二次落点就是这里
-    if (Date.now() - startedAt < START_GRACE_MS)
+    if (action === 'ignore')
       return
     trackEvent('task:stop', { kind: options.kind })
     stopTaskByLiveId(options.kind, options.liveId())
+    stoppedAt = Date.now()
     ElMessage({ message: options.kind === 'record' ? '已结束录制' : '已停止下载', type: 'success' })
   }
 

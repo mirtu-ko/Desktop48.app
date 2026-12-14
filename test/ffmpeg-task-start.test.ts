@@ -162,6 +162,15 @@ describe('任务启动临界区', () => {
     expect(h.processes).toHaveLength(1)
   })
 
+  it('应用退出收尾中拒绝新的 Start', async () => {
+    h.shuttingDown = true
+
+    const failure = await startFailure(start('live-1', '甲.flv'))
+
+    expect(failure.message).toContain('应用正在退出')
+    expect(h.processes).toHaveLength(0)
+  })
+
   it('用户停止后立刻重启：等上一进程写完文件尾，再覆盖同一文件', async () => {
     const first = start('live-1', '甲.flv')
     await vi.waitFor(() => expect(h.processes).toHaveLength(1))
@@ -202,6 +211,21 @@ describe('任务启动临界区', () => {
     await vi.waitFor(() => expect(h.processes).toHaveLength(3))
     emitSpawn(2)
     await expect(restarted).resolves.toBe(path.join(saveDir, '甲.flv'))
+  })
+
+  it('退出发生在等待旧进程收尾期间：不再启动接任任务', async () => {
+    const first = start('live-1', '甲.flv')
+    await vi.waitFor(() => expect(h.processes).toHaveLength(1))
+    emitSpawn(0)
+    await first
+
+    h.stopListeners.get('recordTaskStop:live-1')!()
+    const restarted = startFailure(start('live-1', '甲.flv'))
+    h.shuttingDown = true
+    h.processes[0].child.emit('close', 0, 'SIGINT')
+
+    expect((await restarted).message).toContain('应用正在退出')
+    expect(h.processes).toHaveLength(1)
   })
 
   it('用户停止后并发重启两次：只起一个进程，后到的被拒绝', async () => {
@@ -411,12 +435,41 @@ describe('断流自动续录', () => {
   })
 
   it('应用退出收尾中不再拉起新进程', async () => {
-    h.shuttingDown = true
     await startFirst()
+    h.shuttingDown = true
     h.processes[0].child.emit('close', 1, null)
     await vi.advanceTimersByTimeAsync(1000)
 
     expect(h.processes).toHaveLength(1)
     expect(channels()).toContain('recordTaskError')
+  })
+
+  it('退出发生在等待最新地址期间：不再拉起续录进程', async () => {
+    await startFirst()
+    h.processes[0].child.emit('close', 1, null)
+    await vi.advanceTimersByTimeAsync(RESUME.delayMs)
+    expect(channels()).toContain('recordTaskNeedUrl')
+
+    h.shuttingDown = true
+    supplyUrl('rtmp://live.48.cn/live/new')
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(h.processes).toHaveLength(1)
+    expect(channels()).toContain('recordTaskEnd')
+    expect(channels()).not.toContain('recordTaskError')
+  })
+
+  it('渲染端回填空地址表示直播已结束：按正常结束收尾，不再续录', async () => {
+    await startFirst()
+    h.processes[0].child.emit('close', 1, null)
+    await vi.advanceTimersByTimeAsync(RESUME.delayMs)
+    expect(channels()).toContain('recordTaskNeedUrl')
+
+    supplyUrl('')
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(h.processes).toHaveLength(1)
+    expect(channels()).toContain('recordTaskEnd')
+    expect(channels()).not.toContain('recordTaskError')
   })
 })
