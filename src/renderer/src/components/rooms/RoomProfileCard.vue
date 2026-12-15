@@ -35,6 +35,8 @@ const props = defineProps<{
   localFollowBusy?: boolean
   /** 口袋关注名单未同步：账号侧状态不可信，主开关禁用并说明原因 */
   pocketUnavailable?: boolean
+  /** 游客模式：只保留本机关注操作，隐藏口袋关注与翻牌入口 */
+  guest?: boolean
 }>()
 
 /** 关注开关、详情与翻牌入口：状态与数据编排留在房间页，卡片只负责展示与触发 */
@@ -255,51 +257,80 @@ function enterLive() {
     <!-- 关注：一枚主开关（口袋账号）+ 一行随状态变化的本机说明。
          本机不是第二个开关——它只回答「房间为什么还在」，并在需要时给出「移出本机」 -->
     <div class="profile-follow">
-      <div class="follow-row">
-        <span class="follow-label" :title="pocketTitle">
-          <el-icon :size="12" class="follow-label-ico" :class="{ 'is-on': pocketFollowed }">
-            <StarFilled v-if="pocketFollowed" />
-            <Star v-else />
-          </el-icon>
-          口袋关注
-        </span>
-        <el-button
-          size="small"
-          round
-          class="follow-btn"
-          :class="pocketFollowed ? 'is-remove' : 'is-add'"
-          :loading="pocketFollowBusy"
-          :disabled="pocketDisabled"
-          :title="pocketTitle"
-          :aria-label="pocketTitle"
-          @click="emit('togglePocketFollow')"
-        >
-          {{ pocketFollowed ? '取关' : '关注' }}
-        </el-button>
-      </div>
-
-      <p class="follow-note">
-        <template v-if="pocketUnavailable">
-          关注状态未同步，稍后刷新再试
-        </template>
-        <template v-else>
-          <span class="follow-state">{{ localFollowed ? (pocketFollowed ? '本机已收藏' : '仅在本机关注') : '本机未收藏' }}</span>
-          <span class="follow-dot">·</span>
-          <button
-            type="button"
-            class="follow-text-btn"
+      <template v-if="guest">
+        <div class="follow-row">
+          <span class="follow-label" title="游客模式仅展示本机关注">
+            <el-icon :size="12" class="follow-label-ico is-on">
+              <StarFilled />
+            </el-icon>
+            本机关注
+          </span>
+          <el-button
+            size="small"
+            round
+            class="follow-btn is-remove"
+            :loading="localFollowBusy"
             :disabled="followBusy"
+            title="从本机收藏中移出该成员"
+            aria-label="移出本机"
             @click="emit('toggleLocalFollow')"
           >
-            {{ localFollowed ? '移出本机' : '加入本机收藏' }}
-          </button>
-        </template>
-      </p>
+            移出本机
+          </el-button>
+        </div>
+        <p class="follow-note">
+          <span class="follow-state">本机已收藏</span>
+          <span class="follow-dot">·</span>
+          游客模式不读取口袋账号关注
+        </p>
+      </template>
+      <template v-else>
+        <div class="follow-row">
+          <span class="follow-label" :title="pocketTitle">
+            <el-icon :size="12" class="follow-label-ico" :class="{ 'is-on': pocketFollowed }">
+              <StarFilled v-if="pocketFollowed" />
+              <Star v-else />
+            </el-icon>
+            口袋关注
+          </span>
+          <el-button
+            size="small"
+            round
+            class="follow-btn"
+            :class="pocketFollowed ? 'is-remove' : 'is-add'"
+            :loading="pocketFollowBusy"
+            :disabled="pocketDisabled"
+            :title="pocketTitle"
+            :aria-label="pocketTitle"
+            @click="emit('togglePocketFollow')"
+          >
+            {{ pocketFollowed ? '取关' : '关注' }}
+          </el-button>
+        </div>
+
+        <p class="follow-note">
+          <template v-if="pocketUnavailable">
+            关注状态未同步，稍后刷新再试
+          </template>
+          <template v-else>
+            <span class="follow-state">{{ localFollowed ? (pocketFollowed ? '本机已收藏' : '仅在本机关注') : '本机未收藏' }}</span>
+            <span class="follow-dot">·</span>
+            <button
+              type="button"
+              class="follow-text-btn"
+              :disabled="followBusy"
+              @click="emit('toggleLocalFollow')"
+            >
+              {{ localFollowed ? '移出本机' : '加入本机收藏' }}
+            </button>
+          </template>
+        </p>
+      </template>
     </div>
 
     <!-- 发翻牌入口：官方号无翻牌业务，且仅口袋账号已关注的成员展示 -->
     <button
-      v-if="!official && pocketFollowed"
+      v-if="!guest && !official && pocketFollowed"
       type="button"
       class="profile-fanpai-btn"
       :title="`向 ${nickname} 发翻牌提问`"

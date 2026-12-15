@@ -241,6 +241,8 @@ const pocketChatroomId = computed(() =>
   props.source === 'user' && pocketAuthState.value.loggedIn ? chatroomId.value : '')
 /** 有任一弹幕源才显示气泡层与开关：未登录无口袋会话，公演的 B 站弹幕不受影响 */
 const hasDanmakuRoom = computed(() => danmakuRoomId.value !== undefined || !!pocketChatroomId.value)
+/** 个人直播未登录：互动消息入口保留但禁用，提示登录后接收 */
+const danmakuLoginRequired = computed(() => props.source === 'user' && !pocketAuthState.value.loggedIn)
 const showDanmaku = computed(() => hasDanmakuRoom.value && danmakuEnabled.value)
 /** 公演没匹配到 B 站房间（重试用尽）：给一句可解释的空态，别让人以为弹幕坏了 */
 const danmakuRoomMissing = computed(() =>
@@ -250,8 +252,12 @@ const danmakuRoomMissing = computed(() =>
   && danmakuRoomId.value === undefined
   && !liveEnded.value)
 
-/** 弹幕开关：翻转显隐，关掉时收起输入框 */
+/** 弹幕开关：翻转显隐，关掉时收起输入框；未登录置灰入口点击 toast 引导登录 */
 function toggleDanmaku() {
+  if (danmakuLoginRequired.value) {
+    ElMessage.info('登录后接收直播互动消息')
+    return
+  }
   danmakuEnabled.value = !danmakuEnabled.value
   if (!danmakuEnabled.value)
     composing.value = false
@@ -1251,13 +1257,14 @@ onUnmounted(() => {
             <MediaIcon name="send" />
           </button>
 
-          <!-- 弹幕开关：只切显隐，不断开互动会话 -->
+          <!-- 弹幕开关：只切显隐，不断开互动会话；未登录保留禁用入口并提示登录 -->
           <button
-            v-if="hasDanmakuRoom"
+            v-if="hasDanmakuRoom || danmakuLoginRequired"
             class="player-capsule__btn danmaku-toggle"
-            :class="{ 'is-on': danmakuEnabled }"
-            :title="danmakuEnabled ? '隐藏房间消息' : '显示房间消息'"
-            :aria-label="danmakuEnabled ? '隐藏房间消息' : '显示房间消息'"
+            :class="{ 'is-on': hasDanmakuRoom && danmakuEnabled, 'is-disabled': danmakuLoginRequired }"
+            :title="danmakuLoginRequired ? undefined : danmakuEnabled ? '隐藏房间消息' : '显示房间消息'"
+            :aria-label="danmakuLoginRequired ? '弹幕消息（登录后接收直播互动消息）' : danmakuEnabled ? '隐藏房间消息' : '显示房间消息'"
+            :aria-disabled="danmakuLoginRequired || undefined"
             @click="toggleDanmaku"
           >
             <MediaIcon name="chat" />
@@ -1545,6 +1552,17 @@ onUnmounted(() => {
 /* 弹幕开关：开启时图标转品牌色（按钮尺寸 / hover 白纱见全局 .player-capsule__btn） */
 .danmaku-toggle.is-on {
   color: var(--brand-secondary);
+}
+
+/* 未登录置灰态：视觉弱化但不锁死点击（点击 toast 引导登录），不响应 hover / 按压 */
+.danmaku-toggle.is-disabled {
+  opacity: 0.45;
+
+  &:hover,
+  &:active {
+    background: transparent;
+    transform: none;
+  }
 }
 
 .danmaku-float-toggle {

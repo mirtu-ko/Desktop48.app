@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { PocketConversation, PocketDirectMessage } from '@preload/ipc-contract'
-import { ChatDotRound, Message, Microphone, Promotion, Refresh, VideoCamera } from '@element-plus/icons-vue'
+import { ArrowLeft, ChatDotRound, Message, Microphone, Promotion, Refresh, VideoCamera } from '@element-plus/icons-vue'
 import FanpaiComposer from '@renderer/components/rooms/FanpaiComposer.vue'
 import RoomsSectionSwitch from '@renderer/components/rooms/RoomsSectionSwitch.vue'
 import RoomVoiceBar from '@renderer/components/rooms/RoomVoiceBar.vue'
@@ -14,9 +14,11 @@ import { formatRelativeDate } from '@renderer/utils/relative-date'
 import Tools from '@renderer/utils/tools'
 import dayjs from 'dayjs'
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 
 const { selected, conversations, history, selectConversation, clearConversationUnread, reset } = usePocketMessages()
 const { openSettings } = useSettingsNav()
+const router = useRouter()
 const ready = ref(pocketAuthState.value.loggedIn)
 const active = ref(false)
 /** 发翻牌弹窗：只在选中会话有 targetUserId（成员/官方号）时可开 */
@@ -157,15 +159,22 @@ function onFanpaiSent() {
       </el-icon>
       <span>正在读取账号…</span>
     </div>
-    <LoginGate
-      v-else-if="!pocketAuthState.loggedIn"
-      color="var(--color-messages)"
-      :icon="Message"
-      title="登录后查看消息"
-      description="消息页展示口袋48账号的私信会话，登录后可读文字、图片、语音、视频与翻牌问答。"
-      :points="gatePoints"
-      @login="openSettings()"
-    />
+    <div v-else-if="!pocketAuthState.loggedIn" class="message-guest">
+      <button type="button" class="guest-back-btn" title="返回房间页" @click="router.replace('/rooms')">
+        <el-icon :size="14">
+          <ArrowLeft />
+        </el-icon>
+        <span>返回房间</span>
+      </button>
+      <LoginGate
+        color="var(--color-messages)"
+        :icon="Message"
+        title="登录后查看消息"
+        description="消息页展示口袋48账号的私信会话，登录后可读文字、图片、语音、视频与翻牌问答。"
+        :points="gatePoints"
+        @login="openSettings()"
+      />
+    </div>
 
     <template v-else>
       <aside class="chat-shell__side conversation-sidebar" aria-labelledby="conversation-heading">
@@ -339,6 +348,41 @@ function onFanpaiSent() {
   --shell-accent: var(--color-messages);
   --tile-color: var(--color-messages);
   --voice-color: var(--color-messages);
+}
+
+/* 游客态：消息页只剩登录卡片，左上角保留返回房间入口，避免由 URL 直达后困在本页 */
+.message-guest {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.guest-back-btn {
+  position: absolute;
+  top: 12px;
+  left: 16px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: none;
+  border-radius: var(--radius-pill);
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  background: var(--el-fill-color-light);
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    background-color 0.15s ease;
+
+  &:hover {
+    color: var(--color-rooms);
+    background: var(--el-fill-color);
+  }
 }
 
 .conversation-list,

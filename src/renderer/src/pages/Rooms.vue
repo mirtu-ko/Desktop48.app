@@ -25,6 +25,7 @@ import LoginGate from '@renderer/components/ui/LoginGate.vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import MemberDetailCard from '@renderer/components/ui/MemberDetailCard.vue'
 import PreviewImage from '@renderer/components/ui/PreviewImage.vue'
+import { useGuestRooms } from '@renderer/composables/use-guest-rooms'
 import { useMemberDetail } from '@renderer/composables/use-member-detail'
 import { setPocketFollow } from '@renderer/composables/use-pocket-follow'
 import { hasUnreadPocketMessages, refreshUnreadPocketMessages } from '@renderer/composables/use-pocket-messages'
@@ -34,7 +35,7 @@ import { useMemberDirectoryStore } from '@renderer/stores/member-directory'
 import { useFollowedMembersStore } from '@renderer/stores/member-flags'
 import { useMemberTeamPromotionStore } from '@renderer/stores/member-team-promotion'
 import { ensureMessageFontSize, messageFontSize, setMessageFontSize } from '@renderer/stores/message-font'
-import { pocketAuthState } from '@renderer/stores/pocket-auth'
+import { pocketAuthState, refreshPocketAuthState } from '@renderer/stores/pocket-auth'
 import { markRoomRead, unreadChannelOf, unreadCountOf } from '@renderer/stores/pocket-unread'
 import { useRoomPinsStore } from '@renderer/stores/room-pins'
 import { copyText } from '@renderer/utils/clipboard'
@@ -50,7 +51,7 @@ import { unreadBadgeText, unreadShownText } from '@renderer/utils/room-unread'
 import { trackEvent } from '@renderer/utils/umami'
 import { useDebounceFn, useDocumentVisibility, useEventListener, useIntersectionObserver, useResizeObserver } from '@vueuse/core'
 import { ElMessage } from 'element-plus'
-import { computed, h, nextTick, onActivated, onDeactivated, ref, shallowRef, watch } from 'vue'
+import { computed, h, nextTick, onActivated, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 /** 登录引导卡片的功能提要（与消息页共用 LoginGate，只换文案与主题色） */
@@ -181,11 +182,49 @@ const { displayTeamOf } = useMemberTeamPromotionStore()
 /** 置顶名单（本地展示偏好，见 stores/room-pins）：顺序由 composable 的 sortRooms 统一决定，这里只读标记与切换 */
 const { isRoomPinned, toggleRoomPin } = useRoomPinsStore()
 
+/** 游客态房间编排：只读本机关注 / 屏蔽 / 置顶 / 成员名录 / 直播状态，不请求房间接口 */
+const {
+  loading: guestLoading,
+  loaded: guestLoaded,
+  directoryFailed: guestDirectoryFailed,
+  rooms: guestRooms,
+  selectedRoom: guestSelectedRoom,
+  followBusy: guestFollowBusy,
+  refresh: refreshGuestRooms,
+  selectRoom: selectGuestRoom,
+  unfollow: unfollowGuest,
+} = useGuestRooms()
+
+/** 冷启动先等登录态落库，再决定渲染账号侧还是游客侧，避免已登录用户闪一帧游客页 */
+const authReady = ref(false)
+onMounted(async () => {
+  await refreshPocketAuthState()
+  authReady.value = true
+})
+
+/** 游客左列展示条目：无未读 / 关闭态，置顶与队伍展示与登录态同口径 */
+const guestDisplayRooms = computed(() => guestRooms.value.map(room => ({
+  ...room,
+  pinned: isRoomPinned(room.userId),
+  displayTeam: displayTeamOf(room.userId, room.teamName, room.teamColor),
+  unreadText: '',
+  hint: `查看「${room.nickname}」的资料与房间登录引导`,
+  closed: false,
+  official: false,
+})))
+const guestLiveCount = computed(() => guestDisplayRooms.value.filter(room => room.live).length)
+const guestSelectedTeam = computed(() => guestSelectedRoom.value
+  ? displayTeamOf(guestSelectedRoom.value.userId, guestSelectedRoom.value.teamName, guestSelectedRoom.value.teamColor)
+  : { teamName: '', teamColor: '' })
+const guestSelectedPinned = computed(() => !!guestSelectedRoom.value && isRoomPinned(guestSelectedRoom.value.userId))
+
 /** 置顶上报：from 区分右键菜单与头部按钮，action 取点击前状态 */
 function onToggleRoomPin(userId: number, from: 'menu' | 'header') {
   const action = isRoomPinned(userId) ? 'unpin' : 'pin'
   toggleRoomPin(userId)
-  const starName = rooms.value.find(room => room.userId === userId)?.nickname || ''
+  const starName = rooms.value.find(room => room.userId === userId)?.nickname
+    || guestRooms.value.find(room => room.userId === userId)?.nickname
+    || ''
   trackEvent('room:pin', { action, from, starName })
 }
 const displayRooms = computed(() => rooms.value.map((room) => {
@@ -999,6 +1038,12 @@ watch(() => route.query.member, async (value) => {
     trackRoomEnter(userId, 'query')
     return
   }
+  // 游客不支持房间深链：不弹登录提示，顺手清掉无意义的 query，回到游客页
+  if (!loggedIn.value) {
+    if (route.path === '/rooms' && route.query.member === value)
+      void router.replace({ path: '/rooms' })
+    return
+  }
   // 失败单独记，不占每日去重额度
   trackEvent('rooms:enter', { from: 'query', result: 'fail' })
   ElMessage.warning(result.message || '未能打开该成员的大房间')
@@ -1743,6 +1788,8 @@ function onMenuPick(key: string) {
       onToggleRoomPin(target.room.userId, 'menu')
       return
     }
+    if (!loggedIn.value)
+      return
     void markRoomRead(target.room.userId, key === 'read-small' ? 'small' : 'room')
     return
   }
@@ -1781,6 +1828,9 @@ function roomMenuItems(room: PocketRoom): RoomMenuItem[] {
       ? { key: 'unpin', label: '取消置顶', icon: PinIcon }
       : { key: 'pin', label: '置顶', icon: PinIcon },
   ]
+  // 游客不接未读镜像，右键菜单只保留置顶
+  if (!loggedIn.value)
+    return items
   const unread = unreadChannelOf(room.userId)
   if (unread.big > 0)
     items.push({ key: 'read-room', label: '大房间标为已读', icon: Check })
@@ -1972,18 +2022,8 @@ watch([chatStatus, chatStatusText], () => {
 
 <template>
   <div class="page-root chat-shell rooms-page" :class="{ 'is-paused': !pageVisible }">
-    <!-- 未登录：居中登录卡片（房间依赖账号关注关系） -->
-    <LoginGate
-      v-if="!loggedIn && !loading"
-      color="var(--color-rooms)"
-      :icon="ChatDotRound"
-      title="登录后查看关注房间"
-      description="房间列表来自口袋48账号的关注成员，登录后可查看 TA 们房间里的消息（文字 / 图片 / 语音 / 回复等）。"
-      :points="gatePoints"
-      @login="router.push('/setting')"
-    />
-
-    <template v-else>
+    <!-- 已登录：保持账号侧完整房间能力 -->
+    <template v-if="authReady && loggedIn">
       <!-- 左栏：关注成员房间 -->
       <aside class="chat-shell__side rooms-side">
         <header class="chat-shell__side-head">
@@ -2695,6 +2735,164 @@ watch([chatStatus, chatStatusText], () => {
       </main>
     </template>
 
+    <!-- 未登录游客：左列本机关注（在团且未毕业）→ 中间登录拦截 → 右侧资料卡保留 -->
+    <template v-else-if="authReady">
+      <aside class="chat-shell__side rooms-side">
+        <header class="chat-shell__side-head">
+          <span class="chat-shell__side-icon icon-tile" :style="{ '--tile-color': 'var(--color-rooms)' }">
+            <el-icon :size="18"><ChatDotRound /></el-icon>
+          </span>
+          <div class="chat-shell__side-text">
+            <h2 class="chat-shell__side-title">
+              关注房间
+            </h2>
+            <p class="chat-shell__side-sub ellipsis">
+              {{ guestDisplayRooms.length }} 位本机关注<template v-if="guestLiveCount">
+                · {{ guestLiveCount }} 直播
+              </template>
+            </p>
+          </div>
+          <el-tooltip content="刷新本机关注与直播状态" placement="top">
+            <el-button
+              class="side-refresh"
+              size="small"
+              circle
+              :loading="guestLoading"
+              @click="refreshGuestRooms(true)"
+            >
+              <el-icon v-if="!guestLoading">
+                <Refresh />
+              </el-icon>
+            </el-button>
+          </el-tooltip>
+        </header>
+
+        <RoomsSectionSwitch active="rooms" />
+
+        <p v-if="guestDirectoryFailed && guestDisplayRooms.length" class="guest-stale-hint">
+          成员名录读取失败，当前显示上次结果，可点右上角刷新重试
+        </p>
+
+        <div v-if="guestDisplayRooms.length" class="room-list detail-scroll">
+          <RoomListItem
+            v-for="room in guestDisplayRooms"
+            :key="room.userId"
+            :room="room"
+            :active="guestSelectedRoom?.userId === room.userId"
+            @select="selectGuestRoom(room.userId)"
+            @contextmenu="onRoomContextMenu(room, $event)"
+          />
+        </div>
+
+        <div v-else-if="guestLoading || !guestLoaded" class="side-loading">
+          <el-icon class="is-loading" :size="22">
+            <Refresh />
+          </el-icon>
+        </div>
+
+        <div v-else class="side-empty">
+          <el-icon :size="30">
+            <StarFilled />
+          </el-icon>
+          <p v-if="guestDirectoryFailed">
+            成员名录读取失败
+          </p>
+          <p v-else>
+            还没有本机关注的在团成员
+          </p>
+          <p class="side-empty-hint">
+            {{ guestDirectoryFailed ? '本机关注仍在，点击右上角刷新重试' : '在成员页点「关注」收藏成员；暂休、退团与荣誉毕业生不显示' }}
+          </p>
+        </div>
+      </aside>
+
+      <main class="chat-shell__main rooms-main">
+        <template v-if="guestSelectedRoom">
+          <header class="chat-shell__main-head">
+            <span class="chat-shell__main-avatar">
+              <img v-if="guestSelectedRoom.avatar" :src="guestSelectedRoom.avatar" :alt="guestSelectedRoom.nickname" referrerpolicy="no-referrer">
+              <span v-else class="chat-shell__main-avatar-fallback">{{ guestSelectedRoom.nickname.slice(0, 1) }}</span>
+            </span>
+            <div class="chat-shell__main-text">
+              <div class="chat-shell__main-name-row">
+                <h3 class="chat-shell__main-name ellipsis">
+                  {{ guestSelectedRoom.nickname }}
+                </h3>
+                <span v-if="guestSelectedTeam.teamName" class="main-head-team">
+                  <TeamBadge
+                    :team-name="guestSelectedTeam.teamName"
+                    :team-color="guestSelectedTeam.teamColor"
+                  />
+                </span>
+                <span class="guest-tag">游客</span>
+                <span v-if="guestSelectedRoom.live" class="main-live-tag">直播中</span>
+              </div>
+              <p class="chat-shell__main-sub ellipsis">
+                {{ guestSelectedRoom.live?.title || '本机关注 · 游客模式' }}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              class="head-pin-btn"
+              :class="{ 'is-on': guestSelectedPinned }"
+              :title="guestSelectedPinned ? '取消置顶：不再排在左列最前' : '置顶：把该成员排到左列最前'"
+              @click="onToggleRoomPin(guestSelectedRoom.userId, 'header')"
+            >
+              <MediaIcon name="pushpinFilled" :size="13" />
+              {{ guestSelectedPinned ? '已置顶' : '置顶' }}
+            </button>
+          </header>
+
+          <div class="main-body">
+            <section class="main-chat guest-chat">
+              <LoginGate
+                color="var(--color-rooms)"
+                :icon="ChatDotRound"
+                :title="`登录后查看 ${guestSelectedRoom.nickname} 的房间消息`"
+                description="房间频道与最新消息需要登录口袋48账号后才能获取；游客模式可查看本机关注成员、成员资料与直播状态。"
+                :points="gatePoints"
+                @login="router.push('/setting')"
+              />
+            </section>
+
+            <aside class="rooms-aside detail-scroll">
+              <RoomProfileCard
+                guest
+                :user-id="guestSelectedRoom.userId"
+                :nickname="guestSelectedRoom.nickname"
+                :avatar="guestSelectedRoom.avatar"
+                :team-name="guestSelectedRoom.teamName"
+                :team-color="guestSelectedRoom.teamColor"
+                :live="guestSelectedRoom.live"
+                :local-followed="true"
+                :local-follow-busy="guestFollowBusy"
+                @toggle-local-follow="unfollowGuest(guestSelectedRoom.userId)"
+                @open-detail="openMemberDetail(guestSelectedRoom.userId, 'room')"
+              />
+            </aside>
+          </div>
+        </template>
+
+        <div v-else class="main-placeholder">
+          <el-icon :size="34">
+            <ChatDotRound />
+          </el-icon>
+          <p>从左侧选择一位本机关注的成员</p>
+          <p class="main-placeholder-hint">
+            {{ guestLoaded ? '游客模式可查看成员资料与直播状态；登录后可查看房间消息' : '正在读取本机关注…' }}
+          </p>
+        </div>
+      </main>
+    </template>
+
+    <div v-else class="main-placeholder" role="status">
+      <!-- 冷启动等待登录态：避免把已登录用户当成游客闪一帧 -->
+      <el-icon class="is-loading" :size="22">
+        <Refresh />
+      </el-icon>
+    </div>
+
     <!-- 右键菜单（Teleport 到 body，定位在光标处）：目标为消息或左列房间条目，动作按 menu.target.kind 分发 -->
     <RoomMessageMenu
       v-if="menu"
@@ -3074,6 +3272,18 @@ watch([chatStatus, chatStatusText], () => {
   line-height: 17px;
   color: #fff;
   background: var(--color-lives);
+}
+
+.guest-tag {
+  @extend %soft-tag;
+  --tag-color: var(--color-rooms);
+}
+
+.guest-stale-hint {
+  margin: 8px 12px 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--el-color-warning);
 }
 
 /* 右区双栏：左聊天流自适应，右侧信息栏固定宽；各自滚动 */
