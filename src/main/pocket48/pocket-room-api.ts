@@ -24,9 +24,10 @@ import { debug, log } from '../logger'
 import { seineClientHeaders } from './client-profile'
 import { getToken, onSessionReset, postPocket, throwAuthExpired, TOKEN_INVALID_STATUSES } from './pocket-auth-core'
 
-/** 频道列表缓存：渲染层取频道名与主进程枚举小房间共用一个 server/detail；5 分钟减少重复请求，失效 / 新频道由 force 或 invalidate 纠正 */
+/** 频道与 server 详情缓存：渲染层取频道名/图标/资料卡与主进程枚举小房间共用一次 server/detail；5 分钟减少重复请求，失效 / 新频道由 force 纠正 */
 const SERVER_CHANNEL_TTL = 5 * 60 * 1000
-const serverChannelCache = new Map<string, { list: PocketServerChannel[], at: number }>()
+const serverChannelCache = new Map<string, { detail: PocketServerDetail, at: number }>()
+const serverChannelInflight = new Map<string, Promise<PocketServerDetail>>()
 
 /**
  * 关注成员 → serverId 映射（star/server/map/get）：Android 登录后拉一次，替代逐成员 jump 过滤无房间成员。
@@ -59,6 +60,8 @@ let serverTabsCache: { ids: number[], at: number } | null = null
 let serverTabsInflight: Promise<number[]> | null = null
 const serverIconsByTab = new Map<number, { icons: Record<string, string>, at: number }>()
 const serverIconsTabInflight = new Map<number, Promise<Record<string, string>>>()
+/** serverId → serverIcon：server/detail 与 team/server/list 两个来源汇总，供房间页跳过 tab 扫描 */
+const serverIconById = new Map<string, { avatar: string, at: number }>()
 let serverIconGeneration = 0
 
 /** 清空服务器图标缓存，并让仍在途的旧会话请求失效（不写回缓存） */
@@ -68,6 +71,22 @@ function clearServerIconCache(): void {
   serverTabsInflight = null
   serverIconsByTab.clear()
   serverIconsTabInflight.clear()
+  serverIconById.clear()
+}
+
+/** 记录单个 server 的图标；空值 / 旧会话回包忽略，避免把一次空回包或串号图标写进缓存 */
+function rememberServerIcon(serverId: string, avatar: string, generation = serverIconGeneration): void {
+  if (generation !== serverIconGeneration)
+    return
+  const id = serverId.trim()
+  const value = avatar.trim()
+  if (id && value)
+    serverIconById.set(id, { avatar: value, at: Date.now() })
+}
+
+/** server/detail 的 chatServerInfo 也带 serverIcon；与 team/server/list 合并进同一份索引 */
+function rememberServerDetailIcon(detail: PocketServerDetail, generation = serverIconGeneration): void {
+  rememberServerIcon(detail.serverId, detail.serverIcon || detail.serverDefaultIcon || '', generation)
 }
 
 /**
@@ -83,6 +102,7 @@ const roomChannelInflight = new Map<number, Promise<PocketRoomChannel>>()
 // 换号后缓存必须失效：登出 / 失效时由 core 统一回调（onSessionReset）
 onSessionReset(() => {
   serverChannelCache.clear()
+  serverChannelInflight.clear()
   clearStarServerMapCache()
   roomPermissionCache.clear()
   roomPermissionInflight.clear()
@@ -357,8 +377,9 @@ async function getServerTabIcons(token: string, tabId: number): Promise<Record<s
 }
 
 /**
- * 拉取指定房间的服务器图标（serverId → serverIcon）。只查询这些 serverId 所在的分区，
- * 找到即提前结束；单分区失败只记日志，登录过期上抛。未登录 / 无 serverId 返回空数组。
+ * 拉取指定房间的服务器图标（serverId → serverIcon）。先用 server/detail 回填的图标直接命中，
+ * 其余才查 tab 下 server 列表；找到即提前结束。单分区失败只记日志，登录过期上抛。
+ * 未登录 / 无 serverId 返回空数组。
  */
 export async function getRoomServerIcons(serverIds: string[]): Promise<PocketRoomServerIcon[]> {
   const token = getToken()
@@ -369,8 +390,19 @@ export async function getRoomServerIcons(serverIds: string[]): Promise<PocketRoo
     return []
   const wanted = new Set(targets)
   const found = new Map<string, string>()
+  const generation = serverIconGeneration
+  const now = Date.now()
+  for (const serverId of targets) {
+    const cached = serverIconById.get(serverId)
+    if (cached && now - cached.at < SERVER_ICON_TTL) {
+      found.set(serverId, cached.avatar)
+      wanted.delete(serverId)
+    }
+  }
+  if (!wanted.size)
+    return [...found].map(([serverId, avatar]) => ({ serverId, avatar }))
   const tabIds = await getServerTabIds(token)
-  for (let i = 0; i < tabIds.length && found.size < wanted.size; i += SERVER_TAB_CONCURRENCY) {
+  for (let i = 0; i < tabIds.length && wanted.size > 0; i += SERVER_TAB_CONCURRENCY) {
     const batch = tabIds.slice(i, i + SERVER_TAB_CONCURRENCY)
     const pages = await Promise.all(batch.map(async (tabId): Promise<Record<string, string> | null> => {
       try {
@@ -387,8 +419,12 @@ export async function getRoomServerIcons(serverIds: string[]): Promise<PocketRoo
       if (!icons)
         continue
       for (const serverId of wanted) {
-        if (!found.has(serverId) && icons[serverId])
-          found.set(serverId, icons[serverId])
+        const avatar = icons[serverId]
+        if (avatar) {
+          found.set(serverId, avatar)
+          rememberServerIcon(serverId, avatar, generation)
+          wanted.delete(serverId)
+        }
       }
     }
   }
@@ -485,6 +521,28 @@ async function fetchRoomPermissions(channelId: string): Promise<PocketRoomPermis
 
 // ===== 频道名 =====
 
+/** team server 资料（seine server/detail 的 chatServerInfo；仅保留 UI 用到的字段） */
+export interface PocketServerDetail {
+  serverId: string
+  serverName?: string
+  serverIcon?: string
+  serverDefaultIcon?: string
+  serverBgWallImg?: string
+  serverOwner?: string
+  serverOwnerName?: string
+  /** 成员数（chatServerInfo.fansNum） */
+  fansNum?: string
+  /** 守护数（chatServerInfo.guardNum） */
+  guardNum?: string
+  guardIcon?: string
+  guardName?: string
+  /** 当前登录用户对该 server 的关注天数（visitorInfo.visitorFollowDays） */
+  visitorFollowDays?: string
+  /** 当前登录用户的连续守护天数（visitorInfo.visitorCardMonthDays） */
+  visitorCardMonthDays?: string
+  channels: PocketServerChannel[]
+}
+
 /** 频道自定义信息（seine 频道详情的 channelCustom）：图标 / 类型 / 功能类型等元数据 */
 export interface PocketServerChannelCustom {
   channelPocketType?: string
@@ -549,17 +607,79 @@ function parseChannelCustom(raw: unknown): PocketServerChannelCustom | undefined
   return Object.values(custom).some(value => value !== undefined) ? custom : undefined
 }
 
+function parseVisitorInfo(raw: unknown): Pick<PocketServerDetail, 'visitorFollowDays' | 'visitorCardMonthDays'> {
+  if (!isRecord(raw))
+    return {}
+  const followDays = readChannelText(raw.visitorFollowDays)
+  const cardMonthDays = readChannelText(raw.visitorCardMonthDays)
+  return {
+    ...(followDays !== undefined ? { visitorFollowDays: followDays } : {}),
+    ...(cardMonthDays !== undefined ? { visitorCardMonthDays: cardMonthDays } : {}),
+  }
+}
+
+function parseServerInfo(serverId: string, raw: unknown): Omit<PocketServerDetail, 'channels'> {
+  const info = isRecord(raw) ? raw : {}
+  const serverName = readChannelText(info.serverName)
+  const serverIcon = readChannelText(info.serverIcon)
+  const serverDefaultIcon = readChannelText(info.serverDefaultIcon)
+  const serverBgWallImg = readChannelText(info.serverBgWallImg)
+  const serverOwner = readChannelText(info.serverOwner)
+  const serverOwnerName = readChannelText(info.serverOwnerName)
+  const fansNum = readChannelText(info.fansNum)
+  const guardNum = readChannelText(info.guardNum)
+  const guardIcon = readChannelText(info.guardIcon)
+  const guardName = readChannelText(info.guardName)
+  return {
+    serverId: readChannelText(info.serverId) || String(serverId),
+    ...(serverName ? { serverName } : {}),
+    ...(serverIcon ? { serverIcon } : {}),
+    ...(serverDefaultIcon ? { serverDefaultIcon } : {}),
+    ...(serverBgWallImg ? { serverBgWallImg } : {}),
+    ...(serverOwner ? { serverOwner } : {}),
+    ...(serverOwnerName ? { serverOwnerName } : {}),
+    ...(fansNum ? { fansNum } : {}),
+    ...(guardNum ? { guardNum } : {}),
+    ...(guardIcon ? { guardIcon } : {}),
+    ...(guardName ? { guardName } : {}),
+  }
+}
+
 /**
- * 拉取某个 team server 下的全部频道（channelId + channelName）。
- * 字段结构无官方文档，失败 / 缺字段由调用方静默回退通用名。
+ * 拉取 team server 资料与全部频道（channelName / channelIcon / 类型元数据 / server 图标与背景）。
+ * 渲染层频道页签与频道资料卡、主进程小房间枚举共用同一份 5 分钟缓存与在途请求。
+ * 字段结构无官方文档，失败 / 缺字段由调用方静默回退。
  */
-export async function getServerChannels(serverId: string, force = false): Promise<PocketServerChannel[]> {
+export async function getServerDetail(serverId: string, force = false): Promise<PocketServerDetail> {
   const token = getToken()
   if (!token || !serverId)
-    return []
+    return { serverId, channels: [] }
+  const generation = serverIconGeneration
   const cached = serverChannelCache.get(serverId)
-  if (!force && cached && Date.now() - cached.at < SERVER_CHANNEL_TTL)
-    return cached.list
+  if (!force && cached && Date.now() - cached.at < SERVER_CHANNEL_TTL) {
+    rememberServerDetailIcon(cached.detail, generation)
+    return cached.detail
+  }
+  const pending = !force ? serverChannelInflight.get(serverId) : undefined
+  if (pending)
+    return pending
+  const task = fetchServerDetail(serverId).then((detail) => {
+    serverChannelCache.set(serverId, { detail, at: Date.now() })
+    rememberServerDetailIcon(detail, generation)
+    return detail
+  })
+  const guarded = task.finally(() => {
+    if (serverChannelInflight.get(serverId) === guarded)
+      serverChannelInflight.delete(serverId)
+  })
+  serverChannelInflight.set(serverId, guarded)
+  return guarded
+}
+
+async function fetchServerDetail(serverId: string): Promise<PocketServerDetail> {
+  const token = getToken()
+  if (!token || !serverId)
+    return { serverId, channels: [] }
   debug('[pocket-auth] 拉取频道列表请求：', JSON.stringify({ serverId: String(serverId) }))
   const envelope = await postPocket<Record<string, unknown>>(
     SEINE_SERVER_DETAIL_URL,
@@ -573,7 +693,7 @@ export async function getServerChannels(serverId: string, force = false): Promis
     throw new Error(envelope.message || '获取频道列表失败')
   const content = (envelope.content || {}) as Record<string, unknown>
   const list = Array.isArray(content.channelInfoList) ? content.channelInfoList : []
-  const result = list
+  const channels = list
     .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
     .map((item) => {
       const channelId = String(item.channelId ?? '').trim()
@@ -593,10 +713,20 @@ export async function getServerChannels(serverId: string, force = false): Promis
       return channel
     })
     .filter(item => item.channelId)
+  const detail: PocketServerDetail = {
+    ...parseServerInfo(serverId, content.chatServerInfo),
+    ...parseVisitorInfo(content.visitorInfo),
+    channels,
+  }
   // 排查用：字段结构未公开，回包里的频道名列表直接打印对照（verbose）
-  debug('[pocket-auth] 获取频道列表回包：', JSON.stringify(result))
-  serverChannelCache.set(serverId, { list: result, at: Date.now() })
-  return result
+  debug('[pocket-auth] 获取频道列表回包：', JSON.stringify(detail))
+  return detail
+}
+
+/** 兼容旧调用方：只取 server 下的频道列表（与 getServerDetail 共用缓存） */
+export async function getServerChannels(serverId: string, force = false): Promise<PocketServerChannel[]> {
+  const detail = await getServerDetail(serverId, force)
+  return detail.channels
 }
 
 // ===== 小房间门禁 =====

@@ -264,32 +264,41 @@ function toggleDanmaku() {
 }
 
 // ── 互动榜单（口袋 LIVEUPDATE 消息）─────────────────────────────
-// 榜单不进气泡层（锚点见 useDanmakuLayer.topLeft），可由胶囊开关收起；
-// 同报文的 online / allMoney 路由到胶囊在线人数与榜单礼物流水段
-const RANK_VISIBLE_STORAGE_KEY = 'desktop48:live:rank-visible'
-function loadSavedRankVisible(isCompact: boolean): boolean {
+// 榜单不进气泡层（锚点见 useDanmakuLayer.topLeft）；收起时留一条标题胶囊，点击展开；
+// 同报文的 online / allMoney 路由到胶囊在线人数与榜单礼物流水段。
+// 控制条上的奖杯按钮只控整体显隐（rankVisible），与榜单自身收起/展开（rankExpanded）解耦
+const RANK_EXPANDED_STORAGE_KEY = 'desktop48:live:rank-expanded'
+function loadSavedRankExpanded(): boolean {
   try {
-    const raw = globalThis.localStorage?.getItem(RANK_VISIBLE_STORAGE_KEY)
-    if (raw === '1')
-      return true
-    if (raw === '0')
-      return false
+    return globalThis.localStorage?.getItem(RANK_EXPANDED_STORAGE_KEY) === '1'
   }
   catch {
     // 忽略存储读取失败
   }
-  return !isCompact
+  return false
 }
 const rankUsers = ref<PocketRankUser[]>([])
-const rankVisible = ref(loadSavedRankVisible(props.compact))
-function toggleRankVisible() {
-  rankVisible.value = !rankVisible.value
+/** 控制条奖杯按钮：整体显示/隐藏互动榜，不改变收起/展开状态 */
+const rankVisible = ref(true)
+const rankExpanded = ref(loadSavedRankExpanded())
+/** 收起入口与展开标题栏：切换后把焦点交给新出现的那个，键盘操作不丢位置 */
+const rankCollapsedEl = ref<HTMLButtonElement | null>(null)
+const rankHeaderEl = ref<HTMLButtonElement | null>(null)
+function setRankExpanded(next: boolean, moveFocus = false) {
+  if (rankExpanded.value === next)
+    return
+  rankExpanded.value = next
   try {
-    globalThis.localStorage?.setItem(RANK_VISIBLE_STORAGE_KEY, rankVisible.value ? '1' : '0')
+    globalThis.localStorage?.setItem(RANK_EXPANDED_STORAGE_KEY, next ? '1' : '0')
   }
   catch {
     // 忽略存储写入失败
   }
+  if (moveFocus)
+    void nextTick(() => (next ? rankHeaderEl.value : rankCollapsedEl.value)?.focus())
+}
+function toggleRankVisible() {
+  rankVisible.value = !rankVisible.value
 }
 /** 加载失败的榜单头像（按 userId 记账）：回退首字母占位 */
 const failedRankAvatars = reactive(new Set<string>())
@@ -1191,43 +1200,92 @@ onUnmounted(() => {
         </button>
       </div>
 
-      <!-- 互动榜单：锚点与弹幕层同源（useDanmakuLayer.topLeft） -->
-      <div
-        v-if="rankUsers.length && !mediaLoading && !liveEnded"
-        v-show="rankVisible"
-        class="rank-panel"
-        :style="rankPosition"
-      >
-        <div class="rank-panel__title">
-          <MediaIcon name="trophy" />
-          <span>互动榜</span>
-          <span v-if="liveAllMoney > 0" class="rank-panel__gift" :title="`本场累计礼物 ${liveAllMoney.toLocaleString()}`">
-            礼物 {{ formatViewNum(liveAllMoney) }}
-          </span>
-        </div>
-        <div
-          v-for="(user, index) in rankUsers.slice(0, 10)"
-          :key="user.userId || index"
-          class="rank-panel__row"
+      <!-- 互动榜单：收起只留标题胶囊；点击展开，展开后的标题栏再点收起 -->
+      <template v-if="rankUsers.length && rankVisible && !mediaLoading && !liveEnded">
+        <button
+          v-if="!rankExpanded"
+          ref="rankCollapsedEl"
+          type="button"
+          class="rank-collapsed"
+          :style="rankPosition"
+          :title="liveAllMoney > 0 ? `展开互动榜，本场累计礼物 ${liveAllMoney.toLocaleString()}` : '展开互动榜'"
+          :aria-label="`展开互动榜，共 ${rankUsers.length} 人${liveAllMoney > 0 ? `，本场累计礼物 ${liveAllMoney.toLocaleString()}` : ''}`"
+          aria-expanded="false"
+          @click="setRankExpanded(true, true)"
         >
-          <span class="rank-panel__index" :class="{ 'is-top': index < 3 }">{{ index + 1 }}</span>
-          <img
-            v-if="user.avatar && !failedRankAvatars.has(user.userId || String(index))"
-            class="rank-panel__avatar"
-            :src="Tools.sourceUrl(user.avatar)"
-            referrerpolicy="no-referrer"
-            loading="lazy"
-            alt=""
-            @error="failedRankAvatars.add(user.userId || String(index))"
-          >
-          <span v-else class="rank-panel__avatar rank-panel__avatar--fallback">{{ (user.userName || '神')[0] }}</span>
-          <span class="rank-panel__name" :title="user.userName || '神秘用户'">{{ user.userName || '神秘用户' }}</span>
-          <span v-if="user.level || user.money" class="rank-panel__meta">
-            <span v-if="user.level" class="rank-panel__level">Lv.{{ user.level }}</span>
-            <span v-if="user.money" class="rank-panel__money">{{ user.money.toLocaleString() }}</span>
+          <MediaIcon name="trophy" class="rank-collapsed__icon" />
+          <span class="rank-collapsed__avatars" aria-hidden="true">
+            <template v-for="(user, index) in rankUsers.slice(0, 3)" :key="user.userId || index">
+              <img
+                v-if="user.avatar && !failedRankAvatars.has(user.userId || String(index))"
+                class="rank-panel__avatar rank-collapsed__avatar"
+                :src="Tools.sourceUrl(user.avatar)"
+                referrerpolicy="no-referrer"
+                loading="lazy"
+                alt=""
+                @error="failedRankAvatars.add(user.userId || String(index))"
+              >
+              <span
+                v-else
+                class="rank-panel__avatar rank-panel__avatar--fallback rank-collapsed__avatar"
+              >{{ (user.userName || '神')[0] }}</span>
+            </template>
           </span>
+          <span v-if="liveAllMoney > 0" class="rank-collapsed__gift">
+            {{ formatViewNum(liveAllMoney) }}
+          </span>
+        </button>
+
+        <div
+          v-else
+          id="live-rank-panel"
+          class="rank-panel"
+          :style="rankPosition"
+          role="region"
+          aria-label="互动榜"
+        >
+          <button
+            ref="rankHeaderEl"
+            type="button"
+            class="rank-panel__title"
+            title="收起互动榜"
+            aria-label="收起互动榜"
+            aria-expanded="true"
+            @click="setRankExpanded(false, true)"
+          >
+            <MediaIcon name="trophy" />
+            <span>互动榜</span>
+            <span class="rank-panel__end">
+              <span v-if="liveAllMoney > 0" class="rank-panel__gift" :title="`本场累计礼物 ${liveAllMoney.toLocaleString()}`">
+                礼物 {{ formatViewNum(liveAllMoney) }}
+              </span>
+              <MediaIcon name="chevronDown" class="rank-panel__chevron is-open" />
+            </span>
+          </button>
+          <div
+            v-for="(user, index) in rankUsers.slice(0, 10)"
+            :key="user.userId || index"
+            class="rank-panel__row"
+          >
+            <span class="rank-panel__index" :class="{ 'is-top': index < 3 }">{{ index + 1 }}</span>
+            <img
+              v-if="user.avatar && !failedRankAvatars.has(user.userId || String(index))"
+              class="rank-panel__avatar"
+              :src="Tools.sourceUrl(user.avatar)"
+              referrerpolicy="no-referrer"
+              loading="lazy"
+              alt=""
+              @error="failedRankAvatars.add(user.userId || String(index))"
+            >
+            <span v-else class="rank-panel__avatar rank-panel__avatar--fallback">{{ (user.userName || '神')[0] }}</span>
+            <span class="rank-panel__name" :title="user.userName || '神秘用户'">{{ user.userName || '神秘用户' }}</span>
+            <span v-if="user.level || user.money" class="rank-panel__meta">
+              <span v-if="user.level" class="rank-panel__level">Lv.{{ user.level }}</span>
+              <span v-if="user.money" class="rank-panel__money">{{ user.money.toLocaleString() }}</span>
+            </span>
+          </div>
         </div>
-      </div>
+      </template>
 
       <MiniControls
         v-if="!mediaLoading && !liveEnded && !loadFailed"
@@ -1282,13 +1340,14 @@ onUnmounted(() => {
             <MediaIcon name="panelLeft" />
           </button>
 
-          <!-- 榜单开关：有榜单数据才给入口 -->
+          <!-- 榜单显隐开关：只控整体显示，与榜单自身收起/展开无关；有榜单数据才给入口 -->
           <button
             v-if="rankUsers.length"
             class="player-capsule__btn rank-toggle"
             :class="{ 'is-on': rankVisible }"
-            :title="rankVisible ? '收起互动榜' : '展开互动榜'"
-            :aria-label="rankVisible ? '收起互动榜' : '展开互动榜'"
+            :title="rankVisible ? '隐藏互动榜' : '显示互动榜'"
+            :aria-label="rankVisible ? '隐藏互动榜' : '显示互动榜'"
+            :aria-expanded="rankVisible"
             @click="toggleRankVisible"
           >
             <MediaIcon name="trophy" />
@@ -1644,6 +1703,66 @@ onUnmounted(() => {
   color: #f7ba2a;
 }
 
+/* 收起态：一条可点的排行摘要，锚点、圆角和底色与展开面板同源 */
+.rank-collapsed {
+  position: absolute;
+  z-index: 29;
+  display: flex;
+  align-items: center;
+  gap: fp(4px, 6px);
+  max-width: fp(232px, 288px);
+  padding: fp(4px, 7px) fp(8px, 11px);
+  border: 0;
+  border-radius: fp(9px, 13px);
+  background: rgba(0, 0, 0, 0.72);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font: inherit;
+  font-size: var(--fp-font);
+  line-height: 1.4;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color 0.15s ease,
+    box-shadow 0.15s ease;
+
+  &:hover {
+    background: rgba(0, 0, 0, 0.8);
+    box-shadow: inset 0 0 0 1px rgba(247, 186, 42, 0.36);
+  }
+}
+
+.rank-collapsed__icon {
+  flex: none;
+  font-size: fp(16px, 20px);
+  color: #f7ba2a;
+}
+
+.rank-collapsed__gift {
+  flex: none;
+  font-size: var(--fp-font-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #f7ba2a;
+}
+
+.rank-collapsed__avatars {
+  display: flex;
+  align-items: center;
+}
+
+.rank-collapsed__avatar {
+  flex: none;
+  margin-left: fp(-6px, -8px);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.78);
+
+  &:first-child {
+    margin-left: 0;
+  }
+}
+
 .rank-panel {
   position: absolute;
   /* left / top 由 useDanmakuLayer.topLeft 注入，与气泡层同一内缩量；宽度 / 内距 / 字号随 --fp-step 放大 */
@@ -1655,7 +1774,7 @@ onUnmounted(() => {
   padding: fp(7px, 12px) fp(8px, 14px);
   border-radius: fp(9px, 13px);
   /* 实色深底（非磨砂）：理由同 .live-end */
-  background: rgba(0, 0, 0, 0.62);
+  background: rgba(0, 0, 0, 0.72);
   color: #fff;
   font-size: var(--fp-font);
   user-select: none;
@@ -1665,19 +1784,70 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: var(--fp-gap);
-  padding-bottom: fp(5px, 8px);
-  margin-bottom: fp(3px, 6px);
+  width: 100%;
+  padding: 0 0 fp(5px, 8px);
+  margin: 0 0 fp(3px, 6px);
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  font: inherit;
   font-weight: 600;
   color: #f7ba2a;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  text-align: left;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease;
+
+  &:hover {
+    color: #ffd166;
+    border-bottom-color: rgba(247, 186, 42, 0.42);
+  }
+}
+
+.rank-panel__end {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fp-gap);
+  min-width: 0;
+  margin-left: auto;
 }
 
 .rank-panel__gift {
-  margin-left: auto;
   font-size: var(--fp-font-sm);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: #f7ba2a;
+}
+
+.rank-panel__chevron {
+  flex: none;
+  color: rgba(255, 255, 255, 0.68);
+  transition:
+    color 0.15s ease,
+    transform 0.15s ease;
+
+  &.is-open {
+    transform: rotate(180deg);
+  }
+}
+
+.rank-panel__title:hover .rank-panel__chevron {
+  color: #fff;
+}
+
+.rank-collapsed:focus-visible,
+.rank-panel__title:focus-visible,
+.rank-toggle:focus-visible {
+  outline: 2px solid #f7ba2a !important;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rank-collapsed,
+  .rank-panel__chevron {
+    transition: none;
+  }
 }
 
 .rank-panel__row {

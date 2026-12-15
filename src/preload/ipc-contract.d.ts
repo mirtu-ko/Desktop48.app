@@ -410,6 +410,28 @@ export interface PocketServerChannelCustom {
   openType?: string
 }
 
+/** team server 资料 + 频道列表（seine server/detail 的 chatServerInfo 与 channelInfoList） */
+export interface PocketServerDetail {
+  serverId: string
+  serverName?: string
+  serverIcon?: string
+  serverDefaultIcon?: string
+  serverBgWallImg?: string
+  serverOwner?: string
+  serverOwnerName?: string
+  /** 成员数（chatServerInfo.fansNum） */
+  fansNum?: string
+  /** 守护数（chatServerInfo.guardNum） */
+  guardNum?: string
+  guardIcon?: string
+  guardName?: string
+  /** 当前登录用户对该 server 的关注天数（visitorInfo.visitorFollowDays） */
+  visitorFollowDays?: string
+  /** 当前登录用户的连续守护天数（visitorInfo.visitorCardMonthDays） */
+  visitorCardMonthDays?: string
+  channels: PocketServerChannel[]
+}
+
 /** team server 下的频道：channelId + 服务端频道名 + 可用于过滤的元数据 */
 export interface PocketServerChannel {
   channelId: string
@@ -769,6 +791,8 @@ interface StaticIpcInvokeMap {
   pocketGetRoomLastMessages: InvokeSpec<[serverIds: string[]], PocketRoomLastMessage[]>
   /** 拉取 team server 下全部频道的 id 与名称（房间页 tab 显示真实频道名）；未登录/缺参返回空数组，接口失败 reject */
   pocketGetServerChannels: InvokeSpec<[serverId: string], PocketServerChannel[]>
+  /** 拉取 team server 资料与频道列表（房间页 tab 图标 + 右侧频道资料卡）；force=true 跳过缓存，未登录/缺参返回空频道，接口失败 reject */
+  pocketGetServerDetail: InvokeSpec<[serverId: string, force?: boolean], PocketServerDetail>
   /** 拉取房间左列头像（team/server/list 的 serverIcon，按传入 serverId 过滤）；未登录返回空数组 */
   pocketGetRoomServerIcons: InvokeSpec<[serverIds: string[]], PocketRoomServerIcon[]>
   /** 起口袋聊天室弹幕会话并登记订阅；false = 未登录/凭据失效/参数无效 */

@@ -379,9 +379,9 @@ function timeText(): string {
 
 /* 全自绘控制条：不参与旋转，恒定贴在容器底部。深色玻璃胶囊骨架见全局 .player-capsule */
 .mini-controls {
-  /* 进度条轨道 / 滑块：随浮层曲线收放，滑块垂直居中按两者差值算 */
-  --mini-track: #{fp(4px, 6px)};
-  --mini-thumb: #{fp(10px, 12px)};
+  /* 滑块轨道 / 圆点：进度条与音量共用一套尺寸，随浮层曲线收放，圆点垂直居中按两者差值算 */
+  --slider-track: #{fp(5px, 6px)};
+  --slider-thumb: #{fp(12px, 14px)};
   --mini-gutter: #{fp(12px, 18px)};
 
   position: absolute;
@@ -430,8 +430,8 @@ function timeText(): string {
   background: transparent;
 
   &::-webkit-slider-runnable-track {
-    height: var(--mini-track);
-    border-radius: calc(var(--mini-track) / 2);
+    height: var(--slider-track);
+    border-radius: calc(var(--slider-track) / 2);
     background: linear-gradient(
       to right,
       var(--brand-secondary),
@@ -443,20 +443,21 @@ function timeText(): string {
   &::-webkit-slider-thumb {
     -webkit-appearance: none;
     box-sizing: border-box;
-    width: var(--mini-thumb);
-    height: var(--mini-thumb);
-    margin-top: calc((var(--mini-track) - var(--mini-thumb)) / 2);
+    box-sizing: border-box;
+    width: var(--slider-thumb);
+    height: var(--slider-thumb);
+    margin-top: calc((var(--slider-track) - var(--slider-thumb)) / 2);
     border-radius: 50%;
     /* 白心 + 玫粉描边：紫实心会融进深色玻璃 */
     background: #fff;
-    border: 2px solid var(--brand-secondary);
+    border: #{fp(2px, 2.5px)} solid var(--brand-secondary);
     box-shadow: 0 0 8px color-mix(in srgb, var(--brand-secondary) 45%, transparent);
     transition: transform 0.14s ease;
   }
 
   &:hover::-webkit-slider-thumb,
   &:active::-webkit-slider-thumb {
-    transform: scale(1.18);
+    transform: scale(1.15);
   }
 }
 
@@ -582,8 +583,6 @@ function timeText(): string {
    * 填充方向与 thumb 相反 —— rtl 只翻转 thumb 落点，渐变仍从块起点长起，故写 to top
    * （写 to right / to left 会在小声时亮满整条） */
   &__slider {
-    --vol-track: #{fp(5px, 6px)};
-    --vol-thumb: #{fp(14px, 17px)};
     width: 100%;
     height: 100%;
     margin: 0;
@@ -595,7 +594,7 @@ function timeText(): string {
     cursor: pointer;
 
     &::-webkit-slider-runnable-track {
-      width: var(--vol-track);
+      width: var(--slider-track);
       height: 100%;
       border-radius: 999px;
       background: linear-gradient(
@@ -609,19 +608,20 @@ function timeText(): string {
     /* vertical-lr 下 thumb 偏轨道左沿，用 margin-left 拉回居中 */
     &::-webkit-slider-thumb {
       -webkit-appearance: none;
-      width: var(--vol-thumb);
-      height: var(--vol-thumb);
-      margin-left: calc((var(--vol-track) - var(--vol-thumb)) / 2);
+      box-sizing: border-box;
+      width: var(--slider-thumb);
+      height: var(--slider-thumb);
+      margin-left: calc((var(--slider-track) - var(--slider-thumb)) / 2);
       border-radius: 50%;
-      border: fp(2px, 2.5px) solid #fff;
-      background: var(--brand-secondary);
+      background: #fff;
+      border: #{fp(2px, 2.5px)} solid var(--brand-secondary);
       box-shadow: 0 0 8px color-mix(in srgb, var(--brand-secondary) 45%, transparent);
       transition: transform 0.14s ease;
     }
 
     &:hover::-webkit-slider-thumb,
     &:active::-webkit-slider-thumb {
-      transform: scale(1.1);
+      transform: scale(1.15);
     }
   }
 }

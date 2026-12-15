@@ -1,6 +1,6 @@
 import { SEINE_SERVER_DETAIL_URL, SERVER_JUMP_URL, TEAM_STAR_SERVER_MAP_URL } from '@common/pocket-api-urls'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { getRoomChannel, getServerChannels, getStarServerMap, invalidateStarServerMapCache, parseStarServerMap } from '../src/main/pocket48/pocket-room-api'
+import { getRoomChannel, getRoomServerIcons, getServerChannels, getServerDetail, getStarServerMap, invalidateStarServerMapCache, parseStarServerMap } from '../src/main/pocket48/pocket-room-api'
 
 const core = vi.hoisted(() => {
   const state: { reset?: () => void } = {}
@@ -217,6 +217,83 @@ describe('getServerChannels 频道元数据', () => {
       { channelId: 'd', channelName: '非数字类型' },
     ])
   })
+
+  it('getServerDetail 解析 chatServerInfo 与频道 ownerId，并兼容只有频道列表的旧回包', async () => {
+    core.postPocket.mockResolvedValue({
+      status: 200,
+      success: true,
+      content: {
+        chatServerInfo: {
+          serverId: 1213763,
+          serverName: ' Team SII ',
+          serverIcon: '/server-icon.png',
+          serverDefaultIcon: '/default.png',
+          serverBgWallImg: '/bg.jpg',
+          serverOwner: 63,
+          serverOwnerName: ' 袋王 ',
+          fansNum: 9867,
+          guardNum: 4,
+          guardIcon: '/guard.png',
+          guardName: '守护',
+        },
+        visitorInfo: {
+          visitorFollowDays: 61,
+          visitorCardMonthDays: 0,
+        },
+        channelInfoList: [
+          { channelId: 101, channelName: '主频道', type: 1, ownerId: 10001 },
+          { channelId: '102', channelName: '系统频道', type: 0, ownerId: 0 },
+        ],
+      },
+    })
+
+    await expect(getServerDetail('s1')).resolves.toEqual({
+      serverId: '1213763',
+      serverName: 'Team SII',
+      serverIcon: '/server-icon.png',
+      serverDefaultIcon: '/default.png',
+      serverBgWallImg: '/bg.jpg',
+      serverOwner: '63',
+      serverOwnerName: '袋王',
+      fansNum: '9867',
+      guardNum: '4',
+      guardIcon: '/guard.png',
+      guardName: '守护',
+      visitorFollowDays: '61',
+      visitorCardMonthDays: '0',
+      channels: [
+        { channelId: '101', channelName: '主频道', type: 1, ownerId: 10001 },
+        { channelId: '102', channelName: '系统频道', type: 0 },
+      ],
+    })
+    await expect(getServerChannels('s1')).resolves.toHaveLength(2)
+    expect(core.postPocket).toHaveBeenCalledTimes(1)
+  })
+
+  it('getServerDetail 未登录或空 serverId 不发请求', async () => {
+    core.getToken.mockReturnValue('')
+    await expect(getServerDetail('s1')).resolves.toEqual({ serverId: 's1', channels: [] })
+    core.getToken.mockReturnValue('test-token')
+    await expect(getServerDetail('')).resolves.toEqual({ serverId: '', channels: [] })
+    expect(core.postPocket).not.toHaveBeenCalled()
+  })
+
+  it('getServerDetail 并发调用共用一次在途请求', async () => {
+    let release!: (value: unknown) => void
+    core.postPocket.mockImplementationOnce(() => new Promise((resolve) => {
+      release = resolve
+    }))
+
+    const first = getServerDetail('s9')
+    const second = getServerDetail('s9')
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+    release({ status: 200, success: true, content: { chatServerInfo: { serverName: '团队' }, channelInfoList: [] } })
+
+    const [a, b] = await Promise.all([first, second])
+    expect(a.serverName).toBe('团队')
+    expect(b).toEqual(a)
+    expect(core.postPocket).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('getRoomChannel 并发合并', () => {
@@ -249,6 +326,64 @@ describe('getRoomChannel 并发合并', () => {
     await expect(getRoomChannel(10001)).rejects.toThrow('server/jump 失败')
     core.postPocket.mockResolvedValueOnce({ status: 200, success: true, content: { serverId: 777, channelId: 666 } })
     await expect(getRoomChannel(10001)).resolves.toEqual({ serverId: '777', channelId: '666' })
+    expect(core.postPocket).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('serverIcon 两来源合并', () => {
+  beforeEach(() => {
+    core.state.reset?.()
+    core.getToken.mockReset()
+    core.postPocket.mockReset()
+    core.throwAuthExpired.mockClear()
+    core.getToken.mockReturnValue('test-token')
+  })
+
+  it('server/detail 带回的 serverIcon 直接供给房间图标，不再请求 tab/server 列表', async () => {
+    core.postPocket.mockResolvedValueOnce({
+      status: 200,
+      success: true,
+      content: {
+        chatServerInfo: { serverId: 's-icon', serverIcon: '/detail-icon.jpg' },
+        channelInfoList: [],
+      },
+    })
+
+    await expect(getServerDetail('s-icon')).resolves.toMatchObject({ serverIcon: '/detail-icon.jpg' })
+    core.postPocket.mockClear()
+
+    await expect(getRoomServerIcons(['s-icon'])).resolves.toEqual([
+      { serverId: 's-icon', avatar: '/detail-icon.jpg' },
+    ])
+    expect(core.postPocket).not.toHaveBeenCalled()
+  })
+
+  it('只有 serverDefaultIcon 时同样合并，缺失详情的 server 仍走 tab 兜底', async () => {
+    core.postPocket
+      .mockResolvedValueOnce({
+        status: 200,
+        success: true,
+        content: {
+          chatServerInfo: { serverId: 's-default', serverDefaultIcon: '/default-icon.jpg' },
+          channelInfoList: [],
+        },
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        success: true,
+        content: { serverTabList: [{ tabId: 1 }] },
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        success: true,
+        content: { serverApiList: [{ serverId: 's-other', serverIcon: '/other.jpg' }] },
+      })
+
+    await getServerDetail('s-default')
+    await expect(getRoomServerIcons(['s-default', 's-other'])).resolves.toEqual(expect.arrayContaining([
+      { serverId: 's-default', avatar: '/default-icon.jpg' },
+      { serverId: 's-other', avatar: '/other.jpg' },
+    ]))
     expect(core.postPocket).toHaveBeenCalledTimes(3)
   })
 })

@@ -312,6 +312,8 @@ async function downloadAll() {
 
 <style scoped lang="scss">
 .album-card {
+  /* 相册图片变多时由整个右侧栏滚动，不能反向压缩上方资料卡 */
+  flex: none;
   padding: 14px;
   border-radius: var(--radius-card);
   background: var(--el-fill-color-blank);

@@ -11,6 +11,7 @@ import { pocketAccountKey } from '@common/pocket-accounts'
 import { ArrowRight, Calendar, ChatDotRound, Check, Delete, DocumentCopy, Lock, Microphone, Picture, Refresh, StarFilled, VideoCamera } from '@element-plus/icons-vue'
 import FanpaiComposer from '@renderer/components/rooms/FanpaiComposer.vue'
 import RoomAlbum from '@renderer/components/rooms/RoomAlbum.vue'
+import RoomChannelCard from '@renderer/components/rooms/RoomChannelCard.vue'
 import RoomComposer from '@renderer/components/rooms/RoomComposer.vue'
 import RoomDateDialog from '@renderer/components/rooms/RoomDateDialog.vue'
 import RoomEssenceDialog from '@renderer/components/rooms/RoomEssenceDialog.vue'
@@ -80,6 +81,10 @@ const {
   smallChannel,
   roomChannelName,
   smallChannelName,
+  roomChannelIcon,
+  smallChannelIcon,
+  selectedServerMeta,
+  channelMetaLoading,
   smallRequiresAnswer,
   smallLocked,
   smallQuestion,
@@ -570,24 +575,51 @@ async function onViewModeChange(mode: 'room' | 'small') {
  * 频道页签（大房间 + 已发现的小房间）：名称取服务端频道名（见 use-pocket-rooms 的 ensureChannelNames），未取到退回通用名；
  * 未读按频道分计，落在各自页签上。小房间未发现时也渲染整条页签栏（只剩大房间一个页签），保持头部结构稳定。
  */
-const roomTabs = computed<Array<{ mode: 'room' | 'small', name: string, unread: number, locked: boolean }>>(() => {
+const roomTabs = computed<Array<{ mode: 'room' | 'small', name: string, icon: string, unread: number, locked: boolean }>>(() => {
   const userId = selectedRoom.value?.userId
   if (userId === undefined)
     return []
   const unread = unreadChannelOf(userId)
-  const tabs: Array<{ mode: 'room' | 'small', name: string, unread: number, locked: boolean }> = [
-    { mode: 'room', name: roomChannelName.value || '房间', unread: unread.big, locked: false },
+  const tabs: Array<{ mode: 'room' | 'small', name: string, icon: string, unread: number, locked: boolean }> = [
+    { mode: 'room', name: roomChannelName.value || '房间', icon: roomChannelIcon.value, unread: unread.big, locked: false },
   ]
   if (smallChannel.value) {
     tabs.push({
       mode: 'small',
       name: smallChannelName.value || '小房间',
+      icon: smallChannelIcon.value,
       unread: unread.small,
       // 与当前视图无关：只要该频道被暗号拦着且本会话未解锁，锁就一直挂在页签上
       locked: smallRequiresAnswer.value,
     })
   }
   return tabs
+})
+
+/** 记录加载失败的页签图标 URL；图标换了地址会自动重试 */
+const failedTabIcons = ref<Set<string>>(new Set())
+function tabIconUrl(tab: { icon: string }): string {
+  if (!tab.icon || failedTabIcons.value.has(tab.icon))
+    return ''
+  return pocketAvatarUrl(tab.icon)
+}
+function markTabIconFailed(tab: { icon: string }): void {
+  if (!tab.icon)
+    return
+  const next = new Set(failedTabIcons.value)
+  next.add(tab.icon)
+  failedTabIcons.value = next
+}
+
+/** 头部副标题：直播中优先显示直播标题，否则显示 server · 当前频道，信息未到时退回通用文案 */
+const roomHeadSubtitle = computed(() => {
+  if (selectedRoom.value?.live?.title)
+    return selectedRoom.value.live.title
+  const serverName = selectedServerMeta.value?.serverName || ''
+  const channelName = viewMode.value === 'small' ? smallChannelName.value : roomChannelName.value
+  if (serverName && channelName)
+    return `${serverName} · ${channelName}`
+  return serverName || channelName || '房间留言'
 })
 
 /** 不可作答门禁的说明：原文已转述，这里只说「本地无从解锁、条件满足后自动放行」 */
@@ -2137,7 +2169,7 @@ watch([chatStatus, chatStatusText], () => {
                 <span v-if="selectedRoom.live" class="main-live-tag">直播中</span>
               </div>
               <p class="chat-shell__main-sub ellipsis">
-                {{ selectedRoom.live?.title || '房间留言' }}
+                {{ roomHeadSubtitle }}
               </p>
             </div>
 
@@ -2159,6 +2191,17 @@ watch([chatStatus, chatStatusText], () => {
                 :title="tab.locked ? `「${tab.name}」需要暗号，点击后输入` : `切换到「${tab.name}」`"
                 @click="onViewModeChange(tab.mode)"
               >
+                <img
+                  v-if="tabIconUrl(tab)"
+                  class="room-tab-icon"
+                  :src="tabIconUrl(tab)"
+                  alt=""
+                  referrerpolicy="no-referrer"
+                  @error="markTabIconFailed(tab)"
+                >
+                <el-icon v-else class="room-tab-icon-fallback" :size="13">
+                  <ChatDotRound />
+                </el-icon>
                 <el-icon v-if="tab.locked" :size="12" class="room-tab-lock">
                   <Lock />
                 </el-icon>
@@ -2676,6 +2719,11 @@ watch([chatStatus, chatStatusText], () => {
             </section>
 
             <aside class="rooms-aside detail-scroll">
+              <RoomChannelCard
+                v-if="selectedServerMeta || channelMetaLoading"
+                :server="selectedServerMeta"
+                :loading="channelMetaLoading && !selectedServerMeta"
+              />
               <RoomProfileCard
                 :user-id="selectedRoom.userId"
                 :nickname="selectedRoom.nickname"
@@ -2907,7 +2955,7 @@ watch([chatStatus, chatStatusText], () => {
       @close="closeMenu"
     />
 
-    <!-- 成员详情抽屉：点右侧资料卡头像 / 昵称或「查看完整资料」打开，与直播 / 回放页共用同一组件 -->
+    <!-- 成员详情抽屉：点右侧资料卡头像 / 昵称打开，与直播 / 回放页共用同一组件 -->
     <MemberDetailCard
       :member="selectedMember"
       :blocked="detailBlocked"
@@ -3342,6 +3390,28 @@ watch([chatStatus, chatStatusText], () => {
   .unread-badge {
     flex: none;
   }
+}
+
+.room-tab-icon,
+.room-tab-icon-fallback {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+}
+
+.room-tab-icon {
+  object-fit: cover;
+}
+
+.room-tab-icon-fallback {
+  color: var(--color-rooms);
+  opacity: 0.8;
+}
+
+.room-tab.is-active .room-tab-icon-fallback {
+  color: inherit;
+  opacity: 0.92;
 }
 
 /* 锁：这是「进去要暗号」的状态信息，非选中态用暖色提示；选中态跟白字站稳对比 */
