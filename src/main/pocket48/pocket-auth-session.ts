@@ -481,7 +481,19 @@ export async function verifyLogin(): Promise<PocketVerifyResult> {
   const token = getToken()
   if (!token)
     return { ...empty, message: '未登录口袋48账号' }
-  const envelope = await postPocket<Record<string, unknown>>(TOKEN_CHECK_URL, { from: 'appstart' }, token)
+  const generation = credentials.sessionGeneration()
+  let envelope: Awaited<ReturnType<typeof postPocket<Record<string, unknown>>>>
+  try {
+    envelope = await postPocket<Record<string, unknown>>(TOKEN_CHECK_URL, { from: 'appstart' }, token)
+  }
+  catch (error) {
+    // 与钱包段保持同一表现：切换期间在途校验被判会话已变，返回无效结果而不是把异常抛给渲染层
+    if (error instanceof Error && error.message.includes('登录状态已变更'))
+      return { ...empty, message: '登录状态已变更，请重试' }
+    throw error
+  }
+  if (credentials.sessionGeneration() !== generation || getToken() !== token)
+    return { ...empty, message: '登录状态已变更，请重试' }
   if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status)) {
     expireStoredAuth()
     return { ...empty, message: '登录已过期，请重新登录' }
@@ -506,7 +518,7 @@ export async function verifyLogin(): Promise<PocketVerifyResult> {
   }))
   const social = pickSocialStats(user)
   const support = pickNonNegativeNumber(user, 'support')
-  refreshStoredProfile(info)
+  refreshStoredProfile(info, generation)
   let moneyOk = false
   let money: ReturnType<typeof pickMoney> = { moneyPay: 0, moneyFree: 0, moneyTotal: 0 }
   try {
@@ -519,6 +531,9 @@ export async function verifyLogin(): Promise<PocketVerifyResult> {
   catch {
     // 钱包失败只影响余额展示与 moneyOk，不动登录态
   }
+  // 钱包请求期间若已切换账号，不能再把旧账号的验证结果返回给新会话
+  if (credentials.sessionGeneration() !== generation || getToken() !== token)
+    return { ...empty, message: '登录状态已变更，请重试' }
   return {
     valid: true,
     nickname: info.nickname,
@@ -555,7 +570,9 @@ export async function checkIn(): Promise<PocketCheckInResult> {
   }
 }
 
-/** 验证通过后回写服务端最新资料（token 不动；无变化不写盘） */
-function refreshStoredProfile(info: PocketUserInfo): void {
+/** 验证通过后回写服务端最新资料（token 不动；无变化不写盘）；账号已切换则丢弃回写 */
+function refreshStoredProfile(info: PocketUserInfo, generation: number): void {
+  if (credentials.sessionGeneration() !== generation)
+    return
   credentials.update({ nickname: info.nickname, avatar: info.avatar, userId: info.userId })
 }

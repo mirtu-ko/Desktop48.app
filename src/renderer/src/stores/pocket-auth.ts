@@ -1,3 +1,4 @@
+import type { PocketAccountEntry } from '@common/pocket-accounts'
 import type { PocketAuthState, PocketCheckInResult, PocketVerifyResult } from '@preload/ipc-contract'
 /**
  * 口袋48登录态共享实现（模块级单例，同 stores/member-flags.ts）。状态镜像自主进程 pocket48-auth.json：
@@ -11,6 +12,7 @@ import { ref } from 'vue'
 export { pocketAccountKey }
 
 const LOGGED_OUT: PocketAuthState = {
+  accountId: '',
   loggedIn: false,
   nickname: '',
   avatar: '',
@@ -25,12 +27,39 @@ export const pocketAuthState = ref<PocketAuthState>({ ...LOGGED_OUT })
 
 /** 是否已拉取过一次（避免未初始化时直播页误判未登录） */
 let initialized = false
+/** 已保存账号列表是否已从主进程拉取过（独立于登录态初始化） */
+let accountsInitialized = false
 let authRevision = 0
+
+/** 本地已保存的账号列表（多账号切换用） */
+export const pocketAccounts = ref<PocketAccountEntry[]>([])
 
 // 切换与凭证失效时同步各窗口
 if (typeof window !== 'undefined') {
   window.mainAPI.pocketAuthExpired?.(() => applyAuthState({ ...LOGGED_OUT }))
   window.mainAPI.pocketAuthChanged?.(applyAuthState)
+  window.mainAPI.pocketAccountsChanged?.((accounts) => {
+    pocketAccounts.value = accounts
+  })
+}
+
+function hasAccountListIpc(): boolean {
+  return typeof window !== 'undefined'
+    && typeof window.mainAPI?.pocketListAccounts === 'function'
+}
+
+/** 拉取本地已保存账号列表 */
+export async function refreshPocketAccounts(): Promise<PocketAccountEntry[]> {
+  accountsInitialized = true
+  if (!hasAccountListIpc())
+    return pocketAccounts.value
+  try {
+    pocketAccounts.value = await window.mainAPI.pocketListAccounts()
+  }
+  catch (error) {
+    console.error('[pocket-auth] 读取已保存账号列表失败:', error)
+  }
+  return pocketAccounts.value
 }
 
 /**
@@ -64,6 +93,8 @@ export async function refreshPocketAuthState(): Promise<PocketAuthState> {
 export function ensurePocketAuthState(): PocketAuthState {
   if (!initialized)
     void refreshPocketAuthState()
+  if (!accountsInitialized)
+    void refreshPocketAccounts()
   return pocketAuthState.value
 }
 
@@ -105,15 +136,42 @@ export async function loginByPastedToken(
   return state
 }
 
-/** 退出登录：主进程删凭证文件，本地状态复位 */
+/** 退出登录：只移除当前激活账号，其它已保存账号保留 */
 export async function logoutPocket(): Promise<void> {
   await window.mainAPI.pocketLogout()
   applyAuthState({ ...LOGGED_OUT })
+  await refreshPocketAccounts()
 }
 
-export async function switchPocketAccount(userId: string): Promise<PocketAuthState> {
+/** 切换到指定已保存账号（多账号切换） */
+export async function switchPocketAccount(accountId: string): Promise<PocketAuthState> {
+  const state = await window.mainAPI.pocketSwitchAccount(accountId)
+  applyAuthState(state)
+  await refreshPocketAccounts()
+  return state
+}
+
+/** 切换为游客身份：当前账号保留在列表中，但不再处于登录态 */
+export async function switchToGuest(): Promise<PocketAuthState> {
+  const state = await window.mainAPI.pocketSwitchToGuest()
+  applyAuthState(state)
+  await refreshPocketAccounts()
+  return state
+}
+
+/** 切换当前账号绑定的主号 / 小号（大小号切换，不产生新账号条目） */
+export async function switchPocketLinkedAccount(userId: string): Promise<PocketAuthState> {
   const state = await window.mainAPI.pocketSwitchLinkedAccount(userId)
   applyAuthState(state)
+  await refreshPocketAccounts()
+  return state
+}
+
+/** 移除已保存账号；移除当前激活账号等同退出 */
+export async function removePocketAccount(accountId: string): Promise<PocketAuthState> {
+  const state = await window.mainAPI.pocketRemoveAccount(accountId)
+  applyAuthState(state)
+  await refreshPocketAccounts()
   return state
 }
 

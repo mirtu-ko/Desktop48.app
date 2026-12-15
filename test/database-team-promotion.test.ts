@@ -1,15 +1,15 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { Database } from '../src/main/database'
+import { createTempDir } from './helpers/temp-dir'
 
 /**
  * 预备生的本地升格：归属由主进程给出，数据库只回该账号的升格内容；
  * 写入按 ownerId + userId 覆盖，取消只删当前账号的记录，落盘在 user-flags.json。
  */
 function tempDatabaseFile(): string {
-  return join(mkdtempSync(join(tmpdir(), 'desktop48-db-promotion-')), 'database.json')
+  return join(createTempDir('desktop48-db-promotion-'), 'database.json')
 }
 
 function flagsFileOf(dbPath: string): string {

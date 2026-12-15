@@ -1,11 +1,11 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { Database } from '../src/main/database'
+import { createTempDir } from './helpers/temp-dir'
 
 function tempDatabaseFile(): string {
-  return join(mkdtempSync(join(tmpdir(), 'desktop48-db-')), 'database.json')
+  return join(createTempDir('desktop48-db-'), 'database.json')
 }
 
 function readRaw(dbPath: string): Record<string, unknown> {

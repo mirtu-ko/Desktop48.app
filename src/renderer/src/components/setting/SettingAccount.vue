@@ -2,9 +2,9 @@
 import type { usePocketAccount } from '@renderer/composables/use-pocket-account'
 import type { InputInstance } from 'element-plus'
 import { POCKET_CLIENT_LABEL } from '@common/pocket-client-profile'
-import { Lock, User, WarningFilled } from '@element-plus/icons-vue'
+import { CircleCheckFilled, Loading, Lock, Switch, User, WarningFilled } from '@element-plus/icons-vue'
 import DetailDialog from '@renderer/components/ui/DetailDialog.vue'
-import { pocketAuthState } from '@renderer/stores/pocket-auth'
+import { pocketAccounts, pocketAuthState } from '@renderer/stores/pocket-auth'
 import Tools from '@renderer/utils/tools'
 import { ElMessage } from 'element-plus'
 import { computed, onBeforeUnmount, ref } from 'vue'
@@ -36,13 +36,25 @@ const clientLabel = POCKET_CLIENT_LABEL
 const {
   avatarUrl,
   rowTitle,
-  accountDialogVisible,
-  linkedAccounts,
+  accountsDialogVisible,
+  accounts,
   loadingAccounts,
-  accountListError,
-  switchingUserId,
-  openAccountDialog,
+  accountsError,
+  switchingAccountId,
+  removingAccountId,
+  switchingToGuest,
+  accountBusy,
+  openAccountsDialog,
   loadAccounts,
+  switchAccount,
+  removeAccount,
+  enterGuest,
+  addAccount,
+  linkedAccounts,
+  loadingLinked,
+  linkedError,
+  switchingUserId,
+  loadLinkedAccounts,
   selectLinkedAccount,
   loginDialogVisible,
   loginTab,
@@ -72,6 +84,8 @@ const {
   verifyLogin,
   reloginFromVerify,
 } = props.account
+
+const accountSwitching = accountBusy
 
 /** 发言闸门的短标签（长文案走 speak.message） */
 const SPEAK_LABELS: Record<string, string> = {
@@ -223,7 +237,7 @@ onBeforeUnmount(resetPasswordTabClicks)
           >
             签到
           </el-button>
-          <el-button @click="openAccountDialog">
+          <el-button @click="openAccountsDialog">
             切换账号
           </el-button>
           <el-button
@@ -234,67 +248,197 @@ onBeforeUnmount(resetPasswordTabClicks)
             退出登录
           </el-button>
         </template>
-        <el-button
-          v-else
-          type="primary"
-          @click="openLoginDialog"
-        >
-          登录
-        </el-button>
+        <template v-else>
+          <el-button
+            v-if="pocketAccounts.length"
+            @click="openAccountsDialog"
+          >
+            切换已有账号
+          </el-button>
+          <el-button
+            type="primary"
+            @click="openLoginDialog"
+          >
+            登录
+          </el-button>
+        </template>
       </div>
     </div>
   </section>
 
   <DetailDialog
-    v-model="accountDialogVisible"
-    title="切换口袋48账号"
+    v-model="accountsDialogVisible"
+    title="切换口袋账号"
     width="narrow"
-    :busy="!!switchingUserId"
+    :busy="accountSwitching"
   >
     <template #header>
-      <span class="detail-pane-title">切换口袋48账号</span>
-      <span v-if="linkedAccounts.accounts.length" class="detail-pane-sub">
-        {{ linkedAccounts.accounts.length }} 个已绑定
+      <span
+        class="icon-tile"
+        :style="{ '--tile-color': 'var(--brand-primary)' }"
+      >
+        <el-icon :size="16"><Switch /></el-icon>
+      </span>
+      <span class="detail-pane-title">切换口袋账号</span>
+      <span v-if="accounts.length" class="detail-pane-sub">
+        {{ accounts.length }} 个已保存
       </span>
     </template>
 
-    <p v-if="loadingAccounts" class="detail-dialog-state" role="status">
-      正在读取账号…
-    </p>
-    <div v-else-if="accountListError" class="detail-dialog-state is-error" role="alert">
-      <span>{{ accountListError }}</span>
-      <el-button size="small" @click="loadAccounts">
+    <div v-if="loadingAccounts" class="account-inline-state" role="status">
+      <el-icon class="is-loading">
+        <Loading />
+      </el-icon>
+      <span>正在读取账号…</span>
+    </div>
+    <div v-else-if="accountsError" class="account-inline-state is-error" role="alert">
+      <span>{{ accountsError }}</span>
+      <el-button link type="primary" @click="loadAccounts">
         重试
       </el-button>
     </div>
     <template v-else>
-      <ul v-if="linkedAccounts.accounts.length" class="account-switch-list">
-        <li v-for="item in linkedAccounts.accounts" :key="item.userId" class="account-switch-row">
-          <el-avatar :size="34" :src="Tools.sourceUrl(item.avatar) || undefined">
-            <el-icon><User /></el-icon>
-          </el-avatar>
-          <div class="account-switch-profile">
-            <strong>{{ item.nickname || `口袋用户 ${item.userId}` }}</strong>
-            <span>{{ item.isPrimary ? '主号' : '小号' }}</span>
+      <ul class="account-switch-list">
+        <li
+          class="account-switch-row is-guest"
+          :class="{ 'is-active': !auth.loggedIn }"
+        >
+          <div class="account-row-line">
+            <button
+              type="button"
+              class="account-row-main"
+              :disabled="!auth.loggedIn || accountSwitching"
+              :aria-current="!auth.loggedIn ? 'true' : undefined"
+              @click="enterGuest()"
+            >
+              <el-avatar :size="34">
+                <el-icon><User /></el-icon>
+              </el-avatar>
+              <span class="account-switch-profile">
+                <strong>游客模式</strong>
+                <span>不登录账号，仅浏览公开内容</span>
+              </span>
+              <span v-if="!auth.loggedIn" class="account-row-current">
+                <el-icon><CircleCheckFilled /></el-icon>当前
+              </span>
+              <span v-else class="account-row-action">
+                {{ switchingToGuest ? '正在切换…' : '切换' }}
+              </span>
+            </button>
           </div>
-          <el-tag v-if="item.userId === linkedAccounts.activeUserId" type="success" size="small">
-            当前账号
-          </el-tag>
-          <el-button
-            v-else
-            size="small"
-            :loading="switchingUserId === item.userId"
-            :disabled="!!switchingUserId"
-            :aria-label="`切换到 ${item.nickname || item.userId}`"
-            @click="selectLinkedAccount(item.userId)"
+        </li>
+
+        <li
+          v-for="item in accounts"
+          :key="item.id"
+          class="account-switch-row"
+          :class="{ 'is-active': item.active }"
+        >
+          <div class="account-row-line">
+            <button
+              type="button"
+              class="account-row-main"
+              :disabled="item.active || accountSwitching"
+              :aria-current="item.active ? 'true' : undefined"
+              :aria-label="item.expired ? `重新登录 ${item.nickname || item.userId}` : `切换到 ${item.nickname || item.userId}`"
+              @click="item.expired ? addAccount() : switchAccount(item.id)"
+            >
+              <el-avatar :size="34" :src="Tools.sourceUrl(item.avatar) || undefined">
+                <el-icon><User /></el-icon>
+              </el-avatar>
+              <span class="account-switch-profile">
+                <strong>{{ item.nickname || `口袋用户 ${item.userId}` }}</strong>
+                <span class="account-switch-meta">
+                  {{ item.mobileMasked || `UID ${item.userId}` }}
+                </span>
+              </span>
+              <span v-if="item.active" class="account-row-current">
+                <el-icon><CircleCheckFilled /></el-icon>当前
+              </span>
+              <span v-else-if="item.expired" class="account-row-action is-warn">
+                重新登录
+              </span>
+              <span v-else class="account-row-action">
+                {{ switchingAccountId === item.id ? '正在切换…' : '切换' }}
+              </span>
+            </button>
+            <el-button
+              class="account-row-remove"
+              link
+              :loading="removingAccountId === item.id"
+              :disabled="accountSwitching"
+              :aria-label="item.active ? `退出 ${item.nickname || item.userId}` : `移除 ${item.nickname || item.userId}`"
+              @click="removeAccount(item.id)"
+            >
+              {{ item.active ? '退出' : '移除' }}
+            </el-button>
+          </div>
+
+          <div
+            v-if="item.active && auth.loggedIn && (loadingLinked || !!linkedError || linkedAccounts.accounts.length > 1)"
+            class="account-linked-panel"
           >
-            切换
-          </el-button>
+            <div v-if="loadingLinked" class="account-linked-status" role="status">
+              <el-icon class="is-loading">
+                <Loading />
+              </el-icon>
+              <span>正在读取同账号大/小号…</span>
+            </div>
+            <div v-else-if="linkedError" class="account-linked-status is-error" role="alert">
+              <span>{{ linkedError }}</span>
+              <el-button link type="primary" @click="loadLinkedAccounts">
+                重试
+              </el-button>
+            </div>
+            <template v-else-if="linkedAccounts.accounts.length > 1">
+              <ul class="account-linked-list">
+                <li
+                  v-for="linked in linkedAccounts.accounts"
+                  :key="linked.userId"
+                  class="account-linked-item"
+                >
+                  <button
+                    type="button"
+                    class="account-linked-row"
+                    :class="{ 'is-current': linked.userId === linkedAccounts.activeUserId }"
+                    :disabled="linked.userId === linkedAccounts.activeUserId || accountSwitching"
+                    :aria-current="linked.userId === linkedAccounts.activeUserId ? 'true' : undefined"
+                    :aria-label="`切换到${linked.isPrimary ? '主号' : '小号'} ${linked.nickname || linked.userId}`"
+                    @click="selectLinkedAccount(linked.userId)"
+                  >
+                    <el-avatar :size="22" :src="Tools.sourceUrl(linked.avatar) || undefined">
+                      <el-icon><User /></el-icon>
+                    </el-avatar>
+                    <span class="account-linked-profile">
+                      <strong>{{ linked.nickname || `口袋用户 ${linked.userId}` }}</strong>
+                      <span>{{ linked.isPrimary ? '主号' : '小号' }}</span>
+                    </span>
+                    <el-icon v-if="linked.userId === linkedAccounts.activeUserId" class="account-linked-check">
+                      <CircleCheckFilled />
+                    </el-icon>
+                    <span v-else class="account-linked-go">
+                      {{ switchingUserId === linked.userId ? '…' : '切换' }}
+                    </span>
+                  </button>
+                </li>
+              </ul>
+            </template>
+          </div>
         </li>
       </ul>
-      <p v-if="linkedAccounts.accounts.length < 2" class="detail-dialog-note">
-        当前没有可切换的已绑定账号。
+      <p v-if="!accounts.length" class="account-empty">
+        还没有保存的账号，登录后会出现在这里。
       </p>
+    </template>
+
+    <template #actions>
+      <el-button
+        type="primary"
+        :disabled="accountSwitching"
+        @click="addAccount"
+      >
+        添加账号
+      </el-button>
     </template>
   </DetailDialog>
 
@@ -636,36 +780,271 @@ onBeforeUnmount(resetPasswordTabClicks)
 <style scoped lang="scss">
 .account-switch-list {
   margin: 0;
-  padding: 0;
+  padding: 4px;
   list-style: none;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: var(--radius-md);
+  background: var(--el-bg-color);
 }
 
 .account-switch-row {
   display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-sm);
+  transition: background-color 0.15s ease;
+
+  & + & {
+    border-top: 1px solid var(--el-border-color-extra-light);
+  }
+
+  &:not(.is-active):hover {
+    background: var(--el-fill-color-light);
+  }
+
+  &.is-active {
+    background: color-mix(in srgb, var(--brand-primary) 7%, transparent);
+  }
+}
+
+.account-row-line {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.account-row-main {
+  display: flex;
+  flex: 1;
   align-items: center;
   gap: 12px;
-  min-height: 62px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
+  min-width: 0;
+  padding: 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 
-  &:last-child {
-    border-bottom: 0;
+  &:focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: -2px;
+  }
+
+  &:disabled {
+    cursor: default;
   }
 }
 
 .account-switch-profile {
   display: grid;
-  gap: 3px;
   flex: 1;
+  gap: 3px;
   min-width: 0;
 
   strong {
     overflow-wrap: anywhere;
   }
 
-  span {
+  > span {
     font-size: 12px;
     color: var(--el-text-color-secondary);
   }
+}
+
+.account-switch-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.account-row-current {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  padding-right: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--brand-primary);
+
+  .el-icon {
+    font-size: 15px;
+  }
+}
+
+.account-row-action {
+  flex-shrink: 0;
+  padding-right: 4px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+
+  &.is-warn {
+    color: var(--el-color-warning);
+  }
+}
+
+.account-switch-row:not(.is-active):hover .account-row-action:not(.is-warn) {
+  color: var(--brand-primary);
+}
+
+.account-row-remove {
+  flex-shrink: 0;
+  margin-right: 4px;
+  color: var(--el-text-color-secondary);
+
+  &:hover {
+    color: var(--el-color-danger);
+  }
+}
+
+/* 当前账号下方挂接的同账号大/小号：横排胶囊，左侧细引导线明确从属关系 */
+.account-linked-panel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 10px 10px 16px;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid color-mix(in srgb, var(--brand-primary) 22%, transparent);
+}
+
+.account-linked-list {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.account-linked-item {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.account-linked-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 7px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: var(--radius-sm);
+  background: var(--el-bg-color);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+
+  &:not(.is-current):hover {
+    border-color: color-mix(in srgb, var(--brand-primary) 32%, var(--el-border-color-lighter));
+    background: color-mix(in srgb, var(--brand-primary) 4%, var(--el-bg-color));
+
+    .account-linked-go {
+      color: var(--brand-primary);
+    }
+  }
+
+  &.is-current {
+    border-color: color-mix(in srgb, var(--brand-primary) 28%, var(--el-border-color-lighter));
+    background: color-mix(in srgb, var(--brand-primary) 7%, var(--el-bg-color));
+    cursor: default;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: -2px;
+  }
+
+  &:disabled {
+    cursor: default;
+  }
+
+  .el-avatar {
+    flex-shrink: 0;
+  }
+}
+
+.account-linked-profile {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+
+  strong {
+    overflow: hidden;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.35;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  > span {
+    font-size: 10px;
+    line-height: 1.3;
+    color: var(--el-text-color-secondary);
+  }
+}
+
+.account-linked-check {
+  flex-shrink: 0;
+  font-size: 15px;
+  color: var(--brand-primary);
+}
+
+.account-linked-go {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
+  transition: color 0.15s ease;
+}
+
+.account-linked-status {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+
+  &.is-error {
+    justify-content: space-between;
+    color: var(--el-color-danger);
+  }
+}
+
+.account-inline-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 10px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+
+  &.is-error {
+    justify-content: space-between;
+    color: var(--el-color-danger);
+  }
+}
+
+.account-empty {
+  margin: 10px 2px 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--el-text-color-secondary);
 }
 
 /* 品牌渐变主按钮已全局统一，见 app.scss */

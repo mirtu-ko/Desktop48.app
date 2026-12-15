@@ -1,7 +1,7 @@
 import type { LiveDetailView } from '@renderer/services/live-detail'
 import type { Ref } from 'vue'
 import { loadLiveDetail } from '@renderer/services/live-detail'
-import { ensurePocketAuthState, pocketAuthState } from '@renderer/stores/pocket-auth'
+import { ensurePocketAuthState, pocketAccountKey, pocketAuthState } from '@renderer/stores/pocket-auth'
 import { debugLog } from '@renderer/utils/debug'
 import {
   buildPlaybackUrl,
@@ -132,9 +132,13 @@ export function useLiveSession(options: {
     }
   }
 
-  // 登录态晚于直播打开（浮窗冷启动 + 异步读凭证）时，登录一到手立即补拉
-  watch(() => pocketAuthState.value.loggedIn, (loggedIn) => {
-    if (loggedIn)
+  // 登录态 / 账号晚于直播打开（浮窗冷启动 + 异步读凭证）或中途切换时，按当前身份重取聊天室 ID
+  watch(() => pocketAccountKey(pocketAuthState.value), (account, previousAccount) => {
+    if (account === previousAccount)
+      return
+    // 新身份的聊天室 ID 尚未确认前，不沿用上一个账号的会话锚点
+    chatroomId.value = ''
+    if (pocketAuthState.value.loggedIn)
       void refreshChatroomId()
   })
 

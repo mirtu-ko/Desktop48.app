@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { Database } from '../src/main/database'
 import { SafeJSONFileSync } from '../src/main/safe-json-file-sync'
+import { createTempDir } from './helpers/temp-dir'
 
 /**
  * 落盘防抖与冷热拆表（database.ts）：
@@ -11,7 +11,7 @@ import { SafeJSONFileSync } from '../src/main/safe-json-file-sync'
  * - 改动先进内存（读立刻可见），300 ms 内合并成一次写盘；退出流程调 flush() 强制落盘。
  */
 function tempDatabaseFile(): string {
-  return join(mkdtempSync(join(tmpdir(), 'desktop48-db-debounce-')), 'database.json')
+  return join(createTempDir('desktop48-db-debounce-'), 'database.json')
 }
 
 function flagsFileOf(dbPath: string): string {

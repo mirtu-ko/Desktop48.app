@@ -8,7 +8,7 @@ import type { FeedbackInput, FeedbackMetaResponse } from '@common/feedback'
 import type { LiveDanmaku } from '@common/live-danmaku'
 import type { MemberFlag, MemberFlagKind } from '@common/member-flags'
 import type { MemberTeamPromotion } from '@common/member-team-promotion'
-import type { PocketAccountList } from '@common/pocket-accounts'
+import type { PocketAccountEntry, PocketAccountList } from '@common/pocket-accounts'
 import type { AllMemberItem, MemberDataContent, OfficialInfoItem, StarAdjunctItem, StarInfoItem } from '../main/data'
 import type { FfmpegProblem, FfmpegSource, FfmpegStatus } from '../main/ffmpeg/ffmpeg-process'
 import type { TaskSnapshot } from '../main/ffmpeg/task-registry'
@@ -323,6 +323,8 @@ export interface UpdaterState {
 
 /** 口袋48登录态（不含 token 本体；token 只留在主进程） */
 export interface PocketAuthState {
+  /** 当前激活账号条目的稳定 id；未登录为空串 */
+  accountId: string
   loggedIn: boolean
   nickname: string
   avatar: string
@@ -693,6 +695,13 @@ interface StaticIpcInvokeMap {
   /** 当前登录账号绑定的主号和小号；只返回展示资料 */
   pocketGetLinkedAccounts: InvokeSpec<[], PocketAccountList>
   pocketSwitchLinkedAccount: InvokeSpec<[userId: string], PocketAuthState>
+  /** 列出本地已保存的口袋48账号（用于多账号切换） */
+  pocketListAccounts: InvokeSpec<[], PocketAccountEntry[]>
+  /** 切换到指定已保存账号；失效账号 reject */
+  pocketSwitchAccount: InvokeSpec<[accountId: string], PocketAuthState>
+  pocketSwitchToGuest: InvokeSpec<[], PocketAuthState>
+  /** 移除指定已保存账号；移除当前账号等同退出登录 */
+  pocketRemoveAccount: InvokeSpec<[accountId: string], PocketAuthState>
   pocketLogout: InvokeSpec<[], void>
   /** 取直播的聊天室 id（需登录，无 token 的详情接口拿不到）；未登录返回空串，过期 reject */
   pocketGetChatroomId: InvokeSpec<[liveId: string], string>
@@ -847,6 +856,7 @@ export type IpcEventMap = {
   /** 登录凭证已因 token 失效被清除（对端：pocket-auth.ts），各窗镜像据此复位 */
   pocketAuthExpired: []
   pocketAuthChanged: [state: PocketAuthState]
+  pocketAccountsChanged: [accounts: PocketAccountEntry[]]
   /**
    * 更新状态变化（对端：main/updater/engine.ts）。
    * 状态归主进程所有、每个窗口各存镜像，因此广播给全部窗口（见 main/ipc/send.ts 的 broadcastIpc）。

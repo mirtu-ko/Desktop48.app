@@ -3,6 +3,7 @@ import type { PocketRoomMessageView } from '../src/renderer/src/utils/pocket-roo
 import type { RoomSnapshotRow } from '../src/renderer/src/utils/room-list-snapshot'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick } from 'vue'
+import { pocketAccountKey } from '../src/common/pocket-accounts'
 import { normalizePocketRoomMessage } from '../src/renderer/src/utils/pocket-room-message'
 import { parseRoomListSnapshot, ROOM_LIST_SNAPSHOT_KEY, serializeRoomListSnapshot } from '../src/renderer/src/utils/room-list-snapshot'
 
@@ -57,6 +58,7 @@ vi.mock('@renderer/stores/pocket-auth', async () => {
   const { ref } = await import('vue')
   const state = ref({
     loggedIn: true,
+    accountId: '',
     nickname: '',
     avatar: '',
     userId: '999',
@@ -84,6 +86,11 @@ interface LiveItem {
 }
 
 /** 直播列表条目（只挑编排层会读的字段） */
+/** 与 use-pocket-rooms 的 owner 口径一致（pocketAccountKey） */
+function snapshotOwner(userId = '999'): string {
+  return pocketAccountKey({ loggedIn: true, accountId: '', userId, mobileMasked: '', nickname: '', savedAt: 0 })
+}
+
 function live(liveId: string, userId: number, title = `${liveId} 的直播`): LiveItem {
   return { liveId, title, ctime: '1728000000000', liveType: 1, liveMode: 0, userInfo: { userId, nickname: `口袋昵称${userId}` } }
 }
@@ -703,7 +710,7 @@ describe('use-pocket-rooms / 取关移出左列', () => {
     expect(api.messages.value).toEqual([])
     expect(api.chatStatus.value).toBe('idle')
     // 快照同步重写：下次冷启动首帧不该再把已取关的房间水合回来
-    const snapshot = parseRoomListSnapshot(storage.get(ROOM_LIST_SNAPSHOT_KEY), '999')
+    const snapshot = parseRoomListSnapshot(storage.get(ROOM_LIST_SNAPSHOT_KEY), snapshotOwner())
     expect(snapshot.map(row => row.userId)).toEqual([10001])
   })
 })
@@ -3169,7 +3176,7 @@ describe('use-pocket-rooms / 首屏快照', () => {
     }
   }
 
-  function seedSnapshot(rows: RoomSnapshotRow[], ownerId = '999'): void {
+  function seedSnapshot(rows: RoomSnapshotRow[], ownerId = snapshotOwner()): void {
     storage.set(ROOM_LIST_SNAPSHOT_KEY, serializeRoomListSnapshot(ownerId, rows))
   }
 
@@ -3231,7 +3238,7 @@ describe('use-pocket-rooms / 首屏快照', () => {
   })
 
   it('换号：快照 owner 与当前口袋账号不符则不水合', async () => {
-    seedSnapshot([snapshotRow(10001)], '888')
+    seedSnapshot([snapshotRow(10001)], snapshotOwner('888'))
     const { api } = await setup({ pocketIds: [10001] })
 
     const follows = holdFollows([10001])
@@ -3243,6 +3250,19 @@ describe('use-pocket-rooms / 首屏快照', () => {
     follows.release()
     await inflight
     expect(api.rooms.value.map(room => room.userId)).toEqual([10001])
+  })
+
+  it('userId / savedAt 不变但 accountId 变化：清空列表并按新账号重拉频道', async () => {
+    const { api } = await setup({ pocketIds: [10001] })
+    await api.load()
+    expect(api.rooms.value.map(room => room.userId)).toEqual([10001])
+
+    const channelCalls = vi.mocked(window.mainAPI.pocketGetRoomChannels).mock.calls.length
+    authMock.state.value = { ...authMock.state.value, accountId: 'acc-b' }
+    await nextTick()
+    await vi.waitFor(() => {
+      expect(vi.mocked(window.mainAPI.pocketGetRoomChannels).mock.calls.length).toBeGreaterThan(channelCalls)
+    })
   })
 
   it('预览后补：列表在批量预览回包之前就已就位', async () => {

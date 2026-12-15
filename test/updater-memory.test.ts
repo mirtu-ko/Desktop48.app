@@ -3,21 +3,18 @@
  * 故钉住两条边界：磁盘内容不可信（手改 / 旧版本 / 写一半被杀）要能安全降级，
  * 写失败不能影响本次会话。
  */
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createTempDir } from './helpers/temp-dir'
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
 
 const { createMemoryStore, defaultMemory, parseMemory } = await import('../src/main/updater/memory')
 
-const dirs: string[] = []
-
 function tempFile(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'desktop48-updater-memory-'))
-  dirs.push(dir)
-  return join(dir, 'updater-memory.json')
+  return join(createTempDir('desktop48-updater-memory-'), 'updater-memory.json')
 }
 
 afterEach(() => {
@@ -91,7 +88,5 @@ describe('createMemoryStore', () => {
 })
 
 function tmpFileDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'desktop48-updater-memory-'))
-  dirs.push(dir)
-  return dir
+  return createTempDir('desktop48-updater-memory-')
 }

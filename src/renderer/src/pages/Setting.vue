@@ -4,7 +4,7 @@ import { useFfmpegSetup } from '@renderer/composables/use-ffmpeg-setup'
 import { usePocketFollowSync } from '@renderer/composables/use-pocket-follow'
 import { ensureFloatTopmost } from '@renderer/stores/float-topmost'
 import { useBlockedMembersStore } from '@renderer/stores/member-flags'
-import { refreshPocketAuthState } from '@renderer/stores/pocket-auth'
+import { refreshPocketAccounts, refreshPocketAuthState } from '@renderer/stores/pocket-auth'
 import { useUpdater } from '@renderer/stores/use-updater'
 import Constants from '@renderer/utils/constants'
 import { countBucket, trackEvent } from '@renderer/utils/umami'
@@ -121,6 +121,9 @@ onMounted(async () => {
   await ffmpeg.refresh()
   await refreshBlockedMembers()
   await refreshPocketAuthState()
+  // 游客态（activeId=null）下重启后登录态为空，但已保存账号仍在磁盘；必须补拉列表，
+  // 否则账号卡不会出现「切换已有账号」入口，用户无法切回。
+  await refreshPocketAccounts()
   // 已登录则静默拉取一次口袋关注（friends/id 一次性返回，无分页成本）
   syncPocketFollowIfStale(5 * 60 * 1000)
   await appRef.value?.loadFeedbackMeta()

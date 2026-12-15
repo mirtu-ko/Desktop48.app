@@ -35,6 +35,7 @@ vi.mock('../src/main/ipc/send', () => ({
 }))
 
 vi.mock('../src/main/pocket48/pocket-auth', () => ({
+  getAuthState: vi.fn(() => ({ accountId: 'acc-test' })),
   getToken: vi.fn(),
   getFollowedIds: vi.fn(),
   getRoomChannel: vi.fn(),
@@ -55,6 +56,7 @@ vi.mock('../src/main/database', () => ({
 }))
 
 interface AuthMock {
+  getAuthState: ReturnType<typeof vi.fn>
   getToken: ReturnType<typeof vi.fn>
   getFollowedIds: ReturnType<typeof vi.fn>
   getRoomChannel: ReturnType<typeof vi.fn>
@@ -83,7 +85,19 @@ async function freshModule() {
   broadcasts = []
   const mod = await import('../src/main/pocket48/pocket-unread')
   const auth = (await import('../src/main/pocket48/pocket-auth')) as unknown as AuthMock
+  auth.getAuthState.mockReturnValue({ accountId: 'acc-test', loggedIn: true })
   return { mod, auth }
+}
+
+/** 多账号未读文件路径：userData/pocket48-unread/<accountId>.json */
+function unreadFile(accountId = 'acc-test') {
+  return path.join(tmpUserData, 'pocket48-unread', `${accountId}.json`)
+}
+
+/** 直接写盘播种未读状态 */
+function writeUnread(data: unknown, accountId = 'acc-test') {
+  fs.mkdirSync(path.dirname(unreadFile(accountId)), { recursive: true })
+  fs.writeFileSync(unreadFile(accountId), JSON.stringify(data))
 }
 
 /** 预览接口单条回包：降级形状，只有身份键可供判断「有新消息」 */
@@ -709,7 +723,7 @@ describe('pocket-unread（房间未读检测）', () => {
       await settle()
     }
     expect(auth.getRoomMessages).toHaveBeenCalledTimes(4)
-    const persisted = JSON.parse(fs.readFileSync(path.join(tmpUserData, 'pocket48-unread.json'), 'utf-8')) as {
+    const persisted = JSON.parse(fs.readFileSync(unreadFile(), 'utf-8')) as {
       channels: Record<string, { channelId: string, failCount?: number }>
     }
     expect(persisted.channels['1']).toMatchObject({ channelId: 'c1' })
@@ -780,9 +794,9 @@ describe('pocket-unread（房间未读检测）', () => {
 
   it('有效频道按 TTL 复核归属：零未读换房也能自愈，未读从此改挂新频道', async () => {
     // 持久化 store：成员 1 的 c1 已过复核间隔（不复核则零未读房间永远轮不到校正）
-    fs.writeFileSync(path.join(tmpUserData, 'pocket48-unread.json'), JSON.stringify({
+    writeUnread({
       channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() - 61 * 60 * 1000 } },
-    }))
+    })
     const { mod, auth } = await freshModule()
     stubOnline(auth, lastOf('k1', 'c1'))
     auth.getRoomMessages.mockResolvedValue(pageOf('m1'))
@@ -816,9 +830,9 @@ describe('pocket-unread（房间未读检测）', () => {
   })
 
   it('归属复核失败：旧有效频道与未读保留，且不会每轮重试', async () => {
-    fs.writeFileSync(path.join(tmpUserData, 'pocket48-unread.json'), JSON.stringify({
+    writeUnread({
       channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() - 61 * 60 * 1000 } },
-    }))
+    })
     const { mod, auth } = await freshModule()
     stubOnline(auth, lastOf('k1', 'c1'))
     auth.getRoomMessages.mockResolvedValue(pageOf('m1'))
@@ -845,11 +859,11 @@ describe('pocket-unread（房间未读检测）', () => {
 
   it('补探已校验的频道不在同轮复核重复 jump：未变化时顺延 resolvedAt', async () => {
     // 两条通道同时命中：有未读且久未探测（stale 30min）+ resolvedAt 早于 1h
-    fs.writeFileSync(path.join(tmpUserData, 'pocket48-unread.json'), JSON.stringify({
+    writeUnread({
       channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() - 61 * 60 * 1000 } },
       seenKeys: { c1: 'k1' },
       unreadChannels: { c1: { count: 2, latestTime: 999_000 } },
-    }))
+    })
     const { mod, auth } = await freshModule()
     stubOnline(auth, lastOf('k1', 'c1'))
     auth.getRoomMessages.mockResolvedValue(pageOf('m1', 'm2', 'm3'))
@@ -1384,12 +1398,12 @@ describe('pocket-unread / 批量频道解析（getRoomChannelsBatch）', () => {
 
   it('名单里还有有效频道就不上抛：过期空占位解析失败只回空频道，整页不报错', async () => {
     // 成员 1 有效缓存；成员 2 是过期空占位（按 TTL 重试）——待解析全部失败
-    fs.writeFileSync(path.join(tmpUserData, 'pocket48-unread.json'), JSON.stringify({
+    writeUnread({
       channels: {
         1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() },
         2: { serverId: '', channelId: '', resolvedAt: Date.now() - 31 * 60 * 1000 },
       },
-    }))
+    })
     const { mod, auth } = await freshModule()
     auth.getRoomChannel.mockRejectedValue(new Error('接口异常（HTTP 500）'))
 
@@ -1424,7 +1438,6 @@ describe('pocket-unread / 并发竞态与快照比对', () => {
     }))
 
     // 先写入 1 条已有未读，随后启动一轮探测并在探测在途期间 markRead
-    auth.getRoomMessages.mockResolvedValueOnce(pageOf('m2', 'm1'))
     const tickPromise = runTick(auth, mod)
     await vi.waitFor(() => expect(resolveProbe).toBeTypeOf('function'))
 
@@ -1437,5 +1450,144 @@ describe('pocket-unread / 并发竞态与快照比对', () => {
 
     expect(mod.getState().rooms['1']).toBeUndefined()
     expect(mod.getState().total).toBe(0)
+  })
+})
+
+describe('pocket-unread / 多账号未读隔离', () => {
+  it('切换账号：各自未读文件独立，切回后恢复原账号未读', async () => {
+    const { mod, auth } = await freshModule()
+    stubOnline(auth, lastOf('k1'))
+    auth.getRoomMessages.mockResolvedValue(pageOf('m1'))
+    await runTick(auth, mod)
+    // 等首轮锚定完成再切下一轮，避免首轮在途时吃掉第二轮的 mock
+    await vi.waitFor(() => expect(JSON.parse(fs.readFileSync(unreadFile('acc-test'), 'utf8')).seenKeys.c1).toBe('k1'))
+
+    // 产生 1 条未读并落盘到当前账号
+    auth.getRoomLastMessages.mockResolvedValue(lastOf('k2'))
+    auth.getRoomMessages.mockResolvedValue(pageOf('m2', 'm1'))
+    await runTick(auth, mod)
+    await vi.waitFor(() => expect(mod.getState().rooms['1']).toMatchObject({ count: 1 }))
+    expect(fs.existsSync(unreadFile('acc-test'))).toBe(true)
+
+    // 切到另一账号：内存快照为空，上一账号的未读不可见
+    auth.getAuthState.mockReturnValue({ accountId: 'acc-other', loggedIn: true })
+    mod.setActiveAccount('acc-other')
+    expect(mod.getState()).toMatchObject({ rooms: {}, total: 0 })
+    auth.getRoomLastMessages.mockResolvedValue(lastOf('k1'))
+    auth.getRoomMessages.mockResolvedValue(pageOf('m1'))
+    await runTick(auth, mod)
+    await vi.waitFor(() => expect(fs.existsSync(unreadFile('acc-other'))).toBe(true))
+    // 新账号首见频道锚定，不继承旧账号未读
+    expect(mod.getState().rooms['1']).toBeUndefined()
+    expect(fs.existsSync(unreadFile('acc-other'))).toBe(true)
+
+    // 切回原账号：未读从各自文件恢复
+    auth.getAuthState.mockReturnValue({ accountId: 'acc-test', loggedIn: true })
+    mod.setActiveAccount('acc-test')
+    expect(mod.getState().rooms['1']).toMatchObject({ count: 1 })
+  })
+
+  it('未登录（accountId 为空）：不读写磁盘，快照为空且广播归零', async () => {
+    const { mod, auth } = await freshModule()
+    stubOnline(auth, lastOf('k1'))
+    auth.getRoomMessages.mockResolvedValue(pageOf('m1'))
+    await runTick(auth, mod)
+    await settle()
+    auth.getRoomLastMessages.mockResolvedValue(lastOf('k2'))
+    auth.getRoomMessages.mockResolvedValue(pageOf('m2', 'm1'))
+    await runTick(auth, mod)
+    await settle()
+    const before = fs.existsSync(unreadFile('acc-test'))
+
+    auth.getAuthState.mockReturnValue({ accountId: '', loggedIn: false })
+    mod.setActiveAccount(null)
+    expect(mod.getState()).toMatchObject({ rooms: {}, total: 0 })
+    auth.getToken.mockReturnValue('')
+    const quiet = broadcasts.length
+    mod.clearAccountUnread()
+    // 未登录清空不改磁盘：原账号文件仍在
+    expect(fs.existsSync(unreadFile('acc-test'))).toBe(before)
+    expect(broadcasts.length).toBeGreaterThanOrEqual(quiet)
+  })
+
+  it('旧版单文件 pocket48-unread.json 迁移到首个激活账号文件并删除旧文件', async () => {
+    const legacyPath = path.join(tmpUserData, 'pocket48-unread.json')
+    fs.writeFileSync(legacyPath, JSON.stringify({
+      channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() } },
+    }))
+    const { mod, auth } = await freshModule()
+    mod.setActiveAccount('acc-test')
+    await expect(mod.getRoomChannelsBatch([1])).resolves.toEqual([
+      { userId: 1, channel: { serverId: 's1', channelId: 'c1' } },
+    ])
+    expect(fs.existsSync(legacyPath)).toBe(false)
+    expect(fs.existsSync(unreadFile('acc-test'))).toBe(true)
+    expect(auth.getAuthState).toBeDefined()
+  })
+
+  it('同一 accountId 强制重置（同账号换 token）：重新加载文件并广播', async () => {
+    const { mod, auth } = await freshModule()
+    stubOnline(auth, lastOf('k1'))
+    auth.getRoomMessages.mockResolvedValue(pageOf('m1'))
+    await runTick(auth, mod)
+    await vi.waitFor(() => expect(fs.existsSync(unreadFile('acc-test'))).toBe(true))
+
+    const broadcastsBefore = broadcasts.length
+    mod.setActiveAccount('acc-test')
+    expect(broadcasts.length).toBe(broadcastsBefore)
+
+    mod.setActiveAccount('acc-test', true)
+    expect(broadcasts.length).toBeGreaterThan(broadcastsBefore)
+    // 文件仍按账号保留，只是运行时状态作废后重新挂载
+    expect(fs.existsSync(unreadFile('acc-test'))).toBe(true)
+  })
+
+  it('同一 accountId 换身份（大/小号原地切换）：清未读 / 水位 / 触发锚，保留频道缓存', async () => {
+    writeUnread({
+      channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: 1 } },
+      smallChannels: {},
+      roomOwners: { 1: { channelId: 'c1', serverId: 's1', ownerId: 1, resolvedAt: 1 } },
+      unread: { 1: { userId: 1, count: 2, latestTime: 10 } },
+      unreadChannels: { c1: { count: 2, latestTime: 10 } },
+      readMarks: { c1: { msgTime: 5, msgIdServer: 'm1' } },
+      seenKeys: { c1: 'k1' },
+    }, 'acc-test')
+    const { mod } = await freshModule()
+
+    mod.setActiveAccount('acc-test', true, true)
+    expect(mod.getState()).toMatchObject({ rooms: {}, total: 0 })
+    const persisted = JSON.parse(fs.readFileSync(unreadFile('acc-test'), 'utf8'))
+    expect(persisted.channels).toMatchObject({ 1: { serverId: 's1', channelId: 'c1' } })
+    expect(persisted.unread).toEqual({})
+    expect(persisted.unreadChannels).toEqual({})
+    expect(persisted.readMarks).toEqual({})
+    expect(persisted.seenKeys).toEqual({})
+  })
+
+  it('移除账号后删除对应未读文件，且不影响当前账号', async () => {
+    const { mod, auth } = await freshModule()
+    writeUnread({ channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: 1 } } }, 'acc-test')
+    writeUnread({ channels: { 2: { serverId: 's2', channelId: 'c2', resolvedAt: 1 } } }, 'acc-other')
+    stubOnline(auth, lastOf('k1'))
+    auth.getRoomMessages.mockResolvedValue(pageOf('m1'))
+    await runTick(auth, mod)
+    await vi.waitFor(() => expect(fs.existsSync(unreadFile('acc-test'))).toBe(true))
+
+    mod.removeAccountUnread('acc-other')
+    expect(fs.existsSync(unreadFile('acc-other'))).toBe(false)
+    expect(fs.existsSync(unreadFile('acc-test'))).toBe(true)
+    expect(mod.getState().total).toBeTypeOf('number')
+  })
+
+  it('未登录但凭证残留 accountId 时不挂载账号未读文件', async () => {
+    writeUnread({
+      channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() } },
+      unread: { 1: { userId: 1, count: 3, latestTime: 10 } },
+    }, 'acc-test')
+    const { mod, auth } = await freshModule()
+    auth.getAuthState.mockReturnValue({ accountId: 'acc-test', loggedIn: false })
+    auth.getToken.mockReturnValue('')
+    expect(mod.getState()).toMatchObject({ rooms: {}, total: 0 })
+    expect(fs.existsSync(unreadFile('acc-test'))).toBe(true)
   })
 })

@@ -1,8 +1,8 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { SafeJSONFileSync } from '../src/main/safe-json-file-sync'
+import { createTempDir } from './helpers/temp-dir'
 
 /**
  * 数据库原子写适配器：原子写 / .bak 存上一版 / 损坏隔离与回退 / 恢复后首写不覆盖唯一好副本。
@@ -10,7 +10,7 @@ import { SafeJSONFileSync } from '../src/main/safe-json-file-sync'
 let dir: string
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'desktop48-dbtest-'))
+  dir = createTempDir('desktop48-dbtest-')
 })
 
 function newAdapter(file: string) {

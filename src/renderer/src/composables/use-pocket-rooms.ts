@@ -15,6 +15,7 @@ import type { PocketRoomBatch, PocketRoomChannel, PocketRoomGate, PocketRoomLast
 import type { LiveListItem } from '@renderer/services/api-types'
 import type { PocketRoomMessageView } from '@renderer/utils/pocket-room-message'
 import type { RoomSnapshotRow } from '@renderer/utils/room-list-snapshot'
+import { pocketAccountKey } from '@common/pocket-accounts'
 import { mergeFollowedIds, OFFICIAL_POCKET_USER_ID } from '@common/pocket-rooms'
 import { usePocketFollowSync } from '@renderer/composables/use-pocket-follow'
 import EventBus from '@renderer/services/event-bus'
@@ -352,8 +353,8 @@ export function usePocketRooms() {
   const channelCache = new Map<number, { serverId: string, channelId: string }>()
   /** 首灌请求序号：丢弃过期回包，避免快速刷新时数据错乱 */
   let loadRequestId = 0
-  /** 上次首灌时的账号 ID，换号时同步清掉账号相关的门禁与房间缓存 */
-  let lastAccountUserId = ''
+  /** 上次首灌时的账号指纹（含 accountId），换号 / 换 token 时同步清掉账号相关的门禁与房间缓存 */
+  let lastAccountKey = ''
   /**
    * 上次首灌成功的成员集合签名（见 followSignature）与完成时刻。
    * 用内容签名而非「变化即脏」：load() 自己写关注 / 屏蔽名单也会触发对应 watch，
@@ -551,7 +552,7 @@ export function usePocketRooms() {
    * 首灌期间跳过：load 已用最新名单重建列表，拿旧列表重算反而会打架。
    */
   watch([followedMembers, () => [...pocketFollowIds.value]], () => {
-    if (loading.value || !rooms.value.length || lastAccountUserId !== pocketAuthState.value.userId)
+    if (loading.value || !rooms.value.length || lastAccountKey !== pocketAccountKey(pocketAuthState.value))
       return
     const localIds = new Set(followedMembers.value.map(entry => Number(entry.userId)))
     let changed = false
@@ -671,7 +672,7 @@ export function usePocketRooms() {
   /** 读快照：环境没有 localStorage（纯 Node 测试）、换号、存量脏了一律按空表 */
   function readSnapshotRows(): RoomSnapshotRow[] {
     try {
-      return parseRoomListSnapshot(globalThis.localStorage?.getItem(ROOM_LIST_SNAPSHOT_KEY) ?? null, pocketAuthState.value.userId)
+      return parseRoomListSnapshot(globalThis.localStorage?.getItem(ROOM_LIST_SNAPSHOT_KEY) ?? null, pocketAccountKey(pocketAuthState.value))
     }
     catch {
       return []
@@ -680,8 +681,8 @@ export function usePocketRooms() {
 
   /** 快照唯一写入口：首灌拿到权威结果后调一次（临时房间不属于关注名单，不落盘） */
   function saveSnapshotRooms(): void {
-    const ownerId = pocketAuthState.value.userId
-    if (!ownerId)
+    const ownerId = pocketAccountKey(pocketAuthState.value)
+    if (!ownerId || !pocketAuthState.value.loggedIn)
       return
     try {
       globalThis.localStorage?.setItem(
@@ -754,15 +755,15 @@ export function usePocketRooms() {
         selectedUserId.value = null
         clearChat()
         clearAccountCaches()
-        lastAccountUserId = ''
+        lastAccountKey = ''
         void syncQChatChannel()
         clearSnapshotRooms()
         return
       }
-      const currentAccountUserId = pocketAuthState.value.userId
-      if (lastAccountUserId && currentAccountUserId !== lastAccountUserId)
+      const currentAccountKey = pocketAccountKey(pocketAuthState.value)
+      if (lastAccountKey && currentAccountKey !== lastAccountKey)
         clearAccountCaches()
-      lastAccountUserId = currentAccountUserId
+      lastAccountKey = currentAccountKey
       // 屏蔽名单先就位：水合与名单过滤都读它（未加载的空名单恒放行）
       await ensureBlockedLoaded()
       if (requestId !== loadRequestId)
@@ -1998,8 +1999,8 @@ export function usePocketRooms() {
     })
   }
 
-  // 退出或切换账号时撤销上一账号的订阅和页面数据。
-  watch([loggedIn, () => pocketAuthState.value.userId, () => pocketAuthState.value.savedAt], ([value], [wasLoggedIn]) => {
+  // 退出或切换账号时撤销上一账号的订阅和页面数据；用包含 accountId 的指纹统一判定。
+  watch([loggedIn, () => pocketAccountKey(pocketAuthState.value)], ([value], [wasLoggedIn]) => {
     if (wasLoggedIn) {
       rooms.value = []
       selectedUserId.value = null

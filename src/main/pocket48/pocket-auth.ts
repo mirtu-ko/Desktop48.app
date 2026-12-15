@@ -17,10 +17,15 @@ export {
   expireStoredAuth,
   getAuthState,
   getPocketImKey,
+  getSessionGeneration,
   getToken,
+  listAccounts,
   logout,
   pocketAppHeaders,
+  removeAccount,
   setAuthExpiredNotifier,
+  switchAccount,
+  switchToGuest,
 } from './pocket-auth-core'
 export type {
   PocketAuthState,

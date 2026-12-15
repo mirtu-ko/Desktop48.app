@@ -48,6 +48,18 @@ const { clientMock, authMock, sendMock, expireAuthMock } = vi.hoisted(() => ({
     },
     /** getImCredentials 抛错（凭据失效） */
     credentialsImpl: null as null | (() => Promise<{ accid: string, token: string }>),
+    /** 发言资料延迟 / 替换（模拟等待期间发生账号切换） */
+    profileImpl: null as null | (() => Promise<{
+      userId: string
+      nickname: string
+      avatar: string
+      level: number
+      roleId: number
+      vip: boolean
+      pfUrl: string
+      teamLogo: string
+      badge: string[]
+    }>),
     /** channelId → 服务端发言权限（cdTime 即真实冷却）；未设置 = 未知，按本地下限 */
     permissions: {} as Record<string, { cdTime: number }>,
   },
@@ -109,7 +121,7 @@ vi.mock('../src/main/pocket48/nim-qchat', () => ({
 vi.mock('../src/main/pocket48/pocket-auth', () => ({
   IM_APP_KEY: 'fixed-app-key',
   getImCredentials: async () => (authMock.credentialsImpl ? authMock.credentialsImpl() : authMock.credentials),
-  getRoomSenderProfile: async () => authMock.profile,
+  getRoomSenderProfile: async () => (authMock.profileImpl ? authMock.profileImpl() : authMock.profile),
   getRoomPermissions: async (channelId: string) => {
     const permission = authMock.permissions[channelId]
     return permission ? { sendText: true, roomRole: '0', followFlag: true, hasMsgBoard: true, ...permission } : null
@@ -164,6 +176,7 @@ beforeEach(() => {
   clientMock.subscribeImpl = null
   clientMock.sendImpl = null
   authMock.credentialsImpl = null
+  authMock.profileImpl = null
   authMock.credentials = { accid: 'acc-me', token: 'im-token' }
   authMock.permissions = {}
   sendMock.calls = []
@@ -414,6 +427,21 @@ describe('pocket-room-qchat / 发送', () => {
       body: '大家晚安',
       msgIdClient: expect.stringMatching(/^[0-9a-f]{32}$/),
     })
+  })
+
+  it('等待发言资料期间账号重置：旧会话不再发送消息', async () => {
+    await enter()
+    let release!: () => void
+    authMock.profileImpl = () => new Promise((resolve) => {
+      release = () => resolve(authMock.profile)
+    })
+    const pending = sendRoomMessage('111', '222', '切号')
+    expect(release).toBeTypeOf('function')
+
+    resetRoomQChatSessions()
+    release()
+    await expect(pending).rejects.toThrow('登录状态已变更，请重新进入房间')
+    expect(clientMock.instances[0].sendCalls).toHaveLength(0)
   })
 
   it('回复发送：回显 type=100、附件带 replyInfo', async () => {
