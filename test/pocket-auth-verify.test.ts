@@ -13,6 +13,7 @@ import {
   getRoomMessages,
   getRoomSenderProfile,
   getServerChannels,
+  getStarServerMap,
   loginByCode,
   loginByPassword,
   loginBySiguaCode,
@@ -448,6 +449,23 @@ describe('pocket-auth 关注列表', () => {
     const remove = env.requests.find(r => r.url.includes('friends/remove'))
     expect(add?.body).toEqual({ toSourceId: 10001, toType: 1 })
     expect(remove?.body).toEqual({ toSourceId: 10001, toType: 1 })
+  })
+
+  it('关注 / 取关成功后失效关注成员映射缓存', async () => {
+    env.replies['star/server/map/get'] = {
+      status: 200,
+      body: { status: 200, success: true, content: { userServerMap: { 10001: 's1' } } },
+    }
+    env.replies['friendships/friends/add'] = { status: 200, body: { status: 200, success: true } }
+    env.replies['friendships/friends/remove'] = { status: 200, body: { status: 200, success: true } }
+
+    await getStarServerMap()
+    await followMember(10002)
+    await getStarServerMap()
+    await unfollowMember(10002)
+    await getStarServerMap()
+
+    expect(env.requests.filter(r => r.url.includes('star/server/map/get'))).toHaveLength(3)
   })
 
   it('关注业务失败抛错（调用方静默降级）', async () => {

@@ -231,6 +231,7 @@ const api = {
     invokeIpc('pocketGetRoomEssenceMessages', channelId, serverId, nextTime),
   pocketGetRoomLastMessages: (serverIds: string[]) => invokeIpc('pocketGetRoomLastMessages', serverIds),
   pocketGetServerChannels: (serverId: string) => invokeIpc('pocketGetServerChannels', serverId),
+  pocketGetRoomServerIcons: (serverIds: string[]) => invokeIpc('pocketGetRoomServerIcons', serverIds),
   pocketDanmakuStart: (chatroomId: string, liveId: string) => invokeIpc('pocketDanmakuStart', chatroomId, liveId),
   pocketDanmakuStop: (chatroomId: string) => invokeIpc('pocketDanmakuStop', chatroomId),
   pocketDanmakuSend: (chatroomId: string, liveId: string, text: string) =>

@@ -399,10 +399,35 @@ export interface PocketRoomPermission {
   hasMsgBoard: boolean | null
 }
 
-/** team server 下的频道：channelId + 服务端频道名 */
+/** 频道自定义信息（seine 频道详情的 channelCustom） */
+export interface PocketServerChannelCustom {
+  channelPocketType?: string
+  channelFunctionType?: string
+  channelIcon?: string
+  channelStatus?: string
+  jumpPath?: string
+  minaId?: string
+  openType?: string
+}
+
+/** team server 下的频道：channelId + 服务端频道名 + 可用于过滤的元数据 */
 export interface PocketServerChannel {
   channelId: string
   channelName: string
+  /** 0 = 系统频道，1 = 自定义频道；缺失 = 回包没给 */
+  type?: number
+  /** 频道图标（seine GroupChannel.icon） */
+  icon?: string
+  /** 频道自定义元数据（类型 / 功能 / 图标） */
+  channelCustom?: PocketServerChannelCustom
+  /** 频道房主 userId（部分回包提供；缺失 = 无法据此归属） */
+  ownerId?: number
+}
+
+/** 房间服务器图标（server/list 的 serverIcon；Android 左列房间头像即此图） */
+export interface PocketRoomServerIcon {
+  serverId: string
+  avatar: string
 }
 
 /** 小房间（暗号频道）的暗号问题（room/info 拦截信封解析结果） */
@@ -744,6 +769,8 @@ interface StaticIpcInvokeMap {
   pocketGetRoomLastMessages: InvokeSpec<[serverIds: string[]], PocketRoomLastMessage[]>
   /** 拉取 team server 下全部频道的 id 与名称（房间页 tab 显示真实频道名）；未登录/缺参返回空数组，接口失败 reject */
   pocketGetServerChannels: InvokeSpec<[serverId: string], PocketServerChannel[]>
+  /** 拉取房间左列头像（team/server/list 的 serverIcon，按传入 serverId 过滤）；未登录返回空数组 */
+  pocketGetRoomServerIcons: InvokeSpec<[serverIds: string[]], PocketRoomServerIcon[]>
   /** 起口袋聊天室弹幕会话并登记订阅；false = 未登录/凭据失效/参数无效 */
   pocketDanmakuStart: InvokeSpec<[chatroomId: string, liveId: string], boolean>
   /** 退订聊天室弹幕；最后一个订阅者离开时主进程断开连接 */

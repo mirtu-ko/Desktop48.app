@@ -221,6 +221,9 @@ export function registerPocketIPC(): void {
   // 频道名（seine 频道详情），供房间 / 小房间 tab
   handleTraced('pocketGetServerChannels', (_event: IpcMainInvokeEvent, serverId: string) =>
     pocketAuth.getServerChannels(serverId))
+  // 房间服务器图标（team/server/list 的 serverIcon），左列头像用
+  handleTraced('pocketGetRoomServerIcons', (_event: IpcMainInvokeEvent, serverIds: string[]) =>
+    pocketAuth.getRoomServerIcons(serverIds))
   handleTraced('pocketDanmakuStart', (event, chatroomId: string, liveId: string) =>
     handlePocketDanmakuStart(chatroomId, liveId, event.sender))
   handleTraced('pocketDanmakuStop', (event, chatroomId: string) =>

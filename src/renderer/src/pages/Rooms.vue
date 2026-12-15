@@ -2377,13 +2377,17 @@ watch([chatStatus, chatStatusText], () => {
                       <span v-if="compactSet.has(index)" class="msg-avatar-spacer">
                         <span class="msg-compact-time" :title="messageTime(message.msgTime)">{{ compactTime(message.msgTime) }}</span>
                       </span>
-                      <img
+                      <el-image
                         v-else-if="message.avatar"
                         class="msg-avatar"
                         :src="pocketAvatarUrl(message.avatar)"
                         :alt="message.nick"
+                        :preview-src-list="[pocketAvatarUrl(message.avatar)]"
+                        preview-teleported
+                        hide-on-click-modal
+                        fit="cover"
                         referrerpolicy="no-referrer"
-                      >
+                      />
                       <span v-else class="msg-avatar msg-avatar--fallback">{{ message.nick.slice(0, 1) }}</span>
                       <div class="msg-main">
                         <div v-if="!compactSet.has(index)" class="msg-meta">
@@ -3523,6 +3527,10 @@ watch([chatStatus, chatStatusText], () => {
   border-radius: 50%;
   object-fit: cover;
   background: var(--el-fill-color-light);
+}
+
+.msg-avatar.el-image {
+  cursor: zoom-in;
 }
 
 .msg-avatar--fallback {

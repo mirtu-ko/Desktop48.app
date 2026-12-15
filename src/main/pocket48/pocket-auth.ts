@@ -81,7 +81,9 @@ export {
   getRoomMessages,
   getRoomPermissions,
   getRoomQuestion,
+  getRoomServerIcons,
   getServerChannels,
+  getStarServerMap,
 } from './pocket-room-api'
 
 export type {
@@ -95,7 +97,9 @@ export type {
   PocketRoomOwnerInfo,
   PocketRoomPermission,
   PocketRoomQuestion,
+  PocketRoomServerIcon,
   PocketServerChannel,
+  PocketServerChannelCustom,
   RoomMessageScope,
 } from './pocket-room-api'
 

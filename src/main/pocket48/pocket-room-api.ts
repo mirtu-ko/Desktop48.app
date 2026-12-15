@@ -6,6 +6,9 @@ import {
   ROOM_MESSAGE_URLS,
   SEINE_SERVER_DETAIL_URL,
   SERVER_JUMP_URL,
+  TEAM_SERVER_LIST_URL,
+  TEAM_STAR_SERVER_MAP_URL,
+  TEAM_TAB_LIST_URL,
 } from '@common/pocket-api-urls'
 /**
  * 口袋48「房间」频道接口：频道解析、发言权限、频道名、小房间暗号、消息流与末条消息。
@@ -16,13 +19,56 @@ import {
  */
 import { toApiId, toMessageId } from '@common/pocket-ids'
 import { ROOM_MESSAGE_LIMIT } from '@common/pocket-rooms'
+import { isRecord } from '@common/type-guards'
 import { debug, log } from '../logger'
 import { seineClientHeaders } from './client-profile'
 import { getToken, onSessionReset, postPocket, throwAuthExpired, TOKEN_INVALID_STATUSES } from './pocket-auth-core'
 
-/** 频道列表短缓存：渲染层取频道名与主进程枚举小房间共用一个 server/detail，60s 既盖住这次交互又不会被新建频道挡住 */
-const SERVER_CHANNEL_TTL = 60 * 1000
+/** 频道列表缓存：渲染层取频道名与主进程枚举小房间共用一个 server/detail；5 分钟减少重复请求，失效 / 新频道由 force 或 invalidate 纠正 */
+const SERVER_CHANNEL_TTL = 5 * 60 * 1000
 const serverChannelCache = new Map<string, { list: PocketServerChannel[], at: number }>()
+
+/**
+ * 关注成员 → serverId 映射（star/server/map/get）：Android 登录后拉一次，替代逐成员 jump 过滤无房间成员。
+ * TTL 5 分钟；空对象不缓存（接口异常 / 无映射时回退逐个 jump）。
+ */
+const STAR_SERVER_MAP_TTL = 5 * 60 * 1000
+let starServerMapCache: { map: Record<string, string>, at: number } | null = null
+let starServerMapInflight: Promise<Record<string, string>> | null = null
+let starServerMapGeneration = 0
+
+/** 清空关注成员映射缓存，并让仍在途的旧映射请求失效（不写回缓存） */
+function clearStarServerMapCache(): void {
+  starServerMapGeneration++
+  starServerMapCache = null
+  starServerMapInflight = null
+}
+
+/** 关注 / 取关后调用：下一次解析立即重拉映射，避免新关注成员被旧映射挡在外面 */
+export function invalidateStarServerMapCache(): void {
+  clearStarServerMapCache()
+}
+
+/**
+ * team server 图标缓存：tab/list 与每个 tab 的 server/list 分开缓存，TTL 5 分钟。
+ * 左列按需只查当前房间涉及的 serverId，命中后提前结束；登录态变化由 onSessionReset 清空。
+ */
+const SERVER_ICON_TTL = 5 * 60 * 1000
+const SERVER_TAB_CONCURRENCY = 3
+let serverTabsCache: { ids: number[], at: number } | null = null
+let serverTabsInflight: Promise<number[]> | null = null
+const serverIconsByTab = new Map<number, { icons: Record<string, string>, at: number }>()
+const serverIconsTabInflight = new Map<number, Promise<Record<string, string>>>()
+let serverIconGeneration = 0
+
+/** 清空服务器图标缓存，并让仍在途的旧会话请求失效（不写回缓存） */
+function clearServerIconCache(): void {
+  serverIconGeneration++
+  serverTabsCache = null
+  serverTabsInflight = null
+  serverIconsByTab.clear()
+  serverIconsTabInflight.clear()
+}
 
 /**
  * 房间发言权限短缓存：进房预热与渲染层输入框提示各要一次，30s 足够合并同一轮进房，
@@ -31,12 +77,17 @@ const serverChannelCache = new Map<string, { list: PocketServerChannel[], at: nu
 const ROOM_PERMISSION_TTL = 30 * 1000
 const roomPermissionCache = new Map<string, { value: PocketRoomPermission | null, at: number }>()
 const roomPermissionInflight = new Map<string, Promise<PocketRoomPermission | null>>()
+/** 同一成员并发 server/jump 合并：房间页批量解析、未读轮询与 IPC 共用一次在途请求 */
+const roomChannelInflight = new Map<number, Promise<PocketRoomChannel>>()
 
 // 换号后缓存必须失效：登出 / 失效时由 core 统一回调（onSessionReset）
 onSessionReset(() => {
   serverChannelCache.clear()
+  clearStarServerMapCache()
   roomPermissionCache.clear()
   roomPermissionInflight.clear()
+  roomChannelInflight.clear()
+  clearServerIconCache()
 })
 
 // ===== 频道解析与归属 =====
@@ -67,11 +118,7 @@ export interface PocketRoomMessages {
   nextTime: number
 }
 
-/** 解析成员的房间频道（serverId + channelId）：未登录返回空频道，token 失效抛「登录已过期」 */
-export async function getRoomChannel(userId: number): Promise<PocketRoomChannel> {
-  const token = getToken()
-  if (!token)
-    return { serverId: '', channelId: '' }
+async function fetchRoomChannel(userId: number, token: string): Promise<PocketRoomChannel> {
   debug('[pocket-auth] 获取频道详情请求：', JSON.stringify({ userId: Number(userId) }))
   const envelope = await postPocket<Record<string, unknown>>(
     SERVER_JUMP_URL,
@@ -88,6 +135,25 @@ export async function getRoomChannel(userId: number): Promise<PocketRoomChannel>
     channelId: String(content.channelId || '').trim(),
   }
   return channel
+}
+
+/**
+ * 解析成员的房间频道（serverId + channelId）：未登录返回空频道，token 失效抛「登录已过期」。
+ * 同一成员的在途请求共用一次 server/jump，失败不缓存，调用方各自处理错误。
+ */
+export async function getRoomChannel(userId: number): Promise<PocketRoomChannel> {
+  const token = getToken()
+  if (!token)
+    return { serverId: '', channelId: '' }
+  const pending = roomChannelInflight.get(userId)
+  if (pending)
+    return pending
+  const task = fetchRoomChannel(userId, token).finally(() => {
+    if (roomChannelInflight.get(userId) === task)
+      roomChannelInflight.delete(userId)
+  })
+  roomChannelInflight.set(userId, task)
+  return task
 }
 
 /** 房间频道反查结果：channelId → 房主 userId（未归属频道自愈用） */
@@ -129,6 +195,204 @@ export async function getRoomChannelOwner(channelId: string): Promise<PocketRoom
     serverId: String(channelInfo.serverId || '').trim(),
     ownerId: Number(channelInfo.ownerId) || 0,
   }
+}
+
+// ===== 关注成员 server 映射 =====
+
+/**
+ * 解析 star/server/map/get 回包：content.userServerMap 为 userId → serverId 的字符串映射。
+ * 只保留非空 key/value；值兼容数字（服务端有时按数字返回 serverId）。
+ */
+export function parseStarServerMap(content: unknown): Record<string, string> {
+  if (!isRecord(content) || !isRecord(content.userServerMap))
+    return {}
+  const map: Record<string, string> = {}
+  for (const [rawUserId, rawServerId] of Object.entries(content.userServerMap)) {
+    const userId = rawUserId.trim()
+    if (!userId)
+      continue
+    const serverId = typeof rawServerId === 'string' || typeof rawServerId === 'number'
+      ? String(rawServerId).trim()
+      : ''
+    if (serverId)
+      map[userId] = serverId
+  }
+  return map
+}
+
+async function fetchStarServerMap(token: string): Promise<Record<string, string>> {
+  const envelope = await postPocket<Record<string, unknown>>(TEAM_STAR_SERVER_MAP_URL, {}, token)
+  if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
+    throwAuthExpired()
+  if (!envelope.success)
+    throw new Error(envelope.message || '获取关注成员房间映射失败')
+  return parseStarServerMap(envelope.content)
+}
+
+/** 拉取关注成员 userId → serverId 映射（带缓存与并发合并）；未登录返回空对象 */
+export async function getStarServerMap(): Promise<Record<string, string>> {
+  const token = getToken()
+  if (!token)
+    return {}
+  if (starServerMapCache && Date.now() - starServerMapCache.at < STAR_SERVER_MAP_TTL)
+    return starServerMapCache.map
+  if (starServerMapInflight)
+    return starServerMapInflight
+  const generation = starServerMapGeneration
+  const task = fetchStarServerMap(token).then((map) => {
+    // 空映射可能是接口异常或账号暂无关注，不缓存，下次回退逐个解析
+    if (generation === starServerMapGeneration && Object.keys(map).length)
+      starServerMapCache = { map, at: Date.now() }
+    return map
+  }).finally(() => {
+    if (starServerMapInflight === task)
+      starServerMapInflight = null
+  })
+  starServerMapInflight = task
+  return task
+}
+
+// ===== 房间服务器图标 =====
+
+/** 房间左列头像：Android 取 server/list 的 serverIcon（QChat server 图标），不是成员资料头像 */
+export interface PocketRoomServerIcon {
+  serverId: string
+  avatar: string
+}
+
+/** 解析 team/server/list 回包：优先 serverIcon，缺失时退 serverDefaultIcon；只保留非空 serverId */
+export function parseServerIcons(content: unknown): Record<string, string> {
+  if (!isRecord(content))
+    return {}
+  const rawList = Array.isArray(content.serverApiList)
+    ? content.serverApiList
+    : Array.isArray(content.userTeamServerList) ? content.userTeamServerList : []
+  const icons: Record<string, string> = {}
+  for (const item of rawList) {
+    if (!isRecord(item))
+      continue
+    const serverId = String(item.serverId ?? '').trim()
+    if (!serverId)
+      continue
+    const icon = [item.serverIcon, item.serverDefaultIcon]
+      .find(value => typeof value === 'string' && value.trim())
+    if (typeof icon === 'string')
+      icons[serverId] = icon.trim()
+  }
+  return icons
+}
+
+/** 解析 team/tab/list 回包：只取合法的 tabId 并去重 */
+export function parseServerTabIds(content: unknown): number[] {
+  if (!isRecord(content) || !Array.isArray(content.serverTabList))
+    return []
+  const ids: number[] = []
+  const seen = new Set<number>()
+  for (const item of content.serverTabList) {
+    if (!isRecord(item))
+      continue
+    const tabId = Number(item.tabId)
+    if (!Number.isInteger(tabId) || tabId <= 0 || seen.has(tabId))
+      continue
+    seen.add(tabId)
+    ids.push(tabId)
+  }
+  return ids
+}
+
+async function fetchServerTabIds(token: string): Promise<number[]> {
+  const envelope = await postPocket<Record<string, unknown>>(TEAM_TAB_LIST_URL, {}, token)
+  if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
+    throwAuthExpired()
+  if (!envelope.success)
+    throw new Error(envelope.message || '获取服务端分区失败')
+  return parseServerTabIds(envelope.content)
+}
+
+async function getServerTabIds(token: string): Promise<number[]> {
+  if (serverTabsCache && Date.now() - serverTabsCache.at < SERVER_ICON_TTL)
+    return serverTabsCache.ids
+  if (serverTabsInflight)
+    return serverTabsInflight
+  const generation = serverIconGeneration
+  const task = fetchServerTabIds(token).then((ids) => {
+    if (generation === serverIconGeneration)
+      serverTabsCache = { ids, at: Date.now() }
+    return ids
+  }).finally(() => {
+    if (serverTabsInflight === task)
+      serverTabsInflight = null
+  })
+  serverTabsInflight = task
+  return task
+}
+
+async function fetchServerTabIcons(token: string, tabId: number): Promise<Record<string, string>> {
+  const envelope = await postPocket<Record<string, unknown>>(TEAM_SERVER_LIST_URL, { tabId }, token)
+  if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
+    throwAuthExpired()
+  if (!envelope.success)
+    throw new Error(envelope.message || '获取服务端列表失败')
+  return parseServerIcons(envelope.content)
+}
+
+async function getServerTabIcons(token: string, tabId: number): Promise<Record<string, string>> {
+  const cached = serverIconsByTab.get(tabId)
+  if (cached && Date.now() - cached.at < SERVER_ICON_TTL)
+    return cached.icons
+  const pending = serverIconsTabInflight.get(tabId)
+  if (pending)
+    return pending
+  const generation = serverIconGeneration
+  const task = fetchServerTabIcons(token, tabId).then((icons) => {
+    if (generation === serverIconGeneration)
+      serverIconsByTab.set(tabId, { icons, at: Date.now() })
+    return icons
+  }).finally(() => {
+    if (serverIconsTabInflight.get(tabId) === task)
+      serverIconsTabInflight.delete(tabId)
+  })
+  serverIconsTabInflight.set(tabId, task)
+  return task
+}
+
+/**
+ * 拉取指定房间的服务器图标（serverId → serverIcon）。只查询这些 serverId 所在的分区，
+ * 找到即提前结束；单分区失败只记日志，登录过期上抛。未登录 / 无 serverId 返回空数组。
+ */
+export async function getRoomServerIcons(serverIds: string[]): Promise<PocketRoomServerIcon[]> {
+  const token = getToken()
+  if (!token)
+    return []
+  const targets = [...new Set(serverIds.map(id => id.trim()).filter(Boolean))]
+  if (!targets.length)
+    return []
+  const wanted = new Set(targets)
+  const found = new Map<string, string>()
+  const tabIds = await getServerTabIds(token)
+  for (let i = 0; i < tabIds.length && found.size < wanted.size; i += SERVER_TAB_CONCURRENCY) {
+    const batch = tabIds.slice(i, i + SERVER_TAB_CONCURRENCY)
+    const pages = await Promise.all(batch.map(async (tabId): Promise<Record<string, string> | null> => {
+      try {
+        return await getServerTabIcons(token, tabId)
+      }
+      catch (error) {
+        if (error instanceof Error && error.message.includes('登录已过期'))
+          throw error
+        log('[pocket-auth] 拉取 team server 列表失败', tabId, error instanceof Error ? error.message : String(error))
+        return null
+      }
+    }))
+    for (const icons of pages) {
+      if (!icons)
+        continue
+      for (const serverId of wanted) {
+        if (!found.has(serverId) && icons[serverId])
+          found.set(serverId, icons[serverId])
+      }
+    }
+  }
+  return [...found].map(([serverId, avatar]) => ({ serverId, avatar }))
 }
 
 // ===== 发言权限 =====
@@ -221,10 +485,68 @@ async function fetchRoomPermissions(channelId: string): Promise<PocketRoomPermis
 
 // ===== 频道名 =====
 
-/** 频道名（seine 频道详情）：channelId + 服务端给的频道显示名 */
+/** 频道自定义信息（seine 频道详情的 channelCustom）：图标 / 类型 / 功能类型等元数据 */
+export interface PocketServerChannelCustom {
+  channelPocketType?: string
+  channelFunctionType?: string
+  channelIcon?: string
+  channelStatus?: string
+  jumpPath?: string
+  minaId?: string
+  openType?: string
+}
+
+/** 频道（seine 频道详情）：channelId + 服务端频道名，以及可用于过滤探测的元数据 */
 export interface PocketServerChannel {
   channelId: string
   channelName: string
+  /** 0 = 系统频道，1 = 自定义频道（Seine GroupChannel.type）；缺失 = 回包没给 */
+  type?: number
+  /** 频道图标（seine GroupChannel.icon） */
+  icon?: string
+  /** 频道自定义元数据（类型 / 功能 / 图标） */
+  channelCustom?: PocketServerChannelCustom
+  /**
+   * 频道房主 userId。Seine 的 GroupChannel 实体没有这个字段（本机 APK 校验），
+   * 仅当回包额外带出时才有值；缺失 = 不能据此判断归属，继续走原有兜底。
+   */
+  ownerId?: number
+}
+
+function readChannelText(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    const text = value.trim()
+    return text || undefined
+  }
+  if (typeof value === 'number' && Number.isFinite(value))
+    return String(value)
+  return undefined
+}
+
+/** 频道类型只认明确的数字 / 数字字符串；null / 空串不能变成 0（否则会被误判成系统频道） */
+function parseChannelType(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value))
+    return value
+  if (typeof value === 'string' && /^-?\d+$/.test(value.trim())) {
+    const type = Number(value.trim())
+    return Number.isFinite(type) ? type : undefined
+  }
+  return undefined
+}
+
+function parseChannelCustom(raw: unknown): PocketServerChannelCustom | undefined {
+  if (!isRecord(raw))
+    return undefined
+  const custom: PocketServerChannelCustom = {
+    channelPocketType: readChannelText(raw.channelPocketType),
+    channelFunctionType: readChannelText(raw.channelFunctionType),
+    channelIcon: readChannelText(raw.channelIcon),
+    channelStatus: readChannelText(raw.channelStatus),
+    jumpPath: readChannelText(raw.jumpPath),
+    minaId: readChannelText(raw.minaId),
+    openType: readChannelText(raw.openType),
+  }
+  return Object.values(custom).some(value => value !== undefined) ? custom : undefined
 }
 
 /**
@@ -253,10 +575,23 @@ export async function getServerChannels(serverId: string, force = false): Promis
   const list = Array.isArray(content.channelInfoList) ? content.channelInfoList : []
   const result = list
     .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
-    .map(item => ({
-      channelId: String(item.channelId ?? '').trim(),
-      channelName: String(item.channelName ?? '').trim(),
-    }))
+    .map((item) => {
+      const channelId = String(item.channelId ?? '').trim()
+      const channelName = String(item.channelName ?? '').trim()
+      const channelType = parseChannelType(item.type)
+      const ownerId = Number(item.ownerId)
+      const icon = readChannelText(item.icon)
+      const channelCustom = parseChannelCustom(item.channelCustom)
+      const channel: PocketServerChannel = {
+        channelId,
+        channelName,
+        ...(channelType !== undefined ? { type: channelType } : {}),
+        ...(Number.isFinite(ownerId) && ownerId > 0 ? { ownerId } : {}),
+        ...(icon ? { icon } : {}),
+        ...(channelCustom ? { channelCustom } : {}),
+      }
+      return channel
+    })
     .filter(item => item.channelId)
   // 排查用：字段结构未公开，回包里的频道名列表直接打印对照（verbose）
   debug('[pocket-auth] 获取频道列表回包：', JSON.stringify(result))

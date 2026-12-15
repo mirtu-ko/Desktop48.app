@@ -28,8 +28,10 @@ import { pocketAuthState, refreshPocketAuthState } from '@renderer/stores/pocket
 import { latestUnreadTimeOf, unreadCountOf, usePocketUnreadStore } from '@renderer/stores/pocket-unread'
 import { useRoomPinsStore } from '@renderer/stores/room-pins'
 import { debugLog } from '@renderer/utils/debug'
+import { pocketAvatarUrl } from '@renderer/utils/pocket-avatar'
 import { isPlaceholderText, liveShareTitle, normalizePocketRoomMessage, normalizePocketRoomPreview, normalizePocketRoomQChatMessage } from '@renderer/utils/pocket-room-message'
 import { parseRoomListSnapshot, ROOM_LIST_SNAPSHOT_KEY, serializeRoomListSnapshot } from '@renderer/utils/room-list-snapshot'
+import { isRoomServerIconCacheFresh, parseRoomServerIconCache, ROOM_SERVER_ICON_CACHE_KEY, serializeRoomServerIconCache } from '@renderer/utils/room-server-icon-cache'
 
 import { isRoomClosed } from '@renderer/utils/room-status'
 import { isSmallRoomUnlocked, markSmallRoomUnlocked } from '@renderer/utils/small-room-unlock'
@@ -704,6 +706,87 @@ export function usePocketRooms() {
     }
   }
 
+  function applyRoomAvatar(userId: number, avatar: string): boolean {
+    if (!avatar)
+      return false
+    const room = rooms.value.find(item => item.userId === userId)
+    if (!room || room.avatar === avatar)
+      return false
+    room.avatar = avatar
+    return true
+  }
+
+  function readServerIconCache() {
+    try {
+      return parseRoomServerIconCache(globalThis.localStorage?.getItem(ROOM_SERVER_ICON_CACHE_KEY) ?? null)
+    }
+    catch {
+      return {}
+    }
+  }
+
+  function saveServerIconCache(cache: ReturnType<typeof readServerIconCache>): void {
+    try {
+      globalThis.localStorage?.setItem(ROOM_SERVER_ICON_CACHE_KEY, serializeRoomServerIconCache(cache))
+    }
+    catch {
+      // 缓存写不进去只退化为每次回源，不影响列表
+    }
+  }
+
+  /**
+   * 后台补房间服务器图标：Android 左列显示的是 server/list 的 serverIcon（QChat 服务器图标），
+   * 不是成员资料头像。房间列表先渲染不等待；缓存里已有的旧图标立刻上屏，只有缺失 / 过期的
+   * serverId 才回源主进程。拿到新图标后就地改写条目（右侧头部引用同一对象）并按需重写快照。
+   * 失败静默，保留已有 / 成员 / 官方头像兜底。
+   */
+  async function refreshRoomAvatars(targetRooms: readonly PocketRoom[], persist: boolean): Promise<void> {
+    const candidates = targetRooms.filter(room => !!room.serverId)
+    if (!candidates.length)
+      return
+    const cache = readServerIconCache()
+    const now = Date.now()
+    const refreshIds = new Set<string>()
+    let changed = false
+    for (const room of candidates) {
+      const entry = cache[room.serverId]
+      if (!entry || !isRoomServerIconCacheFresh(entry, now))
+        refreshIds.add(room.serverId)
+      if (entry?.avatar) {
+        const avatar = pocketAvatarUrl(entry.avatar)
+        if (applyRoomAvatar(room.userId, avatar))
+          changed = true
+      }
+    }
+    if (changed && persist)
+      saveSnapshotRooms()
+    if (!refreshIds.size)
+      return
+    try {
+      const icons = await window.mainAPI.pocketGetRoomServerIcons([...refreshIds])
+      const rawByServer = new Map(icons.map(item => [item.serverId, item.avatar]))
+      const writeAt = Date.now()
+      const latestCache = readServerIconCache()
+      for (const serverId of refreshIds) {
+        const raw = rawByServer.get(serverId) ?? ''
+        latestCache[serverId] = { avatar: raw, at: writeAt }
+        if (!raw)
+          continue
+        const avatar = pocketAvatarUrl(raw)
+        for (const room of candidates) {
+          if (room.serverId === serverId && applyRoomAvatar(room.userId, avatar))
+            changed = true
+        }
+      }
+      saveServerIconCache(latestCache)
+      if (changed && persist)
+        saveSnapshotRooms()
+    }
+    catch (error) {
+      debugLog('pocket-rooms', '房间服务器图标获取失败（保留头像兜底）', error)
+    }
+  }
+
   /**
    * 首帧水合：把上次的列表直接摆上来（顺序照抄，不重排——此刻直播与未读还没回来，
    * 按当前判据重排会把在播条目压下去），随后首灌用权威结果整体覆盖。屏蔽已在前一步剔除。
@@ -825,6 +908,8 @@ export function usePocketRooms() {
       sortRooms(rooms.value)
       // 临时房间不在关注名单里，重建列表会冲掉它：重新并入，且必须早于下面的选中复核
       insertTemporaryRoom()
+      // 房间服务器图标后台补齐：不阻塞列表首帧，失败保留成员 / 官方头像
+      void refreshRoomAvatars(rooms.value, true)
       // 选中项已不在列表（取关/刷新/房间被过滤）时清空右侧；仍在则保持选中（消息流不动）
       const stillSelected = rooms.value.some(room => room.userId === selectedUserId.value)
       if (!stillSelected && selectedUserId.value !== null) {
@@ -1829,6 +1914,9 @@ export function usePocketRooms() {
       temporary: true,
     }
     insertTemporaryRoom()
+    const temp = temporaryRoom.value
+    if (temp)
+      void refreshRoomAvatars([temp], false)
     await selectRoom(userId)
     return { ok: true }
   }
