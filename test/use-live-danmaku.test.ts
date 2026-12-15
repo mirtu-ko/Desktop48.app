@@ -178,6 +178,52 @@ describe('useLiveDanmaku / 订阅生命周期', () => {
     expect(api.started).toEqual([48, 383045])
   })
 
+  it('账号指纹变化（accountId）会重建口袋聊天室订阅', async () => {
+    const previousAuth = { ...pocketAuthState.value }
+    const roomId = ref(48)
+    const pocketRoomId = ref('room-9')
+    const enabled = ref(true)
+    const api = createMainApi()
+    vi.stubGlobal('window', {
+      mainAPI: {
+        ...api.mainAPI,
+        pocketGetAuthState: async () => ({ ...pocketAuthState.value }),
+      },
+    })
+    pocketAuthState.value = {
+      ...previousAuth,
+      loggedIn: true,
+      accountId: 'acc-a',
+      userId: '711741',
+      nickname: '我',
+      savedAt: 1,
+    }
+    // 先推成已初始化，避免构造时异步快照晚到又把 accountId 翻回旧值
+    await refreshPocketAuthState()
+    const scope = effectScope()
+    try {
+      scope.run(() => useLiveDanmaku({
+        roomId: () => roomId.value,
+        pocketRoomId: () => pocketRoomId.value,
+        liveId: () => 'live-9',
+        enabled: () => enabled.value,
+      }))
+      const before = pocketStub.handlers.length
+      expect(before).toBe(1)
+
+      // userId / savedAt 都不变，只有 accountId 变化也必须断开旧会话并重新订阅
+      pocketAuthState.value = { ...pocketAuthState.value, accountId: 'acc-b' }
+      await nextTick()
+      await flushMicrotasks()
+
+      expect(pocketStub.handlers.length).toBe(before + 1)
+    }
+    finally {
+      scope.stop()
+      pocketAuthState.value = previousAuth
+    }
+  })
+
   it('房间号不变时重复触发不重连（避免无谓重连）', async () => {
     const { enabled, api } = setup({ roomId: 48 })
 

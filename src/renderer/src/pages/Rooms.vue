@@ -1429,11 +1429,10 @@ const draft = computed({
   },
 })
 
-watch(loggedIn, (isLoggedIn) => {
-  if (!isLoggedIn) {
-    roomDrafts.value = {}
-    fanpaiOpen.value = false
-  }
+watch(() => pocketAccountKey(pocketAuthState.value), () => {
+  // 换号 / 登出后草稿和翻牌弹层都属于上一个身份，不能留给新账号
+  roomDrafts.value = {}
+  fanpaiOpen.value = false
 })
 
 /** 输入条挂载条件：切房期间不随加载态卸载，避免底部跳动 */

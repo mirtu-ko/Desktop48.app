@@ -5,6 +5,7 @@
  */
 import type { MemberTeamPromotion } from '@common/member-team-promotion'
 import type { EffectScope } from 'vue'
+import { pocketAccountKey } from '@common/pocket-accounts'
 import { resolveMemberTeam } from '@renderer/utils/member-team-promotion'
 import Tools from '@renderer/utils/tools'
 import { effectScope, ref, watch } from 'vue'
@@ -30,8 +31,7 @@ let watchScope: EffectScope | null = null
 
 /** 账号身份指纹：只用于判断要不要重拉，真正的归属判定在主进程 */
 function identityKey(): string {
-  const state = pocketAuthState.value
-  return `${state.loggedIn}|${state.userId}|${state.mobileMasked}`
+  return pocketAccountKey(pocketAuthState.value)
 }
 
 async function refresh(key: string) {

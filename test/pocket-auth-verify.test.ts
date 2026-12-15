@@ -33,17 +33,33 @@ import {
 /** 假 net 测试环境：replies 按 URL 子串分派回包，networkError=true 时触发 request error */
 interface Env {
   requests: Array<{ url: string, body: Record<string, unknown>, headers: Record<string, string> }>
+  files: Map<string, Record<string, unknown>>
   stored: Record<string, unknown> | null
   written: Record<string, unknown> | null
   replies: Record<string, { status?: number, body?: unknown, networkError?: boolean }>
 }
 
+const ACCOUNTS_PATH = '/tmp/pocket-auth-verify-test/pocket48-accounts.json'
+
 const env = vi.hoisted(() => ({
   requests: [] as Array<{ url: string, body: Record<string, unknown>, headers: Record<string, string> }>,
+  files: new Map<string, Record<string, unknown>>(),
   stored: null as Record<string, unknown> | null,
   written: null as Record<string, unknown> | null,
   replies: {} as Record<string, { status?: number, body?: unknown, networkError?: boolean }>,
 }) satisfies Env)
+
+// env.stored 兼容旧用例：映射到多账号文件槽；其它 JSON 文件（如设备 id）各走各的路径
+Object.defineProperty(env, 'stored', {
+  get: () => env.files.get(ACCOUNTS_PATH) ?? null,
+  set: (value: Record<string, unknown> | null) => {
+    if (value == null)
+      env.files.delete(ACCOUNTS_PATH)
+    else
+      env.files.set(ACCOUNTS_PATH, value)
+  },
+  configurable: true,
+})
 
 vi.mock('electron', () => {
   /** 模拟 net.request：end() 后异步回响应，与真实时序一致（response 事件在 data/end 之前） */
@@ -109,13 +125,15 @@ vi.mock('electron', () => {
 
 vi.mock('../src/main/safe-json-file-sync', () => ({
   SafeJSONFileSync: class {
-    read() { return env.stored }
+    constructor(private readonly filePath: string) {}
+    read() { return env.files.get(this.filePath) ?? null }
     write(data: Record<string, unknown>) {
-      env.stored = data
-      env.written = data
+      env.files.set(this.filePath, data)
+      if (this.filePath === ACCOUNTS_PATH)
+        env.written = data
     }
 
-    remove() { env.stored = null }
+    remove() { env.files.delete(this.filePath) }
   },
 }))
 
@@ -131,6 +149,27 @@ const STORED = {
   avatar: 'https://example.com/old.png',
   userId: '10001',
   savedAt: 1_700_000_000_000,
+}
+
+const ACCOUNT_ID = 'acc-1'
+
+/** 以多账号文件形态写入唯一激活账号（测试桩只有单槽，所有读写都落在这一份文件上） */
+function seedAccount(account: Record<string, unknown>): void {
+  env.stored = {
+    version: 1,
+    activeId: ACCOUNT_ID,
+    accounts: [{ id: ACCOUNT_ID, lastUsedAt: 1, ...account }],
+  }
+}
+
+function clearAccountFile(): void {
+  env.stored = null
+}
+
+function writtenAccount(): Record<string, unknown> {
+  const accounts = env.written?.accounts as Record<string, unknown>[] | undefined
+  const activeId = env.written?.activeId
+  return accounts?.find(account => account.id === activeId) ?? accounts?.[0] ?? {}
 }
 
 /** 默认回包：资料（扁平 content）+ 钱包 + 签到 */
@@ -172,7 +211,7 @@ beforeEach(async () => {
   // 发言资料与明文 token 都是模块级缓存：先清掉，再按本例的 env.stored 重新载入
   resetRoomSenderProfile()
   logout()
-  env.stored = { ...STORED }
+  seedAccount(STORED)
   await ensureAuthLoaded()
   loggerMock.debug.mockClear()
 })
@@ -201,7 +240,7 @@ describe('pocket-auth verifyLogin', () => {
 
   it('验证通过后用服务端最新资料回写本地凭证（token 不动）', async () => {
     await verifyLogin()
-    expect(env.written).toMatchObject({
+    expect(writtenAccount()).toMatchObject({
       nickname: '新昵称',
       avatar: 'https://example.com/new.png',
       userId: '10002',
@@ -211,7 +250,7 @@ describe('pocket-auth verifyLogin', () => {
   })
 
   it('资料无变化时不写盘', async () => {
-    env.stored = { ...STORED, nickname: '新昵称', avatar: 'https://example.com/new.png', userId: '10002' }
+    seedAccount({ ...STORED, nickname: '新昵称', avatar: 'https://example.com/new.png', userId: '10002' })
     await verifyLogin()
     expect(env.written).toBeNull()
   })
@@ -225,7 +264,7 @@ describe('pocket-auth verifyLogin', () => {
   })
 
   it('未登录时直接返回未登录，不发任何请求', async () => {
-    env.stored = null
+    clearAccountFile()
     const result = await verifyLogin()
     expect(result.valid).toBe(false)
     expect(result.message).toBe('未登录口袋48账号')
@@ -320,7 +359,7 @@ describe('pocket-auth 主号和小号切换', () => {
     }
     expect(await switchLinkedAccount('10002')).toMatchObject({ loggedIn: true, userId: '10002', nickname: '小号' })
     expect(env.requests.at(-1)?.body).toEqual({ toUserId: 10002, token: 'test-token' })
-    expect(env.written).toMatchObject({ userId: '10002', tokenPlain: 'small-token' })
+    expect(writtenAccount()).toMatchObject({ userId: '10002', tokenPlain: 'small-token' })
 
     env.replies['user/info/reload'] = { body: profile(10002) }
     env.replies['bigsmall/switch/user'] = {
@@ -365,7 +404,8 @@ describe('pocket-auth checkIn', () => {
       body: { status: 401005, success: false, message: 'token 失效' },
     }
     await expect(checkIn()).rejects.toThrow('登录已过期，请重新登录口袋48账号')
-    expect(env.written).toBeNull()
+    expect(env.written).toMatchObject({ activeId: null })
+    expect(writtenAccount()).toMatchObject({ expired: true, tokenPlain: '', id: ACCOUNT_ID })
   })
 })
 
@@ -384,7 +424,7 @@ describe('pocket-auth 关注列表', () => {
   })
 
   it('未登录返回空数组且不发请求', async () => {
-    env.stored = null
+    clearAccountFile()
     await expect(getFollowedIds()).resolves.toEqual([])
     expect(env.requests).toHaveLength(0)
   })
@@ -416,7 +456,7 @@ describe('pocket-auth 关注列表', () => {
   })
 
   it('未登录时关注直接抛错，不发请求', async () => {
-    env.stored = null
+    clearAccountFile()
     await expect(followMember(10001)).rejects.toThrow('未登录')
     expect(env.requests).toHaveLength(0)
   })
@@ -434,7 +474,7 @@ describe('pocket-auth 成员房间', () => {
   })
 
   it('getRoomChannel 未登录返回空频道，不发请求', async () => {
-    env.stored = null
+    clearAccountFile()
     await expect(getRoomChannel(10001)).resolves.toEqual({ serverId: '', channelId: '' })
     expect(env.requests).toHaveLength(0)
   })
@@ -484,7 +524,7 @@ describe('pocket-auth 成员房间', () => {
   })
 
   it('getRoomMessages 未登录抛错，不发请求', async () => {
-    env.stored = null
+    clearAccountFile()
     await expect(getRoomMessages('999', '888')).rejects.toThrow('未登录')
     expect(env.requests).toHaveLength(0)
   })
@@ -744,26 +784,26 @@ describe('pocket-auth 区号处理', () => {
       loginType: 'MOBILE_SMS_CODE',
       deviceToken: '',
     })
-    expect(env.written).toMatchObject({ mobile: '23000000', area: '852', tokenPlain: 'tok-1' })
+    expect(writtenAccount()).toMatchObject({ mobile: '23000000', area: '852', tokenPlain: 'tok-1' })
     // 落盘内容回读即为登录态展示（mock 的 write 不同步 stored，手动回灌；头 2 尾 2 脱敏）
-    env.stored = { ...env.written } as Record<string, unknown>
+    env.stored = env.written
     expect(getAuthState().mobileMasked).toBe('+852 23****00')
   })
 
   it('token 登录的手机号无区号语义，按 86 存档', async () => {
     await loginByToken('pasted-token', '13800138000')
-    expect(env.written).toMatchObject({ mobile: '13800138000', area: '86' })
+    expect(writtenAccount()).toMatchObject({ mobile: '13800138000', area: '86' })
   })
 
   it('旧版凭证无 area 字段时按 86 展示，不带前缀', async () => {
-    env.stored = { ...STORED }
+    seedAccount({ ...STORED })
     expect(getAuthState().mobileMasked).toBe('138****8000')
   })
 
   it('资料回写保留区号字段不丢', async () => {
-    env.stored = { ...STORED, area: '852' }
+    seedAccount({ ...STORED, area: '852' })
     await verifyLogin()
-    expect(env.written).toMatchObject({ area: '852', nickname: '新昵称' })
+    expect(writtenAccount()).toMatchObject({ area: '852', nickname: '新昵称' })
     expect(getAuthState().mobileMasked).toBe('+852 13****00')
   })
 })
@@ -787,7 +827,7 @@ describe('pocket-auth 密码登录', () => {
       intelligenceToken: '',
       deviceToken: '',
     })
-    expect(env.written).toMatchObject({ mobile: '13800138000', area: '86', tokenPlain: 'tok-pwd' })
+    expect(writtenAccount()).toMatchObject({ mobile: '13800138000', area: '86', tokenPlain: 'tok-pwd' })
   })
 
   it('服务端密码错误原样透出提示', async () => {
@@ -819,7 +859,7 @@ describe('pocket-auth 丝瓜账号登录', () => {
       intelligenceToken: '',
       deviceToken: '',
     })
-    expect(env.written).toMatchObject({ mobile: '', area: '86', tokenPlain: 'tok-sg' })
+    expect(writtenAccount()).toMatchObject({ mobile: '', area: '86', tokenPlain: 'tok-sg' })
     expect(getAuthState().mobileMasked).toBe('')
   })
 
@@ -874,12 +914,12 @@ describe('pocket-auth 客户端身份', () => {
       expect(profile.deviceType).toBeUndefined()
     }
     // 凭证里不再记录身份档位
-    expect(env.written).toMatchObject({ tokenPlain: 'tok-seine' })
-    expect(env.written).not.toHaveProperty('clientProfile')
+    expect(writtenAccount()).toMatchObject({ tokenPlain: 'tok-seine' })
+    expect(writtenAccount()).not.toHaveProperty('clientProfile')
   })
 
   it('带凭证的请求同样用口袋48 身份，登录态不再回显档位', async () => {
-    env.stored = { ...STORED }
+    seedAccount({ ...STORED })
     await verifyLogin()
     const profile = profileOf(env.requests.find(r => r.url.includes('user/info/reload')))
     expect(profile.appName).toBe('pocket48')
@@ -889,12 +929,12 @@ describe('pocket-auth 客户端身份', () => {
   })
 
   it('旧凭证里的 clientProfile 字段被忽略，不影响身份', async () => {
-    env.stored = { ...STORED, clientProfile: 'pocket48' }
+    seedAccount({ ...STORED, clientProfile: 'pocket48' })
     await loginByToken('pasted-token', '13800138000')
     for (const request of env.requests) {
       expect(profileOf(request).appName).toBe('pocket48')
     }
-    expect(env.written).toMatchObject({ tokenPlain: 'pasted-token' })
+    expect(writtenAccount()).toMatchObject({ tokenPlain: 'pasted-token' })
   })
 })
 
@@ -912,7 +952,7 @@ describe('pocket-auth 凭证载入', () => {
   })
 
   it('重新载入会同步磁盘上的新凭证', async () => {
-    env.stored = { ...STORED, tokenPlain: 'another-token' }
+    seedAccount({ ...STORED, tokenPlain: 'another-token' })
     await ensureAuthLoaded()
     expect(getAuthState().loggedIn).toBe(true)
     expect(tokenLogs().map(call => call[1])).toEqual(['another-token'])

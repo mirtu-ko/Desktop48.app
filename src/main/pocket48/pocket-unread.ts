@@ -12,9 +12,10 @@ import type { ChannelAccessGate, ChannelAccessGateKind } from './pocket-room-api
  * 再拉一页 im/team/message/list/homeowner 数出比水位新的条数（口径同渲染层成员视图，剔除官方
  * 系统账号，故与服务端角标同源）。水位只在首见锚定与 markRead 推进，检测轮绝不推进——否则未读
  * 退化成「本轮增量」，无人阅读时角标自己消失。
- * 持久化 userData/pocket48-unread.json（频道解析随水位落盘，重启不重解析，按 CHANNEL_RECHECK_TTL
- * 复核换房）；token 失效 / 断网跳过一轮。
+ * 持久化 userData/pocket48-unread/<accountId>.json（频道解析随水位落盘，重启不重解析，按
+ * CHANNEL_RECHECK_TTL 复核换房）；token 失效 / 断网跳过一轮。
  */
+import { existsSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { mapWithConcurrency } from '@common/concurrency'
 import { toMessageId } from '@common/pocket-ids'
@@ -26,6 +27,7 @@ import { debug, log } from '../logger'
 import { SafeJSONFileSync } from '../safe-json-file-sync'
 import { setTrayUnread } from '../tray'
 import {
+  getAuthState,
   getFollowedIds,
   getRoomChannel,
   getRoomChannelOwner,
@@ -164,11 +166,99 @@ function previewSignature(items: PocketRoomLastMessage[]): string {
     .join('|')
 }
 
+/** 当前未读状态所属账号；null = 未登录（内存空快照，不写盘） */
+let currentAccountId: string | null = null
+
+function emptyStored(): StoredUnread {
+  return {
+    seenKeys: {},
+    unreadChannels: {},
+    readMarks: {},
+    channels: {},
+    smallChannels: {},
+    roomOwners: {},
+    unread: {},
+  }
+}
+
+/** 每个账号独立未读文件：userData/pocket48-unread/<accountId>.json */
+function unreadFilePath(accountId: string): string {
+  return path.join(app.getPath('userData'), 'pocket48-unread', `${accountId.replace(/[^\w-]/g, '_')}.json`)
+}
+
+/** 旧版单文件 userData/pocket48-unread.json 迁移到首个激活账号文件 */
+function migrateLegacyUnread(targetPath: string): void {
+  try {
+    const legacyPath = path.join(app.getPath('userData'), 'pocket48-unread.json')
+    if (existsSync(targetPath) || !existsSync(legacyPath))
+      return
+    const legacyFile = new SafeJSONFileSync<StoredUnread>(legacyPath)
+    const loaded = legacyFile.read()
+    if (!loaded)
+      return
+    const target = new SafeJSONFileSync<StoredUnread>(targetPath)
+    target.write(loaded)
+    legacyFile.remove()
+    log('[pocket-unread] 旧版未读文件已迁移到当前账号')
+  }
+  catch (error) {
+    log('[pocket-unread] 旧版未读文件迁移失败，保留旧文件', error)
+  }
+}
+
+/** 切到指定账号的运行时状态：丢弃旧文件句柄、快照与轮询缓存 */
+function resetRuntimeState(accountId: string | null): void {
+  currentAccountId = accountId
+  storeFile = null
+  stored = null
+  probeRound = 0
+  latestPreviews = []
+  alignPending.clear()
+  lastProbeAt.clear()
+  accessDeniedUntil.clear()
+  markEpoch.clear()
+  smallDiscoverAt.clear()
+  closedChannels.clear()
+}
+
+/** 首次读写前按当前激活账号挂载未读文件（不广播，供 getState / 频道解析等同步入口） */
+function ensureActiveAccount(): void {
+  if (currentAccountId)
+    return
+  const state = getAuthState()
+  // 未登录时即使凭证仓库残留 accountId 也不能挂载账号文件
+  const accountId = state.loggedIn ? (state.accountId || null) : null
+  if (!accountId)
+    return
+  accountRevision++
+  resetRuntimeState(accountId)
+}
+
+/** 首次启动 / 未登录时只按真实登录态取账号，避免把悬空 accountId 当成已登录 */
+function activeAccountId(): string | null {
+  const state = getAuthState()
+  return state.loggedIn && state.accountId ? state.accountId : null
+}
+
 /** 惰性加载持久化状态（app.getPath 在应用 ready 前不可用，与 pocket-auth 同款时机） */
 function store(): StoredUnread {
+  ensureActiveAccount()
   if (!stored) {
-    if (!storeFile)
-      storeFile = new SafeJSONFileSync<StoredUnread>(path.join(app.getPath('userData'), 'pocket48-unread.json'))
+    if (!currentAccountId) {
+      stored = emptyStored()
+      return stored
+    }
+    if (!storeFile) {
+      const filePath = unreadFilePath(currentAccountId)
+      try {
+        mkdirSync(path.dirname(filePath), { recursive: true })
+      }
+      catch (error) {
+        log('[pocket-unread] 创建未读目录失败', error)
+      }
+      storeFile = new SafeJSONFileSync<StoredUnread>(filePath)
+      migrateLegacyUnread(filePath)
+    }
     const loaded = storeFile.read()
     stored = {
       seenKeys: loaded?.seenKeys ?? {},
@@ -184,11 +274,63 @@ function store(): StoredUnread {
 }
 
 function persist(): void {
+  if (!currentAccountId)
+    return
   try {
     storeFile?.write(store())
   }
   catch (error) {
     log('[pocket-unread] 未读状态落盘失败（内存中不受影响）', error)
+  }
+}
+
+/**
+ * 切换当前未读所属账号（accountId=null 表示未登录）：
+ * 作废在途轮询、清空运行时缓存与内存快照，重新加载目标账号的未读文件并广播。
+ * clearUnread=true 用于同一条目换身份（大/小号原地切换）：清掉旧身份的未读 / 水位 / 触发锚，
+ * 但保留与账号身份无关的频道解析缓存。
+ */
+export function setActiveAccount(accountId: string | null, force = false, clearUnread = false): void {
+  const next = accountId || null
+  if (!force && !clearUnread && next === currentAccountId && (storeFile !== null || next === null))
+    return
+  accountRevision++
+  if (clearUnread && next) {
+    try {
+      const file = new SafeJSONFileSync<StoredUnread>(unreadFilePath(next))
+      const loaded = file.read()
+      if (loaded) {
+        file.write({
+          ...loaded,
+          unread: {},
+          seenKeys: {},
+          unreadChannels: {},
+          readMarks: {},
+        })
+      }
+    }
+    catch (error) {
+      log('[pocket-unread] 清理同条目换身份的未读状态失败', next, error)
+    }
+  }
+  resetRuntimeState(next)
+  publish()
+}
+
+/** 账号条目被移除后删掉它的未读文件，避免残留旧账号水位与频道归属 */
+export function removeAccountUnread(accountId: string): void {
+  if (!accountId)
+    return
+  try {
+    new SafeJSONFileSync<StoredUnread>(unreadFilePath(accountId)).remove()
+  }
+  catch (error) {
+    log('[pocket-unread] 删除账号未读文件失败', accountId, error)
+  }
+  if (currentAccountId === accountId) {
+    accountRevision++
+    resetRuntimeState(null)
+    publish()
   }
 }
 
@@ -1407,6 +1549,9 @@ export function invalidateSmallChannel(userId: number): void {
 export function startPocketUnread(): void {
   if (timer)
     return
+  // 首次启动：按当前激活账号挂载对应未读文件（登录态此前已 ensureAuthLoaded）
+  if (!currentAccountId)
+    setActiveAccount(activeAccountId())
   timer = setInterval(() => void tick(), POLL_MS)
   // 启动先发布一次持久化快照，重启后角标不用等第一轮网络轮询才恢复
   publish()

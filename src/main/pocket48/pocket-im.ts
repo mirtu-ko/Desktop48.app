@@ -173,6 +173,8 @@ export async function deleteRoomMessage(channelId: string, msgIdClient: string, 
   if (!token)
     throw new Error('未登录口袋48账号')
   const im = await getImCredentials()
+  if (getToken() !== token)
+    throw new Error('登录状态已变更，请重试')
   const envelope = await postPocket<Record<string, unknown>>(
     ROOM_MSG_DELETE_URL,
     { accId: im.accid, msgIdClient, channelId, msgTime },

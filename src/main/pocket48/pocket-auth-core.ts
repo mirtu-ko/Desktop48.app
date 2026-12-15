@@ -10,36 +10,49 @@
  * - 客户端身份：恒定「口袋48」官方 Android 客户端（见 client-profile.ts），不随凭证变。
  * 对外入口统一是 `./pocket-auth`（barrel），消费方不要直接引用本文件。
  */
+import type { PocketAccountEntry } from '@common/pocket-accounts'
+import type { AccountsFile, SaveProfile } from './account-vault'
 import type { StoredAuth } from './auth-credentials'
 import { Buffer } from 'node:buffer'
 import path from 'node:path'
 import { app, net, safeStorage } from 'electron'
 import { debug, log } from '../logger'
 import { SafeJSONFileSync } from '../safe-json-file-sync'
-import { AuthCredentialStore, TokenTemporarilyUnavailableError } from './auth-credentials'
+import { AccountVault } from './account-vault'
+import { TokenTemporarilyUnavailableError } from './auth-credentials'
 import { clientHeaders } from './client-profile'
 import { currentPa, parsePostKeyHeader } from './pa-sign'
 
 // ===== 凭证状态：唯一状态源，业务侧只读内存快照 =====
 
-function authFilePath(): string {
+function accountsFilePath(): string {
+  return path.join(app.getPath('userData'), 'pocket48-accounts.json')
+}
+
+function legacyAuthFilePath(): string {
   return path.join(app.getPath('userData'), 'pocket48-auth.json')
 }
 
-let authFile: SafeJSONFileSync<StoredAuth> | null = null
+let accountsFile: SafeJSONFileSync<AccountsFile> | null = null
+let legacyAuthFile: SafeJSONFileSync<StoredAuth> | null = null
 
-function authStore(): SafeJSONFileSync<StoredAuth> {
-  authFile ??= new SafeJSONFileSync<StoredAuth>(authFilePath())
-  return authFile
+function accountsStore(): SafeJSONFileSync<AccountsFile> {
+  accountsFile ??= new SafeJSONFileSync<AccountsFile>(accountsFilePath())
+  return accountsFile
+}
+
+function legacyAuthStore(): SafeJSONFileSync<StoredAuth> {
+  legacyAuthFile ??= new SafeJSONFileSync<StoredAuth>(legacyAuthFilePath())
+  return legacyAuthFile
 }
 
 /**
- * 凭证内存状态源：单例，全 pocket48 请求链共用（session / im 模块复用它，不要再 new 第二个）。
+ * 多账号凭证仓库：单例，全 pocket48 请求链共用（session / im 模块复用它，不要再 new 第二个）。
  *
  * safeStorage 只走异步 API（同步版 Electron 46 已移除）。旧同步 API 加密的 tokenEnc
- * 可由 decryptStringAsync 解开，升级无需重登；反向不保证兼容。
+ * 可由 decryptStringAsync 解开，升级无需重登；旧版单账号文件首次加载时自动迁移。
  */
-export const credentials = new AuthCredentialStore(
+export const credentials = new AccountVault(
   {
     async isEncryptionAvailable() {
       return safeStorage.isAsyncEncryptionAvailable()
@@ -60,16 +73,10 @@ export const credentials = new AuthCredentialStore(
     },
   },
   {
-    read: () => authStore().read(),
-    write: auth => authStore().write(auth),
-    remove: () => {
-      try {
-        authStore().remove()
-      }
-      catch (error) {
-        log('[pocket-auth] 删除凭证失败', error)
-      }
-    },
+    read: () => accountsStore().read(),
+    write: data => accountsStore().write(data),
+    // 删除失败必须上抛给 AccountVault，由它决定不提交内存态并记录错误
+    remove: () => accountsStore().remove(),
   },
   (message, error) => {
     if (error === undefined)
@@ -78,6 +85,17 @@ export const credentials = new AuthCredentialStore(
       log(message, error)
   },
   token => debug('[pocket-auth] 解密后的 token：', token),
+  {
+    read: () => legacyAuthStore().read(),
+    remove: () => {
+      try {
+        legacyAuthStore().remove()
+      }
+      catch (error) {
+        log('[pocket-auth] 删除旧版凭证失败', error)
+      }
+    },
+  },
 )
 
 /** app.whenReady 后预热：加密器就绪才能解密，此前的读取一律视为未登录 */
@@ -112,19 +130,21 @@ function requestPa(): string {
   return currentPa(pocketPostKey || undefined, pocketPostKeyVersion || undefined)
 }
 
-/** 动态 postKey 变化后回写凭证文件；未登录时什么都不做（登录流程随后会一并写入） */
+/** 动态 postKey 变化后回写当前激活账号；未登录时什么都不做 */
 function persistPostKey(): void {
   try {
-    const stored = authStore().read()
-    if (!stored)
-      return
-    if (stored.postKey === pocketPostKey && stored.postKeyVersion === pocketPostKeyVersion)
-      return
-    authStore().write({ ...stored, postKey: pocketPostKey, postKeyVersion: pocketPostKeyVersion })
+    credentials.updatePostKey(pocketPostKey, pocketPostKeyVersion)
   }
   catch (error) {
     log('[pocket-auth] 保存 pa 签名密钥失败', error)
   }
+}
+
+/** 切换 / 登录 / 失效 / 退出后清空内存中的动态签名密钥与弹幕盐 */
+function clearSessionKeys(): void {
+  pocketPostKey = ''
+  pocketPostKeyVersion = ''
+  pocketImKey = ''
 }
 
 function updateImKeyFromHeaders(headers: Record<string, string | string[]> | undefined): void {
@@ -206,6 +226,8 @@ export function isEnvelopeOk(envelope: PocketEnvelope<unknown>): boolean {
 
 /** 对渲染层暴露的登录态（不含 token 本体） */
 export interface PocketAuthState {
+  /** 当前激活账号条目的稳定 id；未登录为空串 */
+  accountId: string
   loggedIn: boolean
   nickname: string
   avatar: string
@@ -304,6 +326,11 @@ export async function postPocket<T>(
 ): Promise<PocketEnvelope<T>> {
   // 切换账号后旧回包不能再更新资料或清除新凭证
   const usesActiveSession = !!token && getToken() === token
+  const sessionGeneration = credentials.sessionGeneration()
+  const sessionUnchanged = () => credentials.sessionGeneration() === sessionGeneration
+    && (!usesActiveSession || getToken() === token)
+  /** 响应头只能写回「当前激活会话」：游客态（无激活账号）除外，登录前的候选 token 请求不能碰当前账号 */
+  const mayUpdateSessionKeys = () => sessionUnchanged() && (usesActiveSession || !getToken())
   // pa 每次现算；查 key 期间登录态可能已变，故再校验一次
   if (usesActiveSession && getToken() !== token)
     throw new Error('登录状态已变更，请重试')
@@ -336,8 +363,10 @@ export async function postPocket<T>(
     }
 
     request.on('response', (response) => {
-      updateImKeyFromHeaders(response.headers)
-      updatePostKeyFromHeaders(response.headers)
+      if (mayUpdateSessionKeys()) {
+        updateImKeyFromHeaders(response.headers)
+        updatePostKeyFromHeaders(response.headers)
+      }
       const chunks: Buffer[] = []
       response.on('data', (chunk: Buffer) => chunks.push(chunk))
       response.on('end', () => {
@@ -345,7 +374,9 @@ export async function postPocket<T>(
           return
         settled = true
         clearTimeout(timer)
-        if (usesActiveSession && getToken() !== token) {
+        // 无 token 的公开请求（验证码 / 登录接口等）不属于任何会话，不能因账号切换误伤；
+        // 携带 token 的请求（含候选登录 token）在代际变化后必须作废。
+        if (token && !sessionUnchanged()) {
           reject(new Error('登录状态已变更，请重试'))
           return
         }
@@ -398,6 +429,7 @@ export function maskMobile(mobile: string, area?: string): string {
 /** 凭证快照 → 对渲染层暴露的登录态（不含 token 本体） */
 function toAuthState(stored: StoredAuth | null): PocketAuthState {
   return {
+    accountId: credentials.getActiveAccountId(),
     loggedIn: !!credentials.getToken(),
     nickname: stored?.nickname || '',
     avatar: stored?.avatar || '',
@@ -421,6 +453,11 @@ export function getToken(): string {
   return credentials.getToken()
 }
 
+/** 当前权威会话代际：用于账号切换后决定是否重置长连接 / 未读等会话态 */
+export function getSessionGeneration(): number {
+  return credentials.sessionGeneration()
+}
+
 /** 落盘凭证：此后请求按固定的口袋48 身份发头 */
 export async function saveAuth(
   mobile: string,
@@ -429,28 +466,68 @@ export async function saveAuth(
   area: string,
   expectedToken?: string,
 ): Promise<void> {
-  const encrypted = await credentials.save({
+  const profile: SaveProfile = {
     mobile,
     area,
     nickname: info.nickname,
     avatar: info.avatar,
     userId: info.userId,
     savedAt: Date.now(),
-    postKey: pocketPostKey || undefined,
-    postKeyVersion: pocketPostKeyVersion || undefined,
-  }, token, expectedToken)
-  if (expectedToken !== undefined)
-    resetSessionCaches()
-  log(`[pocket-auth] 凭证已保存（${encrypted ? '加密' : '明文降级'}），用户: ${info.nickname || '未知'}`)
+  }
+  const { available, accountId } = await credentials.save(profile, token, expectedToken)
+  // 保存即激活新会话：旧会话的签名密钥、弹幕盐和模块级缓存都必须清掉，再恢复目标账号自己的 postKey
+  clearSessionKeys()
+  restorePostKey()
+  resetSessionCaches()
+  log(`[pocket-auth] 凭证已保存（${available ? '加密' : '明文降级'}），账号: ${accountId}，用户: ${info.nickname || '未知'}`)
 }
 
-/** 退出登录：删除本地凭证文件 */
+/** 本地已保存账号列表（不含 token） */
+export function listAccounts(): PocketAccountEntry[] {
+  return credentials.listAccounts()
+}
+
+/** 切换到指定已保存账号：解密其 token 并恢复资料 / 动态签名密钥 */
+export async function switchAccount(accountId: string): Promise<PocketAuthState> {
+  const before = credentials.sessionGeneration()
+  await credentials.switchTo(accountId)
+  if (credentials.sessionGeneration() !== before) {
+    clearSessionKeys()
+    restorePostKey()
+    resetSessionCaches()
+  }
+  return getAuthState()
+}
+
+/** 切换为游客身份：取消当前激活账号但不删除任何已保存账号 */
+export function switchToGuest(): PocketAuthState {
+  const before = credentials.sessionGeneration()
+  credentials.enterGuest()
+  if (credentials.sessionGeneration() !== before) {
+    clearSessionKeys()
+    resetSessionCaches()
+  }
+  log('[pocket-auth] 已切换为游客身份')
+  return getAuthState()
+}
+
+/** 移除已保存账号；若移除的是当前激活账号则等同退出登录 */
+export function removeAccount(accountId: string): PocketAuthState {
+  const before = credentials.sessionGeneration()
+  credentials.removeAccount(accountId)
+  if (credentials.sessionGeneration() !== before) {
+    clearSessionKeys()
+    resetSessionCaches()
+  }
+  return getAuthState()
+}
+
+/** 退出登录：只移除当前激活账号条目，其它已保存账号保留 */
 export function logout(): void {
   credentials.clear()
-  pocketPostKey = ''
-  pocketPostKeyVersion = ''
+  clearSessionKeys()
   resetSessionCaches()
-  log('[pocket-auth] 已退出登录')
+  log('[pocket-auth] 已退出当前账号')
 }
 
 /** 「登录已过期」唯一出口：先清凭证再抛（各业务模块共用） */
@@ -461,10 +538,9 @@ export function throwAuthExpired(): never {
 
 /** token 判失效：删凭证文件（过期无恢复手段，重登必然覆盖）+ 广播各窗复位镜像 */
 export function expireStoredAuth(): void {
-  credentials.clear()
-  pocketPostKey = ''
-  pocketPostKeyVersion = ''
+  credentials.expireActive()
+  clearSessionKeys()
   resetSessionCaches()
-  log('[pocket-auth] token 已失效，本地凭证已清除')
+  log('[pocket-auth] token 已失效，当前账号凭证已清除并保留资料')
   notifyAuthExpired()
 }

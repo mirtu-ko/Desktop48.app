@@ -28,10 +28,47 @@ function checkFollowAccount(account: string): void {
     throw new Error('口袋账号已切换，请重试')
 }
 
-function resetAccountConnections(): void {
+function resetAccountConnections(accountId: string | null, force = false, clearUnread = false): void {
   resetPocketDanmakuSessions()
   resetRoomQChatSessions()
-  pocketUnread.clearAccountUnread()
+  pocketUnread.setActiveAccount(accountId, force, clearUnread)
+}
+
+function broadcastAccounts(): void {
+  broadcastIpc('pocketAccountsChanged', pocketAuth.listAccounts())
+}
+
+type AuthState = ReturnType<typeof pocketAuth.getAuthState>
+interface AuthSnapshot {
+  state: AuthState
+  generation: number
+}
+
+function captureAuth(): AuthSnapshot {
+  return { state: pocketAuth.getAuthState(), generation: pocketAuth.getSessionGeneration() }
+}
+
+/**
+ * 账号激活态变化后的统一收尾：重置长连接会话、切换未读文件、广播登录态与账号列表。
+ * 以 sessionGeneration 为权威判据（token 更换、同账号重登也会变化）；状态字段比较作为兜底。
+ * 没有实际变化（如刷新、移除未激活账号）时只同步账号列表，不打断连接。
+ */
+function afterActiveAccountChanged(previous: AuthSnapshot, next: AuthState): AuthState {
+  const previousState = previous.state
+  const changed = previous.generation !== pocketAuth.getSessionGeneration()
+    || previousState.accountId !== next.accountId
+    || previousState.userId !== next.userId
+    || previousState.savedAt !== next.savedAt
+    || previousState.loggedIn !== next.loggedIn
+  if (changed) {
+    // 同一条目内大/小号原地切换（userId 变、accountId 不变）沿用同一未读文件会把旧身份水位带过去，
+    // 必须清未读但保留频道缓存；同账号重登（userId 不变）则保留未读。
+    const identityChanged = previousState.accountId === next.accountId && previousState.userId !== next.userId
+    resetAccountConnections(next.accountId || null, true, identityChanged)
+    broadcastIpc('pocketAuthChanged', next)
+  }
+  broadcastAccounts()
+  return next
 }
 
 export function registerPocketIPC(): void {
@@ -39,9 +76,9 @@ export function registerPocketIPC(): void {
   // 「登录过期」而设置页仍显示已登录；未读归零复用同一钩子（setAuthExpiredNotifier 只能注册一次）。
   // 轮询对真失效不适用：它走「整轮冻结、未读不丢」，那是给瞬时网络故障的。
   pocketAuth.setAuthExpiredNotifier(() => {
-    pocketUnread.clearAccountUnread()
-    resetRoomQChatSessions()
+    resetAccountConnections(null, true)
     broadcastIpc('pocketAuthExpired')
+    broadcastAccounts()
   })
   handleTraced('pocketSendSms', (
     _event: IpcMainInvokeEvent,
@@ -49,42 +86,73 @@ export function registerPocketIPC(): void {
     area?: string,
     answer?: string,
   ) => pocketAuth.sendSms(mobile, area, answer))
-  handleTraced('pocketLoginByCode', (
+  handleTraced('pocketLoginByCode', async (
     _event: IpcMainInvokeEvent,
     mobile: string,
     code: string,
     area?: string,
-  ) => pocketAuth.loginByCode(mobile, code, area))
-  handleTraced('pocketLoginByPassword', (
+  ) => {
+    const previous = captureAuth()
+    const state = await pocketAuth.loginByCode(mobile, code, area)
+    return afterActiveAccountChanged(previous, state)
+  })
+  handleTraced('pocketLoginByPassword', async (
     _event: IpcMainInvokeEvent,
     mobile: string,
     password: string,
-  ) => pocketAuth.loginByPassword(mobile, password))
+  ) => {
+    const previous = captureAuth()
+    const state = await pocketAuth.loginByPassword(mobile, password)
+    return afterActiveAccountChanged(previous, state)
+  })
   handleTraced('pocketLoginBySigua', async (event) => {
+    const previous = captureAuth()
     const parent = BrowserWindow.fromWebContents(event.sender)
     const code = await openSiguaLoginWindow(parent)
-    return pocketAuth.loginBySiguaCode(code)
+    const state = await pocketAuth.loginBySiguaCode(code)
+    return afterActiveAccountChanged(previous, state)
   })
-  handleTraced('pocketLoginByToken', (
+  handleTraced('pocketLoginByToken', async (
     _event: IpcMainInvokeEvent,
     token: string,
     mobile?: string,
-  ) => pocketAuth.loginByToken(token, mobile))
+  ) => {
+    const previous = captureAuth()
+    const state = await pocketAuth.loginByToken(token, mobile)
+    return afterActiveAccountChanged(previous, state)
+  })
   handleTraced('pocketGetAuthState', () => pocketAuth.getAuthState())
   handleTraced('pocketGetLinkedAccounts', () => pocketAuth.getLinkedAccounts())
   handleTraced('pocketSwitchLinkedAccount', async (_event, userId) => {
-    const previous = pocketAuth.getAuthState()
+    const previous = captureAuth()
     const state = await pocketAuth.switchLinkedAccount(userId)
-    if (previous.userId !== state.userId || previous.savedAt !== state.savedAt) {
-      resetAccountConnections()
-      broadcastIpc('pocketAuthChanged', state)
-    }
-    return state
+    return afterActiveAccountChanged(previous, state)
+  })
+  handleTraced('pocketListAccounts', () => pocketAuth.listAccounts())
+  handleTraced('pocketSwitchAccount', async (_event, accountId: string) => {
+    const previous = captureAuth()
+    const state = await pocketAuth.switchAccount(accountId)
+    return afterActiveAccountChanged(previous, state)
+  })
+  handleTraced('pocketSwitchToGuest', () => {
+    const previous = captureAuth()
+    const state = pocketAuth.switchToGuest()
+    return afterActiveAccountChanged(previous, state)
+  })
+  handleTraced('pocketRemoveAccount', (_event, accountId: string) => {
+    const previous = captureAuth()
+    const state = pocketAuth.removeAccount(accountId)
+    const next = afterActiveAccountChanged(previous, state)
+    pocketUnread.removeAccountUnread(accountId)
+    return next
   })
   handleTraced('pocketLogout', () => {
     // 凭证要删，按它建立的聊天室长连接（含进房身份）一并断掉
-    resetAccountConnections()
-    return pocketAuth.logout()
+    const previous = captureAuth()
+    const removedAccountId = previous.state.accountId
+    pocketAuth.logout()
+    afterActiveAccountChanged(previous, pocketAuth.getAuthState())
+    pocketUnread.removeAccountUnread(removedAccountId)
   })
   // IM 凭据（accid + imToken）不设通道：渲染层零调用方，token 不出主进程（内部直取 getImCredentials）
   handleTraced('pocketGetChatroomId', (_event: IpcMainInvokeEvent, liveId: string) =>
@@ -92,7 +160,14 @@ export function registerPocketIPC(): void {
   // 直播结束复盘（浮窗结束卡）：需登录 token，失败 reject 由调用方降级简版卡
   handleTraced('pocketGetLiveResult', (_event: IpcMainInvokeEvent, liveId: string) =>
     pocketAuth.getLiveResult(liveId))
-  handleTraced('pocketVerifyLogin', () => pocketAuth.verifyLogin())
+  handleTraced('pocketVerifyLogin', async () => {
+    const previous = captureAuth()
+    const result = await pocketAuth.verifyLogin()
+    // verifyLogin 会通过资料回写更新 userId；同样要按新身份收尾，不能只在账号切换 IPC 里处理
+    if (result.valid)
+      afterActiveAccountChanged(previous, pocketAuth.getAuthState())
+    return result
+  })
   handleTraced('pocketCheckIn', () => pocketAuth.checkIn())
   // 账号身份在读取凭证前校验，避免排队的旧 IPC 请求作用到新账号。
   handleTraced('pocketGetFollowedIds', (_event, account) => {

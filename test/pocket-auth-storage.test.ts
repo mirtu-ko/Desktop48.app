@@ -14,10 +14,13 @@ vi.mock('electron', () => ({
 
 it('口袋48切换账号后退出，重新载入时不会从备份恢复旧凭证', async () => {
   userData = mkdtempSync(join(tmpdir(), 'desktop48-auth-storage-'))
-  const file = join(userData, 'pocket48-auth.json')
+  const file = join(userData, 'pocket48-accounts.json')
   try {
     await saveAuth('', 'main-fixture', { userId: '1', nickname: '主号', avatar: '' }, '86')
+    const firstId = getAuthState().accountId
     await saveAuth('', 'small-fixture', { userId: '2', nickname: '小号', avatar: '' }, '86', 'main-fixture')
+    // 大小号切换仍属于同一条账号记录：条目 id 不变
+    expect(getAuthState().accountId).toBe(firstId)
     expect(existsSync(`${file}.bak`)).toBe(true)
 
     logout()

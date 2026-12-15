@@ -111,3 +111,11 @@ describe('设置页共享样式：必须从非 scoped 块引入', () => {
     expect(templateOf(about)).toContain('class="row-icon')
   })
 })
+
+describe('设置页账号刷新：游客重启后要能找回已保存账号', () => {
+  it('挂载时除登录态外还刷新已保存账号列表', () => {
+    const source = read('pages/Setting.vue')
+    expect(source).toContain('refreshPocketAccounts')
+    expect(source).toMatch(/onMounted\(async \(\) => \{[\s\S]*refreshPocketAccounts\(\)/)
+  })
+})

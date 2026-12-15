@@ -97,6 +97,16 @@ describe('member-team-promotion store', () => {
     expect(getMemberTeamPromotions.mock.calls.length).toBeGreaterThanOrEqual(2)
   })
 
+  it('userId 相同但 accountId 变化同样视为换号并重拉', async () => {
+    const { store, auth, getMemberTeamPromotions } = await setup()
+    promotions = [{ userId: 10001, teamName: 'TEAM SII', teamColor: '90CCEA' }]
+    await store.ensureLoaded()
+    auth.value = { ...auth.value, accountId: 'acc-reborn' }
+    await vi.waitFor(() => {
+      expect(getMemberTeamPromotions.mock.calls.length).toBeGreaterThanOrEqual(2)
+    })
+  })
+
   it('退出登录后自动清空展示', async () => {
     const { store, auth } = await setup()
     promotions = [{ userId: 10001, teamName: 'TEAM SII', teamColor: '90CCEA' }]

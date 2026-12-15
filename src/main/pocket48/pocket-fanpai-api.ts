@@ -275,6 +275,9 @@ export async function submitFanpaiQuestion(
   const permission = await getSpeakPermission()
   if (!permission.allowed)
     throw new Error(permission.message)
+  // 余额 / 发言闸门请求期间可能已切换账号：旧 token 仍有效，必须阻止把提问真正发到旧账号
+  if (getToken() !== token)
+    throw new Error('登录状态已变更，请重试')
 
   const guardKey = acquireDuplicateGuard(token, memberId, content)
   let result: Awaited<ReturnType<typeof postPocket<Record<string, unknown>>>>

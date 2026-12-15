@@ -1,4 +1,4 @@
-import type { PocketAccountList } from '@common/pocket-accounts'
+import type { PocketAccountEntry, PocketAccountList } from '@common/pocket-accounts'
 import type { PocketVerifyResult } from '@preload/ipc-contract'
 import {
   loginByPassword,
@@ -9,8 +9,12 @@ import {
   notifyLoginSuccess,
   pocketAuthErrorMessage,
   pocketAuthState,
+  refreshPocketAccounts,
   refreshPocketAuthState,
+  removePocketAccount,
   switchPocketAccount,
+  switchPocketLinkedAccount,
+  switchToGuest as switchPocketToGuest,
   verifyPocketLogin,
 } from '@renderer/stores/pocket-auth'
 import { confirmDanger } from '@renderer/utils/confirm'
@@ -62,47 +66,162 @@ export function usePocketAccount(onLoginSuccess?: () => void) {
 
   const rowTitle = computed(() => {
     const s = pocketAuthState.value
-    return s.loggedIn && s.nickname ? s.nickname : '口袋48账号'
+    return s.loggedIn && s.nickname ? s.nickname : '游客模式'
   })
 
-  const accountDialogVisible = ref(false)
-  const linkedAccounts = ref<PocketAccountList>({ activeUserId: '', accounts: [] })
+  // ===== 多账号（已保存的不同口袋账号） =====
+
+  const accountsDialogVisible = ref(false)
+  const accounts = ref<PocketAccountEntry[]>([])
   const loadingAccounts = ref(false)
-  const accountListError = ref('')
+  const accountsError = ref('')
+  const switchingAccountId = ref('')
+  const removingAccountId = ref('')
+  const switchingToGuest = ref(false)
   const switchingUserId = ref('')
+
+  /** 任一账号操作进行中：统一锁住切换 / 移除 / 添加入口 */
+  const accountBusy = computed(() =>
+    !!(switchingAccountId.value || removingAccountId.value || switchingUserId.value || switchingToGuest.value),
+  )
 
   async function loadAccounts() {
     if (loadingAccounts.value)
       return
     loadingAccounts.value = true
-    accountListError.value = ''
+    accountsError.value = ''
     try {
-      linkedAccounts.value = await window.mainAPI.pocketGetLinkedAccounts()
+      accounts.value = await window.mainAPI.pocketListAccounts()
     }
     catch (error) {
-      accountListError.value = pocketAuthErrorMessage(error)
+      accountsError.value = pocketAuthErrorMessage(error)
     }
     finally {
       loadingAccounts.value = false
     }
   }
 
-  function openAccountDialog() {
-    accountDialogVisible.value = true
+  async function switchAccount(accountId: string) {
+    if (accountBusy.value)
+      return
+    const target = accounts.value.find(item => item.id === accountId)
+    if (target?.active)
+      return
+    switchingAccountId.value = accountId
+    try {
+      const state = await switchPocketAccount(accountId)
+      ElMessage.success(state.nickname ? `已切换到 ${state.nickname}` : '已切换账号')
+      // 切换成功即关弹窗：用户目的已达成，留着只会挡住宿主页面
+      accountsDialogVisible.value = false
+      onLoginSuccess?.()
+    }
+    catch (error) {
+      ElMessage.error(pocketAuthErrorMessage(error))
+    }
+    finally {
+      switchingAccountId.value = ''
+    }
+  }
+
+  async function removeAccount(accountId: string) {
+    if (accountBusy.value)
+      return
+    const target = accounts.value.find(item => item.id === accountId)
+    const name = target?.nickname || (target?.userId ? `口袋用户 ${target.userId}` : '该账号')
+    const active = !!target?.active
+    try {
+      await confirmDanger(
+        active ? `确定退出账号「${name}」？退出后会从已保存列表移除，需要重新登录。` : `确定移除账号「${name}」？移除后需要重新登录。`,
+        active ? '退出账号' : '移除账号',
+        { confirmButtonText: active ? '退出' : '移除' },
+      )
+    }
+    catch {
+      return
+    }
+    removingAccountId.value = accountId
+    try {
+      await removePocketAccount(accountId)
+      await loadAccounts()
+      ElMessage.success(active ? '已退出账号' : '已移除账号')
+    }
+    catch (error) {
+      ElMessage.error(pocketAuthErrorMessage(error))
+    }
+    finally {
+      removingAccountId.value = ''
+    }
+  }
+
+  async function enterGuest() {
+    if (accountBusy.value)
+      return
+    if (!pocketAuthState.value.loggedIn) {
+      accountsDialogVisible.value = false
+      return
+    }
+    switchingToGuest.value = true
+    try {
+      await switchPocketToGuest()
+      accountsDialogVisible.value = false
+      ElMessage.success('已切换为游客身份')
+      onLoginSuccess?.()
+    }
+    catch (error) {
+      ElMessage.error(pocketAuthErrorMessage(error))
+    }
+    finally {
+      switchingToGuest.value = false
+    }
+  }
+
+  /** 从多账号弹窗进入登录弹窗：登录成功后按 userId 去重保存并激活 */
+  function addAccount() {
+    accountsDialogVisible.value = false
+    openLoginDialog()
+  }
+
+  // ===== 已绑定账号（同一口袋账号下大小号切换，与多账号共用一个切换弹窗） =====
+
+  const linkedAccounts = ref<PocketAccountList>({ activeUserId: '', accounts: [] })
+  const loadingLinked = ref(false)
+  const linkedError = ref('')
+
+  async function loadLinkedAccounts() {
+    if (loadingLinked.value)
+      return
+    loadingLinked.value = true
+    linkedError.value = ''
+    try {
+      linkedAccounts.value = await window.mainAPI.pocketGetLinkedAccounts()
+    }
+    catch (error) {
+      linkedError.value = pocketAuthErrorMessage(error)
+    }
+    finally {
+      loadingLinked.value = false
+    }
+  }
+
+  function openAccountsDialog() {
+    accountsDialogVisible.value = true
+    accounts.value = []
     linkedAccounts.value = { activeUserId: '', accounts: [] }
+    linkedError.value = ''
     void loadAccounts()
+    // 已登录时才刷新大小号绑定列表；游客态下该接口必然失败，直接留空
+    if (pocketAuthState.value.loggedIn)
+      void loadLinkedAccounts()
   }
 
   async function selectLinkedAccount(userId: string) {
-    if (switchingUserId.value || userId === linkedAccounts.value.activeUserId)
+    if (accountBusy.value || userId === linkedAccounts.value.activeUserId)
       return
     switchingUserId.value = userId
     try {
-      const state = await switchPocketAccount(userId)
-      linkedAccounts.value.activeUserId = state.userId
+      const state = await switchPocketLinkedAccount(userId)
       ElMessage.success(state.nickname ? `已切换到 ${state.nickname}` : '已切换账号')
-      // 切换成功即关弹窗：用户目的已达成，留着只会挡住宿主页面
-      accountDialogVisible.value = false
+      accountsDialogVisible.value = false
       onLoginSuccess?.()
     }
     catch (error) {
@@ -114,8 +233,11 @@ export function usePocketAccount(onLoginSuccess?: () => void) {
   }
 
   watch(() => pocketAuthState.value.loggedIn, (loggedIn) => {
-    if (!loggedIn)
-      accountDialogVisible.value = false
+    if (!loggedIn) {
+      linkedAccounts.value = { activeUserId: '', accounts: [] }
+      linkedError.value = ''
+      accountsDialogVisible.value = false
+    }
   })
 
   // ===== 登录弹窗 =====
@@ -285,6 +407,7 @@ export function usePocketAccount(onLoginSuccess?: () => void) {
   async function afterLogin(state: Parameters<typeof notifyLoginSuccess>[0]) {
     loginDialogVisible.value = false
     notifyLoginSuccess(state)
+    void refreshPocketAccounts()
     onLoginSuccess?.()
   }
 
@@ -385,7 +508,7 @@ export function usePocketAccount(onLoginSuccess?: () => void) {
   }
 
   async function confirmLogout() {
-    if (!await confirmDanger('退出后直播互动消息将不可用，确定退出？', '退出登录', { confirmButtonText: '退出' }))
+    if (!await confirmDanger('退出后直播互动消息将不可用；仅退出当前账号，其它已保存账号不受影响。确定退出？', '退出登录', { confirmButtonText: '退出' }))
       return
     try {
       await logoutPocket()
@@ -457,13 +580,25 @@ export function usePocketAccount(onLoginSuccess?: () => void) {
   return {
     avatarUrl,
     rowTitle,
-    accountDialogVisible,
-    linkedAccounts,
+    accountsDialogVisible,
+    accounts,
     loadingAccounts,
-    accountListError,
-    switchingUserId,
-    openAccountDialog,
+    accountsError,
+    switchingAccountId,
+    removingAccountId,
+    switchingToGuest,
+    accountBusy,
+    openAccountsDialog,
     loadAccounts,
+    switchAccount,
+    removeAccount,
+    enterGuest,
+    addAccount,
+    linkedAccounts,
+    loadingLinked,
+    linkedError,
+    switchingUserId,
+    loadLinkedAccounts,
     selectLinkedAccount,
     loginDialogVisible,
     loginTab,

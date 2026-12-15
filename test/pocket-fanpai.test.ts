@@ -276,6 +276,19 @@ describe('submitFanpaiQuestion 发言闸门', () => {
     await expect(submitFanpaiQuestion(base)).resolves.toEqual({ totalMoney: 900, cost: 10 })
   })
 
+  it('余额 / 闸门请求期间切换账号后不再用旧 token 提交提问', async () => {
+    let currentToken = 'test-session'
+    core.getToken.mockImplementation(() => currentToken)
+    routePost({
+      money: () => {
+        currentToken = 'new-session'
+        return { status: 200, success: true, content: { moneyTotal: 1000 } }
+      },
+    })
+    await expect(submitFanpaiQuestion(base)).rejects.toThrow('登录状态已变更，请重试')
+    expect(callUrls()).not.toContain(QUESTION_URL)
+  })
+
   it('资料接口抖动（5xx / 网络异常）时降级放行且不缓存，token 失效仍上抛', async () => {
     routePost({ speak: () => ({ status: 500, success: false, message: 'boom' }) })
     await expect(submitFanpaiQuestion({ ...base, content: '接口抖动放行' })).resolves.toEqual({ totalMoney: 900, cost: 10 })

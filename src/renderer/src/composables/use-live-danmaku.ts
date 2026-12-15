@@ -2,7 +2,7 @@ import type { PocketChatStatus } from '@renderer/services/pocket-chatroom'
 import type { PocketChatMessage, PocketDisableNotice, PocketRankUser, SelfEchoClaim } from '@renderer/utils/pocket-chat-message'
 import { useLiveDanmakuOverlay } from '@renderer/composables/use-danmaku-overlay'
 import { connectPocketChatroom, disconnectPocketChatroom, sendPocketBarrage } from '@renderer/services/pocket-chatroom'
-import { ensurePocketAuthState, pocketAuthState } from '@renderer/stores/pocket-auth'
+import { ensurePocketAuthState, pocketAccountKey, pocketAuthState } from '@renderer/stores/pocket-auth'
 import { debugLog } from '@renderer/utils/debug'
 import { isSelfEcho } from '@renderer/utils/pocket-chat-message'
 import { trackEvent } from '@renderer/utils/umami'
@@ -290,11 +290,10 @@ export function useLiveDanmaku(options: {
     options.roomId,
     () => options.pocketRoomId?.() || '',
     options.enabled,
-    () => pocketAuthState.value.loggedIn,
-    () => pocketAuthState.value.userId,
-    () => pocketAuthState.value.savedAt,
-  ], ([, , , , userId, savedAt], [, , , , previousUserId, previousSavedAt]) => {
-    if (activePocketRoomId && (userId !== previousUserId || savedAt !== previousSavedAt))
+    // 用账号指纹（含 accountId）统一判定会话变化：换 token / 换号都必须断开旧聊天室会话
+    () => pocketAccountKey(pocketAuthState.value),
+  ], ([, , , account], [, , , previousAccount]) => {
+    if (activePocketRoomId && account !== previousAccount)
       stopPocket()
     sync()
   })

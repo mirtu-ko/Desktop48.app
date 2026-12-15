@@ -293,6 +293,9 @@ export async function sendRoomMessage(
     throw new Error(`发送太快，请 ${Math.ceil(waitMs / 1000)} 秒后再试`)
   // 发言资料（ext.user）首次发送时才拉取并缓存：level / roleId 只有 reload 接口才给
   const profile = await getRoomSenderProfile()
+  // 等待资料期间若切换账号，长连接已被 reset 掉：不能用旧会话继续发消息
+  if (sessions.get(session.accid) !== session)
+    throw new Error('登录状态已变更，请重新进入房间')
   const input = buildRoomSendInput({ serverId, channelId, text, reply, profile })
   // 在拉取资料后、即将发出前记录冷却起点，避免资料请求耗时挤占服务端 cdTime 窗口
   channel.lastSentAt = Date.now()
