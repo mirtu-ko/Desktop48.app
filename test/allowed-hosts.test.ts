@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   isAllowedBilibiliApiUrl,
+  isAllowedBilibiliMediaUrl,
   isAllowedBilibiliSocketUrl,
   isAllowedStreamUrl,
   isAllowedUrl,
@@ -110,5 +111,26 @@ describe('isAllowedBilibiliSocketUrl（弹幕长连接）', () => {
   it('拒绝非 ws(s) 协议', () => {
     expect(isAllowedBilibiliSocketUrl('https://broadcastlv.chat.bilibili.com/sub')).toBe(false)
     expect(isAllowedBilibiliSocketUrl('not a url')).toBe(false)
+  })
+})
+
+describe('isAllowedBilibiliMediaUrl（B 站直播 CDN）', () => {
+  it('只放行 https 且域名为 bilivideo.com 或其子域', () => {
+    expect(isAllowedBilibiliMediaUrl('https://bilivideo.com/live/1.flv?x=1')).toBe(true)
+    expect(isAllowedBilibiliMediaUrl('https://cn-hbwh-cm-01-01.bilivideo.com/live/1.flv')).toBe(true)
+    expect(isAllowedBilibiliMediaUrl('https://d1--cn-gotcha07b.bilivideo.com/live/1.flv')).toBe(true)
+  })
+
+  it('拒绝 http、仿冒后缀与其他域名', () => {
+    expect(isAllowedBilibiliMediaUrl('http://cn-hbwh-cm-01-01.bilivideo.com/live/1.flv')).toBe(false)
+    expect(isAllowedBilibiliMediaUrl('https://evilbilivideo.com/live/1.flv')).toBe(false)
+    expect(isAllowedBilibiliMediaUrl('https://bilivideo.com.evil.com/live/1.flv')).toBe(false)
+    expect(isAllowedBilibiliMediaUrl('https://evil.com/live/1.flv')).toBe(false)
+    expect(isAllowedBilibiliMediaUrl('rtmp://cn-hbwh-cm-01-01.bilivideo.com/live/1')).toBe(false)
+  })
+
+  it('非法 URL 返回 false', () => {
+    expect(isAllowedBilibiliMediaUrl('not a url')).toBe(false)
+    expect(isAllowedBilibiliMediaUrl('')).toBe(false)
   })
 })

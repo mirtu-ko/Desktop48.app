@@ -61,7 +61,7 @@ export const FLOAT_RADIO_ASPECT = 7 / 10
 export function resolveInitialFloatAspect(source?: string, liveType?: number): number {
   if (liveType === 2)
     return FLOAT_RADIO_ASPECT
-  return source === 'open' ? FLOAT_LANDSCAPE_ASPECT : FLOAT_DEFAULT_ASPECT
+  return source === 'open' || source === 'bilibili' ? FLOAT_LANDSCAPE_ASPECT : FLOAT_DEFAULT_ASPECT
 }
 
 /**

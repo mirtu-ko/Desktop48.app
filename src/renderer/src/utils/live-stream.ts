@@ -2,6 +2,7 @@
  * 直播播放纯函数集合：无副作用，不碰 DOM / IPC / ElMessage；类型导入不产生运行时依赖。
  * 对应单测见 test/live-stream.test.ts（测试即用法文档）。
  */
+import type { BilibiliLiveErrorInfo } from '@common/bilibili-rooms'
 import type { OpenLiveStream } from '@renderer/services/api-types'
 
 /** 开放公演流选择：优先高清（streamType 2），其次第一条有地址的流；全空返回 null */
@@ -38,6 +39,83 @@ export function isLiveEndedMessage(message: string): boolean {
 /** 直播已被删除/下架：错误态，关闭浮窗 */
 export function isLiveRemovedMessage(message: string): boolean {
   return message === LIVE_REMOVED_MESSAGE
+}
+
+/** 将 IPC 返回的业务错误还原为渲染层错误。 */
+export class BilibiliStreamError extends Error {
+  readonly code: BilibiliLiveErrorInfo['code']
+  readonly retryAt?: number
+
+  constructor(info: BilibiliLiveErrorInfo) {
+    const message = info.code === 'not_live'
+      ? LIVE_ENDED_MESSAGE
+      : info.code === 'not_found' ? LIVE_REMOVED_MESSAGE : info.message
+    super(message)
+    this.name = 'BilibiliStreamError'
+    this.code = info.code
+    this.retryAt = info.retryAt
+  }
+}
+
+const NON_RETRYABLE_STREAM_ERROR_RE = /回放生成中|该成员直播已被删除|\bnot_live\b|\bnot_found\b|未开播|未找到对应的\s*B\s*站直播间/
+
+/** 流重试分类：下播/不存在属于终态，不消耗重试预算；风控/网络等临时错误继续重试 */
+export function isRetryableStreamError(error: unknown): boolean {
+  if (error instanceof BilibiliStreamError)
+    return error.code !== 'not_live' && error.code !== 'not_found'
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  return !NON_RETRYABLE_STREAM_ERROR_RE.test(message)
+}
+
+const RISK_COOLDOWN_HINT_RE = /约\s*(\d+)\s*秒后重试/
+const RISK_ERROR_RE = /风控|api_risk|HTTP\s*412|\b412\b/
+
+/** B 站 API 风控错误（主进程会附带剩余冷却秒数）；用于加载提示显示冷却倒计时 */
+export function isRiskCooldownError(error: unknown): boolean {
+  if (error instanceof BilibiliStreamError)
+    return error.code === 'api_risk'
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  return RISK_COOLDOWN_HINT_RE.test(message) || RISK_ERROR_RE.test(message)
+}
+
+/**
+ * 从错误里取风控冷却需要等待的时长。B 站业务错误使用主进程返回的截止时间，
+ * 其他来源沿用文案识别，缺少倒计时数字时使用默认冷却时长。
+ */
+export function getRiskRetryDelayMs(error: unknown): number | null {
+  if (error instanceof BilibiliStreamError)
+    return error.code === 'api_risk' ? Math.max(0, (error.retryAt ?? Date.now() + 60_000) - Date.now()) : null
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  const match = RISK_COOLDOWN_HINT_RE.exec(message)
+  if (match) {
+    const seconds = Number(match[1])
+    if (Number.isFinite(seconds) && seconds > 0)
+      return seconds * 1000
+  }
+  if (RISK_ERROR_RE.test(message))
+    return 60_000
+  return null
+}
+
+/**
+ * 临时错误的退避节奏：
+ * - 风控（api_risk / HTTP 412）：等待主进程返回的冷却剩余时长（无数字时 60s），
+ *   确保重试跨过冷却窗口
+ * - 网络错误：baseDelayMs 起指数退避（上限 15s）
+ * - 其他错误：保持原固定 retryDelayMs，兼容既有交互与测试
+ */
+export function getStreamRetryDelay(error: unknown, attempt: number, baseDelayMs = 2000): number {
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  const step = Math.max(0, attempt - 1)
+  const riskDelay = getRiskRetryDelayMs(error)
+  if (riskDelay !== null)
+    return riskDelay
+  const isNetworkError = error instanceof BilibiliStreamError
+    ? error.code === 'network'
+    : /网络|超时|timeout|network|failed to fetch|fetch failed/i.test(message)
+  if (isNetworkError)
+    return Math.min(15_000, baseDelayMs * 2 ** step)
+  return baseDelayMs
 }
 
 /**

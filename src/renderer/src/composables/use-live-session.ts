@@ -1,9 +1,13 @@
+import type { BilibiliLiveQuality, BilibiliRoomHint } from '@common/bilibili-rooms'
 import type { LiveDetailView } from '@renderer/services/live-detail'
 import type { Ref } from 'vue'
+import { formatBilibiliQnLabel } from '@common/bilibili-rooms'
 import { loadLiveDetail } from '@renderer/services/live-detail'
 import { ensurePocketAuthState, pocketAccountKey, pocketAuthState } from '@renderer/stores/pocket-auth'
+import { pickBilibiliRoom } from '@renderer/utils/bilibili-room'
 import { debugLog } from '@renderer/utils/debug'
 import {
+  BilibiliStreamError,
   buildPlaybackUrl,
   isEndedLiveDetail,
   isLiveEndedMessage,
@@ -13,6 +17,17 @@ import {
 import Tools from '@renderer/utils/tools'
 import { ElMessage } from 'element-plus'
 import { ref, watch } from 'vue'
+
+async function createBilibiliLiveStream(roomId: number, liveId: string, forceRefresh: boolean, qn?: number) {
+  const result = await window.mainAPI.createBilibiliLiveStream(roomId, liveId, forceRefresh, qn)
+  if (!result.ok)
+    throw new BilibiliStreamError(result.error)
+  return result.session
+}
+
+/** 官方直播间信息强制刷新最小间隔：避免恢复/重试时连续绕过主进程 5 分钟缓存 */
+const BILIBILI_ROOM_FORCE_INTERVAL_MS = 30_000
+let lastBilibiliRoomForceAt = 0
 
 /**
  * 直播会话：详情获取 + 本地 HTTP-FLV 会话生命周期（创建/停止/重启）。
@@ -27,6 +42,12 @@ export function useLiveSession(options: {
   liveId: () => string
   /** 数据源：user = getLiveOne，open = getOpenLiveOne */
   source: () => string
+  /** 公演匹配线索：仅 open 源有；用于优先解析 B 站官方直播间视频源 */
+  bilibiliHint?: () => BilibiliRoomHint | undefined
+  /** source=bilibili 时对应的 B 站房间号（跳转标题匹配，直接拉流） */
+  bilibiliRoomId?: () => number | undefined
+  /** 主播/房间显示名：B 站关注源没有 48 详情，用它填充 realName（结束卡/埋点） */
+  nickname?: () => string
   /** open 模式的顶部头像（公演封面 URL） */
   avatarUrl: () => string
   /** 首帧加载态封面兜底（相对或完整 URL）：详情返回前先展示背景图 */
@@ -64,11 +85,50 @@ export function useLiveSession(options: {
   const ownerUserId = ref('')
   /** 当前会话在用的远程 RTMP 地址：换流信号时比对用（连麦时地址主体不变、token 变） */
   const activeRtmpUrl = ref('')
+  /** 当前实际播放源：pocket = 48 官方流；bilibili = B 站直播间（公演 B 站优先时） */
+  const activeStreamSource = ref<'pocket' | 'bilibili'>('pocket')
+  /** B 站会话实际画质 qn（服务端 current_qn，可能低于请求画质；非 B 站源为 null） */
+  const activeBilibiliQn = ref<number | null>(null)
+  /** 当前 B 站房间可选画质（主进程从 accept_qn/current_qn 解析，降序） */
+  const activeBilibiliQualities = ref<BilibiliLiveQuality[]>([])
+  /** 用户偏好画质：null = 自动（请求默认原画，由服务端决定实际档） */
+  const preferredBilibiliQn = ref<number | null>(null)
+  /** 当前 B 站房间号（画质切换时复用，避免每次重新匹配房间） */
+  const activeBilibiliRoomId = ref<number | null>(null)
   const carousels = ref<string[]>([])
   const carouselTime = ref(5000)
 
   // 递增令牌：每次重启换新 id，旧会话的异步回包凭 id 失效
   let activeStreamRequestId = 0
+
+  function normalizeBilibiliQualities(result: { qn?: number, qualities?: BilibiliLiveQuality[] }): BilibiliLiveQuality[] {
+    const seen = new Set<number>()
+    const list: BilibiliLiveQuality[] = []
+    for (const item of result.qualities ?? []) {
+      if (!Number.isInteger(item?.qn) || item.qn <= 0 || seen.has(item.qn))
+        continue
+      seen.add(item.qn)
+      list.push({ qn: item.qn, label: item.label || formatBilibiliQnLabel(item.qn) })
+    }
+    if (list.length === 0 && typeof result.qn === 'number' && result.qn > 0)
+      list.push({ qn: result.qn, label: formatBilibiliQnLabel(result.qn) })
+    return list.sort((a, b) => b.qn - a.qn)
+  }
+
+  function applyBilibiliSession(result: { liveId: string, url: string, qn?: number, qualities?: BilibiliLiveQuality[] }, roomId: number) {
+    activeSessionLiveId.value = result.liveId
+    activeStreamSource.value = 'bilibili'
+    activeBilibiliRoomId.value = roomId
+    activeBilibiliQn.value = result.qn ?? null
+    activeBilibiliQualities.value = normalizeBilibiliQualities(result)
+    localPlaybackUrl.value = buildPlaybackUrl(result.url, streamRestartToken.value)
+  }
+
+  function clearBilibiliState() {
+    activeBilibiliRoomId.value = null
+    activeBilibiliQn.value = null
+    activeBilibiliQualities.value = []
+  }
 
   function applyLiveDetail(view: LiveDetailView) {
     if (view.coverUrl)
@@ -97,6 +157,22 @@ export function useLiveSession(options: {
    * fetchOptions.silent = 后台轮询，失败不弹提示。
    */
   async function fetchLiveDetail(fetchOptions?: { silent?: boolean }): Promise<LiveDetailView> {
+    if (options.source() === 'bilibili') {
+      // B 站关注直播间：不查 48 详情/聊天室，直接用浮窗载荷合成详情视图
+      const cover = options.coverUrl?.() || options.avatarUrl() || ''
+      return {
+        liveId: options.liveId(),
+        playStreamPath: '',
+        coverUrl: cover,
+        realName: options.nickname?.() || '',
+        userAvatar: options.avatarUrl() || '',
+        carouselImages: [],
+        carouselTime: 5000,
+        barrageUrl: '',
+        review: false,
+        liveType: 1,
+      }
+    }
     const source = options.source() === 'open' ? 'open' : 'user'
     debugLog('live', `②拉详情: source=${source} → ${source === 'open' ? 'openLive 接口（多档清晰度数组，需选流）' : 'getLiveOne 接口（单档 rtmp 地址）'}`, `liveId=${options.liveId()}`)
     const view = await loadLiveDetail({
@@ -115,7 +191,7 @@ export function useLiveSession(options: {
    * 详情归一后必须用主进程带 token 的接口再取；未登录返回空串（登录后由 watch 重试）。
    */
   async function refreshChatroomId() {
-    if (options.source() === 'open')
+    if (options.source() === 'open' || options.source() === 'bilibili')
       return
     const liveId = options.liveId()
     if (!liveId || options.isDisposed.value)
@@ -148,6 +224,7 @@ export function useLiveSession(options: {
     if (!currentLiveId)
       return
     activeSessionLiveId.value = ''
+    clearBilibiliState()
     debugLog('live', `session 停止当前直播会话: ${currentLiveId}`)
     try {
       // ★ 跨进程：preload/index.ts → main/stream.ts 的 'stopLiveStream' handler
@@ -187,13 +264,133 @@ export function useLiveSession(options: {
     }
 
     activeSessionLiveId.value = result.liveId
+    activeBilibiliQn.value = null
+    activeBilibiliQualities.value = []
+    activeBilibiliRoomId.value = null
     // 写入即触发 LivePlayer 的 watch 重建播放器
     localPlaybackUrl.value = buildPlaybackUrl(result.url, streamRestartToken.value)
     debugLog('live', `session 本地播放地址已就绪: ${localPlaybackUrl.value}`)
     return true
   }
 
-  /** 首次进入 / 重试恢复：按最新 RTMP 地址重建本地会话 */
+  /**
+   * 公演 + 设置选择「B 站优先」时：匹配官方直播间（仅直播中 liveStatus===1），解析 playurl 并登记 B 站会话。
+   * 任何失败都静默回落 48 源，不弹窗；forceRefresh=true 时强制重解析 CDN 地址（恢复/重试用）。
+   */
+  async function tryStartBilibiliStream(requestId: number, forceRefresh: boolean): Promise<boolean> {
+    if (options.source() !== 'open')
+      return false
+    const hint = options.bilibiliHint?.()
+    if (!hint)
+      return false
+    try {
+      const preference = await window.mainAPI.getConfig('showLiveSource')
+      if (preference !== 'bilibili')
+        return false
+      if (options.isDisposed.value || requestId !== activeStreamRequestId)
+        return false
+      const now = Date.now()
+      const forceRooms = forceRefresh && now - lastBilibiliRoomForceAt >= BILIBILI_ROOM_FORCE_INTERVAL_MS
+      if (forceRooms)
+        lastBilibiliRoomForceAt = now
+      const infos = await window.mainAPI.bilibiliRoomInfos(forceRooms)
+      if (options.isDisposed.value || requestId !== activeStreamRequestId)
+        return false
+      const roomId = pickBilibiliRoom(infos, hint, { liveOnly: true })
+      if (roomId === undefined) {
+        debugLog('live', 'B站直播源: 未匹配到直播中的官方房间，回落 48 源')
+        return false
+      }
+      let result
+      try {
+        result = await createBilibiliLiveStream(roomId, options.liveId(), forceRefresh, preferredBilibiliQn.value ?? undefined)
+      }
+      catch (err: any) {
+        debugLog('live', `B站直播源: 拉流失败（roomId=${roomId}），回落 48 源: ${err?.message || err}`)
+        return false
+      }
+      if (options.isDisposed.value || requestId !== activeStreamRequestId) {
+        try {
+          await window.mainAPI.stopLiveStream(result.liveId || options.liveId())
+        }
+        catch (err) {
+          console.error('关闭过期的 B 站直播流失败:', err)
+        }
+        return false
+      }
+      applyBilibiliSession(result, roomId)
+      debugLog('live', `B站直播源就绪: roomId=${roomId}, liveId=${result.liveId}, qn=${result.qn ?? '未知'}`)
+      return true
+    }
+    catch (err: any) {
+      debugLog('live', `B站直播源: 解析失败，回落 48 源: ${err?.message || err}`)
+      return false
+    }
+  }
+
+  /** 直接连接 B 站关注直播间：不回落 48 源，失败按业务文案归一后抛出 */
+  async function startBilibiliRoomStream(roomId: number, requestId: number, forceRefresh: boolean): Promise<boolean> {
+    const result = await createBilibiliLiveStream(roomId, options.liveId(), forceRefresh, preferredBilibiliQn.value ?? undefined)
+    if (options.isDisposed.value || requestId !== activeStreamRequestId) {
+      try {
+        await window.mainAPI.stopLiveStream(result.liveId || options.liveId())
+      }
+      catch (err) {
+        console.error('关闭过期的 B 站直播流失败:', err)
+      }
+      return false
+    }
+    applyBilibiliSession(result, roomId)
+    debugLog('live', `B站关注直播源就绪: roomId=${roomId}, liveId=${result.liveId}, qn=${result.qn ?? '未知'}`)
+    return true
+  }
+
+  /**
+   * 切换 B 站画质：先用独立临时 liveId 在主进程解析并登记新会话，成功后才替换当前播放地址、
+   * 停掉旧会话；解析/建流失败时保持旧流继续播放（不销毁播放器、不改画质状态）。
+   * @param preferredQn 目标画质；null 表示自动（让服务端决定实际档位）
+   */
+  async function switchBilibiliQuality(preferredQn: number | null): Promise<boolean> {
+    if (activeStreamSource.value !== 'bilibili')
+      return false
+    const roomId = activeBilibiliRoomId.value ?? options.bilibiliRoomId?.()
+    if (!roomId)
+      throw new Error('未获取到 B 站直播间号')
+    if (preferredQn !== null && (!Number.isInteger(preferredQn) || preferredQn <= 0))
+      throw new Error('无效的 B 站直播画质')
+    if (preferredBilibiliQn.value === preferredQn && activeSessionLiveId.value)
+      return true
+
+    const requestId = ++activeStreamRequestId
+    const tempLiveId = `${options.liveId()}-q${preferredQn ?? 'auto'}-${Date.now().toString(36)}`
+    const result = await createBilibiliLiveStream(roomId, tempLiveId, false, preferredQn ?? undefined)
+
+    if (options.isDisposed.value || requestId !== activeStreamRequestId) {
+      try {
+        await window.mainAPI.stopLiveStream(result.liveId || tempLiveId)
+      }
+      catch (err) {
+        console.error('关闭过期的 B 站直播流失败:', err)
+      }
+      return false
+    }
+
+    const previousLiveId = activeSessionLiveId.value
+    // 新会话已成功建立：销毁旧播放器（不触发重试），再替换为新的本地 FLV 地址
+    options.onBeforeRebuild()
+    preferredBilibiliQn.value = preferredQn
+    streamRestartToken.value++
+    applyBilibiliSession(result, roomId)
+    if (previousLiveId && previousLiveId !== result.liveId) {
+      window.mainAPI.stopLiveStream(previousLiveId).catch((err) => {
+        console.error('停止旧 B 站直播流失败:', err)
+      })
+    }
+    debugLog('live', `B站画质切换成功: roomId=${roomId}, preferred=${preferredQn ?? '自动'}, qn=${result.qn ?? '未知'}`)
+    return true
+  }
+
+  /** 首次进入 / 重试恢复：按最新 RTMP 地址重建本地会话（公演 B 站优先时先尝试 B 站源） */
   async function restartLiveStream(rtmpUrl: string) {
     const requestId = ++activeStreamRequestId
     debugLog('live', `session 重建直播流（第 ${streamRestartToken.value + 1} 次）, rtmp=${rtmpUrl}`)
@@ -203,6 +400,20 @@ export function useLiveSession(options: {
     if (options.isDisposed.value || requestId !== activeStreamRequestId)
       return false
     streamRestartToken.value++
+    if (options.source() === 'bilibili') {
+      const roomId = options.bilibiliRoomId?.()
+      if (!roomId) {
+        options.onSessionError(new Error('未获取到 B 站直播间号'))
+        return false
+      }
+      return await startBilibiliRoomStream(roomId, requestId, true)
+    }
+    if (await tryStartBilibiliStream(requestId, true))
+      return true
+    activeStreamSource.value = 'pocket'
+    clearBilibiliState()
+    if (!rtmpUrl)
+      return false
     return await startLiveStream(rtmpUrl, requestId)
   }
 
@@ -220,9 +431,15 @@ export function useLiveSession(options: {
         return
       }
       applyLiveDetail(data)
-      // 无可用地址：不喂给 createLiveStream（主进程会拒空串并弹错）
+      // 无可用地址：48 源不喂空串给 createLiveStream；公演可尝试 B 站源，B 站关注源直接拉流，失败再报错
       if (!data.playStreamPath) {
         debugLog('live', `②拉详情: liveId=${options.liveId()} 未返回可用播放地址`)
+        if (options.source() === 'open' || options.source() === 'bilibili') {
+          const started = await restartLiveStream('')
+          if (!started && !options.isDisposed.value && options.source() === 'open')
+            options.onSessionError(new Error('未获取到直播播放地址'))
+          return
+        }
         options.onSessionError(new Error('未获取到直播播放地址'))
         return
       }
@@ -271,6 +488,11 @@ export function useLiveSession(options: {
     chatroomId,
     ownerUserId,
     activeRtmpUrl,
+    activeStreamSource,
+    activeBilibiliQn,
+    activeBilibiliQualities,
+    preferredBilibiliQn,
+    switchBilibiliQuality,
     fetchLiveDetail,
     applyLiveDetail,
     refreshChatroomId,

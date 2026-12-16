@@ -132,7 +132,7 @@ afterEach(() => {
 })
 
 describe('http-server（本地 HTTP-FLV 转流处理器）', () => {
-  it('收到首块流数据后才发 200 video/x-flv 头并透传 FLV 二进制数据', () => {
+  it('收到首块流数据后才发 200 video/x-flv 头并透传 FLV 二进制数据', async () => {
     const ffmpeg = createFakeFfmpeg()
     const handler = createLiveStreamRequestHandler({
       createFlvStreamProcess: () => ffmpeg,
@@ -152,7 +152,9 @@ describe('http-server（本地 HTTP-FLV 转流处理器）', () => {
     expect(res.headers['content-type']).toBe('video/x-flv')
 
     ffmpeg.stdout.write(Buffer.from('\x00\x00\x00\x09'))
+    ffmpeg.stdout.end()
     ffmpeg.emit('close', 0, null)
+    await new Promise<void>(resolve => res.once('finish', resolve))
 
     expect(res.ended).toBe(true)
     expect(res.bodyBuffer().equals(Buffer.from('FLV\x01\x05\x00\x00\x00\x09'))).toBe(true)
@@ -175,7 +177,7 @@ describe('http-server（本地 HTTP-FLV 转流处理器）', () => {
     expect(res.bodyBuffer().toString('utf8')).toBe('Stream closed unexpectedly')
   })
 
-  it('已发 200 FLV 头后异常退出：仅空结束，不向二进制流追加纯文本污染 FLV', () => {
+  it('已发 200 FLV 头后异常退出：仅空结束，不向二进制流追加纯文本污染 FLV', async () => {
     const ffmpeg = createFakeFfmpeg()
     const handler = createLiveStreamRequestHandler({
       createFlvStreamProcess: () => ffmpeg,
@@ -187,7 +189,9 @@ describe('http-server（本地 HTTP-FLV 转流处理器）', () => {
 
     const payload = Buffer.from('FLV\x01\x05binary-frame')
     ffmpeg.stdout.write(payload)
+    ffmpeg.stdout.end()
     ffmpeg.emit('close', 1, null)
+    await new Promise<void>(resolve => res.once('finish', resolve))
 
     expect(res.statusCode).toBe(200)
     expect(res.headers['content-type']).toBe('video/x-flv')
@@ -230,6 +234,47 @@ describe('http-server（本地 HTTP-FLV 转流处理器）', () => {
     expect(res.ended).toBe(true)
     expect(res.bodyBuffer().equals(payload)).toBe(true)
     expect(ffmpeg.killSignals).toContain('SIGKILL')
+  })
+
+  it('响应背压持续不解除时仍由空闲超时结束并回收进程', async () => {
+    const ffmpeg = createFakeFfmpeg()
+    const handler = createLiveStreamRequestHandler({ createFlvStreamProcess: () => ffmpeg, idleTimeoutMs: 1_000 })
+    const res = createFakeRes()
+    res._write = () => {}
+    handler(createFakeReq('/live/slow.flv'), res)
+
+    ffmpeg.stdout.write(Buffer.alloc(64 * 1024))
+    expect(ffmpeg.stdout.isPaused()).toBe(true)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(res.writableEnded).toBe(true)
+    expect(ffmpeg.killSignals).toContain('SIGKILL')
+  })
+
+  it('进程关闭时等待背压中的数据送达后结束响应', async () => {
+    const ffmpeg = createFakeFfmpeg()
+    const handler = createLiveStreamRequestHandler({ createFlvStreamProcess: () => ffmpeg })
+    const res = createFakeRes()
+    let releaseWrite: (() => void) | undefined
+    const received: Buffer[] = []
+    res._write = (chunk, _encoding, callback) => {
+      received.push(Buffer.from(chunk))
+      if (!releaseWrite)
+        releaseWrite = callback
+      else
+        callback()
+    }
+    handler(createFakeReq('/live/buffered.flv'), res)
+    const first = Buffer.alloc(64 * 1024, 1)
+    const last = Buffer.from('last')
+    ffmpeg.stdout.write(first)
+    ffmpeg.stdout.end(last)
+    ffmpeg.emit('close', 0, null)
+    expect(res.writableEnded).toBe(false)
+
+    releaseWrite?.()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(Buffer.concat(received)).toEqual(Buffer.concat([first, last]))
+    expect(res.writableFinished).toBe(true)
   })
 
   it('处理 Origin 403、OPTIONS 204、非法路径 400、无效路由 404 与建流抛错 500', () => {

@@ -45,7 +45,8 @@ export function handleTraced<Channel extends IpcInvokeChannel>(channel: Channel,
 
   ipcMain.handle(channel, async (event, ...args) => {
     const startedAt = performance.now()
-    debug(`[ipc] → ${channel}(${summarizeArgs(args)})`)
+    // Cookie 等敏感参数不写日志（verbose 下也不允许）
+    debug(`[ipc] → ${channel}(${channel === 'saveBilibiliCookie' ? '[已脱敏]' : summarizeArgs(args)})`)
     try {
       const result = await handler(event, ...args)
       debug(`[ipc] ← ${channel} ${(performance.now() - startedAt).toFixed(1)}ms`)

@@ -120,6 +120,10 @@ vi.mock('../src/main/pocket48/client-profile', () => ({
   pocketDeviceId: () => 'dev-1',
 }))
 
+vi.mock('../src/main/bilibili/cookie-store', () => ({
+  getBilibiliCookie: async () => '',
+}))
+
 vi.mock('../src/main/ipc/send', () => ({
   sendIpc: (...args: unknown[]) => {
     sendMock.calls.push(args)

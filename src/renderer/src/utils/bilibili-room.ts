@@ -185,7 +185,11 @@ function compareEvidence(a: RoomEvidence, b: RoomEvidence): number {
  *   线索里同时点名了两个团体的联合公演，或线索里没有团体名而两个房间都被同一公演名佐证——
  *   两者都是「同一场」的不同机位，取哪间都不算接错场；真正该判无的是没有佐证，上面已拦掉。
  */
-export function pickBilibiliRoom(infos: BilibiliRoomInfo[], hint: BilibiliRoomHint): number | undefined {
+export function pickBilibiliRoom(
+  infos: BilibiliRoomInfo[],
+  hint: BilibiliRoomHint,
+  options?: { liveOnly?: boolean },
+): number | undefined {
   const texts = (hint.texts ?? []).filter((text): text is string => !!text?.trim())
   const segments = stageSegments(texts)
   const phrases = stagePhrases(texts)
@@ -197,7 +201,9 @@ export function pickBilibiliRoom(infos: BilibiliRoomInfo[], hint: BilibiliRoomHi
   let best: { roomId: number, evidence: RoomEvidence } | undefined
 
   for (const info of infos) {
-    if (!info.title || (info.liveStatus !== 1 && info.liveStatus !== 2))
+    // liveOnly：视频源必须直播中，轮播态的 playurl 为空；弹幕匹配仍接受 1/2
+    const statusAllowed = options?.liveOnly ? info.liveStatus === 1 : info.liveStatus === 1 || info.liveStatus === 2
+    if (!info.title || !statusAllowed)
       continue
     const title = normalizeRoomText(info.title)
     const evidence: RoomEvidence = {

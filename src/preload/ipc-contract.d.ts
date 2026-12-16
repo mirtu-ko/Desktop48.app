@@ -4,6 +4,7 @@
  */
 import type { FavoriteTrack } from '@common/album-favorites'
 import type { AppConfig, ConfigKey, FloatTopmost } from '@common/app-config'
+import type { BilibiliLiveErrorInfo } from '@common/bilibili-rooms'
 import type { FeedbackInput, FeedbackMetaResponse } from '@common/feedback'
 import type { LiveDanmaku } from '@common/live-danmaku'
 import type { MemberFlag, MemberFlagKind } from '@common/member-flags'
@@ -218,6 +219,24 @@ export interface ClearCacheResult {
 export interface LiveStreamSession {
   url: string
   liveId: string
+  /** B 站会话实际画质 qn（服务端 current_qn，可能低于请求值；48 源不返回） */
+  qn?: number
+  /** B 站当前可选画质档位（按 qn 降序；48 源不返回） */
+  qualities?: import('../common/bilibili-rooms').BilibiliLiveQuality[]
+}
+
+/** B 站 Cookie 保存状态（只回传脱敏信息，Cookie 内容永不回渲染层） */
+export interface BilibiliCookieValidation {
+  state: 'valid' | 'invalid' | 'missing' | 'error'
+  userId?: number
+  userName?: string
+  message: string
+}
+
+export interface BilibiliCookieStatus {
+  configured: boolean
+  encrypted: boolean
+  updatedAt: number | null
 }
 
 /** 一批弹幕（对端：main/bilibili/danmaku-session.ts，攒批后按订阅者下发） */
@@ -246,7 +265,7 @@ export interface FloatPlayerPayload {
   liveType?: number
   /** 0=直播 1=录屏 */
   liveMode?: number
-  /** 数据源：user=用户直播(getLiveOne)，open=开放公演(getOpenLiveOne) */
+  /** 数据源：user=用户直播(getLiveOne)，open=开放公演(getOpenLiveOne)，bilibili=B 站关注直播间 */
   source?: string
   /** open 模式下的顶部头像（公演封面，完整 URL） */
   avatar?: string
@@ -257,6 +276,8 @@ export interface FloatPlayerPayload {
    * 实时标题 + 开播态裁决（见 utils/bilibili-room.ts），个人直播缺省
    */
   bilibiliHint?: import('../common/bilibili-rooms').BilibiliRoomHint
+  /** source=bilibili 时对应的 B 站房间号（弹幕与播放共用，跳过标题匹配） */
+  bilibiliRoomId?: number
 }
 
 /** 打开独立播放窗的结果：已有同 kind:liveId 窗口时 ok=true 且 focused=true；达上限 ok=false，渲染层据此提示 */
@@ -689,7 +710,14 @@ interface StaticIpcInvokeMap {
   getFfmpegStatus: InvokeSpec<[dir?: string], FfmpegStatus>
   downloadFfmpeg: InvokeSpec<[], string>
   createLiveStream: InvokeSpec<[rtmpUrl: string, liveId: string], LiveStreamSession>
+  /** B 站直播间会话：主进程解析 playurl 并返回本地 HTTP-FLV 地址；forceRefresh 跳过成功缓存，qn 指定画质 */
+  createBilibiliLiveStream: InvokeSpec<[roomId: number, liveId: string, forceRefresh?: boolean, qn?: number], { ok: true, session: LiveStreamSession } | { ok: false, error: BilibiliLiveErrorInfo }>
+  openBilibiliCookieLogin: InvokeSpec<[], BilibiliCookieStatus | null>
+  validateBilibiliCookie: InvokeSpec<[], BilibiliCookieValidation>
   stopLiveStream: InvokeSpec<[liveId: string], void>
+  getBilibiliCookieStatus: InvokeSpec<[], BilibiliCookieStatus>
+  saveBilibiliCookie: InvokeSpec<[cookie: string], BilibiliCookieStatus>
+  clearBilibiliCookie: InvokeSpec<[], BilibiliCookieStatus>
   /** 返回 false 表示握手失败（房间号取不到 / WBI 被拒 / 网络异常），渲染层据此提示一次 */
   danmakuStart: InvokeSpec<[roomId: number], boolean>
   danmakuStop: InvokeSpec<[roomId: number], void>
@@ -830,6 +858,8 @@ interface StaticIpcInvokeMap {
    * force=true 绕过缓存，供「开播瞬间标题未改」的退避重试）；失败的房间以空标题占位
    */
   bilibiliRoomInfos: InvokeSpec<[force?: boolean], import('../common/bilibili-rooms').BilibiliRoomInfo[]>
+  /** 当前正在开播的 B 站关注直播间（主进程带 Cookie 请求并缓存 60 秒；force 强制刷新） */
+  getBilibiliFollowedLiveRooms: InvokeSpec<[force?: boolean], import('../common/bilibili-rooms').BilibiliFollowedRoom[]>
 }
 
 type TaskInvokeMap = {

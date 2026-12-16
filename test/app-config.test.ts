@@ -14,6 +14,14 @@ describe('parseConfigValue（配置值运行时收窄）', () => {
     expect(() => parseConfigValue('trayOnClose', 'maybe')).toThrow('Invalid config value for trayOnClose')
   })
 
+  it('公演直播源：默认 pocket，只接受 pocket / bilibili', () => {
+    expect(CONFIG_DEFAULTS.showLiveSource).toBe('pocket')
+    expect(parseConfigValue('showLiveSource', 'bilibili')).toBe('bilibili')
+    expect(parseConfigValue('showLiveSource', 'pocket')).toBe('pocket')
+    expect(() => parseConfigValue('showLiveSource', 'other')).toThrow('Invalid config value for showLiveSource')
+    expect(CONFIG_ENUMS.showLiveSource).toEqual(['pocket', 'bilibili'])
+  })
+
   it('路径类键：任意字符串通过（空串表示未配置，由读取侧兜底）', () => {
     expect(parseConfigValue('downloadDirectory', '/tmp/downloads')).toBe('/tmp/downloads')
     expect(parseConfigValue('ffmpegDirectory', '')).toBe('')

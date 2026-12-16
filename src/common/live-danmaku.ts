@@ -16,6 +16,8 @@ export type DanmakuEmoteMap = Record<string, DanmakuEmote>
 export interface LiveDanmaku {
   text: string
   username: string
+  /** 发送者 uid；匿名连接或服务端掩码时缺省 */
+  userId?: number
   /** 本条弹幕用到的表情；没有表情时缺省 */
   emots?: DanmakuEmoteMap
 }

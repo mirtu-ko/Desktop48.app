@@ -48,6 +48,17 @@ export function isAllowedBilibiliSocketUrl(url: string): boolean {
   return BILIBILI_SOCKET_SUFFIXES.some(suffix => parsed.hostname.endsWith(suffix))
 }
 
+/**
+ * B 站直播媒体 CDN 校验：仅放行 HTTPS 且 host 为 bilivideo.com 或其子域。
+ * CDN 节点由 playurl 接口动态下发，无法枚举；只用于 B 站直播流会话（会话登记前 + FFmpeg spawn 前都校验）。
+ */
+export function isAllowedBilibiliMediaUrl(url: string): boolean {
+  const parsed = parseUrl(url)
+  if (!parsed || parsed.protocol !== 'https:')
+    return false
+  return parsed.hostname === 'bilivideo.com' || parsed.hostname.endsWith('.bilivideo.com')
+}
+
 export function isAllowedUrl(url: string): boolean {
   const parsed = parseUrl(url)
   return !!parsed && isHttpProtocol(parsed.protocol) && isAllowedHost(parsed.hostname)

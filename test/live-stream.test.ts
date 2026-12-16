@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { isHlsSourceUrl } from '../src/renderer/src/composables/use-playback-engine'
 import {
+  BilibiliStreamError,
   buildPlaybackUrl,
   describeLoadFailure,
+  getRiskRetryDelayMs,
+  getStreamRetryDelay,
   isEndedLiveDetail,
   isLiveEndedMessage,
   isLiveRemovedMessage,
   isPlaybackStarving,
+  isRetryableStreamError,
+  isRiskCooldownError,
   nextRetryAttempt,
   normalizeCarouselTime,
   pickPreferredStream,
@@ -282,5 +287,61 @@ describe('isPlaybackStarving（播放冻结判定）', () => {
   it('epsilon 边界：差值恰为 0.05 不算冻结（严格小于），差 0.049 算', () => {
     expect(isPlaybackStarving(sample({ currentTime: 0 }), sample({ currentTime: 0.05 }))).toBe(false)
     expect(isPlaybackStarving(sample({ currentTime: 0 }), sample({ currentTime: 0.049 }))).toBe(true)
+  })
+})
+
+describe('bilibiliStreamError（B 站拉流错误映射）', () => {
+  it('根据错误码映射结束态，与错误文案无关', () => {
+    const ended = new BilibiliStreamError({ code: 'not_live', message: 'offline' })
+    const removed = new BilibiliStreamError({ code: 'not_found', message: 'missing' })
+    expect(ended.message).toBe('回放生成中')
+    expect(removed.message).toBe('该成员直播已被删除')
+    expect(isRetryableStreamError(ended)).toBe(false)
+    expect(isRetryableStreamError(removed)).toBe(false)
+  })
+
+  it('根据错误码和截止时间处理冷却及网络重试', () => {
+    const retryAt = Date.now() + 42_000
+    const risk = new BilibiliStreamError({ code: 'api_risk', message: 'rate limited', retryAt })
+    expect(isRiskCooldownError(risk)).toBe(true)
+    expect(getRiskRetryDelayMs(risk)).toBeGreaterThan(41_000)
+    expect(getRiskRetryDelayMs(risk)).toBeLessThanOrEqual(42_000)
+    const network = new BilibiliStreamError({ code: 'network', message: 'unavailable' })
+    expect(getStreamRetryDelay(network, 2)).toBe(4000)
+    expect(isRiskCooldownError(new BilibiliStreamError({ code: 'no_stream', message: '风控，约 12 秒后重试' }))).toBe(false)
+  })
+})
+
+describe('isRetryableStreamError / getStreamRetryDelay（B 站/断流重试分类）', () => {
+  it('下播/不存在不重试，网络/风控错误可重试', () => {
+    expect(isRetryableStreamError(new Error('回放生成中'))).toBe(false)
+    expect(isRetryableStreamError(new Error('该成员直播已被删除'))).toBe(false)
+    expect(isRetryableStreamError(new Error('BilibiliLiveError: B 站直播间当前未开播'))).toBe(false)
+    expect(isRetryableStreamError(new Error('未找到对应的 B 站直播间'))).toBe(false)
+    expect(isRetryableStreamError(new Error('B 站接口请求失败，请检查网络后重试'))).toBe(true)
+    expect(isRetryableStreamError(new Error('B 站接口触发风控，请稍后重试'))).toBe(true)
+    expect(isRetryableStreamError('unknown')).toBe(true)
+  })
+
+  it('风控等待冷却剩余时长（含主进程倒计时提示），网络指数退避，其他保持固定基础间隔', () => {
+    // 主进程会附带「约 N 秒后重试」：重试必须等满这个冷却窗口
+    expect(getStreamRetryDelay(new Error('B 站接口触发风控，约 42 秒后重试'), 1)).toBe(42000)
+    // 兼容 WBI 等其他风控错误详情，只要有倒计时提示就按提示等待
+    expect(getRiskRetryDelayMs(new Error('B 站 WBI 签名获取失败，约 12 秒后重试'))).toBe(12000)
+    expect(getStreamRetryDelay(new Error('B 站 WBI 签名获取失败，约 12 秒后重试'), 2)).toBe(12000)
+    // 没有倒计时数字的风控错误按主进程默认 60 秒冷却兜底（不能 5s/10s/20s 撞在冷却内）
+    expect(getStreamRetryDelay(new Error('B 站接口触发风控'), 1)).toBe(60000)
+    expect(getStreamRetryDelay(new Error('B 站接口触发风控，请稍后重试'), 4)).toBe(60000)
+    expect(getStreamRetryDelay(new Error('B 站接口请求失败，请检查网络后重试'), 1)).toBe(2000)
+    expect(getStreamRetryDelay(new Error('网络超时'), 2)).toBe(4000)
+    expect(getStreamRetryDelay(new Error('网络超时'), 5)).toBe(15000)
+    expect(getStreamRetryDelay(new Error('其他错误'), 3)).toBe(2000)
+  })
+
+  it('isRiskCooldownError 只识别风控/冷却提示错误，供加载提示显示倒计时', () => {
+    expect(isRiskCooldownError(new Error('B 站接口触发风控，约 42 秒后重试'))).toBe(true)
+    expect(isRiskCooldownError(new Error('B 站 WBI 签名获取失败，约 12 秒后重试'))).toBe(true)
+    expect(isRiskCooldownError(new Error('B 站接口请求失败，请检查网络后重试'))).toBe(false)
+    expect(isRiskCooldownError('普通错误')).toBe(false)
   })
 })

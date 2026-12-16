@@ -181,3 +181,18 @@ describe('pickBilibiliRoom / 判无', () => {
       expect(labels).toContain(label)
   })
 })
+
+describe('pickBilibiliRoom / liveOnly（视频源只接受直播中）', () => {
+  it('默认接受轮播态，liveOnly 时拒绝 liveStatus=2', () => {
+    const infos = [room(63727, 'SNH48《测试公演》', 2)]
+    const hint: BilibiliRoomHint = { groupId: 10, texts: ['SNH48《测试公演》'] }
+    expect(pickBilibiliRoom(infos, hint)).toBe(63727)
+    expect(pickBilibiliRoom(infos, hint, { liveOnly: true })).toBeUndefined()
+  })
+
+  it('liveOnly 仍接受直播中房间', () => {
+    const infos = [room(63727, 'SNH48《测试公演》', 1)]
+    const hint: BilibiliRoomHint = { groupId: 10, texts: ['SNH48《测试公演》'] }
+    expect(pickBilibiliRoom(infos, hint, { liveOnly: true })).toBe(63727)
+  })
+})

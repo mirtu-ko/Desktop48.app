@@ -254,6 +254,7 @@ function timeText(): string {
     @focusout="onControlFocusOut"
   >
     <slot name="leading" />
+    <slot name="quality" />
 
     <button
       class="player-capsule__btn"
@@ -562,8 +563,7 @@ function timeText(): string {
     display: flex;
     justify-content: center;
     padding: fp(4px, 5px);
-    border-radius: var(--radius-sm);
-    /* 与胶囊同一块玻璃；叠第二层同值半透明会发白，只补描边 */
+    border-radius: var(--radius-pill);
     background: var(--player-glass-bg);
     box-shadow: inset 0 0 0 1px var(--player-glass-ring);
     z-index: 30;

@@ -5,6 +5,7 @@
  * 开播前做一次 FFmpeg 校验（见 use-live-guard）：环境不可用时开出来的窗只会停在加载态，
  * 不如就地拦下并引导到设置页；四个开播入口（列表 / 公演页 / 资料卡 / 分享卡）都经 openLive，只需接一处。
  */
+import type { BilibiliFollowedRoom } from '@common/bilibili-rooms'
 import type { FloatPlayerKind, FloatPlayerPayload } from '@preload/ipc-contract'
 import { useLiveGuard } from '@renderer/composables/use-live-guard'
 import EventBus from '@renderer/services/event-bus'
@@ -25,6 +26,22 @@ export function useFloatPlayersStore() {
     openPlayer('live', payload)
   }
 
+  /** 打开 B 站关注直播间播放窗：liveId 加前缀避免与 48 数字 liveId 冲突 */
+  function openBilibiliLive(room: BilibiliFollowedRoom) {
+    openLive({
+      liveId: `bili-${room.roomId}`,
+      nickname: room.uname,
+      title: room.title || room.uname,
+      startTime: Date.now(),
+      source: 'bilibili',
+      avatar: room.face,
+      cover: room.cover || room.face,
+      liveType: 1,
+      liveMode: 0,
+      bilibiliRoomId: room.roomId,
+    })
+  }
+
   /** 打开回放播放窗；同一路回放已打开时由主进程聚焦复用 */
   function openPlayback(payload: FloatPlayerPayload) {
     openPlayer('playback', payload)
@@ -40,7 +57,7 @@ export function useFloatPlayersStore() {
     })
   }
 
-  return { openLive, openPlayback }
+  return { openLive, openPlayback, openBilibiliLive }
 }
 
 /**

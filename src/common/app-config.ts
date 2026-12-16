@@ -15,6 +15,9 @@ export type FloatTopmost = 'always' | 'playing' | 'never'
 /** 房间消息字号档位：紧凑 / 标准 / 大（房间聊天流与私信共用一套） */
 export type MessageFontSize = 'compact' | 'normal' | 'large'
 
+/** 公演直播源：pocket = 48 官方流（默认）；bilibili = 优先 B 站官方直播间并回落 48 源 */
+export type ShowLiveSource = 'pocket' | 'bilibili'
+
 /**
  * 每个配置键的生效值类型。
  * 用映射类型而不是 `Record<ConfigKey, string>`：`getConfig('danmakuPlacement')` 直接拿到
@@ -27,6 +30,7 @@ export interface AppConfigTypes {
   trayOnClose: TrayOnClose
   floatTopmost: FloatTopmost
   messageFontSize: MessageFontSize
+  showLiveSource: ShowLiveSource
 }
 
 /** 配置生效值类型：init() 补齐默认值后读取不会缺键 */
@@ -49,6 +53,8 @@ export const CONFIG_DEFAULTS: AppConfig = {
   floatTopmost: 'playing',
   /** 房间消息字号：标准档 = 与重构前硬编码的 13px 完全一致 */
   messageFontSize: 'normal',
+  /** 公演直播源：默认沿用 48 官方流 */
+  showLiveSource: 'pocket',
 }
 
 /** 枚举型配置的合法取值：载入与写入两侧共用，拦住脏值落盘 */
@@ -57,6 +63,7 @@ export const CONFIG_ENUMS: Partial<Record<ConfigKey, readonly string[]>> = {
   trayOnClose: ['on', 'off'],
   floatTopmost: ['always', 'playing', 'never'],
   messageFontSize: ['compact', 'normal', 'large'],
+  showLiveSource: ['pocket', 'bilibili'],
 }
 
 /**
