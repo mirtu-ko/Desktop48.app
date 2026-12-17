@@ -13,6 +13,7 @@ function readSource(relativePath: string): string {
 }
 
 const INDEX_HTML = readSource('../src/renderer/index.html')
+const VITE_CONFIG = readSource('../electron.vite.config.ts')
 const LIVE_PLAYER = readSource('../src/renderer/src/components/player/LivePlayer.vue')
 const STREAM_RETRY = readSource('../src/renderer/src/composables/use-stream-retry.ts')
 const INITIALIZE = readSource('../src/renderer/src/components/app/Initialize.vue')
@@ -32,17 +33,23 @@ const SETTING_MEDIA = readSource('../src/renderer/src/components/setting/Setting
 const APP_CONFIG = readSource('../src/renderer/src/composables/use-app-config.ts')
 const POCKET_ACCOUNT = readSource('../src/renderer/src/composables/use-pocket-account.ts')
 const FANPAI_COMPOSER = readSource('../src/renderer/src/components/rooms/FanpaiComposer.vue')
+const SHOWS = readSource('../src/renderer/src/pages/Shows.vue')
+const LIVE_SESSION = readSource('../src/renderer/src/composables/use-live-session.ts')
 
 describe('埋点脚本不得阻塞首屏', () => {
-  it('埋点脚本改用 async：defer 的经典脚本会排在 module 之前，域名超时即白屏', () => {
-    const tag = INDEX_HTML.match(/<script[^>]*log\.v2ing\.com[^>]*>/)?.[0] ?? ''
+  it('源码默认不内置埋点脚本：未配置 VITE_UMAMI_* 时不会向任何服务器上报', () => {
+    expect(INDEX_HTML).not.toContain('log.v2ing.com')
+    expect(INDEX_HTML).not.toMatch(/data-website-id=/)
+    expect(INDEX_HTML).toContain('<!-- umami-script -->')
+    expect(INDEX_HTML).toMatch(/script-src 'self';/)
+  })
+
+  it('构建期注入的埋点脚本必须 async、无 defer，且关闭自动采集', () => {
+    // 脚本由 electron.vite.config.ts 在构建时按 VITE_UMAMI_* 注入，模板同样要守住首屏与上报口径
+    const tag = VITE_CONFIG.match(/<script[^>]*data-auto-track[^>]*>/)?.[0] ?? ''
     expect(tag).not.toBe('')
     expect(tag).toMatch(/\basync\b/)
     expect(tag).not.toMatch(/\bdefer\b/)
-  })
-
-  it('埋点脚本仍关闭自动采集：打开后会把 file:// 安装路径当 URL 上报', () => {
-    const tag = INDEX_HTML.match(/<script[^>]*log\.v2ing\.com[^>]*>/)?.[0] ?? ''
     expect(tag).toContain('data-auto-track="false"')
   })
 })
@@ -273,5 +280,45 @@ describe('房间发送埋点', () => {
     expect(ROOMS).toMatch(/const hasReply = replyTarget\.value \? 'yes' : 'no'[\s\S]{0,120}await sendMessage\(text\)/)
     // 上报用的是快照变量，不是发送后的实时值
     expect(ROOMS).toMatch(/trackEvent\('room:send', \{[\s\S]{0,160}hasReply,/)
+  })
+})
+
+describe('b 站直播新增功能埋点', () => {
+  it('关注直播入口、列表加载与打开卡片都有低基数上报', () => {
+    expect(SHOWS).toContain('trackEvent(\'bilibili:tab_open\')')
+    expect(SHOWS).toContain('trackEvent(\'bilibili:follow_open\')')
+    expect(SHOWS).toContain('trackEvent(\'bilibili:follow_load\', { result: \'ok\', count: countBucket(rooms.length) })')
+    expect(SHOWS).toContain('trackEvent(\'bilibili:follow_load\', { result: \'fail\', reason: getBilibiliFollowFailReason(message) })')
+    const calls = SHOWS.match(/trackEvent\('bilibili:[^)]*\)/g) ?? []
+    expect(calls).toHaveLength(4)
+    for (const call of calls)
+      expect(call).not.toMatch(/roomId|uname|face|cover|title|Cookie/)
+  })
+
+  it('b 站直播源区分成功与回落原因，不携带房间号或地址', () => {
+    expect(LIVE_SESSION).toContain('trackEvent(\'bilibili:source\', { result: \'ok\' })')
+    for (const reason of ['no_hint', 'no_room', 'stream_error', 'api_error'])
+      expect(LIVE_SESSION).toContain(`reason: '${reason}'`)
+    expect(LIVE_SESSION).toContain('code: err instanceof BilibiliStreamError ? err.code : \'unknown\'')
+    const calls = LIVE_SESSION.match(/trackEvent\('bilibili:source', \{[^}]*\}\)/g) ?? []
+    expect(calls.length).toBeGreaterThanOrEqual(4)
+    for (const call of calls)
+      expect(call).not.toMatch(/roomId|liveId|url|Cookie|title/)
+  })
+
+  it('画质切换上报目标/实际档位与成败，播放链路补充实际流来源', () => {
+    expect(LIVE_PLAYER.match(/trackEvent\('live:quality'/g) ?? []).toHaveLength(2)
+    expect(LIVE_PLAYER).toContain('qn: qn ?? \'auto\'')
+    expect(LIVE_PLAYER).toContain('actual: activeBilibiliQn.value')
+    expect(LIVE_PLAYER).toMatch(/trackEvent\('live:play', \{[\s\S]{0,240}stream: activeStreamSource\.value/)
+    expect(LIVE_PLAYER).toContain('trackEvent(\'live:load-failed\', { by: resolved, source: props.source })')
+    expect(LIVE_PLAYER).toMatch(/trackEvent\('player:error', \{[\s\S]{0,240}source: props\.source,[\s\S]{0,80}stream: activeStreamSource\.value/)
+    expect(LIVE_PLAYER).toContain('trackEvent(\'live:end\', { by, auth: pocketAuthState.value.loggedIn ? \'in\' : \'guest\', source: props.source })')
+  })
+
+  it('设置页 B 站 Cookie 清除失败与校验异常都有终态上报', () => {
+    expect(SETTING_MEDIA).toContain('trackEvent(\'setting:change\', { key: \'bilibiliCookie\', result: \'clear-fail\' })')
+    expect(SETTING_MEDIA).toContain('key: \'bilibiliCookie\', result: \'verify-fail\'')
+    expect(SETTING_MEDIA).toContain('? \'verify-ok\' : \'verify-fail\'')
   })
 })

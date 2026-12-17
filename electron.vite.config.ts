@@ -1,6 +1,8 @@
+import type { Plugin } from 'vite'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'electron-vite'
+import { resolveUmamiConfig } from './src/common/umami-config'
 
 // 跨树别名。一律相对本配置文件解析，不用 resolve()：后者相对 CWD，从子目录启动会指到错误位置。
 // 三个 target 与 tsconfig.node.json / tsconfig.web.json / vitest.config.ts 的同名目标保持一致，
@@ -18,6 +20,37 @@ const alias = {
   '@renderer': fileURLToPath(new URL('./src/renderer/src', import.meta.url)),
 }
 
+const UMAMI_SCRIPT_MARKER = '<!-- umami-script -->'
+
+function escapeHtmlAttribute(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
+
+// Umami 埋点脚本与 CSP 都由构建期配置决定：未配置 VITE_UMAMI_* 时整个埋点关闭，
+// 源码默认不会向任何服务器上报；官方发布流水线负责注入自己的配置。
+function umamiPlugin(): Plugin {
+  let config: ReturnType<typeof resolveUmamiConfig> = null
+  return {
+    name: 'desktop48-umami',
+    configResolved(resolved) {
+      config = resolveUmamiConfig(resolved.env)
+    },
+    transformIndexHtml(html) {
+      if (!config)
+        return html.replace(UMAMI_SCRIPT_MARKER, '')
+      const origin = new URL(config.scriptUrl).origin
+      const scriptTag = `<script async src="${escapeHtmlAttribute(config.scriptUrl)}" data-website-id="${escapeHtmlAttribute(config.websiteId)}" data-auto-track="false"></script>`
+      return html
+        .replace('script-src \'self\';', `script-src 'self' ${origin};`)
+        .replace(UMAMI_SCRIPT_MARKER, scriptTag)
+    },
+  }
+}
+
 export default defineConfig({
   // main / preload 必须显式声明：electron-vite 只构建「配置里出现过的」target
   main: {
@@ -32,7 +65,7 @@ export default defineConfig({
     resolve: {
       alias,
     },
-    plugins: [vue()],
+    plugins: [vue(), umamiPlugin()],
     build: {
       // electron-vite 的默认值是 minify:false（面向调试），产物会保留注释与原始模块头，
       // 入口 chunk 曾因此达到 3.2 MB（element-plus 1.36 MB + hls.js 1.18 MB 全在里面）。

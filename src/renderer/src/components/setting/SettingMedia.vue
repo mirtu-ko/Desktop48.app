@@ -175,6 +175,7 @@ async function validateCookie() {
       state: 'error',
       message: error instanceof Error ? error.message : '验证 B 站 Cookie 失败',
     }
+    trackEvent('setting:change', { key: 'bilibiliCookie', result: 'verify-fail' })
   }
   finally {
     if (seq === validationSeq)
@@ -251,6 +252,7 @@ async function clearBilibiliCookie() {
   }
   catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '清除 B 站 Cookie 失败')
+    trackEvent('setting:change', { key: 'bilibiliCookie', result: 'clear-fail' })
   }
   finally {
     clearingCookie.value = false
@@ -414,7 +416,7 @@ onMounted(() => {
         </el-button>
       </div>
       <p class="cookie-hint">
-        推荐点击「登录 B 站」，在弹出窗口扫码登录后自动保存。也可手动粘贴：浏览器登录 live.bilibili.com 后按 F12 → Network → 刷新页面 → 点任一 live.bilibili.com 请求，在 Request Headers 里复制完整的 <code>Cookie:</code> 一行（或到 Application → Cookies 复制；需包含<code>SESSDATA</code>）。Cookie 仅在本机保存。
+        推荐点击「登录 B 站」，在弹出窗口扫码登录后自动保存。也可手动粘贴：浏览器登录 live.bilibili.com 后按 F12 → Network → 刷新页面 → 点任一 live.bilibili.com 请求，在 Request Headers 里复制完整的 <code>Cookie:</code> value（需包含<code>SESSDATA</code>）。Cookie 仅在本机保存。
       </p>
     </div>
   </section>

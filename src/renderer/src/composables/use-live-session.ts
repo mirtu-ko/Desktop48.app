@@ -15,6 +15,7 @@ import {
   resolveCarouselImages,
 } from '@renderer/utils/live-stream'
 import Tools from '@renderer/utils/tools'
+import { trackEvent } from '@renderer/utils/umami'
 import { ElMessage } from 'element-plus'
 import { ref, watch } from 'vue'
 
@@ -280,15 +281,17 @@ export function useLiveSession(options: {
   async function tryStartBilibiliStream(requestId: number, forceRefresh: boolean): Promise<boolean> {
     if (options.source() !== 'open')
       return false
-    const hint = options.bilibiliHint?.()
-    if (!hint)
-      return false
     try {
       const preference = await window.mainAPI.getConfig('showLiveSource')
       if (preference !== 'bilibili')
         return false
       if (options.isDisposed.value || requestId !== activeStreamRequestId)
         return false
+      const hint = options.bilibiliHint?.()
+      if (!hint) {
+        trackEvent('bilibili:source', { result: 'fallback', reason: 'no_hint' })
+        return false
+      }
       const now = Date.now()
       const forceRooms = forceRefresh && now - lastBilibiliRoomForceAt >= BILIBILI_ROOM_FORCE_INTERVAL_MS
       if (forceRooms)
@@ -299,6 +302,7 @@ export function useLiveSession(options: {
       const roomId = pickBilibiliRoom(infos, hint, { liveOnly: true })
       if (roomId === undefined) {
         debugLog('live', 'B站直播源: 未匹配到直播中的官方房间，回落 48 源')
+        trackEvent('bilibili:source', { result: 'fallback', reason: 'no_room' })
         return false
       }
       let result
@@ -307,6 +311,13 @@ export function useLiveSession(options: {
       }
       catch (err: any) {
         debugLog('live', `B站直播源: 拉流失败（roomId=${roomId}），回落 48 源: ${err?.message || err}`)
+        if (!options.isDisposed.value && requestId === activeStreamRequestId) {
+          trackEvent('bilibili:source', {
+            result: 'fallback',
+            reason: 'stream_error',
+            code: err instanceof BilibiliStreamError ? err.code : 'unknown',
+          })
+        }
         return false
       }
       if (options.isDisposed.value || requestId !== activeStreamRequestId) {
@@ -319,11 +330,14 @@ export function useLiveSession(options: {
         return false
       }
       applyBilibiliSession(result, roomId)
+      trackEvent('bilibili:source', { result: 'ok' })
       debugLog('live', `B站直播源就绪: roomId=${roomId}, liveId=${result.liveId}, qn=${result.qn ?? '未知'}`)
       return true
     }
     catch (err: any) {
       debugLog('live', `B站直播源: 解析失败，回落 48 源: ${err?.message || err}`)
+      if (!options.isDisposed.value && requestId === activeStreamRequestId)
+        trackEvent('bilibili:source', { result: 'fallback', reason: 'api_error' })
       return false
     }
   }

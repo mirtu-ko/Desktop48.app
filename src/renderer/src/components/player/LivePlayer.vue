@@ -101,7 +101,7 @@ function trackLiveEnded(by: LiveEndBy) {
   if (liveEndTracked)
     return
   liveEndTracked = true
-  trackEvent('live:end', { by, auth: pocketAuthState.value.loggedIn ? 'in' : 'guest' })
+  trackEvent('live:end', { by, auth: pocketAuthState.value.loggedIn ? 'in' : 'guest', source: props.source })
 }
 
 const isRadio = computed(() => props.liveType !== 1)
@@ -301,10 +301,16 @@ async function selectQuality(qn: number | null) {
     const switched = await switchBilibiliQuality(qn)
     if (!switched)
       mediaLoading.value = false
+    trackEvent('live:quality', {
+      qn: qn ?? 'auto',
+      result: switched ? 'ok' : 'canceled',
+      ...(switched && activeBilibiliQn.value !== null ? { actual: activeBilibiliQn.value } : {}),
+    })
   }
   catch (err: any) {
     mediaLoading.value = false
     ElMessage.error(err?.message || '切换画质失败，请稍后重试')
+    trackEvent('live:quality', { qn: qn ?? 'auto', result: 'fail' })
   }
   finally {
     qualitySwitching.value = false
@@ -688,7 +694,7 @@ function markLoadFailed(kind: LoadFailureKind) {
   stopStallTimer()
   retry.clearTimer()
   releaseSleepBlocker()
-  trackEvent('live:load-failed', { by: resolved })
+  trackEvent('live:load-failed', { by: resolved, source: props.source })
   debugLog('live', `①直播:加载失败（${resolved}），交出失败卡`)
 }
 
@@ -863,6 +869,7 @@ function onPlayerCanPlay() {
       starName: realName.value,
       media: isRadio.value ? 'radio' : 'video',
       source: props.source === 'open' ? 'open' : props.source === 'bilibili' ? 'bilibili' : 'user',
+      stream: activeStreamSource.value,
     })
   }
   void acquireSleepBlocker()
@@ -890,6 +897,8 @@ function handleStreamError(reason: string, isNetwork: boolean) {
     network: isNetwork ? 'net' : 'other',
     starName: realName.value,
     liveId: props.liveId,
+    source: props.source,
+    stream: activeStreamSource.value,
   })
   if (isNetwork) {
     debugLog('live', `①直播:网络错误（${reason}），保持 loading 并重试`)

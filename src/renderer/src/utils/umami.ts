@@ -1,6 +1,7 @@
 // Umami 手动上报。
 //
 // 自动采集会把本机安装路径当作 URL 上报，故统一处理，避免上传用户隐私。
+import { resolveUmamiConfig } from '@common/umami-config'
 import { debugLog } from '@renderer/utils/debug'
 
 interface UmamiTrackProps {
@@ -25,9 +26,15 @@ declare global {
 
 const REPORT_HOSTNAME = 'Desktop48.app'
 
-/** 上报依赖 hash 路由与脚本对象：测试环境可能只 stub 了 window，不保证 location 存在 */
+// 构建期由 VITE_UMAMI_* 注入；未配置时整个埋点关闭（不加载脚本、不发请求、不入队）
+const umamiConfig = resolveUmamiConfig({
+  VITE_UMAMI_SCRIPT_URL: import.meta.env.VITE_UMAMI_SCRIPT_URL,
+  VITE_UMAMI_WEBSITE_ID: import.meta.env.VITE_UMAMI_WEBSITE_ID,
+})
+
+/** 上报依赖构建期配置、hash 路由与脚本对象：测试环境可能只 stub 了 window，不保证 location 存在 */
 function isTrackingContext(): boolean {
-  return typeof window !== 'undefined' && !!window.location
+  return !!umamiConfig && typeof window !== 'undefined' && !!window.location
 }
 
 const PAGE_QUERY_ALLOWLIST = ['kind']

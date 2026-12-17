@@ -13,6 +13,7 @@ import Apis from '@renderer/services/apis'
 import { useFloatPlayersStore } from '@renderer/stores/float-players'
 import Constants from '@renderer/utils/constants'
 import Tools from '@renderer/utils/tools'
+import { countBucket, trackEvent } from '@renderer/utils/umami'
 import { computed, onActivated, onMounted, ref, watch } from 'vue'
 
 // 公演卡片点击选路（进行中开直播 / 其余提示原因 / 历史开回放）：与直播页空态预告共用，见 use-show-actions
@@ -148,6 +149,17 @@ function getErrorMessage(error: unknown): string {
     .trim()
 }
 
+/** 关注列表失败原因只上报低基数分类，不把接口原始文案带进埋点 */
+function getBilibiliFollowFailReason(message: string): string {
+  if (message.includes('Cookie'))
+    return 'cookie'
+  if (message.includes('风控'))
+    return 'risk'
+  if (message.includes('网络') || message.includes('HTTP'))
+    return 'network'
+  return 'api'
+}
+
 /**
  * 校验已保存的 B 站 Cookie：
  * - valid：展示 Bilibili tab；
@@ -182,6 +194,7 @@ async function loadBilibiliRooms(force = false) {
       return
     bilibiliRooms.value = rooms
     bilibiliLoaded.value = true
+    trackEvent('bilibili:follow_load', { result: 'ok', count: countBucket(rooms.length) })
   }
   catch (error) {
     if (seq !== bilibiliLoadSeq)
@@ -190,6 +203,7 @@ async function loadBilibiliRooms(force = false) {
     bilibiliLoaded.value = true
     const message = getErrorMessage(error) || '获取 B 站关注直播失败'
     bilibiliError.value = message
+    trackEvent('bilibili:follow_load', { result: 'fail', reason: getBilibiliFollowFailReason(message) })
     // Cookie 在新请求时失效：重新校验后隐藏 tab 并回到 48 列表
     if (message.includes('Cookie'))
       void refreshBilibiliAccess()
@@ -211,6 +225,7 @@ async function refresh() {
 
 watch(activeTab, (tab) => {
   if (tab === 'bilibili') {
+    trackEvent('bilibili:tab_open')
     showsScrollRef.value?.setScrollTop?.(0)
     void loadBilibiliRooms(false)
     return
@@ -219,6 +234,7 @@ watch(activeTab, (tab) => {
 })
 
 function openBilibiliRoom(room: BilibiliFollowedRoom) {
+  trackEvent('bilibili:follow_open')
   openBilibiliLive(room)
 }
 
