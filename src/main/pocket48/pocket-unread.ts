@@ -1,4 +1,4 @@
-import type { PocketRoomChannel, PocketRoomReadMark, PocketUnreadBatch } from '@preload/ipc-contract'
+import type { PocketMarkAllReadResult, PocketRoomChannel, PocketRoomReadMark, PocketUnreadBatch } from '@preload/ipc-contract'
 import type { OfficialInfoItem } from '../data'
 import type { TrayUnreadRoom } from '../tray'
 import type { PocketRoomLastMessage, PocketRoomMessage, PocketServerChannel } from './pocket-auth'
@@ -58,6 +58,8 @@ const MAX_MESSAGE_PROBES = 12
 const BOOT_MAX_MESSAGE_PROBES = 60
 /** 消息列表并发上限：一轮最多 12 个房间，分 3 路拉完 */
 const PROBE_CONCURRENCY = 3
+/** 一键已读后逐频道对齐水位的并发：与常态探测同量级，不因一次清很多房间同时打出一串消息页 */
+const MARK_ALL_ALIGN_CONCURRENCY = 3
 /** 首轮并发：名额放宽后仍要限速，避免开屏瞬间打出几十个列表请求 */
 const BOOT_PROBE_CONCURRENCY = 6
 /** 小房间探测的轮次间隔（每 N 轮≈5 分钟，大房间每轮照常）：跳过的不推进 seenKey，下轮补上 */
@@ -1672,6 +1674,65 @@ export async function markRead(userId: number, target: 'room' | 'small' = 'room'
   if (hadUnread)
     await alignReadMark(clearChannel)
   return prev
+}
+
+/**
+ * 一键已读：把所有有未读的频道（同一成员的大 / 小房间都算）一次清零、落盘并广播，
+ * 再逐频道拉一页把水位推到当下（与 markRead 同口径）。返回清掉的房间 / 频道数。
+ *
+ * 必须在主进程批量做：逐房间调 markRead 会每次 persist + 广播 + 拉页，角标逐个闪掉，
+ * 中途失败还会只清一半。这里先统一清零并广播让角标同时消失，再按并发上限补水位——
+ * 在途探测由 markEpoch 作废，没对完水位的频道由下一轮先对齐再计数，不会「已读复活」。
+ */
+export async function markAllRead(): Promise<PocketMarkAllReadResult> {
+  const data = store()
+  const channelsById = new Map<string, StoredChannel>()
+  for (const channel of [...Object.values(data.channels), ...Object.values(data.smallChannels)]) {
+    if (channel.channelId)
+      channelsById.set(channel.channelId, channel)
+  }
+  const targets: Array<{ channelId: string, channel: StoredChannel | null }> = []
+  for (const [channelId, entry] of Object.entries(data.unreadChannels)) {
+    if (entry.count > 0)
+      targets.push({ channelId, channel: channelsById.get(channelId) ?? null })
+  }
+  if (!targets.length)
+    return { rooms: 0, channels: 0 }
+
+  const rooms = Object.values(data.unread).filter(entry => entry.count > 0).length
+  const revision = accountRevision
+  for (const { channelId } of targets) {
+    // 与 markRead 同款：递增世代号，作废在途探测基于旧水位的回包，避免清完又复活
+    markEpoch.set(channelId, (markEpoch.get(channelId) ?? 0) + 1)
+    delete data.unreadChannels[channelId]
+  }
+  data.unread = aggregate()
+  persist()
+  publish()
+
+  let authExpired = false
+  await mapWithConcurrency(targets, MARK_ALL_ALIGN_CONCURRENCY, async ({ channel }) => {
+    // 清完到对齐之间可能已切号：旧频道的请求不能把水位写进新账号
+    if (!channel || revision !== accountRevision)
+      return
+    if (authExpired) {
+      alignPending.add(channel.channelId)
+      return
+    }
+    try {
+      await alignReadMark(channel)
+    }
+    catch (error) {
+      // 登录过期等异常只影响水位对齐（计数已清零）：不让整批已读报失败；挂起后下一轮先对齐再计数
+      if (revision !== accountRevision)
+        return
+      if (error instanceof Error && error.message.includes('登录已过期'))
+        authExpired = true
+      alignPending.add(channel.channelId)
+      log('[pocket-unread] 一键已读后对齐水位失败（下一轮补对齐）', channel.channelId, error)
+    }
+  })
+  return { rooms, channels: targets.length }
 }
 
 /** 成员当前的小房间频道；null = 尚未发现（由 discoverSmallChannels 枚举成员 server 发现） */

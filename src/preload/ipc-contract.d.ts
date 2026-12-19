@@ -636,6 +636,13 @@ export interface PocketRoomReadMark {
   msgTime: number
   msgIdServer: string
 }
+/** 一键已读回执：房间数给提示文案用（角标有封顶，不报条数），频道数供排查 / 测试 */
+export interface PocketMarkAllReadResult {
+  /** 清掉未读的房间数（同一成员的大 / 小房间合并计一次） */
+  rooms: number
+  /** 清掉未读的频道数（大 / 小房间各计一次） */
+  channels: number
+}
 /** 未读全量快照 */
 export interface PocketUnreadBatch {
   rooms: Record<string, PocketUnreadRoomState>
@@ -843,6 +850,8 @@ interface StaticIpcInvokeMap {
   pocketCheckRoomAnswer: InvokeSpec<[channelId: string, questionId: string, answer: string], PocketRoomAnswerResult>
   /** 标记房间已读：返回**清零前**水位（未解析/未锚定为 null），再清零目标频道并广播；不要拆成两次调用 */
   pocketMarkRead: InvokeSpec<[userId: number, target?: 'room' | 'small'], PocketRoomReadMark | null>
+  /** 一键已读：把所有有未读的频道（含大 / 小房间）一次清零、广播，并把水位推到当下；不返回分割线锚点 */
+  pocketMarkAllRead: InvokeSpec<[], PocketMarkAllReadResult>
   /** 进入房间频道的 QChat 连接（订阅实时消息）；同一账号多频道复用一条连接，最后一个订阅者离开即断开 */
   pocketRoomQChatEnter: InvokeSpec<[serverId: string, channelId: string], PocketRoomQChatEnterResult>
   pocketRoomQChatLeave: InvokeSpec<[serverId: string, channelId: string], void>
