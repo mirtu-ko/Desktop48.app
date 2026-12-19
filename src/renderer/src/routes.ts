@@ -8,6 +8,7 @@ import type { RouteRecordRaw } from 'vue-router'
 const Albums = () => import('./pages/Albums.vue')
 const Elections = () => import('./pages/Elections.vue')
 const Lives = () => import('./pages/Lives.vue')
+const LivesBilibili = () => import('./pages/LivesBilibili.vue')
 const Members = () => import('./pages/Members.vue')
 const Messages = () => import('./pages/Messages.vue')
 const Playbacks = () => import('./pages/Playbacks.vue')
@@ -37,6 +38,11 @@ const routes: RouteRecordRaw[] = [
         ? { userId: String(route.query.member) }
         : null,
     }),
+  },
+  {
+    // 直播页第三个子页：B 站关注直播（仅 Cookie 有效时入口可见，见 LiveTabBar）
+    path: '/lives/bilibili',
+    component: LivesBilibili,
   },
   {
     path: '/shows',

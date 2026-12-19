@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import type { BilibiliFollowedRoom } from '@common/bilibili-rooms'
 import type { LiveListItem, LiveListItemView } from '@renderer/services/api-types'
+import BilibiliFollowCard from '@renderer/components/ui/BilibiliFollowCard.vue'
 import FloatingRefreshDock from '@renderer/components/ui/FloatingRefreshDock.vue'
 import LiveItem from '@renderer/components/ui/LiveItem.vue'
 import LiveTabBar from '@renderer/components/ui/LiveTabBar.vue'
@@ -29,7 +31,7 @@ const route = useRoute()
 const router = useRouter()
 
 // 独立播放窗：直播/回放/公演共用全局播放挂载点
-const { openLive, openPlayback } = useFloatPlayersStore()
+const { openLive, openPlayback, openBilibiliLive } = useFloatPlayersStore()
 
 // 空态公演预告的点击选路：与公演页同一份实现（进行中开直播 / 其余提示原因），见 use-show-actions
 const { onShowClick } = useShowActions()
@@ -138,6 +140,9 @@ const {
   playbacks: previewPlaybacks,
   playbacksTitle: previewPlaybacksTitle,
   hasPlaybacks: hasPreviewPlaybacks,
+  previewBilibiliRooms,
+  bilibiliRoomCount,
+  hasBilibiliRooms,
   lastCheckText,
   waitedText,
 } = useLiveIdle({
@@ -217,6 +222,11 @@ function openPlaybackItem(item: LiveListItemView) {
     startTime: Number.parseInt(item.ctime),
     liveType: item.liveType ?? 1,
   })
+}
+
+/** 空态里的 B 站关注直播：与 Bilibili 子页打开同一路独立播放窗（liveId 加 bili- 前缀） */
+function openBilibiliRoom(room: BilibiliFollowedRoom) {
+  openBilibiliLive(room)
 }
 
 /** 空态分区的「查看全部」：跳到对应列表页；本页被 keep-alive 缓存，返回时等待状态仍在 */
@@ -346,6 +356,32 @@ onUnmounted(() => {
         class="scrollbar-wrapper"
       >
         <div class="live-idle">
+          <!-- Cookie 有效且 B 站关注里有正在开播的直播间：排在最前，时间敏感度最高；
+               断网 / 风控 / 无关注时整个分区不出现，等待位保持原样 -->
+          <template v-if="hasBilibiliRooms">
+            <h2 class="section-title section-title--bili">
+              Bilibili 正在直播 · {{ bilibiliRoomCount }} 个
+              <button
+                type="button"
+                class="section-more"
+                aria-label="查看全部 Bilibili 关注直播"
+                @click="goToAll('/lives/bilibili')"
+              >
+                查看全部
+              </button>
+            </h2>
+            <div class="idle-bilibili">
+              <div
+                v-for="room in previewBilibiliRooms"
+                :key="room.roomId"
+                class="idle-bilibili-item lift-card clickable"
+                @click="openBilibiliRoom(room)"
+              >
+                <BilibiliFollowCard :room="room" />
+              </div>
+            </div>
+          </template>
+
           <template v-if="hasPreviewShows">
             <h2 class="section-title section-title--live">
               {{ previewShowsTitle }}
@@ -685,6 +721,18 @@ onUnmounted(() => {
 }
 
 .idle-playback {
+  min-width: 0;
+}
+
+/* B 站关注直播网格：列宽与直播 / 回放列表页的 .card-grid 同口径；
+ * 卡片沿用 BilibiliFollowCard 的横向封面（B 站封面原生比例），不硬塞进 1:1 的 LiveItem 壳 */
+.idle-bilibili {
+  display: grid;
+  gap: var(--card-gap);
+  grid-template-columns: repeat(auto-fill, minmax(min(var(--card-min), 100%), 1fr));
+}
+
+.idle-bilibili-item {
   min-width: 0;
 }
 
