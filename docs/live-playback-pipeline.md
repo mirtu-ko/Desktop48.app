@@ -92,7 +92,7 @@ mpegts 解析 FLV → MSE → <video> oncanplay → 解除 loading
 
 - **主进程会话治理**：两处会话表的 `subscribers` 均为 `Map<WebContents, () => void>`，显式退订或会话销毁时同步摘除 `destroyed` 监听防止累积；`handleDanmakuStart` 与 `handlePocketDanmakuStart` 在异步握手/取凭据后均复核并发入册的会话，防止重复建连与旧连接泄漏；登录态变更时 `resetPocketDanmakuSessions()` 断开全部口袋会话。
 - **公演 → B 站房间号**（`utils/bilibili-room.ts` + `composables/use-bilibili-room.ts`）：payload 只带线索（`bilibiliHint`：`teamList[0].groupId`、`teamName`、标题与副标题原文），房间号由播放窗裁决，原因是不下结论才能重试。
-  - **准入**：`pickBilibiliRoom` 用五间官方房间的**实时** `title` + `liveStatus` 佐证。只认开播中（1）与轮播（2）；线索里有公演名（书名号段或 ≥4 字长词）时房间标题必须命中其一，否则退化为只认线索点名的团体/队伍房间（此时房间标题若带着另一场有名字的公演，仍判无——线索没给名字不等于可以随便接别场）。团体房间正播别场、或房间没开播，都判无——宁可不接弹幕，也不接别场弹幕或给一层空弹幕层。
+  - **准入**：`pickBilibiliRoom` 用五间官方房间的**实时** `title` + `liveStatus` 佐证。只认开播中（1）与轮播（2）。先取公演名（书名号段、副标题首词 2 字起、其余 ≥4 字长词）命中房间标题的房间；都没有命中时退回线索点名的团体/队伍房间（`groupId` 或文本里的团体名/队伍名，各团官方直播间绝大多数时候就在播本团），但该房间标题若在播另一场有名字的公演（带书名号）仍判无。房间没开播也判无，宁可不接弹幕，也不给一层空弹幕层。
   - **归一与同分**：比对前两边都做大写化 + 去空白标点（全角转半角）；同分按 `GROUP_ROOMS` 顺序取靠前，能走到同分的只有「联合公演点名两个团体」与「无团体名但两间房都被同一公演名佐证」，都是同一场，取哪间都不算接错场。
   - **重试**：`BILIBILI_ROOM_RETRY_DELAYS_MS = [0, 8s, 16s, 32s, 48s]`，覆盖「开播瞬间官方标题还没改」，命中即停；首轮读主进程缓存，重试带 `force` 绕过缓存。5 次用尽置 `exhausted`，胶囊状态栏给「暂无弹幕」空态（`live-danmaku-hint`），不弹窗。
   - **主进程缓存**（`main/bilibili/room-info.ts`）：按房间缓存，成功 5 分钟、失败 30 秒，并发请求同房间合并；接口失败以空标题占位下发，渲染层据此排除该房间。

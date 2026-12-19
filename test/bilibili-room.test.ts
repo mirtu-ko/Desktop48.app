@@ -104,6 +104,51 @@ describe('pickBilibiliRoom / 标题归一', () => {
     const hint: BilibiliRoomHint = { texts: ['CGT48剧场公演', 'CGT48 《偶像进阶计划-追光组》·首演第二场'] }
     expect(pickBilibiliRoom(infos, hint)).toBe(27848865)
   })
+
+  it('2 字公演名在副标题开头也能佐证（GNZ48 真实场景：拾忆：TEAM G·第四十一场）', () => {
+    const infos = only(391199, '拾忆：TEAM G·第四十一场')
+    const hint: BilibiliRoomHint = {
+      groupId: 12,
+      teamNames: ['TEAM G'],
+      texts: ['GNZ48剧场公演', '拾忆：TEAM G·第四十一场'],
+    }
+    expect(pickBilibiliRoom(infos, hint)).toBe(391199)
+    expect(pickBilibiliRoom(infos, hint, { liveOnly: true })).toBe(391199)
+  })
+
+  it('房间在播另一场有名字的公演时，团体兜底也不接', () => {
+    const infos = only(391199, 'GNZ48《星梦》')
+    const hint: BilibiliRoomHint = {
+      groupId: 12,
+      teamNames: ['TEAM G'],
+      texts: ['GNZ48剧场公演', '拾忆：TEAM G·第四十一场'],
+    }
+    expect(pickBilibiliRoom(infos, hint)).toBeUndefined()
+  })
+
+  it('标题未命中时按团体兜底：groupId=12 / 文本含 GNZ48 都认 391199（官方房平时就在播本团）', () => {
+    const infos = only(391199, 'GNZ48 官方直播间')
+    expect(pickBilibiliRoom(infos, {
+      groupId: 12,
+      teamNames: ['TEAM G'],
+      texts: ['GNZ48剧场公演', '拾忆：TEAM G·第四十一场'],
+    })).toBe(391199)
+    expect(pickBilibiliRoom(infos, {
+      texts: ['GNZ48剧场公演', '拾忆：TEAM G·第四十一场'],
+    })).toBe(391199)
+  })
+
+  it('别团房间标题命中当场公演名时优先于本团房的团体兜底', () => {
+    const infos = [
+      room(391199, 'GNZ48 官方直播间'),
+      room(63727, 'SNH48《拾忆》'),
+    ]
+    expect(pickBilibiliRoom(infos, {
+      groupId: 12,
+      teamNames: ['TEAM G'],
+      texts: ['GNZ48剧场公演', '拾忆：TEAM G·第四十一场'],
+    })).toBe(63727)
+  })
 })
 
 describe('pickBilibiliRoom / 队伍名', () => {
@@ -179,5 +224,20 @@ describe('pickBilibiliRoom / 判无', () => {
     const labels = Constants.GroupTabs.map(tab => tab.label)
     for (const label of Object.keys(EXPECTED))
       expect(labels).toContain(label)
+  })
+})
+
+describe('pickBilibiliRoom / liveOnly（视频源只接受直播中）', () => {
+  it('默认接受轮播态，liveOnly 时拒绝 liveStatus=2', () => {
+    const infos = [room(63727, 'SNH48《测试公演》', 2)]
+    const hint: BilibiliRoomHint = { groupId: 10, texts: ['SNH48《测试公演》'] }
+    expect(pickBilibiliRoom(infos, hint)).toBe(63727)
+    expect(pickBilibiliRoom(infos, hint, { liveOnly: true })).toBeUndefined()
+  })
+
+  it('liveOnly 仍接受直播中房间', () => {
+    const infos = [room(63727, 'SNH48《测试公演》', 1)]
+    const hint: BilibiliRoomHint = { groupId: 10, texts: ['SNH48《测试公演》'] }
+    expect(pickBilibiliRoom(infos, hint, { liveOnly: true })).toBe(63727)
   })
 })

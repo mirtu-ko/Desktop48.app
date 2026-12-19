@@ -11,13 +11,21 @@ export function useStreamRetry(options: {
   /** 单次恢复尝试：拉详情 → 重建流。抛错视为本次失败，进入下一次重试 */
   attempt: () => Promise<void>
   /** 重试耗尽：组件查状态判下播，未确认则切加载失败卡 */
-  onExhausted: () => void
+  onExhausted: (error?: unknown) => void
+  /** 可选的错误分类：返回 false 立即停止重试并进入 onExhausted（如下播/不存在） */
+  shouldRetry?: (error: unknown) => boolean
+  /** 可选的第 N 次重试延迟策略；不提供或首轮无错误时沿用固定 retryDelayMs */
+  getDelayMs?: (attempt: number, error: unknown) => number
 }) {
   const maxRetries = options.maxRetries ?? 3
   const retryDelayMs = options.retryDelayMs ?? 2000
 
   const retryCount = ref(0)
   const isRecoveringStream = ref(false)
+  /** 下一次重试计划触发的时间戳；用于渲染风控冷却倒计时，无等待任务时为 null */
+  const nextRetryAt = ref<number | null>(null)
+  /** 最近一次触发重试的错误：风控错误用于展示冷却倒计时 */
+  const lastError = ref<unknown>(undefined)
 
   let retryTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -26,6 +34,7 @@ export function useStreamRetry(options: {
       clearTimeout(retryTimer)
       retryTimer = null
     }
+    nextRetryAt.value = null
   }
 
   /** 计数与恢复态全部复位 */
@@ -33,6 +42,7 @@ export function useStreamRetry(options: {
     clearTimer()
     retryCount.value = 0
     isRecoveringStream.value = false
+    lastError.value = undefined
   }
 
   /**
@@ -45,25 +55,46 @@ export function useStreamRetry(options: {
     isRecoveringStream.value = false
   }
 
-  /** 安排一次恢复（网络抖动、链接过期同此节奏）：未达上限 → 延迟 retryDelayMs 后 attempt；已达上限 → onExhausted */
-  function schedule() {
+  /**
+   * 安排一次恢复：默认未达上限 → 延迟 retryDelayMs 后 attempt；已达上限 → onExhausted。
+   * 传入 error 时可按错误分类提前终止（不可重试），并按 getDelayMs 动态退避（风控/网络）。
+   */
+  function schedule(error?: unknown) {
     if (options.isDisposed() || isRecoveringStream.value)
       return
 
+    if (error !== undefined && options.shouldRetry && !options.shouldRetry(error)) {
+      clearTimer()
+      lastError.value = error
+      options.mediaLoading.value = false
+      isRecoveringStream.value = false
+      options.onExhausted(error)
+      return
+    }
+
     const next = nextRetryAttempt(retryCount.value, maxRetries)
     if (next === null) {
+      clearTimer()
+      lastError.value = error
       options.mediaLoading.value = false
       isRecoveringStream.value = false
       // 重试耗尽不上报：归并由调用方的终态事件统一记，避免一次会话两条
-      options.onExhausted()
+      options.onExhausted(error)
       return
     }
 
     retryCount.value = next
     isRecoveringStream.value = true
     options.mediaLoading.value = true
+    lastError.value = error
     clearTimer()
+    const delayMs = error !== undefined && options.getDelayMs
+      ? Math.max(0, options.getDelayMs(next, error))
+      : retryDelayMs
+    nextRetryAt.value = Date.now() + delayMs
     retryTimer = setTimeout(async () => {
+      retryTimer = null
+      nextRetryAt.value = null
       try {
         await options.attempt()
         // 成功路径下流仍在加载（mediaLoading=true），复位恢复态让后续错误可再触发重试。
@@ -77,10 +108,10 @@ export function useStreamRetry(options: {
         // 先让出守卫再重排：否则这次 schedule() 会被重入守卫（isRecoveringStream 仍为 true）挡掉，
         // 重试链断在第 1 次——计数不递增、onExhausted 永不触发、loading 一直转。
         isRecoveringStream.value = false
-        schedule()
+        schedule(error)
       }
-    }, retryDelayMs)
+    }, delayMs)
   }
 
-  return { retryCount, isRecoveringStream, schedule, reset, markRecovered, clearTimer }
+  return { retryCount, isRecoveringStream, nextRetryAt, lastError, schedule, reset, markRecovered, clearTimer }
 }

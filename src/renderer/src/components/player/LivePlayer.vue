@@ -4,6 +4,7 @@ import type { LiveResultView } from '@renderer/services/live-result'
 import type { LoadFailureKind } from '@renderer/utils/live-stream'
 import type { PocketDisableNotice, PocketRankUser } from '@renderer/utils/pocket-chat-message'
 import type { PropType } from 'vue'
+import { formatBilibiliQnLabel } from '@common/bilibili-rooms'
 import { POCKET_DANMAKU_MAX_LENGTH } from '@common/live-danmaku'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { useBilibiliRoom } from '@renderer/composables/use-bilibili-room'
@@ -26,7 +27,7 @@ import { danmakuPlacement, ensureDanmakuPlacement, setDanmakuPlacement } from '@
 import { useLiveStatusStore } from '@renderer/stores/live-status'
 import { pocketAuthState } from '@renderer/stores/pocket-auth'
 import { debugLog } from '@renderer/utils/debug'
-import { describeLoadFailure, isEndedLiveDetail, isLiveEndedMessage, isLiveRemovedMessage, resolveRecordSourceUrl } from '@renderer/utils/live-stream'
+import { describeLoadFailure, getStreamRetryDelay, isEndedLiveDetail, isLiveEndedMessage, isLiveRemovedMessage, isRetryableStreamError, isRiskCooldownError, resolveRecordSourceUrl } from '@renderer/utils/live-stream'
 import { flushPlayDuration, markPlayDurationStarted } from '@renderer/utils/play-duration'
 import { formatMediaTime } from '@renderer/utils/time-format'
 import Tools from '@renderer/utils/tools'
@@ -50,7 +51,7 @@ const props = defineProps({
   /** 1=视频直播（走 <video>），其它=电台（纯音频，走 RadioStage 的 <audio>） */
   liveType: { type: Number, required: true },
   liveMode: { type: Number, required: true },
-  /** 数据源：user=用户直播(getLiveOne)，open=开放公演(getOpenLiveOne) */
+  /** 数据源：user=用户直播(getLiveOne)，open=开放公演(getOpenLiveOne)，bilibili=B 站关注直播间 */
   source: { type: String, default: 'user' },
   /** open 模式下的顶部头像（公演封面，完整 URL） */
   avatarUrl: { type: String, default: '' },
@@ -60,6 +61,10 @@ const props = defineProps({
   compact: { type: Boolean, default: false },
   /** 该公演在 B 站直播间的匹配线索（公演名 / 团体 / 队伍）；缺省 = 个人直播，不显示弹幕入口 */
   bilibiliHint: { type: Object as PropType<BilibiliRoomHint | undefined>, default: undefined },
+  /** source=bilibili 时对应的 B 站房间号（弹幕与播放共用，跳过标题匹配） */
+  bilibiliRoomId: { type: Number as PropType<number | undefined>, default: undefined },
+  /** 主播/房间显示名：B 站关注源没有 48 详情，用作 realName 兜底（结束卡/埋点） */
+  nickname: { type: String, default: '' },
 })
 
 const emit = defineEmits(['close', 'avatar', 'aspect', 'playing', 'source'])
@@ -96,7 +101,7 @@ function trackLiveEnded(by: LiveEndBy) {
   if (liveEndTracked)
     return
   liveEndTracked = true
-  trackEvent('live:end', { by, auth: pocketAuthState.value.loggedIn ? 'in' : 'guest' })
+  trackEvent('live:end', { by, auth: pocketAuthState.value.loggedIn ? 'in' : 'guest', source: props.source })
 }
 
 const isRadio = computed(() => props.liveType !== 1)
@@ -167,9 +172,9 @@ watch(playing, value => emit('playing', value))
 const bilibiliHint = computed(() => (props.source === 'open' ? props.bilibiliHint : undefined))
 const { roomId: bilibiliRoomId, exhausted: danmakuRoomExhausted } = useBilibiliRoom({
   hint: () => bilibiliHint.value,
-  enabled: () => !!bilibiliHint.value && !liveEnded.value && !isManuallyUnmounted.value,
+  enabled: () => props.source === 'open' && !!bilibiliHint.value && !liveEnded.value && !isManuallyUnmounted.value,
 })
-const danmakuRoomId = computed(() => bilibiliRoomId.value)
+const danmakuRoomId = computed(() => (props.source === 'bilibili' ? props.bilibiliRoomId : bilibiliRoomId.value))
 /**
  * 弹幕开关只管「看不看得见」，不管「连不连」：关闭时只收起气泡层，
  * 订阅照旧（enabled 恒为 true），互动榜 / 在线人数 / 下播推送等同一路上的消息不受影响，
@@ -206,6 +211,9 @@ const liveAllMoney = ref(0)
 const session = useLiveSession({
   liveId: () => props.liveId,
   source: () => props.source,
+  bilibiliHint: () => bilibiliHint.value,
+  bilibiliRoomId: () => props.bilibiliRoomId,
+  nickname: () => props.nickname,
   avatarUrl: () => props.avatarUrl,
   coverUrl: () => props.coverUrl,
   isRadio: () => isRadio.value,
@@ -219,6 +227,11 @@ const session = useLiveSession({
   onUnavailable: closeUnavailableLive,
   onSessionError: (error) => {
     debugLog('live', `①直播:首次详情获取失败 ${error}`)
+    // B 站关注源多为接口风控/网络抖动，交给统一重试链；重试耗尽再进失败卡
+    if (props.source === 'bilibili') {
+      scheduleSessionRetry(error)
+      return
+    }
     markLoadFailed('detail')
   },
   // 回调依赖 retry/player，创建顺序成环，统一走提升的函数声明（见文件末尾）
@@ -228,11 +241,93 @@ const session = useLiveSession({
 
 // 详情展示状态直接解构给模板（解构出的仍是 ref，不丢响应性）
 const { localPlaybackUrl, coverImage, realName, carousels, carouselTime, chatroomId, ownerUserId, activeRtmpUrl } = session
+const { activeStreamSource, activeBilibiliQn } = session
+const { activeBilibiliQualities, preferredBilibiliQn, switchBilibiliQuality } = session
+/** 源角标：公演显示 48 源 / B 站源；B 站关注直播固定显示 B 站源；个人直播不显示 */
+const streamSourceLabel = computed(() => {
+  if (props.source === 'bilibili')
+    return 'Bilibili'
+  if (props.source !== 'open')
+    return ''
+  return activeStreamSource.value === 'bilibili' ? 'B 站源' : '48 源'
+})
+/** B 站源实际画质：取自主进程返回的 current_qn（服务端可能降级，如匿名请求原画只给超清） */
+const streamQualityLabel = computed(() => {
+  if (activeStreamSource.value !== 'bilibili' || !activeBilibiliQn.value)
+    return ''
+  return formatBilibiliQnLabel(activeBilibiliQn.value)
+})
+const qualityOptions = computed(() => activeStreamSource.value === 'bilibili' ? activeBilibiliQualities.value : [])
+const showQualityMenu = computed(() => activeStreamSource.value === 'bilibili' && !!streamQualityLabel.value && qualityOptions.value.length > 0)
+const qualityMenuOpen = ref(false)
+const qualitySwitching = ref(false)
+let qualityMenuCloseTimer: ReturnType<typeof setTimeout> | null = null
 
-// 复制入口以原始 RTMP 为源（本机 127.0.0.1 地址只对自己有意义）；下播后地址已失效，一并清空
+function clearQualityMenuTimer() {
+  if (qualityMenuCloseTimer) {
+    clearTimeout(qualityMenuCloseTimer)
+    qualityMenuCloseTimer = null
+  }
+}
+
+function openQualityMenu() {
+  clearQualityMenuTimer()
+  if (!qualitySwitching.value && showQualityMenu.value)
+    qualityMenuOpen.value = true
+}
+
+function scheduleCloseQualityMenu() {
+  clearQualityMenuTimer()
+  qualityMenuCloseTimer = setTimeout(() => {
+    qualityMenuOpen.value = false
+    qualityMenuCloseTimer = null
+  }, 220)
+}
+
+function toggleQualityMenu() {
+  clearQualityMenuTimer()
+  qualityMenuOpen.value = !qualityMenuOpen.value && !!showQualityMenu.value && !qualitySwitching.value
+}
+
+async function selectQuality(qn: number | null) {
+  if (qualitySwitching.value || !showQualityMenu.value)
+    return
+  qualityMenuOpen.value = false
+  if (preferredBilibiliQn.value === qn && activeBilibiliQn.value)
+    return
+  qualitySwitching.value = true
+  mediaLoading.value = true
+  try {
+    const switched = await switchBilibiliQuality(qn)
+    if (!switched)
+      mediaLoading.value = false
+    trackEvent('live:quality', {
+      qn: qn ?? 'auto',
+      result: switched ? 'ok' : 'canceled',
+      ...(switched && activeBilibiliQn.value !== null ? { actual: activeBilibiliQn.value } : {}),
+    })
+  }
+  catch (err: any) {
+    mediaLoading.value = false
+    ElMessage.error(err?.message || '切换画质失败，请稍后重试')
+    trackEvent('live:quality', { qn: qn ?? 'auto', result: 'fail' })
+  }
+  finally {
+    qualitySwitching.value = false
+  }
+}
+
+// 复制入口：个人/公演用原始 RTMP（本机 127.0.0.1 地址只对自己有意义）；
+// B 站关注源给房间页地址，避免暴露带时效签名的 CDN 流地址；下播后一并清空。
 watch(
   [activeRtmpUrl, liveEnded],
-  ([url, ended]) => emit('source', ended ? '' : url),
+  ([url, ended]) => {
+    if (props.source === 'bilibili' && props.bilibiliRoomId) {
+      emit('source', ended ? '' : `https://live.bilibili.com/${props.bilibiliRoomId}`)
+      return
+    }
+    emit('source', ended ? '' : url)
+  },
   { immediate: true },
 )
 
@@ -264,32 +359,41 @@ function toggleDanmaku() {
 }
 
 // ── 互动榜单（口袋 LIVEUPDATE 消息）─────────────────────────────
-// 榜单不进气泡层（锚点见 useDanmakuLayer.topLeft），可由胶囊开关收起；
-// 同报文的 online / allMoney 路由到胶囊在线人数与榜单礼物流水段
-const RANK_VISIBLE_STORAGE_KEY = 'desktop48:live:rank-visible'
-function loadSavedRankVisible(isCompact: boolean): boolean {
+// 榜单不进气泡层（锚点见 useDanmakuLayer.topLeft）；收起时留一条标题胶囊，点击展开；
+// 同报文的 online / allMoney 路由到胶囊在线人数与榜单礼物流水段。
+// 控制条上的奖杯按钮只控整体显隐（rankVisible），与榜单自身收起/展开（rankExpanded）解耦
+const RANK_EXPANDED_STORAGE_KEY = 'desktop48:live:rank-expanded'
+function loadSavedRankExpanded(): boolean {
   try {
-    const raw = globalThis.localStorage?.getItem(RANK_VISIBLE_STORAGE_KEY)
-    if (raw === '1')
-      return true
-    if (raw === '0')
-      return false
+    return globalThis.localStorage?.getItem(RANK_EXPANDED_STORAGE_KEY) === '1'
   }
   catch {
     // 忽略存储读取失败
   }
-  return !isCompact
+  return false
 }
 const rankUsers = ref<PocketRankUser[]>([])
-const rankVisible = ref(loadSavedRankVisible(props.compact))
-function toggleRankVisible() {
-  rankVisible.value = !rankVisible.value
+/** 控制条奖杯按钮：整体显示/隐藏互动榜，不改变收起/展开状态 */
+const rankVisible = ref(true)
+const rankExpanded = ref(loadSavedRankExpanded())
+/** 收起入口与展开标题栏：切换后把焦点交给新出现的那个，键盘操作不丢位置 */
+const rankCollapsedEl = ref<HTMLButtonElement | null>(null)
+const rankHeaderEl = ref<HTMLButtonElement | null>(null)
+function setRankExpanded(next: boolean, moveFocus = false) {
+  if (rankExpanded.value === next)
+    return
+  rankExpanded.value = next
   try {
-    globalThis.localStorage?.setItem(RANK_VISIBLE_STORAGE_KEY, rankVisible.value ? '1' : '0')
+    globalThis.localStorage?.setItem(RANK_EXPANDED_STORAGE_KEY, next ? '1' : '0')
   }
   catch {
     // 忽略存储写入失败
   }
+  if (moveFocus)
+    void nextTick(() => (next ? rankHeaderEl.value : rankCollapsedEl.value)?.focus())
+}
+function toggleRankVisible() {
+  rankVisible.value = !rankVisible.value
 }
 /** 加载失败的榜单头像（按 userId 记账）：回退首字母占位 */
 const failedRankAvatars = reactive(new Set<string>())
@@ -416,8 +520,8 @@ const {
   // 与全屏无关：窗口态下竖屏直播同样留得出左侧栏
   placement: () => danmakuPlacement.value,
   controlsVisible: () => controlsVisible.value,
-  // 公演 B 站弹幕可能很长；限制在窗口宽度的 33%，避免单条横跨整块画面
-  maxWidth: () => (props.source === 'open' ? '33vw' : undefined),
+  // 公演/B 站关注源的 B 站弹幕可能很长；限制在窗口宽度的 33%，避免单条横跨整块画面
+  maxWidth: () => (props.source === 'open' || props.source === 'bilibili' ? '33vw' : undefined),
   // 输入条展开时气泡层整条抬起：避让量在 --dm-compose-clearance 里（输入条高度 + 间距）
   extraBottom: () => (composing.value && danmakuEnabled.value ? 'var(--dm-compose-clearance)' : undefined),
 })
@@ -544,6 +648,38 @@ const retry = useStreamRetry({
   mediaLoading,
   attempt: recoverStream,
   onExhausted: handleRetryExhausted,
+  // 下播/不存在直接终止；风控/网络按退避时长重试
+  shouldRetry: isRetryableStreamError,
+  getDelayMs: (attempt, error) => getStreamRetryDelay(error, attempt),
+})
+
+/** 首次会话失败时让重试链接手（B 站源网络/风控错误）；函数声明提升，供 session 回调调用 */
+function scheduleSessionRetry(error?: unknown) {
+  retry.schedule(error)
+}
+
+// ── B 站风控冷却倒计时 ──────────────────────────────────────────
+// 风控重试会等待主进程返回的冷却剩余时长（60s 级），等待期间每秒刷新剩余秒数，
+// 让加载提示明确展示「B 站风控冷却中，约 xx 秒后重试」。
+const retryCountdownNow = ref(Date.now())
+const retryCountdown = useIntervalFn(() => {
+  retryCountdownNow.value = Date.now()
+}, 1000, { immediate: false, immediateCallback: true })
+const riskRetryAt = computed(() => isRiskCooldownError(retry.lastError.value) ? retry.nextRetryAt.value : null)
+
+watch(riskRetryAt, (retryAt) => {
+  retryCountdown.pause()
+  if (retryAt === null)
+    return
+  stopStallTimer()
+  retryCountdown.resume()
+}, { immediate: true })
+
+const riskRetrySeconds = computed(() => {
+  const retryAt = riskRetryAt.value
+  if (retryAt === null)
+    return null
+  return Math.max(1, Math.ceil((retryAt - retryCountdownNow.value) / 1000))
 })
 
 // ── 加载失败态（唯一入口） ──────────────────────────────────────
@@ -558,7 +694,7 @@ function markLoadFailed(kind: LoadFailureKind) {
   stopStallTimer()
   retry.clearTimer()
   releaseSleepBlocker()
-  trackEvent('live:load-failed', { by: resolved })
+  trackEvent('live:load-failed', { by: resolved, source: props.source })
   debugLog('live', `①直播:加载失败（${resolved}），交出失败卡`)
 }
 
@@ -601,7 +737,7 @@ function stopStallTimer() {
 /** 每次挂载播放器都重新计时（首播 / 重建），出画即撤销 */
 function armStallWatchdog() {
   stopStallTimer()
-  if (isManuallyUnmounted.value || liveEnded.value || loadFailed.value)
+  if (isManuallyUnmounted.value || liveEnded.value || loadFailed.value || riskRetryAt.value !== null)
     return
   stallTimer = setTimeout(() => {
     stallTimer = null
@@ -619,7 +755,10 @@ function armStallWatchdog() {
     debugLog('live', '①直播:起播超时，自动重建直播流')
     void recoverStream().catch((error) => {
       debugLog('live', `①直播:起播重建失败 ${error}`)
-      markLoadFailed('stream')
+      if (isRiskCooldownError(error))
+        scheduleSessionRetry(error)
+      else
+        markLoadFailed('stream')
     })
   }, STALL_TIMEOUT_MS)
 }
@@ -631,6 +770,8 @@ function armStallWatchdog() {
  * 覆盖不到「已重建、等 canplay」那段，用户会在画面回来前又看到「正在加载直播」。
  */
 const loadingView = computed(() => {
+  if (riskRetrySeconds.value !== null)
+    return { label: '正在重新连接', hint: `B 站风控冷却中，约 ${riskRetrySeconds.value} 秒后重试` }
   if (retry.retryCount.value > 0)
     return { label: '正在重新连接', hint: '直播画面中断，正在恢复…' }
   if (stallRecovering.value)
@@ -648,15 +789,19 @@ async function retryAfterStall() {
   mediaLoading.value = true
   try {
     await recoverStream()
-    armStallWatchdog()
   }
   catch (error) {
     debugLog('live', `①直播:手动重试失败 ${error}`)
-    markLoadFailed('stream')
+    if (isRiskCooldownError(error))
+      scheduleSessionRetry(error)
+    else
+      markLoadFailed('stream')
   }
 }
 
 async function recoverStream() {
+  // 详情请求和流解析期间由恢复链负责，旧播放器的起播计时器到此结束。
+  stopStallTimer()
   if (shortCircuitIfOffline())
     return
   debugLog('live', `①直播:重试恢复尝试（第 ${retry.retryCount.value + 1} 次）`)
@@ -672,13 +817,16 @@ async function recoverStream() {
       return
     }
     session.applyLiveDetail(data)
-    if (!data.playStreamPath) {
+    if (!data.playStreamPath && props.source === 'user') {
       debugLog('live', '①直播:重试时未返回可用播放地址')
       throw new Error('未获取到直播播放地址')
     }
     if (!chatroomId.value)
       void session.refreshChatroomId()
-    await session.restartLiveStream(data.playStreamPath)
+    // 公演 B 站源可能没有 48 源地址（空串），仍交给会话按配置尝试 B 站后再回落
+    const started = await session.restartLiveStream(data.playStreamPath)
+    if (!started && !data.playStreamPath)
+      throw new Error('未获取到直播播放地址')
   }
   catch (error) {
     // 下播瞬间回放尚未生成：进结束卡；内容被删除才关窗
@@ -720,7 +868,8 @@ function onPlayerCanPlay() {
     trackEvent('live:play', {
       starName: realName.value,
       media: isRadio.value ? 'radio' : 'video',
-      source: props.source === 'open' ? 'open' : 'user',
+      source: props.source === 'open' ? 'open' : props.source === 'bilibili' ? 'bilibili' : 'user',
+      stream: activeStreamSource.value,
     })
   }
   void acquireSleepBlocker()
@@ -731,6 +880,7 @@ function onPlayerCanPlay() {
 
 function rebuildMedia() {
   debugLog('live', '①直播:重建流前清理（重试计时器/播放器实例/媒体元素）')
+  stopStallTimer()
   retry.clearTimer()
   player.destroyPlayer()
   player.resetMediaElement()
@@ -747,6 +897,8 @@ function handleStreamError(reason: string, isNetwork: boolean) {
     network: isNetwork ? 'net' : 'other',
     starName: realName.value,
     liveId: props.liveId,
+    source: props.source,
+    stream: activeStreamSource.value,
   })
   if (isNetwork) {
     debugLog('live', `①直播:网络错误（${reason}），保持 loading 并重试`)
@@ -885,19 +1037,23 @@ async function handleLiveRestream() {
       return
     }
     session.applyLiveDetail(data)
-    if (!data.playStreamPath) {
+    if (!data.playStreamPath && props.source === 'user') {
       debugLog('live', '①直播:换流时未返回可用播放地址，转重试链兜底')
       retry.schedule()
       return
     }
     if (!chatroomId.value)
       void session.refreshChatroomId()
-    if (data.playStreamPath === activeRtmpUrl.value) {
+    if (props.source !== 'bilibili' && data.playStreamPath && data.playStreamPath === activeRtmpUrl.value) {
       debugLog('live', '①直播:换流信号但详情地址未变，跳过重建')
       mediaLoading.value = false
       return
     }
-    await session.restartLiveStream(data.playStreamPath)
+    const started = await session.restartLiveStream(data.playStreamPath)
+    if (!started && !data.playStreamPath) {
+      debugLog('live', '①直播:换流时未返回可用播放地址，转重试链兜底')
+      retry.schedule()
+    }
   }
   catch (error) {
     if (error instanceof Error && isLiveEndedMessage(error.message)) {
@@ -929,6 +1085,8 @@ const { running: recording, busy: recordBusy, onActionClick: onRecordClick } = u
   separator: () => ' ',
   // 每次录制都拉最新详情：直播的 RTMP 地址会随推流变化，用缓存的旧地址可能拉不到流
   getUrl: async () => {
+    if (props.source === 'bilibili')
+      return null
     try {
       const detail = await session.fetchLiveDetail()
       // 下播后的详情是回放 VOD（review=true / https），不能喂给录制 ffmpeg；
@@ -1023,6 +1181,7 @@ onUnmounted(() => {
   session.dispose()
   stopStallTimer()
   retry.clearTimer()
+  clearQualityMenuTimer()
   elapsedTimer.pause()
   if (playerWatchStopHandle) {
     playerWatchStopHandle()
@@ -1180,6 +1339,7 @@ onUnmounted(() => {
           @reset="resetRotation"
         />
         <button
+          v-if="props.source !== 'bilibili'"
           class="action-btn action-btn--record"
           :class="{ 'is-active': recording }"
           :disabled="recordBusy"
@@ -1191,43 +1351,92 @@ onUnmounted(() => {
         </button>
       </div>
 
-      <!-- 互动榜单：锚点与弹幕层同源（useDanmakuLayer.topLeft） -->
-      <div
-        v-if="rankUsers.length && !mediaLoading && !liveEnded"
-        v-show="rankVisible"
-        class="rank-panel"
-        :style="rankPosition"
-      >
-        <div class="rank-panel__title">
-          <MediaIcon name="trophy" />
-          <span>互动榜</span>
-          <span v-if="liveAllMoney > 0" class="rank-panel__gift" :title="`本场累计礼物 ${liveAllMoney.toLocaleString()}`">
-            礼物 {{ formatViewNum(liveAllMoney) }}
-          </span>
-        </div>
-        <div
-          v-for="(user, index) in rankUsers.slice(0, 10)"
-          :key="user.userId || index"
-          class="rank-panel__row"
+      <!-- 互动榜单：收起只留标题胶囊；点击展开，展开后的标题栏再点收起 -->
+      <template v-if="rankUsers.length && rankVisible && !mediaLoading && !liveEnded">
+        <button
+          v-if="!rankExpanded"
+          ref="rankCollapsedEl"
+          type="button"
+          class="rank-collapsed"
+          :style="rankPosition"
+          :title="liveAllMoney > 0 ? `展开互动榜，本场累计礼物 ${liveAllMoney.toLocaleString()}` : '展开互动榜'"
+          :aria-label="`展开互动榜，共 ${rankUsers.length} 人${liveAllMoney > 0 ? `，本场累计礼物 ${liveAllMoney.toLocaleString()}` : ''}`"
+          aria-expanded="false"
+          @click="setRankExpanded(true, true)"
         >
-          <span class="rank-panel__index" :class="{ 'is-top': index < 3 }">{{ index + 1 }}</span>
-          <img
-            v-if="user.avatar && !failedRankAvatars.has(user.userId || String(index))"
-            class="rank-panel__avatar"
-            :src="Tools.sourceUrl(user.avatar)"
-            referrerpolicy="no-referrer"
-            loading="lazy"
-            alt=""
-            @error="failedRankAvatars.add(user.userId || String(index))"
-          >
-          <span v-else class="rank-panel__avatar rank-panel__avatar--fallback">{{ (user.userName || '神')[0] }}</span>
-          <span class="rank-panel__name" :title="user.userName || '神秘用户'">{{ user.userName || '神秘用户' }}</span>
-          <span v-if="user.level || user.money" class="rank-panel__meta">
-            <span v-if="user.level" class="rank-panel__level">Lv.{{ user.level }}</span>
-            <span v-if="user.money" class="rank-panel__money">{{ user.money.toLocaleString() }}</span>
+          <MediaIcon name="trophy" class="rank-collapsed__icon" />
+          <span class="rank-collapsed__avatars" aria-hidden="true">
+            <template v-for="(user, index) in rankUsers.slice(0, 3)" :key="user.userId || index">
+              <img
+                v-if="user.avatar && !failedRankAvatars.has(user.userId || String(index))"
+                class="rank-panel__avatar rank-collapsed__avatar"
+                :src="Tools.sourceUrl(user.avatar)"
+                referrerpolicy="no-referrer"
+                loading="lazy"
+                alt=""
+                @error="failedRankAvatars.add(user.userId || String(index))"
+              >
+              <span
+                v-else
+                class="rank-panel__avatar rank-panel__avatar--fallback rank-collapsed__avatar"
+              >{{ (user.userName || '神')[0] }}</span>
+            </template>
           </span>
+          <span v-if="liveAllMoney > 0" class="rank-collapsed__gift">
+            {{ formatViewNum(liveAllMoney) }}
+          </span>
+        </button>
+
+        <div
+          v-else
+          id="live-rank-panel"
+          class="rank-panel"
+          :style="rankPosition"
+          role="region"
+          aria-label="互动榜"
+        >
+          <button
+            ref="rankHeaderEl"
+            type="button"
+            class="rank-panel__title"
+            title="收起互动榜"
+            aria-label="收起互动榜"
+            aria-expanded="true"
+            @click="setRankExpanded(false, true)"
+          >
+            <MediaIcon name="trophy" />
+            <span>互动榜</span>
+            <span class="rank-panel__end">
+              <span v-if="liveAllMoney > 0" class="rank-panel__gift" :title="`本场累计礼物 ${liveAllMoney.toLocaleString()}`">
+                礼物 {{ formatViewNum(liveAllMoney) }}
+              </span>
+              <MediaIcon name="chevronDown" class="rank-panel__chevron is-open" />
+            </span>
+          </button>
+          <div
+            v-for="(user, index) in rankUsers.slice(0, 10)"
+            :key="user.userId || index"
+            class="rank-panel__row"
+          >
+            <span class="rank-panel__index" :class="{ 'is-top': index < 3 }">{{ index + 1 }}</span>
+            <img
+              v-if="user.avatar && !failedRankAvatars.has(user.userId || String(index))"
+              class="rank-panel__avatar"
+              :src="Tools.sourceUrl(user.avatar)"
+              referrerpolicy="no-referrer"
+              loading="lazy"
+              alt=""
+              @error="failedRankAvatars.add(user.userId || String(index))"
+            >
+            <span v-else class="rank-panel__avatar rank-panel__avatar--fallback">{{ (user.userName || '神')[0] }}</span>
+            <span class="rank-panel__name" :title="user.userName || '神秘用户'">{{ user.userName || '神秘用户' }}</span>
+            <span v-if="user.level || user.money" class="rank-panel__meta">
+              <span v-if="user.level" class="rank-panel__level">Lv.{{ user.level }}</span>
+              <span v-if="user.money" class="rank-panel__money">{{ user.money.toLocaleString() }}</span>
+            </span>
+          </div>
         </div>
-      </div>
+      </template>
 
       <MiniControls
         v-if="!mediaLoading && !liveEnded && !loadFailed"
@@ -1282,13 +1491,14 @@ onUnmounted(() => {
             <MediaIcon name="panelLeft" />
           </button>
 
-          <!-- 榜单开关：有榜单数据才给入口 -->
+          <!-- 榜单显隐开关：只控整体显示，与榜单自身收起/展开无关；有榜单数据才给入口 -->
           <button
             v-if="rankUsers.length"
             class="player-capsule__btn rank-toggle"
             :class="{ 'is-on': rankVisible }"
-            :title="rankVisible ? '收起互动榜' : '展开互动榜'"
-            :aria-label="rankVisible ? '收起互动榜' : '展开互动榜'"
+            :title="rankVisible ? '隐藏互动榜' : '显示互动榜'"
+            :aria-label="rankVisible ? '隐藏互动榜' : '显示互动榜'"
+            :aria-expanded="rankVisible"
             @click="toggleRankVisible"
           >
             <MediaIcon name="trophy" />
@@ -1300,11 +1510,64 @@ onUnmounted(() => {
             <span class="live-elapsed">{{ liveElapsedText }}</span>
             <span v-if="onlineNum > 0" class="live-online">在线 {{ onlineNum }}</span>
             <span
+              v-if="streamSourceLabel"
+              class="live-source"
+              :class="{ 'is-bilibili': activeStreamSource === 'bilibili' }"
+              :title="activeStreamSource === 'bilibili' ? '当前使用 B 站官方直播间直播流' : '当前使用 48 官方直播流'"
+            >{{ streamSourceLabel }}</span>
+            <span
               v-if="danmakuRoomMissing"
               class="live-danmaku-hint"
               title="B 站官方直播间此刻没有这场公演，暂时收不到弹幕"
             >暂无弹幕</span>
           </span>
+        </template>
+
+        <template v-if="showQualityMenu" #quality>
+          <div
+            class="mini-quality"
+            @pointerenter="openQualityMenu"
+            @pointerleave="scheduleCloseQualityMenu"
+            @dblclick.stop
+          >
+            <button
+              type="button"
+              class="player-capsule__btn mini-quality__btn live-quality"
+              :class="{ 'is-open': qualityMenuOpen, 'is-active': preferredBilibiliQn !== null }"
+              :disabled="qualitySwitching"
+              :title="`当前实际画质：${streamQualityLabel}（qn=${activeBilibiliQn}）· 点击切换`"
+              :aria-label="`切换 B 站画质，当前 ${streamQualityLabel}`"
+              :aria-expanded="qualityMenuOpen"
+              @click.stop="toggleQualityMenu"
+            >
+              <span>{{ streamQualityLabel }}</span>
+              <MediaIcon name="chevronDown" class="mini-quality__chevron" :class="{ 'is-open': qualityMenuOpen }" />
+            </button>
+            <div v-if="qualityMenuOpen" class="mini-quality__panel" role="menu">
+              <button
+                type="button"
+                class="mini-quality__option"
+                :class="{ 'is-current': preferredBilibiliQn === null }"
+                role="menuitemradio"
+                :aria-checked="preferredBilibiliQn === null"
+                @click.stop="selectQuality(null)"
+              >
+                自动
+              </button>
+              <button
+                v-for="item in qualityOptions"
+                :key="item.qn"
+                type="button"
+                class="mini-quality__option"
+                :class="{ 'is-current': preferredBilibiliQn === item.qn }"
+                role="menuitemradio"
+                :aria-checked="preferredBilibiliQn === item.qn"
+                @click.stop="selectQuality(item.qn)"
+              >
+                {{ item.label }}
+              </button>
+            </div>
+          </div>
         </template>
       </MiniControls>
 
@@ -1549,6 +1812,104 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
+/* 公演直播源角标：只说明当前来自 48 还是 B 站，弱化到不抢 LIVE/时长 */
+.live-source {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  font-size: var(--fp-font-sm);
+  opacity: 0.9;
+}
+
+.live-source.is-bilibili {
+  color: #ff9ccf;
+  background: rgba(251, 114, 153, 0.16);
+}
+
+/* 画质切换：与倍速同款锚点 + 上浮面板（位于 MiniControls #quality 插槽，不放进可收缩的 .live-status） */
+.mini-quality {
+  position: relative;
+  flex-shrink: 0;
+
+  &__btn {
+    width: auto;
+    min-width: 0;
+    padding: 0 fp(5px, 7px);
+    border-radius: var(--radius-pill);
+    font-size: var(--fp-font-sm);
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.86);
+
+    &.is-open {
+      background: var(--player-glass-hover);
+    }
+
+    &.is-active {
+      color: var(--brand-secondary);
+    }
+
+    &:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+  }
+
+  &__chevron {
+    width: fp(11px, 13px);
+    height: fp(11px, 13px);
+    margin-left: fp(1px, 2px);
+    transition: transform 0.15s ease;
+
+    &.is-open {
+      transform: rotate(180deg);
+    }
+  }
+
+  &__panel {
+    position: absolute;
+    bottom: calc(100% + #{fp(1px, 2px)});
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: fp(180px, 240px);
+    overflow-y: auto;
+    padding: fp(4px, 5px);
+    border-radius: fp(10px, 12px);
+    background: var(--player-glass-bg);
+    box-shadow: inset 0 0 0 1px var(--player-glass-ring);
+    z-index: 35;
+  }
+
+  &__option {
+    padding: fp(3px, 4px) fp(9px, 11px);
+    border: none;
+    border-radius: var(--radius-xs);
+    font-family: inherit;
+    font-size: var(--fp-font-sm);
+    color: rgba(255, 255, 255, 0.86);
+    background: transparent;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background-color 0.15s ease,
+      color 0.15s ease;
+
+    &:hover {
+      color: #fff;
+      background: var(--player-glass-hover);
+    }
+
+    &.is-current {
+      font-weight: 600;
+      color: var(--brand-secondary);
+      background: rgba(255, 255, 255, 0.1);
+    }
+  }
+}
+
 /* 弹幕开关：开启时图标转品牌色（按钮尺寸 / hover 白纱见全局 .player-capsule__btn） */
 .danmaku-toggle.is-on {
   color: var(--brand-secondary);
@@ -1644,6 +2005,66 @@ onUnmounted(() => {
   color: #f7ba2a;
 }
 
+/* 收起态：一条可点的排行摘要，锚点、圆角和底色与展开面板同源 */
+.rank-collapsed {
+  position: absolute;
+  z-index: 29;
+  display: flex;
+  align-items: center;
+  gap: fp(4px, 6px);
+  max-width: fp(232px, 288px);
+  padding: fp(4px, 7px) fp(8px, 11px);
+  border: 0;
+  border-radius: fp(9px, 13px);
+  background: rgba(0, 0, 0, 0.72);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font: inherit;
+  font-size: var(--fp-font);
+  line-height: 1.4;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color 0.15s ease,
+    box-shadow 0.15s ease;
+
+  &:hover {
+    background: rgba(0, 0, 0, 0.8);
+    box-shadow: inset 0 0 0 1px rgba(247, 186, 42, 0.36);
+  }
+}
+
+.rank-collapsed__icon {
+  flex: none;
+  font-size: fp(16px, 20px);
+  color: #f7ba2a;
+}
+
+.rank-collapsed__gift {
+  flex: none;
+  font-size: var(--fp-font-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #f7ba2a;
+}
+
+.rank-collapsed__avatars {
+  display: flex;
+  align-items: center;
+}
+
+.rank-collapsed__avatar {
+  flex: none;
+  margin-left: fp(-6px, -8px);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.78);
+
+  &:first-child {
+    margin-left: 0;
+  }
+}
+
 .rank-panel {
   position: absolute;
   /* left / top 由 useDanmakuLayer.topLeft 注入，与气泡层同一内缩量；宽度 / 内距 / 字号随 --fp-step 放大 */
@@ -1655,7 +2076,7 @@ onUnmounted(() => {
   padding: fp(7px, 12px) fp(8px, 14px);
   border-radius: fp(9px, 13px);
   /* 实色深底（非磨砂）：理由同 .live-end */
-  background: rgba(0, 0, 0, 0.62);
+  background: rgba(0, 0, 0, 0.72);
   color: #fff;
   font-size: var(--fp-font);
   user-select: none;
@@ -1665,19 +2086,70 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: var(--fp-gap);
-  padding-bottom: fp(5px, 8px);
-  margin-bottom: fp(3px, 6px);
+  width: 100%;
+  padding: 0 0 fp(5px, 8px);
+  margin: 0 0 fp(3px, 6px);
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  font: inherit;
   font-weight: 600;
   color: #f7ba2a;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  text-align: left;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease;
+
+  &:hover {
+    color: #ffd166;
+    border-bottom-color: rgba(247, 186, 42, 0.42);
+  }
+}
+
+.rank-panel__end {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fp-gap);
+  min-width: 0;
+  margin-left: auto;
 }
 
 .rank-panel__gift {
-  margin-left: auto;
   font-size: var(--fp-font-sm);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: #f7ba2a;
+}
+
+.rank-panel__chevron {
+  flex: none;
+  color: rgba(255, 255, 255, 0.68);
+  transition:
+    color 0.15s ease,
+    transform 0.15s ease;
+
+  &.is-open {
+    transform: rotate(180deg);
+  }
+}
+
+.rank-panel__title:hover .rank-panel__chevron {
+  color: #fff;
+}
+
+.rank-collapsed:focus-visible,
+.rank-panel__title:focus-visible,
+.rank-toggle:focus-visible {
+  outline: 2px solid #f7ba2a !important;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rank-collapsed,
+  .rank-panel__chevron {
+    transition: none;
+  }
 }
 
 .rank-panel__row {

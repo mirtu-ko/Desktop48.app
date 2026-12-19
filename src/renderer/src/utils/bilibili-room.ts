@@ -30,6 +30,8 @@ const DECORATION_RE = /[\s《》〈〉【】「」『』·・:：;；、,，.。
 const FULL_WIDTH_RE = /[\uFF01-\uFF5E]/g
 /** 长词下限：再短的片段（「第二场」「首演」）在任何房间标题里都可能出现，不构成证据 */
 const MIN_PHRASE_LENGTH = 4
+/** 首词下限：副标题开头的公演名可以只有 2 字（如「拾忆：TEAM G·第四十一场」的「拾忆」） */
+const MIN_LEAD_PHRASE_LENGTH = 2
 /** 公演类型通用词：出现在任何团体的房间标题里都不说明是「哪一场」 */
 const GENERIC_PHRASES = new Set(['剧场公演', '生日公演', '特别公演', '联合公演', '原创公演', '剧目公演'])
 /** 场次序号：《第二场》单独成段时只说明是复刻的第几场，别的公演也有 */
@@ -111,9 +113,16 @@ function hasNamedStage(title: string): boolean {
 function stagePhrases(texts: string[]): string[] {
   const phrases: string[] = []
   for (const text of texts) {
+    let index = 0
     for (const raw of text.split(DECORATION_RE)) {
       const phrase = normalizeRoomText(raw)
-      if (phrase.length < MIN_PHRASE_LENGTH)
+      if (!phrase)
+        continue
+      // 仅正文首词放宽到 2 字：副标题常是「拾忆：TEAM G·第四十一场」，短公演名就在开头；
+      // 其余片段仍按长词下限，避免把场次/类型等短词当成公演名
+      const minLength = index === 0 ? MIN_LEAD_PHRASE_LENGTH : MIN_PHRASE_LENGTH
+      index += 1
+      if (phrase.length < minLength)
         continue
       if (GENERIC_PHRASES.has(phrase) || ORDINAL_SEGMENT_RE.test(phrase) || NORMALIZED_GROUPS.includes(phrase) || NORMALIZED_TEAMS.includes(phrase))
         continue
@@ -177,15 +186,20 @@ function compareEvidence(a: RoomEvidence, b: RoomEvidence): number {
  *
  * 准入规则：
  * - 只考虑开播中（1）与轮播（2）的房间：开播前后官方先切轮播，标题对得上就是这一场；
- * - 公演名（书名号段或长词）可用时，房间标题必须命中其中之一——团体房间正播别场时宁可没有弹幕；
- * - 没有公演名可比（如「TEAM HII 剧场公演」）时，只认线索指向的团体/队伍房间；但房间此刻在播
- *   一场有名字的公演（标题带书名号）就判无：线索里没有名字不等于可以随便接别场；
+ * - 公演名（书名号段 / 长词 / 副标题首词）命中的房间优先：标题对得上一定是这一场；
+ * - 标题都没命中时退回团体 / 队伍房间（groupId 或文本里的团体名 / 队伍名）：B 站各团官方
+ *   直播间绝大多数时候就在播本团，不能因为标题还没改成当场公演名就整场没弹幕；但该房间此刻
+ *   若在播一场有名字的别场公演（标题带书名号）仍判无，避免把别场弹幕接进来；
  * - 同分按团体表顺序（GROUP_ROOMS 即 GroupTabs 顺序）取靠前的，与房间信息的下发顺序无关。
  *   能走到同分的只有两种情况：
  *   线索里同时点名了两个团体的联合公演，或线索里没有团体名而两个房间都被同一公演名佐证——
- *   两者都是「同一场」的不同机位，取哪间都不算接错场；真正该判无的是没有佐证，上面已拦掉。
+ *   两者都是「同一场」的不同机位，取哪间都不算接错场。
  */
-export function pickBilibiliRoom(infos: BilibiliRoomInfo[], hint: BilibiliRoomHint): number | undefined {
+export function pickBilibiliRoom(
+  infos: BilibiliRoomInfo[],
+  hint: BilibiliRoomHint,
+  options?: { liveOnly?: boolean },
+): number | undefined {
   const texts = (hint.texts ?? []).filter((text): text is string => !!text?.trim())
   const segments = stageSegments(texts)
   const phrases = stagePhrases(texts)
@@ -194,10 +208,23 @@ export function pickBilibiliRoom(infos: BilibiliRoomInfo[], hint: BilibiliRoomHi
   /** 公演名是否可用于佐证：没有的话只能退回团体/队伍房间 */
   const hasTitleEvidence = segments.length > 0 || phrases.length > 0
 
-  let best: { roomId: number, evidence: RoomEvidence } | undefined
+  let bestTitle: { roomId: number, evidence: RoomEvidence } | undefined
+  let bestFallback: { roomId: number, evidence: RoomEvidence } | undefined
+
+  function consider(best: { roomId: number, evidence: RoomEvidence } | undefined, roomId: number, evidence: RoomEvidence) {
+    if (!best)
+      return { roomId, evidence }
+    const compared = compareEvidence(evidence, best.evidence)
+    // 只有更高分才换，同分按团体表顺序（见函数注释），与房间信息的下发顺序无关
+    if (compared > 0 || (compared === 0 && groupOrder(roomId) < groupOrder(best.roomId)))
+      return { roomId, evidence }
+    return best
+  }
 
   for (const info of infos) {
-    if (!info.title || (info.liveStatus !== 1 && info.liveStatus !== 2))
+    // liveOnly：视频源必须直播中，轮播态的 playurl 为空；弹幕匹配仍接受 1/2
+    const statusAllowed = options?.liveOnly ? info.liveStatus === 1 : info.liveStatus === 1 || info.liveStatus === 2
+    if (!info.title || !statusAllowed)
       continue
     const title = normalizeRoomText(info.title)
     const evidence: RoomEvidence = {
@@ -206,19 +233,15 @@ export function pickBilibiliRoom(infos: BilibiliRoomInfo[], hint: BilibiliRoomHi
       teamHits: teams.filter(team => title.includes(team)).length,
       phraseHits: phrases.filter(phrase => title.includes(phrase)).length,
     }
-    if (hasTitleEvidence && evidence.segmentHits + evidence.phraseHits === 0)
-      continue
-    if (!hasTitleEvidence && (evidence.rank === 0 || hasNamedStage(info.title)))
-      continue
-    if (!best) {
-      best = { roomId: info.roomId, evidence }
+    const titleMatched = hasTitleEvidence && evidence.segmentHits + evidence.phraseHits > 0
+    if (titleMatched) {
+      bestTitle = consider(bestTitle, info.roomId, evidence)
       continue
     }
-    const compared = compareEvidence(evidence, best.evidence)
-    // 只有更高分才换，同分按团体表顺序（见函数注释），与房间信息的下发顺序无关
-    if (compared > 0 || (compared === 0 && groupOrder(info.roomId) < groupOrder(best.roomId)))
-      best = { roomId: info.roomId, evidence }
+    // 团体 / 队伍兜底：只认线索指向的房间，且房间此刻没在播别的有名字公演（见函数注释）
+    if (evidence.rank > 0 && !hasNamedStage(info.title))
+      bestFallback = consider(bestFallback, info.roomId, evidence)
   }
 
-  return best?.roomId
+  return (bestTitle ?? bestFallback)?.roomId
 }

@@ -102,7 +102,13 @@ const api = {
   // ===== 直播播放 =====
   // 对端：main/ipc/register-stream-ipc.ts（业务在 stream.ts）
   createLiveStream: (rtmpUrl: string, liveId: string) => invokeIpc('createLiveStream', rtmpUrl, liveId),
+  createBilibiliLiveStream: (roomId: number, liveId: string, forceRefresh?: boolean, qn?: number) => invokeIpc('createBilibiliLiveStream', roomId, liveId, forceRefresh, qn),
   stopLiveStream: (liveId: string) => invokeIpc('stopLiveStream', liveId),
+  getBilibiliCookieStatus: () => invokeIpc('getBilibiliCookieStatus'),
+  openBilibiliCookieLogin: () => invokeIpc('openBilibiliCookieLogin'),
+  validateBilibiliCookie: () => invokeIpc('validateBilibiliCookie'),
+  saveBilibiliCookie: (cookie: string) => invokeIpc('saveBilibiliCookie', cookie),
+  clearBilibiliCookie: () => invokeIpc('clearBilibiliCookie'),
 
   // ===== B 站直播弹幕 =====
   // 对端：main/ipc/register-danmaku-ipc.ts（连接在 danmaku-session.ts）
@@ -231,6 +237,8 @@ const api = {
     invokeIpc('pocketGetRoomEssenceMessages', channelId, serverId, nextTime),
   pocketGetRoomLastMessages: (serverIds: string[]) => invokeIpc('pocketGetRoomLastMessages', serverIds),
   pocketGetServerChannels: (serverId: string) => invokeIpc('pocketGetServerChannels', serverId),
+  pocketGetServerDetail: (serverId: string, force = false) => invokeIpc('pocketGetServerDetail', serverId, force),
+  pocketGetRoomServerIcons: (serverIds: string[]) => invokeIpc('pocketGetRoomServerIcons', serverIds),
   pocketDanmakuStart: (chatroomId: string, liveId: string) => invokeIpc('pocketDanmakuStart', chatroomId, liveId),
   pocketDanmakuStop: (chatroomId: string) => invokeIpc('pocketDanmakuStop', chatroomId),
   pocketDanmakuSend: (chatroomId: string, liveId: string, text: string) =>
@@ -276,6 +284,7 @@ const api = {
   // ===== B 站直播间信息 =====
   // 对端：main/bilibili/room-info.ts
   bilibiliRoomInfos: (force?: boolean) => invokeIpc('bilibiliRoomInfos', force),
+  getBilibiliFollowedLiveRooms: (force?: boolean) => invokeIpc('getBilibiliFollowedLiveRooms', force),
 } satisfies mainAPI
 
 // 经 contextBridge 暴露给渲染进程（上下文隔离已启用）

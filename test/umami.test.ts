@@ -1,5 +1,39 @@
 import { describe, expect, it } from 'vitest'
+import { resolveUmamiConfig } from '../src/common/umami-config'
 import { countBucket, DURATION_BUCKET_FAILED, durationBucket } from '../src/renderer/src/utils/umami'
+
+describe('resolveUmamiConfig（构建期 Umami 配置）', () => {
+  it('两个变量都为空时关闭遥测', () => {
+    expect(resolveUmamiConfig({})).toBeNull()
+    expect(resolveUmamiConfig({ VITE_UMAMI_SCRIPT_URL: '', VITE_UMAMI_WEBSITE_ID: '  ' })).toBeNull()
+  })
+
+  it('两个变量齐全时去掉首尾空白并返回配置', () => {
+    expect(resolveUmamiConfig({
+      VITE_UMAMI_SCRIPT_URL: ' https://umami.example/script.js ',
+      VITE_UMAMI_WEBSITE_ID: ' website-id ',
+    })).toEqual({
+      scriptUrl: 'https://umami.example/script.js',
+      websiteId: 'website-id',
+    })
+  })
+
+  it('只配置其中一个时抛错，避免静默丢数据', () => {
+    expect(() => resolveUmamiConfig({ VITE_UMAMI_SCRIPT_URL: 'https://umami.example/script.js' })).toThrow()
+    expect(() => resolveUmamiConfig({ VITE_UMAMI_WEBSITE_ID: 'website-id' })).toThrow()
+  })
+
+  it('脚本地址必须是合法的 http(s) URL', () => {
+    expect(() => resolveUmamiConfig({
+      VITE_UMAMI_SCRIPT_URL: 'not-a-url',
+      VITE_UMAMI_WEBSITE_ID: 'website-id',
+    })).toThrow()
+    expect(() => resolveUmamiConfig({
+      VITE_UMAMI_SCRIPT_URL: 'file:///tmp/script.js',
+      VITE_UMAMI_WEBSITE_ID: 'website-id',
+    })).toThrow()
+  })
+})
 
 describe('countBucket（数量只报低基数分桶）', () => {
   it('0 / 负数 / 非有限值单独成桶，不混进 1', () => {

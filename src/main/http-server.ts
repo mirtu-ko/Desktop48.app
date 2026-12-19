@@ -183,12 +183,9 @@ export function createLiveStreamRequestHandler(options: LiveStreamServerOptions)
           res.end(code === 0 || signal === 'SIGTERM' || signal === 'SIGKILL'
             ? ''
             : 'Stream closed unexpectedly')
+          closeResponse()
         }
-        else {
-          // 200 已发：不再追加纯文本，防止 mpegts 报致命解析错
-          res.end('')
-        }
-        closeResponse()
+        // 已出流时由 stdout 的 end 和 pipe 结束响应，确保缓冲数据先送达。
       })
 
       ffmpeg.stdout.pipe(res)

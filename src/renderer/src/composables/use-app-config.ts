@@ -1,4 +1,4 @@
-import type { AppConfig, ConfigKey } from '@common/app-config'
+import type { AppConfig, ConfigKey, ShowLiveSource } from '@common/app-config'
 import { trackEvent } from '@renderer/utils/umami'
 import { ElMessage } from 'element-plus'
 import { ref } from 'vue'
@@ -31,10 +31,16 @@ export async function openDirectoryWithFeedback(dir: string, label: string) {
 
 export function useAppConfig() {
   const downloadDirectory = ref('')
+  const showLiveSource = ref<ShowLiveSource>('pocket')
 
   /** 挂载时读取配置（init() 已补齐默认值，恒为生效值） */
   async function loadAppConfig() {
-    downloadDirectory.value = await window.mainAPI.getConfig('downloadDirectory')
+    const [dir, source] = await Promise.all([
+      window.mainAPI.getConfig('downloadDirectory'),
+      window.mainAPI.getConfig('showLiveSource'),
+    ])
+    downloadDirectory.value = dir
+    showLiveSource.value = source
   }
 
   /** 通用保存：写盘 + 成功提示。键值类型按契约收窄，写错取值在编译期就会被拦住 */
@@ -64,10 +70,29 @@ export function useAppConfig() {
     return openDirectoryWithFeedback(downloadDirectory.value, '下载目录')
   }
 
+  /** 公演直播源是低基数枚举，不必单独做写盘失败回滚：保存成功后提示，失败上抛由调用方提示 */
+  async function setShowLiveSource(value: ShowLiveSource) {
+    if (showLiveSource.value === value)
+      return
+    const previous = showLiveSource.value
+    showLiveSource.value = value
+    try {
+      await saveConfig('showLiveSource', value)
+      trackEvent('setting:change', { key: 'showLiveSource', value, result: 'ok' })
+    }
+    catch (error) {
+      showLiveSource.value = previous
+      trackEvent('setting:change', { key: 'showLiveSource', value, result: 'fail' })
+      throw error
+    }
+  }
+
   return {
     downloadDirectory,
+    showLiveSource,
     loadAppConfig,
     setDownloadDirectory,
     openDownloadDirectory,
+    setShowLiveSource,
   }
 }

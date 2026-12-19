@@ -7,7 +7,8 @@
     <!--
       真实生效的 CSP（此前是空的 http-equiv，等于没有策略）。
       口径说明：
-      - script：只允许自身与 Umami 埋点脚本；不放开 unsafe-eval（渲染层无 eval / wasm）
+      - script：只允许自身；配置了 Umami 埋点时由 electron.vite.config.ts 把脚本源加入 script-src。
+        不放开 unsafe-eval（渲染层无 eval / wasm）
       - style：'unsafe-inline' 是 Vue scoped 样式与 Element Plus 运行时注入样式所必需
       - img/media/connect：CDN 与直播中转地址由接口下发、无法枚举，http / https 都有
         （见 main/allowed-hosts.ts）；页面走 file://，不受混合内容限制，只放 https: 会被
@@ -17,7 +18,7 @@
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'self';
-        script-src 'self' https://log.v2ing.com;
+        script-src 'self';
         style-src 'self' 'unsafe-inline';
         img-src 'self' data: blob: https: http:;
         media-src 'self' blob: https: http:;
@@ -29,13 +30,9 @@
         base-uri 'self';
         form-action 'none'"
     />
-    <!-- 关闭自动采集，由 utils/umami.ts 自行上报；必须 async，否则域名超时会卡住 main.ts -->
-    <script
-      async
-      src="https://log.v2ing.com/script.js"
-      data-website-id="fb9582f4-983a-46ef-87a8-8e7393766bb5"
-      data-auto-track="false"
-    ></script>
+    <!-- Umami 埋点脚本由构建期配置注入（见 electron.vite.config.ts）：未配置 VITE_UMAMI_* 时这里为空。
+         关闭自动采集，由 utils/umami.ts 自行上报；必须 async，否则域名超时会卡住 main.ts -->
+    <!-- umami-script -->
   </head>
 
   <body>

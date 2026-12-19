@@ -12,3 +12,6 @@ build/icons
 .cache/
 .tmp/
 *.tsbuildinfo
+.env
+.env.local
+.env.*.local

@@ -91,6 +91,17 @@ export const IM_USER_INFO_URL = `${ORIGIN}/im/api/v1/im/userinfo`
 export const SERVER_JUMP_URL = `${ORIGIN}/im/api/v1/im/server/jump`
 export const ROOM_INFO_URL = `${ORIGIN}/im/api/v1/im/team/room/info`
 /**
+ * 关注成员 userId → serverId 映射（Android 聚聚 login 流程）：一次返回 userServerMap，
+ * 用于过滤没有房间的关注成员，避免逐个 server/jump 试探；需登录 token。
+ */
+export const TEAM_STAR_SERVER_MAP_URL = `${ORIGIN}/im/api/v1/team/star/server/map/get`
+/**
+ * team server 列表（房间左列头像）：Android 左列显示的是服务器图标，不是成员资料头像。
+ * 先 `team/tab/list` 取 tabId，再 `team/server/list` 取 `serverIcon`。
+ */
+export const TEAM_TAB_LIST_URL = `${ORIGIN}/im/api/v1/im/team/tab/list`
+export const TEAM_SERVER_LIST_URL = `${ORIGIN}/im/api/v1/im/team/server/list`
+/**
  * 答案校验端点：小房间暗号唯一的真实校验入口，见 checkRoomAnswer 的实测记录。
  * 来源：塞纳河48 客户端 jadx 反编译——Retrofit 接口 `ApiIM#questionAnswer`
  * `@POST("im/api/v1/team/channel/question/answer/verify")`，请求体 `{ answer, questionId }`。

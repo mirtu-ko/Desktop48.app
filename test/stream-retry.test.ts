@@ -199,3 +199,47 @@ describe('useStreamRetry 重试耗尽', () => {
     expect(onExhausted).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('useStreamRetry 错误分类与动态退避', () => {
+  it('shouldRetry 返回 false 时立即走 onExhausted，不等待也不消耗预算', async () => {
+    const onExhausted = vi.fn()
+    const { retry, attempt, mediaLoading } = setup({ onExhausted, shouldRetry: () => false })
+    retry.schedule(new Error('回放生成中'))
+    expect(attempt).not.toHaveBeenCalled()
+    expect(onExhausted).toHaveBeenCalledTimes(1)
+    expect(onExhausted.mock.calls[0][0]).toBeInstanceOf(Error)
+    expect(mediaLoading.value).toBe(false)
+    expect(retry.retryCount.value).toBe(0)
+  })
+
+  it('传入 getDelayMs 时按错误动态决定延迟', async () => {
+    const { retry, attempt } = setup({
+      getDelayMs: (_attempt, error) => error instanceof Error && error.message.includes('风控') ? 5000 : RETRY_DELAY,
+    })
+    retry.schedule(new Error('B 站接口触发风控'))
+    await vi.advanceTimersByTimeAsync(RETRY_DELAY)
+    expect(attempt).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(5000 - RETRY_DELAY)
+    expect(attempt).toHaveBeenCalledTimes(1)
+  })
+
+  it('暴露 nextRetryAt 与 lastError 供加载提示展示风控冷却倒计时', async () => {
+    const { retry, attempt } = setup({
+      getDelayMs: () => 60_000,
+    })
+    const riskError = new Error('B 站接口触发风控，约 60 秒后重试')
+    retry.schedule(riskError)
+    expect(retry.lastError.value).toBe(riskError)
+    expect(retry.nextRetryAt.value).not.toBeNull()
+    expect(retry.nextRetryAt.value! - Date.now()).toBe(60_000)
+
+    await vi.advanceTimersByTimeAsync(59_999)
+    expect(attempt).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(attempt).toHaveBeenCalledTimes(1)
+    expect(retry.nextRetryAt.value).toBeNull()
+
+    retry.reset()
+    expect(retry.lastError.value).toBeUndefined()
+  })
+})

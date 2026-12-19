@@ -12,6 +12,7 @@ import {
 } from '@common/pocket-api-urls'
 import { debug } from '../logger'
 import { getToken, postPocket, throwAuthExpired, TOKEN_INVALID_STATUSES } from './pocket-auth-core'
+import { invalidateStarServerMapCache } from './pocket-room-api'
 
 // ===== 关注列表（账号维度） =====
 
@@ -63,6 +64,8 @@ async function postFollow(url: string, userId: number, action: string): Promise<
     throwAuthExpired()
   if (!envelope.success)
     throw new Error(envelope.message || `${action}失败`)
+  // 关注名单变了：成员 → server 映射立即作废，下一次解析重拉，避免新关注成员被旧映射当成无房间
+  invalidateStarServerMapCache()
 }
 
 /**

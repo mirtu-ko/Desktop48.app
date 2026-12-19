@@ -358,6 +358,33 @@ describe('buildDanmakuAuthBody', () => {
     expect(body.key).toBe('other')
     expect(body.buvid).toBe('BUVID-Y')
   })
+
+  it('cookie 认证鉴权：uid 为登录用户 mid，buvid 与 Cookie 一致', () => {
+    const body = JSON.parse(buildDanmakuAuthBody(63727, 'token-auth', 'BUVID-LOGIN', 123456))
+
+    expect(body).toMatchObject({
+      uid: 123456,
+      roomid: 63727,
+      buvid: 'BUVID-LOGIN',
+      key: 'token-auth',
+    })
+  })
+})
+
+describe('extractDanmakuList（登录态 userId）', () => {
+  it('登录态 DANMU_MSG 携带真实 userId', () => {
+    const payload = { cmd: 'DANMU_MSG', info: [[], 'hi', [123456, '测试用户']] }
+
+    expect(extractDanmakuList(payload)).toEqual([
+      { text: 'hi', username: '测试用户', userId: 123456 },
+    ])
+  })
+
+  it('匿名 DANMU_MSG（uid=0）不产出 userId 字段', () => {
+    const payload = { cmd: 'DANMU_MSG', info: [[], 'hi', [0, '*']] }
+
+    expect(extractDanmakuList(payload)).toEqual([{ text: 'hi', username: '*' }])
+  })
 })
 
 describe('listMessageCommands（诊断：摊开被丢弃的指令名）', () => {

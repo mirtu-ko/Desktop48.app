@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import type { BilibiliFollowedRoom } from '@common/bilibili-rooms'
 import type { OpenLive } from '@renderer/services/api-types'
+import BilibiliFollowCard from '@renderer/components/ui/BilibiliFollowCard.vue'
 import FloatingRefreshDock from '@renderer/components/ui/FloatingRefreshDock.vue'
 import FloatingTabBar from '@renderer/components/ui/FloatingTabBar.vue'
 import ShowCard from '@renderer/components/ui/ShowCard.vue'
@@ -8,18 +10,35 @@ import useLoadMore from '@renderer/composables/use-load-more'
 import usePagedList from '@renderer/composables/use-paged-list'
 import { isShowLive, isTodayShow, showLockedHint, useShowActions } from '@renderer/composables/use-show-actions'
 import Apis from '@renderer/services/apis'
+import { useFloatPlayersStore } from '@renderer/stores/float-players'
 import Constants from '@renderer/utils/constants'
 import Tools from '@renderer/utils/tools'
-import { computed, onMounted, ref, watch } from 'vue'
+import { countBucket, trackEvent } from '@renderer/utils/umami'
+import { computed, onActivated, onMounted, ref, watch } from 'vue'
 
 // 公演卡片点击选路（进行中开直播 / 其余提示原因 / 历史开回放）：与直播页空态预告共用，见 use-show-actions
 const { onShowClick, openShowPlayback } = useShowActions()
 
-/** 当前团体 groupId：取值见 Constants.GroupTabs（'0'=全部） */
-const groupId = ref('0')
+/** 当前激活 tab：48 团体 groupId（'0'/'10'/...）或 'bilibili'（关注直播） */
+const activeTab = ref('0')
+/** 48 接口使用的团体 groupId；切到 B 站 tab 时不请求 48 接口 */
+const groupId = computed(() => (activeTab.value === 'bilibili' ? '0' : activeTab.value))
 
 /** 团体切换 tab 选项（左上角浮动磨砂玻璃切换器），与成员页共用同一份分团配置 */
 const groupTabs = Constants.GroupTabs
+const bilibiliTab = { label: 'Bilibili', key: 'bilibili', color: '#00a1d6' }
+
+/** Cookie 有效时才在 tab 栏最右侧追加 Bilibili 入口 */
+const bilibiliEnabled = ref(false)
+const visibleTabs = computed(() => (bilibiliEnabled.value ? [...groupTabs, bilibiliTab] : groupTabs))
+
+const { openBilibiliLive } = useFloatPlayersStore()
+const bilibiliRooms = ref<BilibiliFollowedRoom[]>([])
+const bilibiliLoading = ref(false)
+const bilibiliLoaded = ref(false)
+const bilibiliError = ref('')
+/** 请求序号：Cookie 切换或重复刷新时丢弃旧响应的落库，避免旧账号结果覆盖列表 */
+let bilibiliLoadSeq = 0
 
 /** 排期/进行中公演（按开演时间升序）：分页状态、追加去重、触底补拉由 usePagedList 管理 */
 const {
@@ -68,7 +87,11 @@ const {
 
 /** 触底加载禁用态：任一列表加载中、或两份列表都无更多时禁用 */
 const disabled = computed(() =>
-  loading.value || historyLoading.value || (noMore.value && historyNoMore.value))
+  activeTab.value === 'bilibili'
+  || bilibiliLoading.value
+  || loading.value
+  || historyLoading.value
+  || (noMore.value && historyNoMore.value))
 
 const showsScrollRef = ref<any>(null)
 
@@ -78,6 +101,8 @@ const showsScrollRef = ref<any>(null)
 // 否则空列表 + 不足一屏会让补拉无限递归（网络错误时页面卡死刷错误提示的根因）
 const { onInfiniteScroll } = useLoadMore({
   load: async () => {
+    if (activeTab.value === 'bilibili')
+      return false
     if (!noMore.value) {
       const ok = await fetchShows()
       if (noMore.value)
@@ -108,10 +133,6 @@ async function loadFirstScreen() {
   }
 }
 
-onMounted(async () => {
-  await loadFirstScreen()
-})
-
 /** 刷新/切换团体：重置两份游标后重拉，回顶在 loadFirstScreen 内 */
 async function reload() {
   resetShows()
@@ -119,9 +140,120 @@ async function reload() {
   await loadFirstScreen()
 }
 
-const refresh = reload
+function getErrorMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error ?? '')
+  return raw
+    .replace(/^Error invoking remote method '[^']+':\s*/, '')
+    .replace(/^Error:\s*/, '')
+    .replace(/^BilibiliFollowListError:\s*/, '')
+    .trim()
+}
 
-watch(groupId, reload)
+/** 关注列表失败原因只上报低基数分类，不把接口原始文案带进埋点 */
+function getBilibiliFollowFailReason(message: string): string {
+  if (message.includes('Cookie'))
+    return 'cookie'
+  if (message.includes('风控'))
+    return 'risk'
+  if (message.includes('网络') || message.includes('HTTP'))
+    return 'network'
+  return 'api'
+}
+
+/**
+ * 校验已保存的 B 站 Cookie：
+ * - valid：展示 Bilibili tab；
+ * - missing/invalid：隐藏入口，若正停留在该 tab 则回到全部公演；
+ * - error（网络抖动/412 风控）：保留当前入口状态，避免临时错误误隐藏入口或切走用户。
+ */
+async function refreshBilibiliAccess() {
+  try {
+    const validation = await window.mainAPI.validateBilibiliCookie()
+    if (validation.state === 'valid') {
+      bilibiliEnabled.value = true
+      return
+    }
+    if (validation.state === 'missing' || validation.state === 'invalid') {
+      bilibiliEnabled.value = false
+      if (activeTab.value === 'bilibili')
+        activeTab.value = '0'
+    }
+  }
+  catch {
+    // 同 error：保留现有入口状态
+  }
+}
+
+async function loadBilibiliRooms(force = false) {
+  const seq = ++bilibiliLoadSeq
+  bilibiliLoading.value = true
+  bilibiliError.value = ''
+  try {
+    const rooms = await window.mainAPI.getBilibiliFollowedLiveRooms(force)
+    if (seq !== bilibiliLoadSeq)
+      return
+    bilibiliRooms.value = rooms
+    bilibiliLoaded.value = true
+    trackEvent('bilibili:follow_load', { result: 'ok', count: countBucket(rooms.length) })
+  }
+  catch (error) {
+    if (seq !== bilibiliLoadSeq)
+      return
+    bilibiliRooms.value = []
+    bilibiliLoaded.value = true
+    const message = getErrorMessage(error) || '获取 B 站关注直播失败'
+    bilibiliError.value = message
+    trackEvent('bilibili:follow_load', { result: 'fail', reason: getBilibiliFollowFailReason(message) })
+    // Cookie 在新请求时失效：重新校验后隐藏 tab 并回到 48 列表
+    if (message.includes('Cookie'))
+      void refreshBilibiliAccess()
+  }
+  finally {
+    if (seq === bilibiliLoadSeq)
+      bilibiliLoading.value = false
+  }
+}
+
+/** 刷新：B 站 tab 强制刷新关注列表，其余 tab 重拉 48 公演 */
+async function refresh() {
+  if (activeTab.value === 'bilibili') {
+    await loadBilibiliRooms(true)
+    return
+  }
+  await reload()
+}
+
+watch(activeTab, (tab) => {
+  if (tab === 'bilibili') {
+    trackEvent('bilibili:tab_open')
+    showsScrollRef.value?.setScrollTop?.(0)
+    void loadBilibiliRooms(false)
+    return
+  }
+  void reload()
+})
+
+function openBilibiliRoom(room: BilibiliFollowedRoom) {
+  trackEvent('bilibili:follow_open')
+  openBilibiliLive(room)
+}
+
+onMounted(async () => {
+  await refreshBilibiliAccess()
+  await loadFirstScreen()
+})
+
+// KeepAlive 页面从设置页返回时重新校验 Cookie 有效性（设置页可能刚保存/清除 Cookie）
+let hasActivated = false
+onActivated(async () => {
+  if (!hasActivated) {
+    hasActivated = true
+    return
+  }
+  await refreshBilibiliAccess()
+  if (activeTab.value === 'bilibili' && bilibiliEnabled.value)
+    void loadBilibiliRooms(false)
+})
 
 const todayShows = computed(() => showList.value.filter(show => isTodayShow(show)))
 const recentShows = computed(() => showList.value.filter(show => !isTodayShow(show)))
@@ -129,19 +261,29 @@ const recentShows = computed(() => showList.value.filter(show => !isTodayShow(sh
 // 首屏/切换团体时展示接近真实分区的骨架；已有数据刷新不整页遮罩
 const showSkeleton = computed(() =>
   initialLoading.value && showList.value.length === 0 && historyList.value.length === 0)
+const pageSkeleton = computed(() => {
+  if (activeTab.value === 'bilibili')
+    return bilibiliLoading.value && bilibiliRooms.value.length === 0
+  return showSkeleton.value
+})
 </script>
 
 <template>
   <div class="page-root">
-    <!-- 左上角浮动团体切换：不占行，内容滚过时呈现磨砂玻璃；双击当前分团刷新列表 -->
-    <FloatingTabBar :tabs="groupTabs" :active="groupId" @change="groupId = $event" @refresh="refresh" />
+    <!-- 左上角浮动切换：48 分团 + Cookie 有效时的 Bilibili 关注直播；双击当前 tab 刷新列表 -->
+    <FloatingTabBar
+      :tabs="visibleTabs"
+      :active="activeTab"
+      @change="activeTab = $event"
+      @refresh="refresh"
+    />
     <el-scrollbar
       ref="showsScrollRef"
       class="scrollbar-wrapper"
       :distance="10"
       @end-reached="onInfiniteScroll"
     >
-      <div v-if="showSkeleton" class="shows-container">
+      <div v-if="pageSkeleton" class="shows-container">
         <CardSkeletonGrid
           :count="3"
           min-item-width="var(--show-min)"
@@ -162,84 +304,116 @@ const showSkeleton = computed(() =>
       </div>
 
       <div v-else class="shows-container">
-        <template v-if="todayShows.length">
-          <h2 class="section-title section-title--live">
-            即将开始
-          </h2>
-          <div class="shows-list">
-            <el-tooltip
-              v-for="show in todayShows"
-              :key="show.liveId"
-              :content="showLockedHint(show)"
-              :disabled="isShowLive(show)"
-              placement="top"
-              :show-after="300"
-            >
+        <template v-if="activeTab === 'bilibili'">
+          <template v-if="bilibiliRooms.length">
+            <h2 class="section-title section-title--live">
+              正在直播
+            </h2>
+            <div class="shows-list">
               <div
-                class="show-item lift-card"
-                :class="isShowLive(show) ? 'clickable' : 'is-disabled'"
-                @click="onShowClick(show)"
+                v-for="room in bilibiliRooms"
+                :key="room.roomId"
+                class="show-item lift-card clickable"
+                @click="openBilibiliRoom(room)"
               >
-                <ShowCard :show="show" :hint="showLockedHint(show)" />
+                <BilibiliFollowCard :room="room" />
               </div>
-            </el-tooltip>
-          </div>
-        </template>
-
-        <template v-if="recentShows.length">
-          <h2 class="section-title">
-            最近公演
-          </h2>
-          <div class="shows-list">
-            <el-tooltip
-              v-for="show in recentShows"
-              :key="show.liveId"
-              :content="showLockedHint(show)"
-              :disabled="isShowLive(show)"
-              placement="top"
-              :show-after="300"
-            >
-              <div
-                class="show-item lift-card"
-                :class="isShowLive(show) ? 'clickable' : 'is-disabled'"
-                @click="onShowClick(show)"
-              >
-                <ShowCard :show="show" :hint="showLockedHint(show)" />
-              </div>
-            </el-tooltip>
-          </div>
-        </template>
-
-        <template v-if="historyList.length">
-          <h2 class="section-title section-title--muted">
-            历史公演
-          </h2>
-          <div class="shows-list">
-            <div
-              v-for="show in historyList"
-              :key="show.liveId"
-              class="show-item lift-card clickable"
-              @click="openShowPlayback(show)"
-            >
-              <ShowCard :show="show" />
             </div>
+          </template>
+          <div v-else-if="bilibiliError" class="bilibili-error">
+            <p>{{ bilibiliError }}</p>
+            <el-button type="primary" @click="loadBilibiliRooms(true)">
+              重试
+            </el-button>
           </div>
+          <el-empty
+            v-else-if="bilibiliLoaded && !bilibiliLoading"
+            class="page-empty"
+            :image-size="120"
+            description="关注的直播间暂时都没有开播"
+          />
         </template>
 
-        <el-empty
-          v-if="!showList.length && !historyList.length && !initialLoading && !loading && !historyLoading"
-          class="page-empty"
-          :image-size="120"
-          description="暂无演出信息，换个团体看看吧"
-        />
+        <template v-else>
+          <template v-if="todayShows.length">
+            <h2 class="section-title section-title--live">
+              即将开始
+            </h2>
+            <div class="shows-list">
+              <el-tooltip
+                v-for="show in todayShows"
+                :key="show.liveId"
+                :content="showLockedHint(show)"
+                :disabled="isShowLive(show)"
+                placement="top"
+                :show-after="300"
+              >
+                <div
+                  class="show-item lift-card"
+                  :class="isShowLive(show) ? 'clickable' : 'is-disabled'"
+                  @click="onShowClick(show)"
+                >
+                  <ShowCard :show="show" :hint="showLockedHint(show)" />
+                </div>
+              </el-tooltip>
+            </div>
+          </template>
+
+          <template v-if="recentShows.length">
+            <h2 class="section-title">
+              最近公演
+            </h2>
+            <div class="shows-list">
+              <el-tooltip
+                v-for="show in recentShows"
+                :key="show.liveId"
+                :content="showLockedHint(show)"
+                :disabled="isShowLive(show)"
+                placement="top"
+                :show-after="300"
+              >
+                <div
+                  class="show-item lift-card"
+                  :class="isShowLive(show) ? 'clickable' : 'is-disabled'"
+                  @click="onShowClick(show)"
+                >
+                  <ShowCard :show="show" :hint="showLockedHint(show)" />
+                </div>
+              </el-tooltip>
+            </div>
+          </template>
+
+          <template v-if="historyList.length">
+            <h2 class="section-title section-title--muted">
+              历史公演
+            </h2>
+            <div class="shows-list">
+              <div
+                v-for="show in historyList"
+                :key="show.liveId"
+                class="show-item lift-card clickable"
+                @click="openShowPlayback(show)"
+              >
+                <ShowCard :show="show" />
+              </div>
+            </div>
+          </template>
+
+          <el-empty
+            v-if="!showList.length && !historyList.length && !initialLoading && !loading && !historyLoading"
+            class="page-empty"
+            :image-size="120"
+            description="暂无演出信息，换个团体看看吧"
+          />
+        </template>
       </div>
-      <div v-if="noMore && historyNoMore" class="list-end">
+      <div v-if="activeTab !== 'bilibili' && noMore && historyNoMore" class="list-end">
         没有更多公演了
       </div>
     </el-scrollbar>
     <!-- 右上角浮动操作条：磨砂玻璃 dock 衬托刷新按钮，空数据时也可用 -->
     <FloatingRefreshDock
-      :loading="loading || historyLoading"
+      :loading="loading || historyLoading || bilibiliLoading"
       @refresh="refresh"
     />
   </div>
@@ -286,4 +460,15 @@ const showSkeleton = computed(() =>
 }
 
 /* 卡片皮肤与 .clickable / .is-disabled 的差别见全局 .lift-card */
+
+.bilibili-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 48px 16px;
+  color: var(--el-text-color-secondary);
+  font-size: 14px;
+  text-align: center;
+}
 </style>

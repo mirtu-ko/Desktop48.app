@@ -164,6 +164,11 @@ jobs:
   release:
     needs: [plan, create-release] # 等待 release 创建完成，后续 job 只上传产物
     runs-on: ${{ matrix.os }}
+    env:
+      # 构建期 Umami 埋点配置：通过 Variables（推荐，明文便于排查）或 Secrets 注入。
+      # 两个变量同时留空时 renderer 构建会自动关闭埋点；只配一个时构建报错。
+      VITE_UMAMI_SCRIPT_URL: ${{ vars.UMAMI_SCRIPT_URL || secrets.UMAMI_SCRIPT_URL }}
+      VITE_UMAMI_WEBSITE_ID: ${{ vars.UMAMI_WEBSITE_ID || secrets.UMAMI_WEBSITE_ID }}
 
     strategy:
       # 一个平台失败不该取消其它平台：补发场景下重跑整个矩阵代价很高

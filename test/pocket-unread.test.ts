@@ -43,6 +43,7 @@ vi.mock('../src/main/pocket48/pocket-auth', () => ({
   getRoomLastMessages: vi.fn(),
   getRoomMessages: vi.fn(),
   getServerChannels: vi.fn(),
+  getStarServerMap: vi.fn(async () => ({})),
 }))
 
 vi.mock('../src/main/database', () => ({
@@ -64,6 +65,7 @@ interface AuthMock {
   getRoomLastMessages: ReturnType<typeof vi.fn>
   getRoomMessages: ReturnType<typeof vi.fn>
   getServerChannels: ReturnType<typeof vi.fn>
+  getStarServerMap: ReturnType<typeof vi.fn>
 }
 
 /**
@@ -86,6 +88,7 @@ async function freshModule() {
   const mod = await import('../src/main/pocket48/pocket-unread')
   const auth = (await import('../src/main/pocket48/pocket-auth')) as unknown as AuthMock
   auth.getAuthState.mockReturnValue({ accountId: 'acc-test', loggedIn: true })
+  auth.getStarServerMap.mockResolvedValue({})
   return { mod, auth }
 }
 
@@ -1419,6 +1422,225 @@ describe('pocket-unread / 批量频道解析（getRoomChannelsBatch）', () => {
     const { mod, auth } = await freshModule()
     auth.getRoomChannel.mockRejectedValue(new Error('登录已过期，请重新登录口袋48账号'))
     await expect(mod.getRoomChannelsBatch([1])).rejects.toThrow('登录已过期')
+  })
+
+  it('star-server 映射过滤无 server 的关注成员并写短 TTL 空占位，只对命中成员 jump', async () => {
+    const { mod, auth } = await freshModule()
+    auth.getStarServerMap.mockResolvedValue({ 1: 's1' })
+    auth.getRoomChannel.mockResolvedValue({ serverId: 's1', channelId: 'c1' })
+
+    await expect(mod.getRoomChannelsBatch([1, 2])).resolves.toEqual([
+      { userId: 1, channel: { serverId: 's1', channelId: 'c1' } },
+      { userId: 2, channel: { serverId: '', channelId: '' } },
+    ])
+    expect(auth.getRoomChannel).toHaveBeenCalledTimes(1)
+    expect(auth.getRoomChannel).toHaveBeenCalledWith(1)
+    expect(auth.getStarServerMap).toHaveBeenCalledTimes(1)
+
+    const persisted = JSON.parse(fs.readFileSync(unreadFile(), 'utf8')) as {
+      channels: Record<string, { negativeSource?: string }>
+    }
+    expect(persisted.channels['2']?.negativeSource).toBe('star-map')
+
+    await mod.getRoomChannelsBatch([1, 2])
+    expect(auth.getRoomChannel).toHaveBeenCalledTimes(1)
+    expect(auth.getStarServerMap).toHaveBeenCalledTimes(1)
+  })
+
+  it('star-map 空占位按短 TTL 重试：映射更新后能解析到新开的房间', async () => {
+    writeUnread({
+      channels: {
+        2: { serverId: '', channelId: '', resolvedAt: Date.now() - 6 * 60 * 1000, negativeSource: 'star-map' },
+      },
+    })
+    const { mod, auth } = await freshModule()
+    auth.getStarServerMap.mockResolvedValue({ 2: 's2' })
+    auth.getRoomChannel.mockResolvedValue({ serverId: 's2', channelId: 'c2' })
+
+    await expect(mod.getRoomChannelsBatch([2])).resolves.toEqual([
+      { userId: 2, channel: { serverId: 's2', channelId: 'c2' } },
+    ])
+    expect(auth.getRoomChannel).toHaveBeenCalledWith(2)
+  })
+
+  it('映射过滤后候选全部失败且名单内无有效频道时仍上抛', async () => {
+    const { mod, auth } = await freshModule()
+    auth.getStarServerMap.mockResolvedValue({ 1: 's1' })
+    auth.getRoomChannel.mockRejectedValue(new Error('jump 失败'))
+
+    await expect(mod.getRoomChannelsBatch([1, 2])).rejects.toThrow('jump 失败')
+    expect(auth.getRoomChannel).toHaveBeenCalledTimes(1)
+  })
+
+  it('star-server 映射为空或失败时回退逐个 jump', async () => {
+    const { mod, auth } = await freshModule()
+    auth.getStarServerMap.mockImplementation(async () => {
+      throw new Error('映射接口异常')
+    })
+    auth.getRoomChannel.mockImplementation(async (userId: number) => ({ serverId: 's1', channelId: `c${userId}` }))
+
+    await expect(mod.getRoomChannelsBatch([1, 2])).resolves.toEqual([
+      { userId: 1, channel: { serverId: 's1', channelId: 'c1' } },
+      { userId: 2, channel: { serverId: 's1', channelId: 'c2' } },
+    ])
+    expect(auth.getRoomChannel).toHaveBeenCalledTimes(2)
+  })
+
+  it('star-server 映射登录过期原样上抛', async () => {
+    const { mod, auth } = await freshModule()
+    auth.getStarServerMap.mockImplementation(async () => {
+      throw new Error('登录已过期，请重新登录口袋48账号')
+    })
+    await expect(mod.getRoomChannelsBatch([1])).rejects.toThrow('登录已过期')
+    expect(auth.getRoomChannel).not.toHaveBeenCalled()
+  })
+})
+
+describe('pocket-unread / 小房间候选过滤', () => {
+  it('系统频道与已知非聊天频道跳过 room/info 探测，元数据缺失时保持探测', async () => {
+    writeUnread({
+      channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() } },
+    })
+    const { mod, auth } = await freshModule()
+    auth.getToken.mockReturnValue('tok')
+    auth.getServerChannels.mockResolvedValue([
+      { channelId: 'c1', channelName: '大房间' },
+      { channelId: 'sys', channelName: '公告', type: 0 },
+      { channelId: 'h5', channelName: '活动', type: 1, channelCustom: { channelFunctionType: 'H5_INFO' } },
+      { channelId: 'ans', channelName: '问答', type: 1, channelCustom: { channelFunctionType: 'ANSWER_INFO' } },
+      { channelId: 'cX', channelName: '小房间', type: 1, channelCustom: { channelFunctionType: 'CHAT_CHANNEL' } },
+    ])
+    auth.getRoomChannelOwner.mockRejectedValue(gateError('{"questionId":"596","question":"暗号"}'))
+
+    await expect(mod.refreshSmallChannel(1, true)).resolves.toEqual({ serverId: 's1', channelId: 'cX' })
+    expect(auth.getRoomChannelOwner).toHaveBeenCalledTimes(1)
+    expect(auth.getRoomChannelOwner).toHaveBeenCalledWith('cX')
+  })
+
+  it('频道元数据缺失时仍按原逻辑探测 room/info', async () => {
+    writeUnread({
+      channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() } },
+    })
+    const { mod, auth } = await freshModule()
+    auth.getToken.mockReturnValue('tok')
+    auth.getServerChannels.mockResolvedValue([
+      { channelId: 'c1', channelName: '大房间' },
+      { channelId: 'cX', channelName: '小房间' },
+    ])
+    auth.getRoomChannelOwner.mockRejectedValue(gateError('{"questionId":"596","question":"暗号"}'))
+
+    await expect(mod.refreshSmallChannel(1, true)).resolves.toEqual({ serverId: 's1', channelId: 'cX' })
+    expect(auth.getRoomChannelOwner).toHaveBeenCalledWith('cX')
+  })
+
+  it('未知 channelFunctionType 不当作非聊天频道，仍探测 room/info', async () => {
+    writeUnread({
+      channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() } },
+    })
+    const { mod, auth } = await freshModule()
+    auth.getToken.mockReturnValue('tok')
+    auth.getServerChannels.mockResolvedValue([
+      { channelId: 'c1', channelName: '大房间' },
+      { channelId: 'cUnknown', channelName: '新类型频道', type: 1, channelCustom: { channelFunctionType: 'SOME_NEW_TYPE' } },
+    ])
+    auth.getRoomChannelOwner.mockRejectedValue(gateError('{"questionId":"596","question":"暗号"}'))
+
+    await expect(mod.refreshSmallChannel(1, true)).resolves.toEqual({ serverId: 's1', channelId: 'cUnknown' })
+    expect(auth.getRoomChannelOwner).toHaveBeenCalledWith('cUnknown')
+  })
+
+  it('多关注成员共用 server 且频道带 ownerId 时，各自发现自己的小房间', async () => {
+    writeUnread({
+      channels: {
+        1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() },
+        2: { serverId: 's1', channelId: 'c2', resolvedAt: Date.now() },
+      },
+    })
+    const { mod, auth } = await freshModule()
+    auth.getToken.mockReturnValue('tok')
+    auth.getServerChannels.mockResolvedValue([
+      { channelId: 'c1', channelName: '大房间1' },
+      { channelId: 'c2', channelName: '大房间2' },
+      { channelId: 'cX', channelName: '小房间1', ownerId: 1 },
+      { channelId: 'cY', channelName: '小房间2', ownerId: 2 },
+      { channelId: 'cOther', channelName: '未关注', ownerId: 3 },
+    ])
+    auth.getRoomChannelOwner.mockImplementation(async (channelId: string) => {
+      if (channelId === 'cX' || channelId === 'cY')
+        throw gateError('{"questionId":"9","question":"暗号"}')
+      return { channelId, serverId: 's1', ownerId: 3 }
+    })
+
+    await expect(mod.refreshSmallChannel(1, true)).resolves.toEqual({ serverId: 's1', channelId: 'cX' })
+    expect(auth.getRoomChannelOwner).toHaveBeenCalledTimes(1)
+    expect(auth.getRoomChannelOwner).toHaveBeenCalledWith('cX')
+
+    await expect(mod.refreshSmallChannel(2, true)).resolves.toEqual({ serverId: 's1', channelId: 'cY' })
+    expect(auth.getRoomChannelOwner).toHaveBeenCalledTimes(2)
+    expect(auth.getRoomChannelOwner).toHaveBeenLastCalledWith('cY')
+  })
+
+  it('多关注成员共用 server 且频道缺 ownerId 时不猜测归属、不探测', async () => {
+    writeUnread({
+      channels: {
+        1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() },
+        2: { serverId: 's1', channelId: 'c2', resolvedAt: Date.now() },
+      },
+    })
+    const { mod, auth } = await freshModule()
+    auth.getToken.mockReturnValue('tok')
+    auth.getServerChannels.mockResolvedValue([
+      { channelId: 'c1', channelName: '大房间1' },
+      { channelId: 'c2', channelName: '大房间2' },
+      { channelId: 'cX', channelName: '小房间' },
+    ])
+    auth.getRoomChannelOwner.mockRejectedValue(gateError('{"questionId":"9","question":"暗号"}'))
+
+    await expect(mod.refreshSmallChannel(1, true)).resolves.toBeNull()
+    expect(auth.getRoomChannelOwner).not.toHaveBeenCalled()
+  })
+})
+
+describe('pocket-unread / 未归属频道自愈元数据过滤', () => {
+  it('未归属频道的 server 元数据标明非聊天频道时，跳过 room/info 反查并记负缓存', async () => {
+    writeUnread({
+      channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() } },
+    })
+    const { mod, auth } = await freshModule()
+    auth.getToken.mockReturnValue('tok')
+    auth.getFollowedIds.mockResolvedValue([1])
+    auth.getRoomLastMessages.mockResolvedValue(lastOf('k1', 'sys', 's1'))
+    auth.getServerChannels.mockResolvedValue([
+      { channelId: 'c1', channelName: '大房间' },
+      { channelId: 'sys', channelName: '公告', type: 0 },
+    ])
+    auth.getRoomChannelOwner.mockResolvedValue({ channelId: 'sys', serverId: 's1', ownerId: 1 })
+
+    await runTick(auth, mod)
+    await settle()
+    expect(auth.getRoomChannelOwner).not.toHaveBeenCalled()
+    const serverChannelsCalls = auth.getServerChannels.mock.calls.length
+
+    // 第二轮：负缓存生效，不再为 sys 拉元数据 / 反查
+    await runTick(auth, mod)
+    await settle()
+    expect(auth.getRoomChannelOwner).not.toHaveBeenCalled()
+    expect(auth.getServerChannels).toHaveBeenCalledTimes(serverChannelsCalls)
+  })
+
+  it('未归属频道的元数据拉取失败时回退逐个 room/info 反查', async () => {
+    writeUnread({
+      channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() } },
+    })
+    const { mod, auth } = await freshModule()
+    auth.getToken.mockReturnValue('tok')
+    auth.getFollowedIds.mockResolvedValue([1])
+    auth.getRoomLastMessages.mockResolvedValue(lastOf('k1', 'cUnknown', 's1'))
+    auth.getServerChannels.mockRejectedValue(new Error('服务端频道列表失败'))
+    auth.getRoomChannelOwner.mockResolvedValue({ channelId: 'cUnknown', serverId: 's1', ownerId: 1 })
+
+    await runTick(auth, mod)
+    await vi.waitFor(() => expect(auth.getRoomChannelOwner).toHaveBeenCalledWith('cUnknown'))
   })
 })
 

@@ -1,4 +1,4 @@
-import type { FloatPlayerKind, FloatPlayerPayload, PocketRoomBatch, PocketRoomPermission, PocketRoomQChatMessage } from '@preload/ipc-contract'
+import type { FloatPlayerKind, FloatPlayerPayload, PocketRoomBatch, PocketRoomPermission, PocketRoomQChatMessage, PocketServerDetail } from '@preload/ipc-contract'
 import type { PocketRoomMessageView } from '../src/renderer/src/utils/pocket-room-message'
 import type { RoomSnapshotRow } from '../src/renderer/src/utils/room-list-snapshot'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -6,6 +6,7 @@ import { effectScope, nextTick } from 'vue'
 import { pocketAccountKey } from '../src/common/pocket-accounts'
 import { normalizePocketRoomMessage } from '../src/renderer/src/utils/pocket-room-message'
 import { parseRoomListSnapshot, ROOM_LIST_SNAPSHOT_KEY, serializeRoomListSnapshot } from '../src/renderer/src/utils/room-list-snapshot'
+import { ROOM_SERVER_ICON_CACHE_KEY } from '../src/renderer/src/utils/room-server-icon-cache'
 
 /**
  * use-pocket-rooms 编排层：关注名单合并、房间遍历（过滤无房间）、左列预览、消息拉取 / 轮询 /
@@ -190,7 +191,15 @@ interface SetupOptions {
   /** serverId → 最新一条消息（lastMsgList 条目） */
   lastMessages?: Array<{ channelId: string, serverId?: string, starName?: string, msgContent: string, msgTime?: number }>
   /** serverId → 该 server 下的频道（seine 频道详情，页签显示频道名） */
-  serverChannels?: Record<string, Array<{ channelId: string, channelName: string }>>
+  serverChannels?: Record<string, Array<{ channelId: string, channelName: string, icon?: string, channelCustom?: { channelIcon?: string } }>>
+  /** serverId → server 资料（chatServerInfo：名称 / 图标 / 背景等） */
+  serverDetails?: Record<string, Partial<Omit<PocketServerDetail, 'channels'>>>
+  /** true = server/detail 请求失败 */
+  serverDetailFail?: boolean
+  /** serverId → 房间服务器图标（team/server/list 的 serverIcon） */
+  serverIcons?: Record<string, string>
+  /** true = 拉取服务器图标失败 */
+  serverIconsFail?: boolean
   /** userId → 已发现的小房间频道；未设置 = 未发现（页签只有大房间） */
   smallChannels?: Record<number, { serverId: string, channelId: string }>
   /** userId → 重新发现时返回的频道（房主换上新频道）；未设置 = 与 smallChannels 相同 */
@@ -219,6 +228,8 @@ async function setup(options: SetupOptions = {}) {
     messageFetched: [] as Array<{ channelId: string, nextTime: number, scope: 'member' | 'all' }>,
     essenceFetched: [] as Array<{ channelId: string, nextTime: number }>,
     serverChannelsFetched: [] as string[],
+    serverDetailFetched: [] as Array<{ serverId: string, force: boolean }>,
+    serverIconsFetched: [] as string[][],
     answerChecks: [] as Array<{ channelId: string, answer: string }>,
     /** 小房间失效通知（渲染层打开失败 → 主进程作废归属） */
     smallChannelInvalidated: [] as number[],
@@ -307,6 +318,25 @@ async function setup(options: SetupOptions = {}) {
       pocketGetServerChannels: vi.fn(async (serverId: string) => {
         calls.serverChannelsFetched.push(serverId)
         return options.serverChannels?.[serverId] ?? []
+      }),
+      pocketGetServerDetail: vi.fn(async (serverId: string, force = false) => {
+        calls.serverChannelsFetched.push(serverId)
+        calls.serverDetailFetched.push({ serverId, force })
+        if (options.serverDetailFail)
+          throw new Error('频道资料拉取失败')
+        return {
+          serverId,
+          ...(options.serverDetails?.[serverId] ?? {}),
+          channels: options.serverChannels?.[serverId] ?? [],
+        }
+      }),
+      pocketGetRoomServerIcons: vi.fn(async (serverIds: string[]) => {
+        calls.serverIconsFetched.push(serverIds)
+        if (options.serverIconsFail)
+          throw new Error('获取服务端列表失败')
+        return serverIds
+          .map(serverId => ({ serverId, avatar: options.serverIcons?.[serverId] ?? '' }))
+          .filter(item => !!item.avatar)
       }),
       // 失效通知：主进程作废该成员的归属，下一轮检测重新枚举该 server
       pocketInvalidateSmallChannel: vi.fn(async (userId: number) => {
@@ -916,6 +946,166 @@ describe('use-pocket-rooms / 左列排序', () => {
     await nextTick()
 
     expect(api.rooms.value.map(room => room.userId)).toEqual([10001, 10002, 10003])
+  })
+})
+
+describe('use-pocket-rooms / 房间服务器图标', () => {
+  const SERVER_ICON = '/mediasource/server/icon.jpg'
+  const SERVER_ICON_URL = 'https://source.48.cn/mediasource/server/icon.jpg'
+
+  it('成员头像先兜底，serverIcon 返回后替换并写入快照', async () => {
+    const { api, calls } = await setup({
+      pocketIds: [10001],
+      directory: { 10001: { realName: '甲', avatar: 'https://source.48.cn/official.jpg', teamName: '', teamColor: '' } },
+      serverIcons: { 'srv-10001': SERVER_ICON },
+    })
+    await api.load()
+    for (let i = 0; i < 10; i++)
+      await Promise.resolve()
+
+    expect(calls.serverIconsFetched).toEqual([['srv-10001']])
+    expect(api.rooms.value[0]?.avatar).toBe(SERVER_ICON_URL)
+    const snapshot = storage.get(ROOM_LIST_SNAPSHOT_KEY)
+    expect(JSON.parse(snapshot!).rooms[0].avatar).toBe(SERVER_ICON_URL)
+  })
+
+  it('服务器图标拉取失败时保留成员头像兜底', async () => {
+    const { api } = await setup({
+      pocketIds: [10001],
+      directory: { 10001: { realName: '甲', avatar: 'https://source.48.cn/official.jpg', teamName: '', teamColor: '' } },
+      serverIconsFail: true,
+    })
+    await api.load()
+    for (let i = 0; i < 10; i++)
+      await Promise.resolve()
+
+    expect(api.rooms.value[0]?.avatar).toBe('https://source.48.cn/official.jpg')
+  })
+
+  it('官方号没有服务器图标时保留 officialInfo 头像', async () => {
+    const { api } = await setup({
+      pocketIds: [63],
+      officials: { 63: { name: '袋王', avatar: 'https://source.48.cn/daiwang.jpg' } },
+    })
+    await api.load()
+    for (let i = 0; i < 10; i++)
+      await Promise.resolve()
+
+    expect(api.rooms.value[0]?.avatar).toBe('https://source.48.cn/daiwang.jpg')
+  })
+
+  it('命中未过期的持久化图标缓存时不请求主进程，且立即用缓存头像覆盖成员头像', async () => {
+    storage.set(ROOM_SERVER_ICON_CACHE_KEY, JSON.stringify({
+      icons: { 'srv-10001': { avatar: SERVER_ICON, at: Date.now() } },
+    }))
+    const { api, calls } = await setup({
+      pocketIds: [10001],
+      directory: { 10001: { realName: '甲', avatar: 'https://source.48.cn/official.jpg', teamName: '', teamColor: '' } },
+      serverIcons: { 'srv-10001': SERVER_ICON },
+    })
+    await api.load()
+    for (let i = 0; i < 10; i++)
+      await Promise.resolve()
+
+    expect(calls.serverIconsFetched).toEqual([])
+    expect(api.rooms.value[0]?.avatar).toBe(SERVER_ICON_URL)
+  })
+
+  it('缓存过期时先显示旧图标并后台刷新，新图标写回缓存与快照', async () => {
+    const oldIcon = '/mediasource/server/old.jpg'
+    const newIcon = '/mediasource/server/new.jpg'
+    storage.set(ROOM_SERVER_ICON_CACHE_KEY, JSON.stringify({
+      icons: { 'srv-10001': { avatar: oldIcon, at: Date.now() - 7 * 60 * 60 * 1000 } },
+    }))
+    const { api, calls } = await setup({
+      pocketIds: [10001],
+      directory: { 10001: { realName: '甲', avatar: 'https://source.48.cn/official.jpg', teamName: '', teamColor: '' } },
+      serverIcons: { 'srv-10001': newIcon },
+    })
+    await api.load()
+    for (let i = 0; i < 10; i++)
+      await Promise.resolve()
+
+    expect(calls.serverIconsFetched).toEqual([['srv-10001']])
+    expect(api.rooms.value[0]?.avatar).toBe('https://source.48.cn/mediasource/server/new.jpg')
+    const cache = JSON.parse(storage.get(ROOM_SERVER_ICON_CACHE_KEY)!)
+    expect(cache.icons['srv-10001'].avatar).toBe(newIcon)
+    const snapshot = storage.get(ROOM_LIST_SNAPSHOT_KEY)
+    expect(JSON.parse(snapshot!).rooms[0].avatar).toBe('https://source.48.cn/mediasource/server/new.jpg')
+  })
+
+  it('官方号无图标时写入短 TTL 负缓存，再次加载不重复请求', async () => {
+    const { api, calls } = await setup({
+      pocketIds: [63],
+      officials: { 63: { name: '袋王', avatar: 'https://source.48.cn/daiwang.jpg' } },
+    })
+    await api.load()
+    for (let i = 0; i < 10; i++)
+      await Promise.resolve()
+    const serverId = api.rooms.value[0]?.serverId ?? ''
+    expect(calls.serverIconsFetched).toEqual([[serverId]])
+    const cache = JSON.parse(storage.get(ROOM_SERVER_ICON_CACHE_KEY)!)
+    expect(cache.icons[serverId]).toMatchObject({ avatar: '' })
+
+    await api.load()
+    for (let i = 0; i < 10; i++)
+      await Promise.resolve()
+    expect(calls.serverIconsFetched).toEqual([[serverId]])
+    expect(api.rooms.value[0]?.avatar).toBe('https://source.48.cn/daiwang.jpg')
+  })
+
+  it('server/detail 带回的 serverIcon 会回填图标缓存与左列头像，后续加载不再请求图标 IPC', async () => {
+    const DETAIL_ICON = '/mediasource/server/detail.jpg'
+    const DETAIL_ICON_URL = 'https://source.48.cn/mediasource/server/detail.jpg'
+    const MEMBER_AVATAR = 'https://source.48.cn/official.jpg'
+    const { api, calls } = await setup({
+      pocketIds: [10001],
+      directory: { 10001: { realName: '甲', avatar: MEMBER_AVATAR, teamName: '', teamColor: '' } },
+      serverDetails: { 'srv-10001': { serverIcon: DETAIL_ICON } },
+    })
+    await api.load()
+    for (let i = 0; i < 10; i++)
+      await Promise.resolve()
+    expect(calls.serverIconsFetched).toEqual([['srv-10001']])
+    expect(api.rooms.value[0]?.avatar).toBe(MEMBER_AVATAR)
+
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.rooms.value[0]?.avatar).toBe(DETAIL_ICON_URL)
+    const cache = JSON.parse(storage.get(ROOM_SERVER_ICON_CACHE_KEY)!)
+    expect(cache.icons['srv-10001']?.avatar).toBe(DETAIL_ICON)
+    const snapshot = storage.get(ROOM_LIST_SNAPSHOT_KEY)
+    expect(JSON.parse(snapshot!).rooms[0].avatar).toBe(DETAIL_ICON_URL)
+
+    const iconRequests = calls.serverIconsFetched.length
+    await api.load()
+    for (let i = 0; i < 10; i++)
+      await Promise.resolve()
+    expect(calls.serverIconsFetched).toHaveLength(iconRequests)
+    expect(api.rooms.value[0]?.avatar).toBe(DETAIL_ICON_URL)
+  })
+
+  it('图标请求在途时 server/detail 回填的图标不会被空结果覆盖', async () => {
+    const DETAIL_ICON = '/mediasource/server/detail-race.jpg'
+    const DETAIL_ICON_URL = 'https://source.48.cn/mediasource/server/detail-race.jpg'
+    const { api } = await setup({
+      pocketIds: [10001],
+      serverDetails: { 'srv-10001': { serverIcon: DETAIL_ICON } },
+    })
+    let release!: (icons: Array<{ serverId: string, avatar: string }>) => void
+    vi.mocked(window.mainAPI.pocketGetRoomServerIcons).mockImplementationOnce(() => new Promise((resolve) => {
+      release = resolve
+    }))
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.rooms.value[0]?.avatar).toBe(DETAIL_ICON_URL)
+
+    release([])
+    await vi.advanceTimersByTimeAsync(0)
+    const cache = JSON.parse(storage.get(ROOM_SERVER_ICON_CACHE_KEY)!)
+    expect(cache.icons['srv-10001']?.avatar).toBe(DETAIL_ICON)
+    expect(api.rooms.value[0]?.avatar).toBe(DETAIL_ICON_URL)
   })
 })
 
@@ -2232,6 +2422,125 @@ describe('use-pocket-rooms / 刷新与卸载', () => {
 
     expect(api.roomChannelName.value).toBe('')
   })
+
+  it('频道资料：server 资料与大小房间图标一次取回，图标优先 channelCustom.channelIcon', async () => {
+    const { api, calls } = await setup({
+      pocketIds: [10001],
+      serverDetails: {
+        'srv-10001': {
+          serverName: 'Team SII',
+          serverIcon: '/server-icon.png',
+          serverBgWallImg: '/bg.jpg',
+          serverOwnerName: '袋王',
+          fansNum: '9867',
+          guardNum: '4',
+          visitorFollowDays: '61',
+          visitorCardMonthDays: '0',
+        },
+      },
+      serverChannels: {
+        'srv-10001': [
+          { channelId: 'ch-10001', channelName: '小晴的房间', icon: '/room-icon.png', channelCustom: { channelIcon: '/custom-room.png' } },
+          { channelId: 'ch-small', channelName: '悄悄话频道', icon: '/small-icon.png' },
+        ],
+      },
+      smallChannels: { 10001: { serverId: 'srv-10001', channelId: 'ch-small' } },
+    })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(calls.serverChannelsFetched).toEqual(['srv-10001'])
+    expect(api.selectedServerMeta.value).toMatchObject({
+      serverName: 'Team SII',
+      serverIcon: '/server-icon.png',
+      fansNum: '9867',
+      guardNum: '4',
+      visitorFollowDays: '61',
+      visitorCardMonthDays: '0',
+    })
+    expect(api.roomChannelIcon.value).toBe('/custom-room.png')
+    expect(api.smallChannelIcon.value).toBe('/small-icon.png')
+    expect(api.channelMetaLoading.value).toBe(false)
+  })
+
+  it('频道资料：接口失败静默降级，不保留 loading 也不影响房间选择', async () => {
+    const { api } = await setup({ pocketIds: [10001], serverDetailFail: true })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(api.selectedServerMeta.value).toBeNull()
+    expect(api.roomChannelIcon.value).toBe('')
+    expect(api.channelMetaLoading.value).toBe(false)
+    expect(api.selectedUserId.value).toBe(10001)
+  })
+
+  it('频道资料：同一 server 重复进入时复用 composable 缓存，不再重复请求', async () => {
+    const { api, calls } = await setup({ pocketIds: [10001] })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    await api.selectRoom(null)
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+
+    const srv10001Requests = calls.serverChannelsFetched.filter(id => id === 'srv-10001')
+    expect(srv10001Requests).toHaveLength(1)
+  })
+
+  it('频道资料：手动刷新房间列表时强制重取当前 server 资料，频道名随之更新', async () => {
+    const serverChannels = {
+      'srv-10001': [{ channelId: 'ch-10001', channelName: '旧频道名' }],
+    }
+    const { api, calls } = await setup({ pocketIds: [10001], serverChannels })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.roomChannelName.value).toBe('旧频道名')
+    expect(calls.serverDetailFetched).toEqual([{ serverId: 'srv-10001', force: false }])
+
+    serverChannels['srv-10001'] = [{ channelId: 'ch-10001', channelName: '新频道名' }]
+    await api.load(true)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(calls.serverDetailFetched).toEqual([
+      { serverId: 'srv-10001', force: false },
+      { serverId: 'srv-10001', force: true },
+    ])
+    expect(api.roomChannelName.value).toBe('新频道名')
+  })
+
+  it('频道资料：小房间失效后作废缓存并重取，新频道名能立刻显示', async () => {
+    const serverChannels = {
+      'srv-10001': [
+        { channelId: 'ch-10001', channelName: '大房间' },
+        { channelId: 'ch-10001-small', channelName: '旧小房间' },
+      ],
+    }
+    const { api, calls } = await setup({
+      pocketIds: [10001],
+      smallChannels: { 10001: { serverId: 'srv-10001', channelId: 'ch-10001-small' } },
+      refreshSmallChannels: { 10001: { serverId: 'srv-10001', channelId: 'ch-10001-small-new' } },
+      serverChannels,
+    })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.smallChannelName.value).toBe('旧小房间')
+
+    serverChannels['srv-10001'] = [
+      { channelId: 'ch-10001', channelName: '大房间' },
+      { channelId: 'ch-10001-small-new', channelName: '新小房间' },
+    ]
+    roomMock.channelMissing.add('ch-10001-small')
+    await api.setViewMode('small')
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(api.smallChannel.value?.channelId).toBe('ch-10001-small-new')
+    expect(api.smallChannelName.value).toBe('新小房间')
+    expect(calls.serverDetailFetched.filter(item => item.serverId === 'srv-10001')).toHaveLength(2)
+  })
 })
 
 describe('use-pocket-rooms / 房间发言（QChat 发送与删除）', () => {
@@ -3492,5 +3801,28 @@ describe('use-pocket-rooms / 同房重选的小房间校正门槛', () => {
 
     expect(calls.smallChannelRefreshed.at(-1)).toEqual({ userId: 10001, force: true })
     expect(api.smallChannel.value?.channelId).toBe('ch-10001-small-new')
+  })
+
+  it('同房重选强制校正成功后，server 频道资料缓存也作废重取', async () => {
+    const serverChannels = {
+      'srv-10001': [{ channelId: 'ch-10001-small', channelName: '旧小房间名' }],
+    }
+    const { api, calls } = await setup({
+      pocketIds: [10001],
+      smallChannels: { 10001: { serverId: 'srv-10001', channelId: 'ch-10001-small' } },
+      serverChannels,
+    })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.smallChannelName.value).toBe('旧小房间名')
+
+    serverChannels['srv-10001'] = [{ channelId: 'ch-10001-small', channelName: '新小房间名' }]
+    vi.advanceTimersByTime(60_001)
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(api.smallChannelName.value).toBe('新小房间名')
+    expect(calls.serverDetailFetched.filter(item => item.serverId === 'srv-10001')).toHaveLength(2)
   })
 })

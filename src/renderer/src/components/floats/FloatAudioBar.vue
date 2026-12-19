@@ -589,6 +589,8 @@ onUnmounted(() => {
 </template>
 
 <style scoped lang="scss">
+@use '../../assets/css/fluid' as *;
+
 /* 左下角浮动播放条：磨砂玻璃质感，z-index 99 仍压在 AppDock（100）之下 */
 .float-audio {
   position: fixed;
@@ -1251,8 +1253,8 @@ onUnmounted(() => {
 }
 
 .bar-volume-slider {
-  --vol-track: 5px;
-  --vol-thumb: 14px;
+  --vol-track: #{fluid(5px, 6px)};
+  --vol-thumb: #{fluid(12px, 14px)};
   width: 100%;
   height: 100%;
   margin: 0;
@@ -1277,19 +1279,21 @@ onUnmounted(() => {
 
   &::-webkit-slider-thumb {
     -webkit-appearance: none;
+    box-sizing: border-box;
     width: var(--vol-thumb);
     height: var(--vol-thumb);
     margin-left: calc((var(--vol-track) - var(--vol-thumb)) / 2);
     border-radius: 50%;
-    border: 2px solid #fff;
-    background: var(--brand-primary);
-    box-shadow: 0 1px 4px rgba(var(--brand-rgb), 0.5);
-    transition: transform 0.15s ease;
+    /* 白心 + 品牌色描边：与 MiniControls 滑块同一套视觉语言 */
+    background: #fff;
+    border: #{fluid(2px, 2.5px)} solid var(--brand-secondary);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--brand-secondary) 45%, transparent);
+    transition: transform 0.14s ease;
   }
 
   &:hover::-webkit-slider-thumb,
   &:active::-webkit-slider-thumb {
-    transform: scale(1.12);
+    transform: scale(1.15);
   }
 }
 

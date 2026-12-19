@@ -4,7 +4,6 @@ import type { MemberDetail } from '@renderer/utils/member-merge'
 import { isTraineeTeam } from '@common/member-team-promotion'
 import { Promotion, Star, StarFilled } from '@element-plus/icons-vue'
 import RoomPromotionDialog from '@renderer/components/rooms/RoomPromotionDialog.vue'
-import TeamBadge from '@renderer/components/rooms/TeamBadge.vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { useFloatPlayersStore } from '@renderer/stores/float-players'
 import { useMemberDirectoryStore } from '@renderer/stores/member-directory'
@@ -54,20 +53,29 @@ const pocketTitle = computed(() => {
 
 const { findMemberByUserId } = useMemberDirectoryStore()
 
+/** 官方账号不是成员：不查成员名录，卡片标题改为「官方账号」 */
+const isOfficial = computed(() => props.official === true)
+
 /** 名录反查结果：查不到（成员库未同步）时卡片降级只用房间自带字段 */
 const member = ref<MemberDetail | null>(null)
 
+/** 反查序号：快速切房间时只接受最后一次查询的结果，避免旧响应写回新房间 */
+let memberLookupSeq = 0
+
 watch(
-  () => props.userId,
-  async (userId) => {
+  [() => props.userId, isOfficial],
+  async ([userId, official]) => {
+    const seq = ++memberLookupSeq
     member.value = null
-    if (!Number.isFinite(Number(userId)))
+    if (official || !Number.isFinite(Number(userId)))
       return
     try {
-      member.value = await findMemberByUserId(userId)
+      const found = await findMemberByUserId(userId)
+      if (seq === memberLookupSeq)
+        member.value = found
     }
     catch {
-      member.value = null
+      // 成员库未同步：保持 null，卡片降级为只用房间自带字段
     }
   },
   { immediate: true },
@@ -75,9 +83,7 @@ watch(
 
 const cardAvatar = computed(() => member.value?.avatar || props.avatar)
 
-/** 展示队伍用房间页同一份服务端原值派生，不用名录口径另起一套 */
-const { promotionOf, displayTeamOf, clearPromotion } = useMemberTeamPromotionStore()
-const shownTeam = computed(() => displayTeamOf(props.userId, props.teamName, props.teamColor))
+const { promotionOf, clearPromotion } = useMemberTeamPromotionStore()
 const promotion = computed(() => promotionOf(props.userId))
 const isTrainee = computed(() => isTraineeTeam(props.teamName))
 
@@ -128,15 +134,6 @@ async function clearFulfilledPromotion() {
   }
 }
 
-/** 生日行：有生日就带星座，无生日整行隐藏 */
-const birthdayLine = computed(() => {
-  if (!member.value?.birthday)
-    return ''
-  return member.value.constellation
-    ? `${member.value.birthday}（${member.value.constellation}）`
-    : member.value.birthday
-})
-
 const liveCover = computed(() => Tools.sourceUrl(props.live?.coverPath || ''))
 const liveTime = computed(() => {
   const time = Number.parseInt(props.live?.ctime || '', 10)
@@ -146,9 +143,29 @@ const liveTime = computed(() => {
 /** 微博跳转：空 / 0 / '-' 等无效 uid 一律不展示 */
 const weiboLink = computed(() => resolveMemberWeibo(member.value))
 
-const hasProfileInfo = computed(() =>
-  Boolean(birthdayLine.value || member.value?.groupName || member.value?.joinTime),
-)
+/** 队伍色来自房间页同一份数据；官方频道无队伍归属，沿用品牌紫 */
+const profileColor = computed(() => {
+  if (props.official)
+    return 'var(--brand-primary)'
+  return Tools.toHex(props.teamColor) || 'var(--brand-primary)'
+})
+
+/** 成员信息块（缺字段自动隐藏）；身份信息由房间头部负责，这里不再复述 */
+const profileFacts = computed(() => {
+  const info = member.value
+  if (!info)
+    return []
+  const facts: { label: string, value: string }[] = []
+  if (info.birthday)
+    facts.push({ label: '生日', value: info.birthday })
+  if (info.constellation)
+    facts.push({ label: '星座', value: info.constellation })
+  if (info.groupName)
+    facts.push({ label: '团体', value: info.groupName })
+  if (info.joinTime)
+    facts.push({ label: '入团', value: info.joinTime })
+  return facts
+})
 
 function enterLive() {
   const live = props.live
@@ -169,90 +186,73 @@ function enterLive() {
 
 <template>
   <section class="profile-card">
-    <div class="profile-head">
-      <button
-        v-if="member"
-        type="button"
-        class="profile-identity"
-        title="查看完整资料"
-        @click="emit('openDetail')"
-      >
-        <span class="profile-avatar">
-          <img
-            v-if="cardAvatar"
-            class="media-fill"
-            :src="cardAvatar"
-            :alt="nickname"
-            referrerpolicy="no-referrer"
-          >
-          <span v-else class="profile-avatar-fallback">{{ nickname.slice(0, 1) }}</span>
-        </span>
-        <span class="profile-title">
-          <span class="profile-name ellipsis">{{ nickname }}</span>
-          <MediaIcon name="chevronRight" :size="12" class="profile-name-arrow" />
-        </span>
-      </button>
-      <div v-else class="profile-identity is-static">
-        <span class="profile-avatar">
-          <img
-            v-if="cardAvatar"
-            class="media-fill"
-            :src="cardAvatar"
-            :alt="nickname"
-            referrerpolicy="no-referrer"
-          >
-          <span v-else class="profile-avatar-fallback">{{ nickname.slice(0, 1) }}</span>
-        </span>
-        <div class="profile-title">
-          <h4 class="profile-name ellipsis">
-            {{ nickname }}
-          </h4>
-        </div>
-      </div>
-      <button
-        v-if="promotionState !== 'none' || isTrainee"
-        type="button"
-        class="promote-btn"
-        :class="{ 'is-revert': promotionState !== 'none', 'is-fulfilled': promotionState === 'fulfilled' }"
-        :title="promotionButtonLabel"
-        :aria-label="promotionButtonLabel"
-        @click="onPromotionButton"
-      >
-        <MediaIcon :name="promoteIcon" :size="13" />
-      </button>
-      <a
-        v-if="weiboLink"
-        class="weibo-icon-btn"
-        :href="weiboLink.url"
-        target="_blank"
-        rel="noopener"
-        :title="`访问微博：${weiboLink.label}`"
-        :aria-label="`访问微博：${weiboLink.label}`"
-      >
-        <MediaIcon name="weiboFilled" :size="13" />
-      </a>
-      <TeamBadge
-        v-if="shownTeam.teamName || official"
-        :team-name="shownTeam.teamName"
-        :team-color="shownTeam.teamColor"
-        :official="official"
-      />
-    </div>
+    <header class="profile-head">
+      <h4 class="profile-heading">
+        <button
+          v-if="member && !isOfficial"
+          type="button"
+          class="profile-heading-btn"
+          title="查看完整成员资料"
+          aria-label="查看完整成员资料"
+          @click="emit('openDetail')"
+        >
+          成员资料
+          <MediaIcon name="chevronRight" :size="12" />
+        </button>
+        <template v-else>
+          {{ isOfficial ? '官方账号' : '成员资料' }}
+        </template>
+      </h4>
 
-    <dl v-if="hasProfileInfo" class="profile-info">
-      <div v-if="birthdayLine" class="profile-info-row">
-        <dt>生日</dt>
-        <dd>{{ birthdayLine }}</dd>
+      <div
+        v-if="!isOfficial && (promotionState !== 'none' || isTrainee || weiboLink || (!guest && pocketFollowed))"
+        class="profile-actions"
+        role="group"
+        aria-label="成员快捷操作"
+      >
+        <button
+          v-if="promotionState !== 'none' || isTrainee"
+          type="button"
+          class="profile-icon-btn profile-icon-btn--promote"
+          :class="{ 'is-fulfilled': promotionState === 'fulfilled' }"
+          :title="promotionButtonLabel"
+          :aria-label="promotionButtonLabel"
+          @click="onPromotionButton"
+        >
+          <MediaIcon :name="promoteIcon" :size="14" />
+        </button>
+        <a
+          v-if="weiboLink"
+          class="profile-icon-btn profile-icon-btn--weibo"
+          :href="weiboLink.url"
+          target="_blank"
+          rel="noopener"
+          :title="`访问微博：${weiboLink.label}`"
+          :aria-label="`访问微博：${weiboLink.label}`"
+        >
+          <MediaIcon name="weiboFilled" :size="14" />
+        </a>
+        <button
+          v-if="!guest && !official && pocketFollowed"
+          type="button"
+          class="profile-icon-btn profile-icon-btn--fanpai"
+          :title="`向 ${nickname} 发翻牌提问`"
+          :aria-label="`向 ${nickname} 发翻牌提问`"
+          @click="emit('openFanpai')"
+        >
+          <el-icon :size="14">
+            <Promotion />
+          </el-icon>
+        </button>
       </div>
-      <div v-if="member?.groupName" class="profile-info-row">
-        <dt>团体</dt>
-        <dd>{{ member.groupName }}</dd>
+    </header>
+
+    <div v-if="profileFacts.length" class="profile-facts">
+      <div v-for="fact in profileFacts" :key="fact.label" class="profile-fact">
+        <span class="profile-fact-label">{{ fact.label }}</span>
+        <span class="profile-fact-value ellipsis" :title="fact.value">{{ fact.value }}</span>
       </div>
-      <div v-if="member?.joinTime" class="profile-info-row">
-        <dt>入团</dt>
-        <dd>{{ member.joinTime }}</dd>
-      </div>
-    </dl>
+    </div>
 
     <!-- 关注：一枚主开关（口袋账号）+ 一行随状态变化的本机说明。
          本机不是第二个开关——它只回答「房间为什么还在」，并在需要时给出「移出本机」 -->
@@ -263,7 +263,7 @@ function enterLive() {
             <el-icon :size="12" class="follow-label-ico is-on">
               <StarFilled />
             </el-icon>
-            本机关注
+            本地关注
           </span>
           <el-button
             size="small"
@@ -275,11 +275,11 @@ function enterLive() {
             aria-label="移出本机"
             @click="emit('toggleLocalFollow')"
           >
-            移出本机
+            移出关注
           </el-button>
         </div>
         <p class="follow-note">
-          <span class="follow-state">本机已收藏</span>
+          <span class="follow-state">本地已关注</span>
           <span class="follow-dot">·</span>
           游客模式不读取口袋账号关注
         </p>
@@ -293,11 +293,13 @@ function enterLive() {
             </el-icon>
             口袋关注
           </span>
+          <!-- 主开关直接复用全局按钮语义：关注走 primary 渐变，取关走 danger plain -->
           <el-button
             size="small"
             round
             class="follow-btn"
-            :class="pocketFollowed ? 'is-remove' : 'is-add'"
+            :type="pocketFollowed ? 'danger' : 'primary'"
+            :plain="pocketFollowed"
             :loading="pocketFollowBusy"
             :disabled="pocketDisabled"
             :title="pocketTitle"
@@ -313,34 +315,21 @@ function enterLive() {
             关注状态未同步，稍后刷新再试
           </template>
           <template v-else>
-            <span class="follow-state">{{ localFollowed ? (pocketFollowed ? '本机已收藏' : '仅在本机关注') : '本机未收藏' }}</span>
+            <span class="follow-state">{{ localFollowed ? (pocketFollowed ? '本地已关注' : '仅在本地关注') : '本地未关注' }}</span>
             <span class="follow-dot">·</span>
             <button
               type="button"
               class="follow-text-btn"
+              :class="{ 'is-remove': localFollowed }"
               :disabled="followBusy"
               @click="emit('toggleLocalFollow')"
             >
-              {{ localFollowed ? '移出本机' : '加入本机收藏' }}
+              {{ localFollowed ? '移出关注' : '加入关注' }}
             </button>
           </template>
         </p>
       </template>
     </div>
-
-    <!-- 发翻牌入口：官方号无翻牌业务，且仅口袋账号已关注的成员展示 -->
-    <button
-      v-if="!guest && !official && pocketFollowed"
-      type="button"
-      class="profile-fanpai-btn"
-      :title="`向 ${nickname} 发翻牌提问`"
-      @click="emit('openFanpai')"
-    >
-      <el-icon :size="14">
-        <Promotion />
-      </el-icon>
-      <span>发翻牌</span>
-    </button>
   </section>
 
   <!-- 直播状态：独立模块，与资料卡平级（间距由右栏 gap 提供） -->
@@ -357,7 +346,7 @@ function enterLive() {
     <span class="profile-live-action">进入</span>
   </button>
 
-  <!-- 预备生升格弹窗：队伍目录与写入都在子组件里，资料卡只给身份与开关 -->
+  <!-- 预备生升格弹窗：队伍目录与写入都在子组件里，资料卡只保留入口与开关 -->
   <RoomPromotionDialog
     v-model="promotionOpen"
     :user-id="userId"
@@ -369,219 +358,216 @@ function enterLive() {
 
 <style scoped lang="scss">
 .profile-card {
+  --profile-team-color: v-bind(profileColor);
+
+  /* 与相册卡同一套卡面规格，队伍色只留一条顶部色带和很浅的染色 */
+  position: relative;
+  flex: none;
   padding: 14px;
+  overflow: hidden;
   border-radius: var(--radius-card);
-  background: var(--el-fill-color-blank);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--profile-team-color) 12%, var(--el-fill-color-blank)) 0%,
+    var(--el-fill-color-blank) 64px
+  );
   box-shadow: inset 0 0 0 1px var(--el-border-color-lighter);
+
+  &::before {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 3px;
+    content: '';
+    background: var(--profile-team-color);
+    opacity: 0.85;
+  }
 }
 
 .profile-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  column-gap: 2px;
+  row-gap: 4px;
+  min-height: 24px;
 }
 
-.profile-identity {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  font: inherit;
-  text-align: left;
-  color: inherit;
-  background: none;
-
-  &:not(.is-static) {
-    cursor: pointer;
-
-    &:hover {
-      .profile-name {
-        color: var(--brand-primary);
-      }
-
-      .profile-name-arrow {
-        color: var(--brand-primary);
-        transform: translateX(2px);
-      }
-    }
-  }
+.profile-heading {
+  flex: none;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--el-text-color-primary);
+  white-space: nowrap;
 }
 
-.profile-title {
-  display: flex;
-  flex: 1;
+.profile-heading-btn {
+  display: inline-flex;
   align-items: center;
   gap: 2px;
-  min-width: 0;
-}
-
-.profile-name-arrow {
-  flex: none;
-  color: var(--el-text-color-placeholder);
-  transition:
-    color 0.16s ease,
-    transform 0.16s ease;
-}
-
-.profile-avatar {
-  flex: none;
-  width: 52px;
-  height: 52px;
-  overflow: hidden;
-  border-radius: 50%;
-  background: var(--el-fill-color);
-}
-
-.profile-avatar-fallback {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 100%;
-  font-size: 20px;
-  color: var(--el-text-color-secondary);
-}
-
-.profile-name {
-  margin: 0;
-  font-size: 15px;
-  line-height: 1.4;
-}
-
-/* 队伍徽标本体在 components/rooms/TeamBadge.vue（三处共用）；
-   这里只让它在头部右侧的按钮堆里不被挤压，过长队名截断 */
-.profile-head :deep(.team-badge) {
-  max-width: 96px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* 微博跳转：与升格入口同规格的 22px 淡底圆钮，鼠标悬停转实色 */
-.weibo-icon-btn {
-  --wb-color: #e64a38;
-
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  color: var(--wb-color);
-  background: color-mix(in srgb, var(--wb-color) 10%, transparent);
-  text-decoration: none;
-  transition:
-    color 0.16s ease,
-    background-color 0.16s ease,
-    transform 0.16s ease;
-
-  &:hover {
-    color: #fff;
-    background: var(--wb-color);
-  }
-
-  &:active {
-    transform: scale(0.94);
-  }
-}
-
-/* 升格入口：与微博按钮同尺 22px 淡底圆钮；已设态收为中性细描边，正式升格态用语义绿 */
-.promote-btn {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
+  margin: -2px -4px;
+  padding: 2px 4px;
   border: 0;
-  border-radius: 50%;
-  color: var(--brand-primary);
-  background: rgba(var(--brand-rgb), 0.1);
+  border-radius: 6px;
+  font: inherit;
+  line-height: inherit;
+  color: inherit;
+  background: transparent;
   cursor: pointer;
   transition:
-    color 0.16s ease,
-    background-color 0.16s ease,
-    transform 0.16s ease;
+    color 0.15s ease,
+    background-color 0.15s ease;
+
+  .media-icon {
+    color: color-mix(in srgb, var(--color-rooms) 62%, #000);
+    transition: transform 0.15s ease;
+  }
+
+  &:hover {
+    color: color-mix(in srgb, var(--color-rooms) 62%, #000);
+    background: color-mix(in srgb, var(--color-rooms) 10%, transparent);
+
+    .media-icon {
+      transform: translateX(2px);
+    }
+  }
+}
+
+/* 快捷操作并回标题行并贴右：尺寸统一，按入口的语义色区分 */
+.profile-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.profile-icon-btn {
+  --action-ink: var(--brand-primary);
+  --action-solid: var(--brand-primary);
+
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  color: var(--action-ink);
+  text-decoration: none;
+  background: color-mix(in srgb, var(--action-solid) 10%, transparent);
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    background-color 0.15s ease,
+    transform 0.12s ease;
 
   &:hover {
     color: #fff;
-    background: var(--brand-primary);
+    background: var(--action-solid);
   }
 
   &:active {
-    transform: scale(0.94);
+    transform: scale(0.97);
   }
 
-  /* 已设好队伍（调整或取消升格）：与未升格态同为轻柔实底圆钮，只弱化到中性灰不抢队标 */
-  &.is-revert {
-    color: var(--el-text-color-secondary);
-    background: var(--el-fill-color-light);
-    box-shadow: inset 0 0 0 1px var(--el-border-color-lighter);
-
-    &:hover {
-      color: var(--el-text-color-primary);
-      background: var(--el-fill-color);
-    }
-  }
-
-  /* 她已正式升格：语义绿淡底 + 勾，点击直接清本地记录 */
+  /* 已正式升格：成功色，比正文的绿色压深一档，别在浅底上发虚 */
   &.is-fulfilled {
-    color: var(--el-color-success);
-    background: color-mix(in srgb, var(--el-color-success) 10%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--el-color-success) 28%, transparent);
-
-    &:hover {
-      color: var(--el-color-success);
-      background: color-mix(in srgb, var(--el-color-success) 16%, transparent);
-    }
+    --action-ink: color-mix(in srgb, var(--el-color-success) 68%, #000);
+    --action-solid: color-mix(in srgb, var(--el-color-success) 68%, #000);
   }
+}
+
+.profile-icon-btn--weibo {
+  --action-ink: color-mix(in srgb, #e64a38 82%, #000);
+  --action-solid: #e64a38;
+}
+
+.profile-icon-btn--fanpai {
+  --action-ink: color-mix(in srgb, var(--color-messages) 80%, #000);
+  --action-solid: var(--color-messages);
+}
+
+.profile-heading-btn:focus-visible,
+.profile-icon-btn:focus-visible,
+.follow-btn:focus-visible,
+.follow-text-btn:focus-visible,
+.profile-live:focus-visible {
+  outline: 2px solid var(--color-rooms) !important;
+  outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .profile-name-arrow,
-  .weibo-icon-btn,
-  .promote-btn {
+  .profile-heading-btn,
+  .profile-icon-btn,
+  .follow-text-btn {
     transition: none;
-
-    &:active {
-      transform: none;
-    }
   }
 
-  .profile-identity:not(.is-static):hover .profile-name-arrow {
+  .profile-heading-btn .media-icon {
+    transition: none;
+  }
+
+  .profile-heading-btn:hover .media-icon {
+    transform: none;
+  }
+
+  .profile-icon-btn:active {
     transform: none;
   }
 }
 
-.profile-info {
-  margin: 12px 0 0;
+/* 字段用紧凑的两列键值表：标签与值同行，比上下堆叠省掉一行高度 */
+.profile-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 12px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--el-border-color-lighter);
 }
 
-.profile-info-row {
+.profile-fact {
   display: flex;
-  gap: 8px;
-  font-size: 12px;
-  line-height: 1.8;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
 
-  dt {
-    flex: none;
-    color: var(--el-text-color-placeholder);
-  }
-
-  dd {
-    min-width: 0;
-    margin: 0;
-    color: var(--el-text-color-regular);
+  &:only-child {
+    grid-column: 1 / -1;
   }
 }
 
+.profile-fact-label {
+  flex: none;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--el-text-color-secondary);
+}
+
+.profile-fact-value {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  color: var(--el-text-color-regular);
+}
+
+/* 关注区用卡面主色的浅底，给主按钮一个落点；底色与描边跟成员走，金色只留给关注语义 */
 .profile-follow {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin-top: 12px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--profile-team-color) 8%, var(--el-fill-color-blank));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--profile-team-color) 24%, transparent);
 }
 
 .follow-row {
@@ -596,62 +582,26 @@ function enterLive() {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--el-text-color-secondary);
   cursor: default;
 }
 
 .follow-label-ico {
   flex: none;
-  color: var(--el-text-color-placeholder);
+  color: var(--el-text-color-secondary);
 
   &.is-on {
-    color: var(--brand-primary);
-  }
-}
-
-/* 主开关按动作着色：未关注 = 品牌渐变（告诉我可以关注）；
- * 已关注 = 中性胶囊，hover 转危险色（下一步是取关） */
-.follow-btn {
-  height: 24px;
-  padding: 0 12px;
-  border: none;
-  font-size: 12px;
-  font-weight: 600;
-
-  &.is-add {
-    color: #fff;
-    background: linear-gradient(135deg, var(--brand-primary-light), var(--brand-primary));
-    box-shadow: 0 4px 10px -4px color-mix(in srgb, var(--brand-primary) 55%, transparent);
-
-    &:hover {
-      filter: brightness(1.06);
-    }
-  }
-
-  &.is-remove {
-    color: var(--el-text-color-secondary);
-    background: color-mix(in srgb, var(--el-text-color-secondary) 10%, transparent);
-
-    &:hover {
-      color: var(--el-color-danger);
-      background: color-mix(in srgb, var(--el-color-danger) 10%, transparent);
-    }
+    color: color-mix(in srgb, var(--color-follow) 45%, #3d2c00);
   }
 }
 
 /* 状态说明：一句随状态变化的话 */
 .follow-note {
   margin: 0;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
-  color: var(--el-text-color-placeholder);
-}
-
-.follow-state {
-  font-weight: 600;
   color: var(--el-text-color-secondary);
 }
 
@@ -659,19 +609,30 @@ function enterLive() {
   margin: 0 2px;
 }
 
-/* 次级操作（仅在本机关注 / 移出本机）：文字按钮，不与主开关抢视觉 */
+/* 次级操作：加入复用 success、移出复用 danger；hover 加深一档并加粗，不加底色，不抢主开关 */
 .follow-text-btn {
+  --link-ink: var(--el-color-success);
+  --link-ink-hover: var(--el-color-success-dark-2);
+
   padding: 0;
   border: none;
+  border-radius: 4px;
   font: inherit;
-  color: var(--el-text-color-secondary);
+  color: var(--link-ink);
   text-decoration: underline;
   text-underline-offset: 2px;
   background: none;
   cursor: pointer;
+  transition: color 0.15s ease;
 
-  &:hover {
-    color: var(--el-color-danger);
+  &:hover:not(:disabled) {
+    color: var(--link-ink-hover);
+    font-weight: 600;
+  }
+
+  &.is-remove {
+    --link-ink: var(--el-color-danger);
+    --link-ink-hover: var(--brand-secondary);
   }
 
   &:disabled {
@@ -680,39 +641,9 @@ function enterLive() {
   }
 }
 
-/* 发翻牌入口：落在关注区下方，淡樱桃粉底色与消息页主题色呼应，不抢上方主关注按钮权重 */
-.profile-fanpai-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: 100%;
-  margin-top: 12px;
-  padding: 7px 12px;
-  border: none;
-  border-radius: var(--radius-sm);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 18px;
-  color: var(--color-messages);
-  background: color-mix(in srgb, var(--color-messages) 10%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-messages) 24%, transparent);
-  cursor: pointer;
-  transition:
-    color 0.16s ease,
-    background-color 0.16s ease,
-    box-shadow 0.16s ease;
-
-  &:hover {
-    color: #fff;
-    background: linear-gradient(135deg, color-mix(in srgb, var(--color-messages) 74%, #fff), var(--color-messages));
-    box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--color-messages) 55%, transparent);
-  }
-}
-
 /* 直播状态卡：可点进入直播；cover 统一 16:9 弱化占位 */
 .profile-live {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -729,7 +660,7 @@ function enterLive() {
     background: var(--el-fill-color);
 
     .profile-live-action {
-      color: var(--color-lives);
+      color: color-mix(in srgb, var(--color-lives) 55%, #000);
     }
   }
 }
@@ -790,7 +721,7 @@ function enterLive() {
 .profile-live-action {
   flex: none;
   font-size: 12px;
-  color: var(--el-text-color-secondary);
+  color: color-mix(in srgb, var(--color-lives) 66%, #000);
   transition: color 0.18s ease;
 }
 </style>

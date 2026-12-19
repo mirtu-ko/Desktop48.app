@@ -4,6 +4,7 @@
  */
 import type { FavoriteTrack } from '@common/album-favorites'
 import type { AppConfig, ConfigKey, FloatTopmost } from '@common/app-config'
+import type { BilibiliLiveErrorInfo } from '@common/bilibili-rooms'
 import type { FeedbackInput, FeedbackMetaResponse } from '@common/feedback'
 import type { LiveDanmaku } from '@common/live-danmaku'
 import type { MemberFlag, MemberFlagKind } from '@common/member-flags'
@@ -218,6 +219,24 @@ export interface ClearCacheResult {
 export interface LiveStreamSession {
   url: string
   liveId: string
+  /** B 站会话实际画质 qn（服务端 current_qn，可能低于请求值；48 源不返回） */
+  qn?: number
+  /** B 站当前可选画质档位（按 qn 降序；48 源不返回） */
+  qualities?: import('../common/bilibili-rooms').BilibiliLiveQuality[]
+}
+
+/** B 站 Cookie 保存状态（只回传脱敏信息，Cookie 内容永不回渲染层） */
+export interface BilibiliCookieValidation {
+  state: 'valid' | 'invalid' | 'missing' | 'error'
+  userId?: number
+  userName?: string
+  message: string
+}
+
+export interface BilibiliCookieStatus {
+  configured: boolean
+  encrypted: boolean
+  updatedAt: number | null
 }
 
 /** 一批弹幕（对端：main/bilibili/danmaku-session.ts，攒批后按订阅者下发） */
@@ -246,7 +265,7 @@ export interface FloatPlayerPayload {
   liveType?: number
   /** 0=直播 1=录屏 */
   liveMode?: number
-  /** 数据源：user=用户直播(getLiveOne)，open=开放公演(getOpenLiveOne) */
+  /** 数据源：user=用户直播(getLiveOne)，open=开放公演(getOpenLiveOne)，bilibili=B 站关注直播间 */
   source?: string
   /** open 模式下的顶部头像（公演封面，完整 URL） */
   avatar?: string
@@ -257,6 +276,8 @@ export interface FloatPlayerPayload {
    * 实时标题 + 开播态裁决（见 utils/bilibili-room.ts），个人直播缺省
    */
   bilibiliHint?: import('../common/bilibili-rooms').BilibiliRoomHint
+  /** source=bilibili 时对应的 B 站房间号（弹幕与播放共用，跳过标题匹配） */
+  bilibiliRoomId?: number
 }
 
 /** 打开独立播放窗的结果：已有同 kind:liveId 窗口时 ok=true 且 focused=true；达上限 ok=false，渲染层据此提示 */
@@ -399,10 +420,57 @@ export interface PocketRoomPermission {
   hasMsgBoard: boolean | null
 }
 
-/** team server 下的频道：channelId + 服务端频道名 */
+/** 频道自定义信息（seine 频道详情的 channelCustom） */
+export interface PocketServerChannelCustom {
+  channelPocketType?: string
+  channelFunctionType?: string
+  channelIcon?: string
+  channelStatus?: string
+  jumpPath?: string
+  minaId?: string
+  openType?: string
+}
+
+/** team server 资料 + 频道列表（seine server/detail 的 chatServerInfo 与 channelInfoList） */
+export interface PocketServerDetail {
+  serverId: string
+  serverName?: string
+  serverIcon?: string
+  serverDefaultIcon?: string
+  serverBgWallImg?: string
+  serverOwner?: string
+  serverOwnerName?: string
+  /** 成员数（chatServerInfo.fansNum） */
+  fansNum?: string
+  /** 守护数（chatServerInfo.guardNum） */
+  guardNum?: string
+  guardIcon?: string
+  guardName?: string
+  /** 当前登录用户对该 server 的关注天数（visitorInfo.visitorFollowDays） */
+  visitorFollowDays?: string
+  /** 当前登录用户的连续守护天数（visitorInfo.visitorCardMonthDays） */
+  visitorCardMonthDays?: string
+  channels: PocketServerChannel[]
+}
+
+/** team server 下的频道：channelId + 服务端频道名 + 可用于过滤的元数据 */
 export interface PocketServerChannel {
   channelId: string
   channelName: string
+  /** 0 = 系统频道，1 = 自定义频道；缺失 = 回包没给 */
+  type?: number
+  /** 频道图标（seine GroupChannel.icon） */
+  icon?: string
+  /** 频道自定义元数据（类型 / 功能 / 图标） */
+  channelCustom?: PocketServerChannelCustom
+  /** 频道房主 userId（部分回包提供；缺失 = 无法据此归属） */
+  ownerId?: number
+}
+
+/** 房间服务器图标（server/list 的 serverIcon；Android 左列房间头像即此图） */
+export interface PocketRoomServerIcon {
+  serverId: string
+  avatar: string
 }
 
 /** 小房间（暗号频道）的暗号问题（room/info 拦截信封解析结果） */
@@ -642,7 +710,14 @@ interface StaticIpcInvokeMap {
   getFfmpegStatus: InvokeSpec<[dir?: string], FfmpegStatus>
   downloadFfmpeg: InvokeSpec<[], string>
   createLiveStream: InvokeSpec<[rtmpUrl: string, liveId: string], LiveStreamSession>
+  /** B 站直播间会话：主进程解析 playurl 并返回本地 HTTP-FLV 地址；forceRefresh 跳过成功缓存，qn 指定画质 */
+  createBilibiliLiveStream: InvokeSpec<[roomId: number, liveId: string, forceRefresh?: boolean, qn?: number], { ok: true, session: LiveStreamSession } | { ok: false, error: BilibiliLiveErrorInfo }>
+  openBilibiliCookieLogin: InvokeSpec<[], BilibiliCookieStatus | null>
+  validateBilibiliCookie: InvokeSpec<[], BilibiliCookieValidation>
   stopLiveStream: InvokeSpec<[liveId: string], void>
+  getBilibiliCookieStatus: InvokeSpec<[], BilibiliCookieStatus>
+  saveBilibiliCookie: InvokeSpec<[cookie: string], BilibiliCookieStatus>
+  clearBilibiliCookie: InvokeSpec<[], BilibiliCookieStatus>
   /** 返回 false 表示握手失败（房间号取不到 / WBI 被拒 / 网络异常），渲染层据此提示一次 */
   danmakuStart: InvokeSpec<[roomId: number], boolean>
   danmakuStop: InvokeSpec<[roomId: number], void>
@@ -744,6 +819,10 @@ interface StaticIpcInvokeMap {
   pocketGetRoomLastMessages: InvokeSpec<[serverIds: string[]], PocketRoomLastMessage[]>
   /** 拉取 team server 下全部频道的 id 与名称（房间页 tab 显示真实频道名）；未登录/缺参返回空数组，接口失败 reject */
   pocketGetServerChannels: InvokeSpec<[serverId: string], PocketServerChannel[]>
+  /** 拉取 team server 资料与频道列表（房间页 tab 图标 + 右侧频道资料卡）；force=true 跳过缓存，未登录/缺参返回空频道，接口失败 reject */
+  pocketGetServerDetail: InvokeSpec<[serverId: string, force?: boolean], PocketServerDetail>
+  /** 拉取房间左列头像（team/server/list 的 serverIcon，按传入 serverId 过滤）；未登录返回空数组 */
+  pocketGetRoomServerIcons: InvokeSpec<[serverIds: string[]], PocketRoomServerIcon[]>
   /** 起口袋聊天室弹幕会话并登记订阅；false = 未登录/凭据失效/参数无效 */
   pocketDanmakuStart: InvokeSpec<[chatroomId: string, liveId: string], boolean>
   /** 退订聊天室弹幕；最后一个订阅者离开时主进程断开连接 */
@@ -779,6 +858,8 @@ interface StaticIpcInvokeMap {
    * force=true 绕过缓存，供「开播瞬间标题未改」的退避重试）；失败的房间以空标题占位
    */
   bilibiliRoomInfos: InvokeSpec<[force?: boolean], import('../common/bilibili-rooms').BilibiliRoomInfo[]>
+  /** 当前正在开播的 B 站关注直播间（主进程带 Cookie 请求并缓存 60 秒；force 强制刷新） */
+  getBilibiliFollowedLiveRooms: InvokeSpec<[force?: boolean], import('../common/bilibili-rooms').BilibiliFollowedRoom[]>
 }
 
 type TaskInvokeMap = {

@@ -40,10 +40,13 @@ export function packDanmakuPacket(body: string, op: number): Buffer {
   return Buffer.concat([header, bodyBuffer])
 }
 
-/** 鉴权包正文。uid 恒为 0（未登录）；buvid 留空会被降级（见 buvid.ts） */
-export function buildDanmakuAuthBody(roomId: number, token: string, buvid: string): string {
+/**
+ * 鉴权包正文。匿名连接 uid=0；Cookie 认证连接 uid 必须是 getDanmuInfo 所用账号的 mid，
+ * 否则会被服务端强制断开。buvid 留空会被降级（见 buvid.ts）。
+ */
+export function buildDanmakuAuthBody(roomId: number, token: string, buvid: string, uid = 0): string {
   return JSON.stringify({
-    uid: 0,
+    uid,
     roomid: roomId,
     protover: DANMAKU_PROTOVER,
     buvid,
@@ -139,11 +142,18 @@ function extractDanmaku(item: unknown): LiveDanmaku | null {
   if (typeof text !== 'string' || !text)
     return null
 
-  // info[2] = [uid, 用户名, ...]
+  // info[2] = [uid, 用户名, ...]；匿名连接 uid 常为 0，登录态才有真实用户 id
   const sender = info[2]
   const username = Array.isArray(sender) && typeof sender[1] === 'string' ? sender[1] : ''
+  const rawUid = Array.isArray(sender) ? sender[0] : undefined
+  const userId = typeof rawUid === 'number' && Number.isFinite(rawUid) && rawUid > 0 ? rawUid : undefined
   const emots = extractEmotes(info[0], text)
-  return emots ? { text, username, emots } : { text, username }
+  return {
+    text,
+    username,
+    ...(userId !== undefined ? { userId } : {}),
+    ...(emots ? { emots } : {}),
+  }
 }
 
 /** 表情尺寸缺省值：协议恒为 20×20，缺失时按正方形兜底 */
