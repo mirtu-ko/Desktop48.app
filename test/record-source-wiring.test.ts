@@ -15,6 +15,7 @@ function readSource(relativePath: string): string {
 
 const LIVE_PLAYER = readSource('../src/renderer/src/components/player/LivePlayer.vue')
 const TASKS = readSource('../src/renderer/src/stores/tasks.ts')
+const TASK_IPC = readSource('../src/main/ipc/register-task-ipc.ts')
 
 describe('录制结束信号接线', () => {
   it('录制取源走 resolveRecordSourceUrl', () => {
@@ -33,5 +34,9 @@ describe('录制结束信号接线', () => {
 
   it('tasks store 只在 null 时放弃回填，空串透传给主进程', () => {
     expect(TASKS).toMatch(/url === null \? undefined : config\.supplyUrl\(liveId, url\)/)
+  })
+
+  it('录制任务重编码 AAC 音频，避免 48 源录出无 AudioSpecificConfig 的无声音轨', () => {
+    expect(TASK_IPC).toMatch(/channelPrefix: 'recordTask'[\s\S]*?ffmpegArgs: \['-c:a', 'aac', '-b:a', '64k', '-f', 'flv'\]/)
   })
 })

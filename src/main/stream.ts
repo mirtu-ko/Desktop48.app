@@ -154,7 +154,17 @@ function buildBilibiliInputArgs(referer: string): string[] {
   ]
 }
 
-function buildFfmpegArgs(inputArgs: string[], inputUrl: string): string[] {
+/**
+ * 音频输出参数：48 官方 RTMP（Zego 推流）的 AAC 音轨没有 AudioSpecificConfig，
+ * `-c:a copy` 会写出只有 `af 00` 的空序列头，mpegts.js 的 FLVDemuxer 会告警
+ * “Invalid AAC packet”并丢弃音轨元数据（最终无声），因此必须重编码 AAC 让 FFmpeg 合成合法 ASC。
+ * B 站 HTTP-FLV 由 CDN 带完整 ASC，直接 copy 不转码。
+ */
+function buildAudioArgs(transcode: boolean): string[] {
+  return transcode ? ['-c:a', 'aac', '-b:a', '64k'] : ['-c:a', 'copy']
+}
+
+function buildFfmpegArgs(inputArgs: string[], inputUrl: string, audioArgs: string[]): string[] {
   return [
     '-hide_banner',
     '-loglevel',
@@ -172,8 +182,7 @@ function buildFfmpegArgs(inputArgs: string[], inputUrl: string): string[] {
     '0:a:0?',
     '-c:v',
     'copy',
-    '-c:a',
-    'copy',
+    ...audioArgs,
     '-f',
     'flv',
     'pipe:1',
@@ -221,7 +230,7 @@ class BilibiliFlvProcess extends EventEmitter {
     }
     let child: SpawnedProcess
     try {
-      child = spawn(this.ffmpegPath, buildFfmpegArgs(buildBilibiliInputArgs(this.referer), url), {
+      child = spawn(this.ffmpegPath, buildFfmpegArgs(buildBilibiliInputArgs(this.referer), url, buildAudioArgs(false)), {
         stdio: ['pipe', 'pipe', 'pipe'],
       })
     }
@@ -326,7 +335,7 @@ export function createFlvStreamProcess(liveId: string): FlvStreamProcessLike {
   }
 
   // 输入专用参数必须在 -i 之前：B 站 CDN 只校验 Referer/UA，Cookie 只用于主进程 API 解析
-  const ffmpeg = spawn(ffmpegPath, buildFfmpegArgs(['-rtmp_live', 'live'], session.inputUrl), {
+  const ffmpeg = spawn(ffmpegPath, buildFfmpegArgs(['-rtmp_live', 'live'], session.inputUrl, buildAudioArgs(true)), {
     stdio: ['pipe', 'pipe', 'pipe'],
   })
 

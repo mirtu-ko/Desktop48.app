@@ -21,10 +21,12 @@ export function registerTaskIPC(): void {
   // 断流续录只能在主进程做：ffmpeg 的 -reconnect 只属于 http/https 协议，RTMP 会被静默忽略；
   // HTTP 源重连后时间戳回退、ffmpeg 持续丢包，产出坏文件。续录 = 重开 ffmpeg 写新分段文件，
   // 每次重试前向渲染端要最新 RTMP 地址（地址随推流轮换，旧地址多半拉不到流）。
+  // 音频重编码同播放链路：48 官方 RTMP 的 AAC 缺 AudioSpecificConfig，-c copy 会录出
+  // 只有 `af 00` 空序列头的无声 FLV；写在通用 -c copy 之后覆盖音频流即可。
   registerFfmpegTask({
     channelPrefix: 'recordTask',
     logTag: 'record.ts',
-    ffmpegArgs: ['-f', 'flv'],
+    ffmpegArgs: ['-c:a', 'aac', '-b:a', '64k', '-f', 'flv'],
     resume: { maxAttempts: 3, delayMs: 2000 },
   })
   registerTaskUrlSupply('recordTask')
