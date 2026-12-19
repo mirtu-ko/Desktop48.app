@@ -1813,3 +1813,144 @@ describe('pocket-unread / 多账号未读隔离', () => {
     expect(fs.existsSync(unreadFile('acc-test'))).toBe(true)
   })
 })
+
+describe('pocket-unread / 一键已读', () => {
+  it('一次清掉所有房间的大小频道，只广播一次，并按频道把水位推到当下', async () => {
+    writeUnread({
+      channels: {
+        1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() },
+        2: { serverId: 's2', channelId: 'c2', resolvedAt: Date.now() },
+      },
+      smallChannels: { 1: { serverId: 's1', channelId: 'cX', resolvedAt: Date.now() } },
+      unreadChannels: {
+        c1: { count: 2, latestTime: 1_000_000 },
+        cX: { count: 1, latestTime: 1_000_000 },
+        c2: { count: 2, latestTime: 1_000_000 },
+      },
+      readMarks: {
+        c1: { msgTime: 998_000, msgIdServer: 'm1' },
+        cX: { msgTime: 999_000, msgIdServer: 'm2' },
+        c2: { msgTime: 998_000, msgIdServer: 'm1' },
+      },
+      unread: {
+        1: { count: 3, bigCount: 2, smallCount: 1, latestTime: 1_000_000 },
+        2: { count: 2, bigCount: 2, smallCount: 0, latestTime: 1_000_000 },
+      },
+    })
+    const { mod, auth } = await freshModule()
+    expect(mod.getState()).toMatchObject({
+      total: 5,
+      rooms: {
+        1: { count: 3, bigCount: 2, smallCount: 1 },
+        2: { count: 2, bigCount: 2, smallCount: 0 },
+      },
+    })
+    auth.getRoomMessages.mockResolvedValue(pageOf('m3', 'm2', 'm1'))
+
+    broadcasts = []
+    await expect(mod.markAllRead()).resolves.toEqual({ rooms: 2, channels: 3 })
+
+    expect(mod.getState()).toMatchObject({ rooms: {}, total: 0, closedChannels: [] })
+    // 清零即时只广播一次（不是每个频道各广播一次）
+    expect(broadcasts).toHaveLength(1)
+    expect(broadcasts[0]).toMatchObject({ rooms: {}, total: 0 })
+    // 三个频道的已读水位都推到最新一条 → 同页不会再被数成未读
+    expect(auth.getRoomMessages).toHaveBeenCalledWith('c1', 's1', 0, 'member')
+    expect(auth.getRoomMessages).toHaveBeenCalledWith('cX', 's1', 0, 'member')
+    expect(auth.getRoomMessages).toHaveBeenCalledWith('c2', 's2', 0, 'member')
+    const persisted = JSON.parse(fs.readFileSync(unreadFile(), 'utf8'))
+    expect(persisted.readMarks.c1).toEqual({ msgTime: 1_000_000, msgIdServer: 'm3' })
+    expect(persisted.readMarks.cX).toEqual({ msgTime: 1_000_000, msgIdServer: 'm3' })
+    expect(persisted.readMarks.c2).toEqual({ msgTime: 1_000_000, msgIdServer: 'm3' })
+
+    // 没未读时是幂等空操作，不广播
+    broadcasts = []
+    await expect(mod.markAllRead()).resolves.toEqual({ rooms: 0, channels: 0 })
+    expect(broadcasts).toHaveLength(0)
+  })
+
+  it('探测在途期间一键已读：过期的探测回包不会让已读复活', async () => {
+    const { mod, auth } = await freshModule()
+    stubOnline(auth, lastOf('k1'))
+    auth.getRoomMessages.mockResolvedValue(pageOf('m1'))
+    await runTick(auth, mod)
+    await settle()
+
+    // 先有一条未读，才能让按钮处于可点态
+    auth.getRoomLastMessages.mockResolvedValue(lastOf('k2'))
+    auth.getRoomMessages.mockResolvedValue(pageOf('m2', 'm1'))
+    await runTick(auth, mod)
+    await vi.waitFor(() => expect(mod.getState().total).toBe(1))
+
+    // 下一轮探测挂起 getRoomMessages；回包尚未写入
+    auth.getRoomLastMessages.mockResolvedValue(lastOf('k3'))
+    let resolveProbe!: (value: ReturnType<typeof pageOf>) => void
+    auth.getRoomMessages.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveProbe = resolve
+    }))
+    const tickPromise = runTick(auth, mod)
+    await vi.waitFor(() => expect(resolveProbe).toBeTypeOf('function'))
+
+    // 探测在途时一键已读：清零后 alignReadMark 用新的回包（m3）推水位
+    auth.getRoomMessages.mockResolvedValue(pageOf('m3', 'm2', 'm1'))
+    await expect(mod.markAllRead()).resolves.toEqual({ rooms: 1, channels: 1 })
+    // 旧轮次带着基于旧水位的回包到达：markEpoch 已变，不得写回
+    resolveProbe(pageOf('m3', 'm2', 'm1'))
+    await tickPromise
+    await settle()
+
+    expect(mod.getState().total).toBe(0)
+  })
+
+  it('对齐水位遇到登录已过期：立即清零并短路后续频道请求', async () => {
+    const channels: Record<string, { serverId: string, channelId: string, resolvedAt: number }> = {}
+    const unreadChannels: Record<string, { count: number, latestTime: number }> = {}
+    const unread: Record<string, { count: number, bigCount: number, smallCount: number, latestTime: number }> = {}
+    for (let i = 1; i <= 5; i += 1) {
+      channels[String(i)] = { serverId: 's1', channelId: `c${i}`, resolvedAt: Date.now() }
+      unreadChannels[`c${i}`] = { count: 1, latestTime: 1_000_000 }
+      unread[String(i)] = { count: 1, bigCount: 1, smallCount: 0, latestTime: 1_000_000 }
+    }
+    writeUnread({ channels, unreadChannels, unread })
+    const { mod, auth } = await freshModule()
+    auth.getRoomMessages.mockRejectedValue(new Error('登录已过期，请重新登录'))
+
+    await expect(mod.markAllRead()).resolves.toEqual({ rooms: 5, channels: 5 })
+    expect(mod.getState()).toMatchObject({ rooms: {}, total: 0 })
+    // 并发上限 3：首轮失败后 authExpired 短路，不会再打剩余 2 个频道
+    expect(auth.getRoomMessages.mock.calls.length).toBeLessThanOrEqual(3)
+  })
+
+  it('对齐中途切换账号：旧频道请求不得把水位写进新账号', async () => {
+    writeUnread({
+      channels: {
+        1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() },
+        2: { serverId: 's2', channelId: 'c2', resolvedAt: Date.now() },
+      },
+      unreadChannels: {
+        c1: { count: 1, latestTime: 1_000_000 },
+        c2: { count: 1, latestTime: 1_000_000 },
+      },
+      unread: {
+        1: { count: 1, bigCount: 1, smallCount: 0, latestTime: 1_000_000 },
+        2: { count: 1, bigCount: 1, smallCount: 0, latestTime: 1_000_000 },
+      },
+    })
+    const { mod, auth } = await freshModule()
+    let resolveFirst!: (value: ReturnType<typeof pageOf>) => void
+    auth.getRoomMessages.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveFirst = resolve
+    }))
+
+    const markPromise = mod.markAllRead()
+    await vi.waitFor(() => expect(resolveFirst).toBeTypeOf('function'))
+
+    auth.getAuthState.mockReturnValue({ accountId: 'acc-other', loggedIn: true })
+    mod.setActiveAccount('acc-other')
+    resolveFirst(pageOf('m-old'))
+    await expect(markPromise).resolves.toEqual({ rooms: 2, channels: 2 })
+    await settle()
+
+    expect(fs.existsSync(unreadFile('acc-other'))).toBe(false)
+  })
+})

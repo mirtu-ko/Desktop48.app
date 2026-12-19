@@ -37,7 +37,7 @@ import { useFollowedMembersStore } from '@renderer/stores/member-flags'
 import { useMemberTeamPromotionStore } from '@renderer/stores/member-team-promotion'
 import { ensureMessageFontSize, messageFontSize, setMessageFontSize } from '@renderer/stores/message-font'
 import { pocketAuthState, refreshPocketAuthState } from '@renderer/stores/pocket-auth'
-import { markRoomRead, unreadChannelOf, unreadCountOf } from '@renderer/stores/pocket-unread'
+import { markAllRoomsRead, markRoomRead, unreadChannelOf, unreadCountOf, usePocketUnreadStore } from '@renderer/stores/pocket-unread'
 import { useRoomPinsStore } from '@renderer/stores/room-pins'
 import { copyText } from '@renderer/utils/clipboard'
 import { confirmDanger } from '@renderer/utils/confirm'
@@ -253,6 +253,35 @@ const selectedRoomOfficial = computed(() =>
   !!selectedRoom.value && !selectedRoomTeam.value.teamName && isOfficialAccount(selectedRoom.value.userId))
 /** 头部置顶按钮的当前态：入口与左列标记共用同一份名单 */
 const selectedRoomPinned = computed(() => !!selectedRoom.value && isRoomPinned(selectedRoom.value.userId))
+
+/**
+ * 左列头部「全部标为已读」：范围是整个未读镜像（关注成员全集，大 / 小房间一起清）。
+ * 文案报「有未读的房间数」而不是条数——角标单频道一页封顶，报总数会失真。
+ */
+const { unreadRooms } = usePocketUnreadStore()
+const unreadRoomCount = computed(() => Object.values(unreadRooms.value).filter(entry => entry.count > 0).length)
+const markAllReadHint = computed(() => unreadRoomCount.value > 0
+  ? `全部标为已读（${unreadRoomCount.value} 个房间有未读）`
+  : '暂无未读')
+const markAllReadBusy = ref(false)
+
+async function onMarkAllRoomsRead() {
+  if (markAllReadBusy.value || unreadRoomCount.value === 0)
+    return
+  markAllReadBusy.value = true
+  try {
+    const result = await markAllRoomsRead()
+    if (!result) {
+      ElMessage.error('一键已读失败，请稍后重试')
+      return
+    }
+    if (result.rooms > 0)
+      ElMessage.success(`已将 ${result.rooms} 个房间标为已读`)
+  }
+  finally {
+    markAllReadBusy.value = false
+  }
+}
 
 /** 当前房间成员的入团时间；名录未同步或查不到时为空，起点回落到归档日 */
 const roomJoinTime = ref('')
@@ -2072,19 +2101,37 @@ watch([chatStatus, chatStatusText], () => {
               </template>
             </p>
           </div>
-          <el-tooltip content="刷新列表与直播状态" placement="top">
-            <el-button
-              class="side-refresh"
-              size="small"
-              circle
-              :loading="loading || liveRefreshing"
-              @click="load(true)"
-            >
-              <el-icon v-if="!loading && !liveRefreshing">
-                <Refresh />
-              </el-icon>
-            </el-button>
-          </el-tooltip>
+          <div class="side-head-actions">
+            <!-- 一键已读：刷新左侧的紧凑图标钮；置灰态保留占位，不让刷新钮在有无未读间左右跳 -->
+            <el-tooltip :content="markAllReadHint" placement="top">
+              <span class="side-mark-all-wrap">
+                <el-button
+                  class="side-mark-all"
+                  size="small"
+                  circle
+                  :loading="markAllReadBusy"
+                  :disabled="markAllReadBusy || unreadRoomCount === 0"
+                  :aria-label="markAllReadHint"
+                  @click="onMarkAllRoomsRead"
+                >
+                  <MediaIcon v-if="!markAllReadBusy" name="checkDouble" :size="14" />
+                </el-button>
+              </span>
+            </el-tooltip>
+            <el-tooltip content="刷新列表与直播状态" placement="top">
+              <el-button
+                class="side-refresh"
+                size="small"
+                circle
+                :loading="loading || liveRefreshing"
+                @click="load(true)"
+              >
+                <el-icon v-if="!loading && !liveRefreshing">
+                  <Refresh />
+                </el-icon>
+              </el-button>
+            </el-tooltip>
+          </div>
         </header>
 
         <RoomsSectionSwitch active="rooms" />
@@ -3041,6 +3088,19 @@ watch([chatStatus, chatStatusText], () => {
 }
 
 /* 双栏容器、左栏与右栏头部骨架已收敛至 app.scss 的 .chat-shell* */
+
+/* 左列头部的操作组（全部已读 + 刷新）：组内 4px，不再吃 header 的 10px gap，
+   240px 最窄宽度下仍给标题 / 副标题留余量 */
+.side-head-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.side-mark-all-wrap {
+  display: inline-flex;
+}
 
 .side-warn {
   margin: 0 14px 8px;

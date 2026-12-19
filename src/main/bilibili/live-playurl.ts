@@ -4,7 +4,7 @@
  * 供主进程 stream.ts 登记 B 站直播会话使用；渲染层只传房间号，不接触 CDN 地址与 Cookie。
  */
 import type { BilibiliLiveErrorCode, BilibiliLiveQuality } from '../../common/bilibili-rooms'
-import { formatBilibiliQnLabel } from '../../common/bilibili-rooms'
+import { DEFAULT_BILIBILI_LIVE_QN, formatBilibiliQnLabel } from '../../common/bilibili-rooms'
 import { debug } from '../logger'
 import { isAllowedBilibiliMediaUrl } from '../net/allowed-hosts'
 import { BILIBILI_USER_AGENT } from './browser-headers'
@@ -24,8 +24,6 @@ const FORCE_REFRESH_MIN_INTERVAL_MS = 30_000
 const API_RISK_COOLDOWN_MS = 60_000
 const WBI_CACHE_TTL_MS = 2 * 60 * 60 * 1000
 const REQUEST_TIMEOUT_MS = 10_000
-/** 默认请求原画；匿名访问可能被服务端降到 250（超清） */
-const DEFAULT_QUALITY = 10_000
 /** CDN 探测超时：只用于多线路时排健康顺序，不能拖慢起播 */
 const PROBE_TIMEOUT_MS = 4_000
 const PROBE_RANGE = 'bytes=0-262143'
@@ -377,7 +375,7 @@ export async function resolveBilibiliLiveStream(
     throw new BilibiliLiveError('invalid_request', '无效的 B 站直播间号')
 
   const now = Date.now()
-  const qn = options?.qn ?? DEFAULT_QUALITY
+  const qn = options?.qn ?? DEFAULT_BILIBILI_LIVE_QN
   if (!Number.isInteger(qn) || qn <= 0)
     throw new BilibiliLiveError('invalid_request', '无效的 B 站直播画质')
   const cacheKey = streamCacheKey(roomId, qn)

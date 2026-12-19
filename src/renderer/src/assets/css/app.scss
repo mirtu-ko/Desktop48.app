@@ -489,6 +489,11 @@ body,
   --st-accent: color-mix(in srgb, var(--color-lives) 87%, #fff);
 }
 
+/* 标题变体：B 站蓝（直播页空态的 B 站关注直播分区 / Bilibili 子页） */
+.section-title--bili {
+  --st-accent: #00a1d6;
+}
+
 /* 标题变体：弱化灰（历史公演 / 成员页暂休退团） */
 .section-title--muted {
   --st-accent: var(--el-text-color-secondary);

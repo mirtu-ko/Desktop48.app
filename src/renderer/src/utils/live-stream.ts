@@ -22,6 +22,27 @@ export function pickPreferredVodStream(streams: OpenLiveStream[] | undefined): O
     || null
 }
 
+/**
+ * B 站实际画质上限：请求画质被服务端降级（如匿名请求原画只返回 250）时，
+ * 说明该档位及以上当前不可用；上限只降不升，避免切到低档后把不可用档位重新放出来。
+ */
+export function resolveBilibiliQnCap(
+  previousCap: number | null,
+  requestedQn: number,
+  actualQn: number | null,
+): number | null {
+  if (actualQn === null || !Number.isFinite(actualQn) || actualQn <= 0)
+    return previousCap
+  if (requestedQn > 0 && actualQn < requestedQn)
+    return previousCap === null ? actualQn : Math.min(previousCap, actualQn)
+  return previousCap
+}
+
+/** 该画质档位是否超过当前实际可用上限（超过即置灰不可选） */
+export function isBilibiliQnUnavailable(qn: number, cap: number | null): boolean {
+  return cap !== null && qn > cap
+}
+
 /** 本地 HTTP-FLV 地址：时间戳防缓存 + 重启序号，防止同 URL 被浏览器/mpegts 复用旧连接 */
 export function buildPlaybackUrl(url: string, restartToken: number, now = Date.now()): string {
   return `${url}?t=${now}&r=${restartToken}`

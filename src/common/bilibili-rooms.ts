@@ -38,6 +38,9 @@ export interface BilibiliLiveQuality {
   label: string
 }
 
+/** 默认请求原画；未登录/匿名访问可能被服务端降级（如降到 250 超清） */
+export const DEFAULT_BILIBILI_LIVE_QN = 10_000
+
 /** 常见 qn 的兜底中文名；接口返回 g_qn_desc 时优先用接口描述 */
 export const BILIBILI_QN_LABELS: Record<number, string> = {
   30000: '杜比',

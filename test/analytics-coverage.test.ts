@@ -33,7 +33,7 @@ const SETTING_MEDIA = readSource('../src/renderer/src/components/setting/Setting
 const APP_CONFIG = readSource('../src/renderer/src/composables/use-app-config.ts')
 const POCKET_ACCOUNT = readSource('../src/renderer/src/composables/use-pocket-account.ts')
 const FANPAI_COMPOSER = readSource('../src/renderer/src/components/rooms/FanpaiComposer.vue')
-const SHOWS = readSource('../src/renderer/src/pages/Shows.vue')
+const LIVES_BILIBILI = readSource('../src/renderer/src/pages/LivesBilibili.vue')
 const LIVE_SESSION = readSource('../src/renderer/src/composables/use-live-session.ts')
 
 describe('埋点脚本不得阻塞首屏', () => {
@@ -285,11 +285,11 @@ describe('房间发送埋点', () => {
 
 describe('b 站直播新增功能埋点', () => {
   it('关注直播入口、列表加载与打开卡片都有低基数上报', () => {
-    expect(SHOWS).toContain('trackEvent(\'bilibili:tab_open\')')
-    expect(SHOWS).toContain('trackEvent(\'bilibili:follow_open\')')
-    expect(SHOWS).toContain('trackEvent(\'bilibili:follow_load\', { result: \'ok\', count: countBucket(rooms.length) })')
-    expect(SHOWS).toContain('trackEvent(\'bilibili:follow_load\', { result: \'fail\', reason: getBilibiliFollowFailReason(message) })')
-    const calls = SHOWS.match(/trackEvent\('bilibili:[^)]*\)/g) ?? []
+    expect(LIVES_BILIBILI).toContain('trackEvent(\'bilibili:tab_open\')')
+    expect(LIVES_BILIBILI).toContain('trackEvent(\'bilibili:follow_open\')')
+    expect(LIVES_BILIBILI).toContain('trackEvent(\'bilibili:follow_load\', { result: \'ok\', count: countBucket(roomsList.length) })')
+    expect(LIVES_BILIBILI).toContain('trackEvent(\'bilibili:follow_load\', { result: \'fail\', reason: getBilibiliFollowFailReason(message) })')
+    const calls = LIVES_BILIBILI.match(/trackEvent\('bilibili:[^)]*\)/g) ?? []
     expect(calls).toHaveLength(4)
     for (const call of calls)
       expect(call).not.toMatch(/roomId|uname|face|cover|title|Cookie/)

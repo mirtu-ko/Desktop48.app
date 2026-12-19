@@ -29,6 +29,7 @@ async function setup(
 ) {
   vi.resetModules()
   const calls: Array<[number, string]> = []
+  const markAllRead = vi.fn(async () => ({ rooms: 0, channels: 0 }))
   // 生产订阅方式：preload 的 pocketUnreadBatch 转给 ipcRenderer.on，主进程每次广播都调它；这里留住回调推快照。
   let onBatch: ((state: BatchState) => void) | null = null
   vi.stubGlobal('window', {
@@ -47,6 +48,7 @@ async function setup(
         calls.push([userId, target])
         return { msgTime: 1000, msgIdServer: 'm1' }
       }),
+      pocketMarkAllRead: markAllRead,
     },
   })
   const store = await import('../src/renderer/src/stores/pocket-unread')
@@ -59,7 +61,7 @@ async function setup(
       throw new Error('未读广播未订阅（installPocketUnread 未注册回调）')
     onBatch(state)
   }
-  return { store, calls, broadcast }
+  return { store, calls, broadcast, markAllRead }
 }
 
 afterEach(() => {
@@ -180,5 +182,63 @@ describe('pocket-unread store（预览镜像）', () => {
     broadcast({ rooms: {}, total: 0, closedChannels: [], previews: [] })
     expect(roomPreviews.value).not.toBe(before)
     expect(roomPreviews.value.size).toBe(0)
+  })
+})
+
+describe('pocket-unread store（一键已读）', () => {
+  it('乐观清空所有房间，只调一次批量接口，并原样带回回执', async () => {
+    const { store, markAllRead } = await setup({
+      1: { count: 5, bigCount: 3, smallCount: 2, latestTime: 100 },
+      2: { count: 1, bigCount: 1, smallCount: 0, latestTime: 200 },
+    })
+    let unreadAtInvoke = -1
+    markAllRead.mockImplementation(async () => {
+      unreadAtInvoke = store.unreadCountOf(1) + store.unreadCountOf(2)
+      return { rooms: 2, channels: 3 }
+    })
+
+    await expect(store.markAllRoomsRead()).resolves.toEqual({ rooms: 2, channels: 3 })
+    // 调用发生在乐观清零之后（界面不等 IPC 回来才掉角标）
+    expect(unreadAtInvoke).toBe(0)
+    expect(store.usePocketUnreadStore().totalUnread.value).toBe(0)
+    expect(store.unreadChannelOf(1)).toEqual({ big: 0, small: 0 })
+    expect(markAllRead).toHaveBeenCalledTimes(1)
+  })
+
+  it('一键已读失败：回取主进程快照恢复镜像并返回 null', async () => {
+    const { store, markAllRead } = await setup({
+      1: { count: 5, bigCount: 3, smallCount: 2, latestTime: 100 },
+    })
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      markAllRead.mockRejectedValueOnce(new Error('IPC 失败'))
+
+      await expect(store.markAllRoomsRead()).resolves.toBeNull()
+      expect(store.unreadCountOf(1)).toBe(5)
+      expect(store.unreadChannelOf(1)).toEqual({ big: 3, small: 2 })
+      expect(store.usePocketUnreadStore().totalUnread.value).toBe(5)
+    }
+    finally {
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('一键已读失败且快照回取也失败：退回点击前镜像，不把角标空着', async () => {
+    const { store, markAllRead } = await setup({
+      1: { count: 5, bigCount: 3, smallCount: 2, latestTime: 100 },
+    })
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const stateSpy = vi.spyOn(window.mainAPI, 'pocketUnreadState').mockRejectedValueOnce(new Error('快照也失败'))
+    try {
+      markAllRead.mockRejectedValueOnce(new Error('IPC 失败'))
+
+      await expect(store.markAllRoomsRead()).resolves.toBeNull()
+      expect(store.unreadCountOf(1)).toBe(5)
+      expect(store.unreadChannelOf(1)).toEqual({ big: 3, small: 2 })
+    }
+    finally {
+      stateSpy.mockRestore()
+      errorSpy.mockRestore()
+    }
   })
 })

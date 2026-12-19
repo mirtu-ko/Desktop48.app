@@ -41,6 +41,7 @@ const {
   cleanupStreamSessions,
   createFlvStreamProcess,
   handleCreateBilibiliLiveStream,
+  handleCreateLiveStream,
   handleStopLiveStream,
 } = await import('../src/main/stream')
 
@@ -107,7 +108,20 @@ describe('bilibili 直播流 FFmpeg 输入头与候选切换', () => {
     expect(args).not.toContain('-headers')
     expect(args.some(arg => arg.toLowerCase().includes('cookie'))).toBe(false)
     expect(args[args.indexOf('-i') + 1]).toContain('fast.bilivideo.com')
+    expect(args.slice(args.indexOf('-c:a'), args.indexOf('-c:a') + 2)).toEqual(['-c:a', 'copy'])
     handleStopLiveStream('bili-5050')
+  })
+
+  it('转流重编码 AAC 音频以补齐缺失的 AudioSpecificConfig（避免 mpegts Invalid AAC packet）', async () => {
+    spawnMock.mockReturnValue(createFakeProcess())
+    await handleCreateLiveStream('rtmp://idol.tv.48.cn/asia-snh48-4/snh48-1?wsSecret=x', 'pocket-audio')
+    createFlvStreamProcess('pocket-audio')
+
+    const args = spawnMock.mock.calls[0][1] as string[]
+    expect(args.slice(args.indexOf('-c:v'), args.indexOf('-c:v') + 2)).toEqual(['-c:v', 'copy'])
+    expect(args.slice(args.indexOf('-c:a'), args.indexOf('-c:a') + 2)).toEqual(['-c:a', 'aac'])
+    expect(args[args.indexOf('-b:a') + 1]).toBe('64k')
+    handleStopLiveStream('pocket-audio')
   })
 
   it('兼容旧解析结果：无 candidates/qualities/referer 时兜底单地址与默认 Referer', async () => {

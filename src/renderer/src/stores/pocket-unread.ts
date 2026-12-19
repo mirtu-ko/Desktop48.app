@@ -4,7 +4,7 @@
  * 检测轮的 lastMsgList 预览随同一份广播下来（roomPreviews），房间页左列预览据此更新。
  * markRead 走 invoke 由主进程推进已读水位后广播回来（本地乐观清零只为避免数字闪现）。
  */
-import type { PocketRoomChannel, PocketRoomLastMessage, PocketRoomReadMark, PocketUnreadBatch, PocketUnreadRoomState } from '@preload/ipc-contract'
+import type { PocketMarkAllReadResult, PocketRoomChannel, PocketRoomLastMessage, PocketRoomReadMark, PocketUnreadBatch, PocketUnreadRoomState } from '@preload/ipc-contract'
 import { computed, ref } from 'vue'
 
 /** 未读快照（字符串 userId → 单房间状态） */
@@ -99,9 +99,34 @@ export async function markRoomRead(userId: number, target: 'room' | 'small' = 'r
   }
 }
 
+/**
+ * 一键已读：把主进程当前所有未读（大 / 小房间都算）一次清掉。与 markRoomRead 不同——
+ * 不截分割线锚点，也不逐房间循环调用：主进程一次清零并广播，避免角标逐个消失 / 只清一半。
+ * 先乐观清空镜像；主进程失败则回取快照还原，不让镜像与主进程分叉。
+ */
+export async function markAllRoomsRead(): Promise<PocketMarkAllReadResult | null> {
+  const previous = unreadRooms.value
+  unreadRooms.value = {}
+  try {
+    return await window.mainAPI.pocketMarkAllRead()
+  }
+  catch (error) {
+    console.error('[pocket-unread] 一键已读失败:', error)
+    // 先退回点击前的镜像；快照回取成功再用主进程权威值校准（回取也失败时界面至少不空着）
+    unreadRooms.value = previous
+    try {
+      applyState(await window.mainAPI.pocketUnreadState())
+    }
+    catch (refreshError) {
+      console.error('[pocket-unread] 一键已读失败后回取快照失败:', refreshError)
+    }
+    return null
+  }
+}
+
 /** 房间未读全局镜像与已读标记（模块级单例） */
 export function usePocketUnreadStore() {
-  return { unreadRooms, closedChannels, roomPreviews, totalUnread, unreadCountOf, unreadChannelOf, latestUnreadTimeOf, markRoomRead }
+  return { unreadRooms, closedChannels, roomPreviews, totalUnread, unreadCountOf, unreadChannelOf, latestUnreadTimeOf, markRoomRead, markAllRoomsRead }
 }
 
 export default usePocketUnreadStore

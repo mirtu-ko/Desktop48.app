@@ -272,4 +272,6 @@ export function registerPocketIPC(): void {
   // 标记已读并带回清零前的水位（分割线锚点，见 pocket-unread.markRead）
   handleTraced('pocketMarkRead', (_event: IpcMainInvokeEvent, userId: number, target?: 'room' | 'small') =>
     pocketUnread.markRead(userId, target))
+  // 一键已读：主进程批量清全部未读频道，只广播一次（见 pocket-unread.markAllRead）
+  handleTraced('pocketMarkAllRead', () => pocketUnread.markAllRead())
 }
