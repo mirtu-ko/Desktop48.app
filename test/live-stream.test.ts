@@ -6,6 +6,7 @@ import {
   describeLoadFailure,
   getRiskRetryDelayMs,
   getStreamRetryDelay,
+  isBilibiliQnUnavailable,
   isEndedLiveDetail,
   isLiveEndedMessage,
   isLiveRemovedMessage,
@@ -17,6 +18,7 @@ import {
   pickPreferredStream,
   pickPreferredVodStream,
   readPlaybackProgress,
+  resolveBilibiliQnCap,
   resolveCarouselImages,
   resolveRecordSourceUrl,
 } from '../src/renderer/src/utils/live-stream'
@@ -343,5 +345,24 @@ describe('isRetryableStreamError / getStreamRetryDelay（B 站/断流重试分�
     expect(isRiskCooldownError(new Error('B 站 WBI 签名获取失败，约 12 秒后重试'))).toBe(true)
     expect(isRiskCooldownError(new Error('B 站接口请求失败，请检查网络后重试'))).toBe(false)
     expect(isRiskCooldownError('普通错误')).toBe(false)
+  })
+})
+
+describe('resolveBilibiliQnCap / isBilibiliQnUnavailable（B 站画质可用上限）', () => {
+  it('请求画质被服务端降级时记录实际上限，未降级不设限', () => {
+    expect(resolveBilibiliQnCap(null, 10000, 250)).toBe(250)
+    expect(resolveBilibiliQnCap(null, 10000, 10000)).toBeNull()
+  })
+
+  it('上限只降不升：之后切低档不会重新放出原画', () => {
+    expect(resolveBilibiliQnCap(250, 250, 250)).toBe(250)
+    expect(resolveBilibiliQnCap(250, 10000, 250)).toBe(250)
+  })
+
+  it('超过上限的档位不可用（未登录时原画/蓝光置灰，超清可选）', () => {
+    expect(isBilibiliQnUnavailable(10000, 250)).toBe(true)
+    expect(isBilibiliQnUnavailable(400, 250)).toBe(true)
+    expect(isBilibiliQnUnavailable(250, 250)).toBe(false)
+    expect(isBilibiliQnUnavailable(10000, null)).toBe(false)
   })
 })

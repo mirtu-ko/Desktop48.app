@@ -1,7 +1,7 @@
 import type { BilibiliLiveQuality, BilibiliRoomHint } from '@common/bilibili-rooms'
 import type { LiveDetailView } from '@renderer/services/live-detail'
 import type { Ref } from 'vue'
-import { formatBilibiliQnLabel } from '@common/bilibili-rooms'
+import { DEFAULT_BILIBILI_LIVE_QN, formatBilibiliQnLabel } from '@common/bilibili-rooms'
 import { loadLiveDetail } from '@renderer/services/live-detail'
 import { ensurePocketAuthState, pocketAccountKey, pocketAuthState } from '@renderer/stores/pocket-auth'
 import { pickBilibiliRoom } from '@renderer/utils/bilibili-room'
@@ -12,6 +12,7 @@ import {
   isEndedLiveDetail,
   isLiveEndedMessage,
   isLiveRemovedMessage,
+  resolveBilibiliQnCap,
   resolveCarouselImages,
 } from '@renderer/utils/live-stream'
 import Tools from '@renderer/utils/tools'
@@ -92,6 +93,8 @@ export function useLiveSession(options: {
   const activeBilibiliQn = ref<number | null>(null)
   /** 当前 B 站房间可选画质（主进程从 accept_qn/current_qn 解析，降序） */
   const activeBilibiliQualities = ref<BilibiliLiveQuality[]>([])
+  /** 当前实际可用画质上限：服务端降级（如匿名请求原画只返回 250）时记为实际 qn，高于它的档位置灰 */
+  const bilibiliMaxAvailableQn = ref<number | null>(null)
   /** 用户偏好画质：null = 自动（请求默认原画，由服务端决定实际档） */
   const preferredBilibiliQn = ref<number | null>(null)
   /** 当前 B 站房间号（画质切换时复用，避免每次重新匹配房间） */
@@ -121,6 +124,11 @@ export function useLiveSession(options: {
     activeStreamSource.value = 'bilibili'
     activeBilibiliRoomId.value = roomId
     activeBilibiliQn.value = result.qn ?? null
+    bilibiliMaxAvailableQn.value = resolveBilibiliQnCap(
+      bilibiliMaxAvailableQn.value,
+      preferredBilibiliQn.value ?? DEFAULT_BILIBILI_LIVE_QN,
+      result.qn ?? null,
+    )
     activeBilibiliQualities.value = normalizeBilibiliQualities(result)
     localPlaybackUrl.value = buildPlaybackUrl(result.url, streamRestartToken.value)
   }
@@ -129,6 +137,7 @@ export function useLiveSession(options: {
     activeBilibiliRoomId.value = null
     activeBilibiliQn.value = null
     activeBilibiliQualities.value = []
+    bilibiliMaxAvailableQn.value = null
   }
 
   function applyLiveDetail(view: LiveDetailView) {
@@ -505,6 +514,7 @@ export function useLiveSession(options: {
     activeStreamSource,
     activeBilibiliQn,
     activeBilibiliQualities,
+    bilibiliMaxAvailableQn,
     preferredBilibiliQn,
     switchBilibiliQuality,
     fetchLiveDetail,

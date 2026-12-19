@@ -27,7 +27,7 @@ import { danmakuPlacement, ensureDanmakuPlacement, setDanmakuPlacement } from '@
 import { useLiveStatusStore } from '@renderer/stores/live-status'
 import { pocketAuthState } from '@renderer/stores/pocket-auth'
 import { debugLog } from '@renderer/utils/debug'
-import { describeLoadFailure, getStreamRetryDelay, isEndedLiveDetail, isLiveEndedMessage, isLiveRemovedMessage, isRetryableStreamError, isRiskCooldownError, resolveRecordSourceUrl } from '@renderer/utils/live-stream'
+import { describeLoadFailure, getStreamRetryDelay, isBilibiliQnUnavailable, isEndedLiveDetail, isLiveEndedMessage, isLiveRemovedMessage, isRetryableStreamError, isRiskCooldownError, resolveRecordSourceUrl } from '@renderer/utils/live-stream'
 import { flushPlayDuration, markPlayDurationStarted } from '@renderer/utils/play-duration'
 import { formatMediaTime } from '@renderer/utils/time-format'
 import Tools from '@renderer/utils/tools'
@@ -242,7 +242,7 @@ const session = useLiveSession({
 // 详情展示状态直接解构给模板（解构出的仍是 ref，不丢响应性）
 const { localPlaybackUrl, coverImage, realName, carousels, carouselTime, chatroomId, ownerUserId, activeRtmpUrl } = session
 const { activeStreamSource, activeBilibiliQn } = session
-const { activeBilibiliQualities, preferredBilibiliQn, switchBilibiliQuality } = session
+const { activeBilibiliQualities, bilibiliMaxAvailableQn, preferredBilibiliQn, switchBilibiliQuality } = session
 /** 源角标：公演显示 48 源 / B 站源；B 站关注直播固定显示 B 站源；个人直播不显示 */
 const streamSourceLabel = computed(() => {
   if (props.source === 'bilibili')
@@ -270,6 +270,11 @@ function clearQualityMenuTimer() {
   }
 }
 
+/** 服务端未给到该档位（如未登录请求原画被降到超清）时置灰不可选 */
+function isQualityUnavailable(qn: number) {
+  return isBilibiliQnUnavailable(qn, bilibiliMaxAvailableQn.value)
+}
+
 function openQualityMenu() {
   clearQualityMenuTimer()
   if (!qualitySwitching.value && showQualityMenu.value)
@@ -291,6 +296,8 @@ function toggleQualityMenu() {
 
 async function selectQuality(qn: number | null) {
   if (qualitySwitching.value || !showQualityMenu.value)
+    return
+  if (qn !== null && isQualityUnavailable(qn))
     return
   qualityMenuOpen.value = false
   if (preferredBilibiliQn.value === qn && activeBilibiliQn.value)
@@ -1559,9 +1566,12 @@ onUnmounted(() => {
                 :key="item.qn"
                 type="button"
                 class="mini-quality__option"
-                :class="{ 'is-current': preferredBilibiliQn === item.qn }"
+                :class="{ 'is-current': preferredBilibiliQn === item.qn, 'is-disabled': isQualityUnavailable(item.qn) }"
+                :disabled="isQualityUnavailable(item.qn)"
+                :title="isQualityUnavailable(item.qn) ? '当前不可用' : undefined"
                 role="menuitemradio"
                 :aria-checked="preferredBilibiliQn === item.qn"
+                :aria-disabled="isQualityUnavailable(item.qn)"
                 @click.stop="selectQuality(item.qn)"
               >
                 {{ item.label }}
@@ -1906,6 +1916,19 @@ onUnmounted(() => {
       font-weight: 600;
       color: var(--brand-secondary);
       background: rgba(255, 255, 255, 0.1);
+    }
+
+    &:disabled,
+    &.is-disabled {
+      color: rgba(255, 255, 255, 0.32);
+      background: transparent;
+      cursor: not-allowed;
+    }
+
+    &:disabled:hover,
+    &.is-disabled:hover {
+      color: rgba(255, 255, 255, 0.32);
+      background: transparent;
     }
   }
 }
