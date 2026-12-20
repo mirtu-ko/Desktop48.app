@@ -55,8 +55,9 @@ describe('useBilibiliRoom / 命中即停', () => {
   })
 
   it('第一次标题还没改，第二次命中：重试必须 force 绕过缓存', async () => {
+    // 第一轮房间还在播上一场（标题带书名号 → 团体兜底也不接），第二轮标题换成当场公演
     fetchInfos
-      .mockResolvedValueOnce([{ roomId: 63727, title: 'SNH48 暂未开播', liveStatus: 1 }])
+      .mockResolvedValueOnce([{ roomId: 63727, title: 'SNH48《上一场公演》', liveStatus: 1 }])
       .mockResolvedValue(LIVE_SNH)
 
     const room = setupRoom()
@@ -93,7 +94,8 @@ describe('useBilibiliRoom / 命中即停', () => {
 
 describe('useBilibiliRoom / 退避', () => {
   it('一次都没命中：按节奏重试，用尽后置 exhausted 并上报 none', async () => {
-    fetchInfos.mockResolvedValue([{ roomId: 63727, title: 'SNH48 别的场次', liveStatus: 1 }])
+    // 房间在播另一场有名字的公演：标题对不上，团体兜底也被拦下 → 一直判无
+    fetchInfos.mockResolvedValue([{ roomId: 63727, title: 'SNH48《别的场次》', liveStatus: 1 }])
     const room = setupRoom()
     await flush()
     expect(room.exhausted.value).toBe(false)
