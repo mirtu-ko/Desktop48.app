@@ -11,10 +11,14 @@
  * 对外入口统一是 `./pocket-auth`（barrel），消费方不要直接引用本文件。
  */
 import type { PocketAccountEntry } from '@common/pocket-accounts'
+import type { IncomingHttpHeaders, IncomingMessage } from 'node:http'
 import type { AccountsFile, SaveProfile } from './account-vault'
 import type { StoredAuth } from './auth-credentials'
 import { Buffer } from 'node:buffer'
+import { ClientRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import path from 'node:path'
+import { LIVE_GIFT_SEND_URL } from '@common/pocket-api-urls'
 import { app, net, safeStorage } from 'electron'
 import { debug, log } from '../logger'
 import { SafeJSONFileSync } from '../safe-json-file-sync'
@@ -147,7 +151,7 @@ function clearSessionKeys(): void {
   pocketImKey = ''
 }
 
-function updateImKeyFromHeaders(headers: Record<string, string | string[]> | undefined): void {
+function updateImKeyFromHeaders(headers: IncomingHttpHeaders | undefined): void {
   if (!headers)
     return
   const raw = headers.klbrmk ?? headers.KLBRMK
@@ -163,7 +167,7 @@ export function getPocketImKey(): string {
   return pocketImKey
 }
 
-function updatePostKeyFromHeaders(headers: Record<string, string | string[]> | undefined): void {
+function updatePostKeyFromHeaders(headers: IncomingHttpHeaders | undefined): void {
   if (!headers)
     return
   const raw = headers.klbrsk ?? headers.KLBRSK
@@ -338,17 +342,21 @@ export async function postPocket<T>(
   const startedAt = performance.now()
   const apiPath = logPath(url)
   return new Promise<PocketEnvelope<T>>((resolve, reject) => {
-    const request = net.request({ url, method: 'POST' })
     const headers = { ...pocketHeaders(token, pa), ...extraHeaders }
-    for (const [key, value] of Object.entries(headers))
-      request.setHeader(key, value)
-
+    const payload = JSON.stringify(data)
+    // Chromium 可能在复用连接断开时重发 POST。送礼单独用一次性 HTTPS 连接，且不跟随重定向。
+    const request = url === LIVE_GIFT_SEND_URL
+      ? httpsRequest(url, { method: 'POST', agent: false, headers })
+      : net.request({ url, method: 'POST' })
     let settled = false
     const timer = setTimeout(() => {
       if (settled)
         return
       settled = true
-      request.abort()
+      if (request instanceof ClientRequest)
+        request.destroy()
+      else
+        request.abort()
       debug(`[pocket-auth] ✕ POST ${apiPath} 超时 ${REQUEST_TIMEOUT_MS}ms`)
       reject(new Error('请求超时，请检查网络'))
     }, REQUEST_TIMEOUT_MS)
@@ -362,7 +370,7 @@ export async function postPocket<T>(
       reject(err)
     }
 
-    request.on('response', (response) => {
+    const onResponse = (response: NodeJS.EventEmitter & Pick<IncomingMessage, 'headers' | 'statusCode'>) => {
       if (mayUpdateSessionKeys()) {
         updateImKeyFromHeaders(response.headers)
         updatePostKeyFromHeaders(response.headers)
@@ -380,7 +388,7 @@ export async function postPocket<T>(
           reject(new Error('登录状态已变更，请重试'))
           return
         }
-        const status = response.statusCode
+        const status = response.statusCode ?? 0
         const body = Buffer.concat(chunks).toString('utf8')
         if (status < 200 || status >= 300) {
           debug(`[pocket-auth] ✕ POST ${apiPath} HTTP ${status} ${(performance.now() - startedAt).toFixed(1)}ms:`, clipForLog(body))
@@ -398,9 +406,19 @@ export async function postPocket<T>(
         }
       })
       response.on('error', fail)
-    })
+    }
+
+    if (request instanceof ClientRequest) {
+      request.on('response', onResponse)
+      request.on('error', fail)
+      request.end(payload)
+      return
+    }
+    for (const [key, value] of Object.entries(headers))
+      request.setHeader(key, value)
+    request.on('response', onResponse)
     request.on('error', fail)
-    request.write(JSON.stringify(data))
+    request.write(payload)
     request.end()
   })
 }

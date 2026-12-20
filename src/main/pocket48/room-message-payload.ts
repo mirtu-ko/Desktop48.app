@@ -5,6 +5,7 @@
 import type { QChatSendInput } from './nim-qchat'
 
 import { randomUUID } from 'node:crypto'
+import { toApiId } from '@common/pocket-ids'
 
 /** 发言者资料快照（ext.user） */
 export interface RoomSenderProfile {
@@ -38,7 +39,7 @@ export function normalizeRoomText(value: string): string {
 
 /** ext：发言者资料快照（对齐 APK `ChatMsgUtil.getChannelBaseParams` 与 `UserAdapter`） */
 export function buildRoomSenderExt(profile: RoomSenderProfile): string {
-  const userId = /^\d+$/.test(profile.userId) ? Number(profile.userId) : profile.userId
+  const userId = toApiId(profile.userId)
   return JSON.stringify({
     module: 'QCHAT',
     channelRole: 0,

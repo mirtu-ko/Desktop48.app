@@ -12,7 +12,7 @@
 
 import type { PocketRoomQChatMessage } from '@preload/ipc-contract'
 
-import { toMessageId } from '@common/pocket-ids'
+import { revivePocketId, toMessageId } from '@common/pocket-ids'
 import { replacePocketEmoji } from '../data/pocket-emojis'
 
 /** 消息类别：决定气泡样式与正文占位文案 */
@@ -165,7 +165,7 @@ function parseJson(value: unknown): Record<string, unknown> | null {
   if (typeof value !== 'string' || !value.trim())
     return null
   try {
-    const parsed = JSON.parse(value)
+    const parsed = JSON.parse(value, revivePocketId)
     return parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : null
   }
   catch {

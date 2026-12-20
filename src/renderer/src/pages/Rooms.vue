@@ -2774,6 +2774,7 @@ watch([chatStatus, chatStatusText], () => {
                   kind="room"
                   :channel-id="currentChannelId"
                   :account="giftAccount"
+                  :can-send="canSendGift"
                   :nickname="pocketAuthState.nickname || pocketAuthState.mobileMasked || pocketAuthState.userId"
                   @close="giftOpen = false"
                 />
