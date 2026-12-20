@@ -19,7 +19,17 @@ export interface LiveGiftCatalog {
   gifts: LiveGift[]
 }
 
-/** 网络结果不明的赠送。主进程在请求前落盘，重启后仍须由用户核对并解除 */
+/** 房间送礼目录：收礼人固定为房主，凭据与路由同样只留在主进程。 */
+export interface RoomGiftCatalog {
+  channelId: string
+  memberId: string
+  memberName: string
+  account: string
+  verificationIssue: string
+  gifts: LiveGift[]
+}
+
+/** 网络结果不明的赠送。主进程在请求前落盘，重启后仍须由用户核对并解除。直播待核对记录沿用 liveId 字段。 */
 export interface LiveGiftPendingReview {
   id: string
   createdAt: number
@@ -30,13 +40,40 @@ export interface LiveGiftPendingReview {
   pocket: boolean
 }
 
+/** 房间待核对记录：与直播共用账号级锁定，但落盘带 kind/roomId 以区别业务。 */
+export interface RoomGiftPendingReview {
+  id: string
+  createdAt: number
+  kind: 'room'
+  roomId: string
+  memberName: string
+  giftName: string
+  quantity: number
+  pocket: boolean
+}
+
+export type GiftPendingReview = LiveGiftPendingReview | RoomGiftPendingReview
+
 export interface LiveGiftQuantities {
   choices: number[]
   custom: boolean
 }
 
+export type RoomGiftQuantities = LiveGiftQuantities
+
 export interface LiveGiftOrder {
   liveId: string
+  memberId: string
+  account: string
+  giftId: string
+  name: string
+  pocket: boolean
+  price: number
+  quantity: number
+}
+
+export interface RoomGiftOrder {
+  channelId: string
   memberId: string
   account: string
   giftId: string
@@ -50,7 +87,14 @@ export type LiveGiftResult
   = | { status: 'sent', balance?: number }
     | { status: 'uncertain', pendingReview: LiveGiftPendingReview }
 
+export type RoomGiftResult
+  = | { status: 'sent', balance?: number }
+    | { status: 'uncertain', pendingReview: RoomGiftPendingReview }
+
 export const MAX_LIVE_GIFT_QUANTITY = 999
+/** APK 房间礼物面板是固定档位 + 自定义；自定义上限按客户端数量对话框的 100 收紧。 */
+export const MAX_ROOM_GIFT_QUANTITY = 100
+export const ROOM_GIFT_QUANTITIES: readonly number[] = [1, 20, 48, 60, 99]
 
 /** 展示与提交共用一套校验。背包和付费礼物不可互相代扣。 */
 export function giftOrderIssue(
@@ -58,12 +102,13 @@ export function giftOrderIssue(
   count: number,
   quantities: LiveGiftQuantities,
   balance?: number,
-  options?: { balancePending?: boolean },
+  options?: { balancePending?: boolean, maxQuantity?: number },
 ): string {
   if (gift.restriction)
     return gift.restriction
-  if (!Number.isSafeInteger(count) || count < 1 || count > MAX_LIVE_GIFT_QUANTITY)
-    return `请输入 1–${MAX_LIVE_GIFT_QUANTITY} 的整数`
+  const maxQuantity = options?.maxQuantity ?? MAX_LIVE_GIFT_QUANTITY
+  if (!Number.isSafeInteger(count) || count < 1 || count > maxQuantity)
+    return `请输入 1–${maxQuantity} 的整数`
   if (!quantities.custom && !quantities.choices.includes(count))
     return '请选择可赠送的数量'
   if (gift.pocket)

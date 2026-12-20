@@ -77,7 +77,11 @@ function topmostPreference(): FloatTopmost {
   return isFloatTopmost(value) ? value : 'playing'
 }
 
-/** 置顶唯一写入口：策略 × 播放状态算出目标态，变了才下发 —— setAlwaysOnTop 每次都排 z-order，pause→play 不该空转 */
+/**
+ * 置顶唯一写入口：策略 × 播放状态算出目标态，变了才下发 —— setAlwaysOnTop 每次都排 z-order，pause→play 不该空转。
+ * Windows 上 Electron 对默认 'floating' 层的窗会先 SetWindowPos(HWND_TOPMOST) 再 MoveBehindTaskBarIfNeeded，
+ * 最终停在任务栏正下方；需要置顶时再 moveTop 一次，把它抬回置顶带最上方。
+ */
 function applyTopmost(record: FloatWindowRecord): void {
   if (!isTopmostSupported())
     return
@@ -85,8 +89,11 @@ function applyTopmost(record: FloatWindowRecord): void {
   if (record.applied === desired)
     return
   record.applied = desired
-  if (!record.win.isDestroyed())
-    record.win.setAlwaysOnTop(desired)
+  if (record.win.isDestroyed())
+    return
+  record.win.setAlwaysOnTop(desired)
+  if (desired && record.win.isVisible())
+    record.win.moveTop()
 }
 
 /** 改本窗策略：先回推渲染端（图钉跟手），再落层级 */
@@ -212,7 +219,16 @@ export function openFloatWindow(kind: FloatPlayerKind, payload: FloatPlayerPaylo
   win.on('maximize', takeOverSize)
   win.on('enter-full-screen', takeOverSize)
 
-  // 置顶不跟 focus / blur 联动：播放状态由渲染端上报（见 setFloatWindowPlaying）；will-resize 只在用户
+  // Windows 的 alwaysOnTop（默认 floating 层）会在激活时被 Electron 的 MoveBehindTaskBarIfNeeded 挪到任务栏
+  // 正下方：普通点击随后会被 Chromium 的 Activate 抬回最前，但标题栏拖动结束的窗停在任务栏之上，之后点击
+  // 别的浮窗只落到任务栏下方，看起来像被拖过的窗「钉死」在最顶。聚焦时在置顶带内补一次 moveTop（HWND_TOP），
+  // 保证点击哪个哪个就在最顶；不改变 alwaysOnTop 状态，也不绕过 applied 的幂等判定。
+  win.on('focus', () => {
+    if (win.isDestroyed() || !record.applied)
+      return
+    win.moveTop()
+  })
+  // 置顶的布尔状态不跟 focus / blur 联动（层级见上面的 focus 兜底）；播放状态由渲染端上报（见 setFloatWindowPlaying）；will-resize 只在用户
   // 手动缩放时触发（程序化设置不触发，Linux 不发射，漏掉的由 fitFloatWindowAspect 按尺寸比对兜底）
   win.on('will-resize', () => {
     record.userResized = true

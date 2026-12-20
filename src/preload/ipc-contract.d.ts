@@ -7,7 +7,7 @@ import type { AppConfig, ConfigKey, FloatTopmost } from '@common/app-config'
 import type { BilibiliLiveErrorInfo } from '@common/bilibili-rooms'
 import type { FeedbackInput, FeedbackMetaResponse } from '@common/feedback'
 import type { LiveDanmaku } from '@common/live-danmaku'
-import type { LiveGiftCatalog, LiveGiftOrder, LiveGiftPendingReview, LiveGiftQuantities, LiveGiftResult } from '@common/live-gift'
+import type { GiftPendingReview, LiveGiftCatalog, LiveGiftOrder, LiveGiftQuantities, LiveGiftResult, RoomGiftCatalog, RoomGiftOrder, RoomGiftQuantities, RoomGiftResult } from '@common/live-gift'
 import type { MemberFlag, MemberFlagKind } from '@common/member-flags'
 import type { MemberTeamPromotion } from '@common/member-team-promotion'
 import type { PocketAccountEntry, PocketAccountList } from '@common/pocket-accounts'
@@ -409,6 +409,8 @@ export interface PocketRoomChannel {
 /** 房间发言权限（room/info 的 userFunction，服务端算好）；sendText=false = 禁发言（房间级或个人禁言） */
 export interface PocketRoomPermission {
   sendText: boolean
+  /** 能否在当前房间送礼（room/info 的 userFunction.sendGift）：只认明确的 true；缺省按不可送 */
+  sendGift?: boolean
   /** 房间级发言冷却（秒）：禁言房间实测 30，常规房间 10 */
   cdTime: number
   /** 房间身份："0" = 普通成员 */
@@ -793,8 +795,18 @@ interface StaticIpcInvokeMap {
   pocketGetLiveGiftBalance: InvokeSpec<[account: string], number | undefined>
   pocketGetLiveGiftQuantities: InvokeSpec<[giftId: string], LiveGiftQuantities>
   pocketSendLiveGift: InvokeSpec<[order: LiveGiftOrder], LiveGiftResult>
+  /** 房间礼物目录：重新读取 room/info，以房主为收礼人；businessCode 固定 5，仅返回可展示的普通/背包礼物 */
+  pocketGetRoomGifts: InvokeSpec<[channelId: string], RoomGiftCatalog>
+  /** 房间可选数量：APK 的固定档位 + 自定义（上限 100），不发网络请求 */
+  pocketGetRoomGiftQuantities: InvokeSpec<[giftId: string], RoomGiftQuantities>
+  /** 房间送礼：主进程重新校验账号、账号级待核对锁、房主/权限/关闭态、实名、余额、礼物价格与数量后再发送 */
+  pocketSendRoomGift: InvokeSpec<[order: RoomGiftOrder], RoomGiftResult>
+  /** 送礼前检查理性消费提醒：返回提醒文案表示已达今日阈值需用户确认；null 表示可直接赠送 */
+  pocketCheckGiftConsumeReminder: InvokeSpec<[account: string], string | null>
+  /** 用户在提醒中勾选「今日不再提醒」后记录当前账号当日免提醒（写盘失败不阻断赠送） */
+  pocketRememberGiftConsumeReminder: InvokeSpec<[account: string], void>
   /** 当前账号是否有结果待确认的赠送（本地持久化记录，不依赖网络） */
-  pocketGetLiveGiftReview: InvokeSpec<[account: string], LiveGiftPendingReview | null>
+  pocketGetLiveGiftReview: InvokeSpec<[account: string], GiftPendingReview | null>
   /** 用户核对送礼记录和余额后显式解除待确认锁定 */
   pocketClearLiveGiftReview: InvokeSpec<[account: string, reviewId: string], void>
   /** 拉直播结束复盘（live/result，需登录）：原样回传 content（字段多为字符串数字，宽松解析归渲染层 live-result.ts）；失败 reject，调用方降级简版结束卡 */

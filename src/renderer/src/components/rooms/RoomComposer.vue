@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { InputInstance } from 'element-plus'
 import { Close, Lock } from '@element-plus/icons-vue'
+import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { ref } from 'vue'
 
 /**
@@ -24,6 +25,10 @@ defineProps<{
   usable: boolean
   sendHint: string
   sendLabel: string
+  /** 服务端明确允许本账号在当前房间送礼时才显示入口 */
+  canGift: boolean
+  /** 礼物面板是否展开 */
+  giftOpen: boolean
 }>()
 
 const emit = defineEmits<{
@@ -32,6 +37,7 @@ const emit = defineEmits<{
   'composerClick': []
   'draftEnter': [event: KeyboardEvent]
   'send': []
+  'gift': []
 }>()
 
 const draftInput = ref<InputInstance | null>(null)
@@ -72,6 +78,18 @@ defineExpose({ focus })
       </button>
     </div>
     <div class="composer-row">
+      <button
+        v-if="canGift"
+        type="button"
+        class="composer-gift room-gift-toggle"
+        :class="{ 'is-on': giftOpen }"
+        :aria-expanded="giftOpen"
+        :title="giftOpen ? '收起礼物' : '送礼物'"
+        :aria-label="giftOpen ? '收起礼物' : '送礼物'"
+        @click="emit('gift')"
+      >
+        <MediaIcon name="gift" />
+      </button>
       <el-input
         ref="draftInput"
         :model-value="draft" class="composer-input"
@@ -195,6 +213,40 @@ defineExpose({ focus })
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.composer-gift {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 50%;
+  color: var(--el-text-color-regular);
+  background: var(--el-fill-color-blank);
+  font-size: 17px;
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    box-shadow 0.15s ease;
+
+  &:hover {
+    color: color-mix(in srgb, var(--color-gifts) 52%, var(--ink-deep));
+    border-color: color-mix(in srgb, var(--color-gifts) 42%, transparent);
+    background: color-mix(in srgb, var(--color-gifts) 10%, transparent);
+  }
+
+  &.is-on {
+    color: #fff;
+    border-color: var(--color-gifts);
+    background: var(--color-gifts);
+    box-shadow: 0 2px 6px -2px color-mix(in srgb, var(--color-gifts) 55%, transparent);
+  }
 }
 
 /* 发送钮定宽：文案在「发送 / 发送中 / 冷却倒数」之间切换，宽度跳变会抖 */

@@ -449,6 +449,11 @@ export async function getRoomServerIcons(serverIds: string[]): Promise<PocketRoo
 export interface PocketRoomPermission {
   /** 能否发文字；false = 该房间禁止发言（房间级全员禁言或个人禁言） */
   sendText: boolean
+  /**
+   * 能否在当前房间送礼（`userFunction.sendGift`）：只认明确的 true；
+   * 字段缺失 / 非布尔 / 请求失败都不能当作可送礼。与能否发言、是否关注、是否实名无关。
+   */
+  sendGift?: boolean
   /** 房间级发言冷却（秒）；0 = 服务端未给该字段 */
   cdTime: number
   /** 房间身份："0" = 普通成员（房主/管理另有取值） */
@@ -512,6 +517,8 @@ async function fetchRoomPermissions(channelId: string): Promise<PocketRoomPermis
   return {
     // 字段缺失（协议变动）时按可发言处理：宁可让服务端拒绝，也不要误判成禁言把人锁在外面
     sendText: typeof userFunction.sendText === 'boolean' ? userFunction.sendText : true,
+    // 送礼涉及扣费，口径相反：协议缺字段时按不可送处理，只有明确的 true 才展示入口。
+    sendGift: userFunction.sendGift === true,
     cdTime: Number(userFunction.cdTime) || 0,
     roomRole: String(content.roomRole ?? '0'),
     followFlag: content.followFlag === true,

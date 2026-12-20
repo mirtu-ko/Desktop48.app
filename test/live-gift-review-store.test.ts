@@ -1,4 +1,4 @@
-import type { LiveGiftPendingReview } from '../src/common/live-gift'
+import type { LiveGiftPendingReview, RoomGiftPendingReview } from '../src/common/live-gift'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -60,5 +60,33 @@ describe('liveGiftReviewStore', () => {
     writeFileSync(join(dir, '77.json'), JSON.stringify({ version: 99, pending: {} }))
     const store = new LiveGiftReviewStore(dir)
     expect(() => store.read('77')).toThrow('待核对记录异常')
+  })
+
+  it('房间待核对记录写 version 2，旧 version 1 直播记录仍按原格式读取', () => {
+    const dir = createTempDir('desktop48-gift-review-')
+    const store = new LiveGiftReviewStore(dir)
+    const room: RoomGiftPendingReview = {
+      id: 'room-review-1',
+      createdAt: 1700000000000,
+      kind: 'room',
+      roomId: '1311973',
+      memberName: '星河',
+      giftName: '蛋糕',
+      quantity: 20,
+      pocket: false,
+    }
+    store.begin('77', room)
+    expect(JSON.parse(readFileSync(join(dir, '77.json'), 'utf8'))).toEqual({ version: 2, pending: room })
+    // 重启后仅凭磁盘恢复，仍能识别为房间待核对记录。
+    expect(new LiveGiftReviewStore(dir).read('77')).toEqual(room)
+    expect(store.read('88')).toBeUndefined()
+
+    // 旧版直播记录（version 1 + liveId）升级后照常读取，不能被迁移逻辑误判为损坏而永久锁号。
+    const legacy = pending()
+    writeFileSync(join(dir, '88.json'), JSON.stringify({ version: 1, pending: legacy }))
+    expect(new LiveGiftReviewStore(dir).read('88')).toEqual(legacy)
+    // 房间记录缺少 roomId / kind 错误都 fail-closed。
+    writeFileSync(join(dir, '99.json'), JSON.stringify({ version: 2, pending: { ...room, roomId: '' } }))
+    expect(() => store.read('99')).toThrow('待核对记录异常')
   })
 })

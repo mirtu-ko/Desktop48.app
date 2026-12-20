@@ -60,6 +60,16 @@ export const SWITCH_LINKED_ACCOUNT_URL = `${ORIGIN}/user/api/v1/bigsmall/switch/
 export const USER_MONEY_URL = `${ORIGIN}/user/api/v1/user/money`
 /** 每日签到（口袋 App 的「每日礼品」）：成功返回成长值 / 鸡腿 / 鸡翅奖励 */
 export const CHECKIN_URL = `${ORIGIN}/user/api/v1/checkin`
+/**
+ * 理性消费配置：consumptionGlobalEnabled / scenesConfig.sendGift 等。
+ * 来源：口袋48 7.1.44 APK `ApiRiver.consumptionConfig`（无请求体）。
+ */
+export const CONSUMPTION_CONFIG_URL = `${ORIGIN}/user/api/v1/consumption/config`
+/**
+ * 今日剩余消费额度：`todayRemainder`，送礼前判断是否已达阈值。
+ * 来源：口袋48 7.1.44 APK `ApiRiver.consumptionToday`（无请求体）。
+ */
+export const CONSUMPTION_TODAY_URL = `${ORIGIN}/user/api/v1/consumption/today`
 /** 关注成员 ID 列表（账号维度，一次性返回无分页；只给 ID，详情由本地成员树解析） */
 export const FRIENDS_IDS_URL = `${ORIGIN}/user/api/v1/friendships/friends/id`
 /** 关注 / 取消关注成员（桌面端 toggle 双写用） */

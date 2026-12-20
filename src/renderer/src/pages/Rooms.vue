@@ -9,6 +9,7 @@ import type { Component, ComponentPublicInstance } from 'vue'
 import { MESSAGE_FONT_TIERS } from '@common/app-config'
 import { pocketAccountKey } from '@common/pocket-accounts'
 import { ArrowRight, Calendar, ChatDotRound, Check, Delete, DocumentCopy, Lock, Microphone, Picture, Refresh, StarFilled, VideoCamera } from '@element-plus/icons-vue'
+import LiveGiftPanel from '@renderer/components/player/LiveGiftPanel.vue'
 import FanpaiComposer from '@renderer/components/rooms/FanpaiComposer.vue'
 import RoomAlbum from '@renderer/components/rooms/RoomAlbum.vue'
 import RoomChannelCard from '@renderer/components/rooms/RoomChannelCard.vue'
@@ -117,6 +118,8 @@ const {
   qchatStatus,
   qchatHint,
   canSpeak,
+  canSendGift,
+  currentChannelId,
   sendBusy,
   sendCooldownLeft,
   replyTarget,
@@ -1624,6 +1627,37 @@ const composerEl = ref<InstanceType<typeof RoomComposer> | null>(null)
 const composerRef = computed(() => (composerEl.value?.$el as HTMLElement | undefined) ?? null)
 const composerHeight = ref(0)
 
+// ===== 房间送礼 =====
+/**
+ * 入口只看 room/info 明确的 sendGift === true（canSendGift）；面板打开期间权限、账号、
+ * 当前频道或房间可用性任一变化都立即关闭，旧房间的礼物选择不能带到新房间。
+ */
+const giftPanel = ref<InstanceType<typeof LiveGiftPanel>>()
+const giftOpen = ref(false)
+const giftAccount = computed(() => pocketAccountKey(pocketAuthState.value))
+/** 面板贴在输入条上方：输入条在文档流里而非浮层，用实测高度换算成底边避让量 */
+const roomGiftLayerStyle = computed(() => ({ '--dm-compose-clearance': `${composerHeight.value}px` }))
+watch([giftAccount, currentChannelId, canSendGift, composerVisible], () => {
+  giftOpen.value = false
+}, { flush: 'sync' })
+
+function toggleGiftPanel() {
+  if (giftPanel.value?.sending)
+    return
+  if (!loggedIn.value || !composerVisible.value || !canSendGift.value || !currentChannelId.value)
+    return
+  giftOpen.value = !giftOpen.value
+}
+
+useEventListener(window, 'pointerdown', (event: PointerEvent) => {
+  if (!giftOpen.value || giftPanel.value?.sending || !(event.target instanceof Element))
+    return
+  // 面板与礼物入口自己处理；其余任意位置（含输入框）点击都收起，发送中除外
+  if (event.target.closest('.gift-panel, .room-gift-toggle'))
+    return
+  giftOpen.value = false
+})
+
 /** 发送钮 hover：说明倒数与禁用原因，这些状态不写在按钮文字里 */
 const sendButtonHint = computed(() => {
   if (speakBlock.value === 'unfollowed')
@@ -2720,11 +2754,30 @@ watch([chatStatus, chatStatusText], () => {
                 :usable="composerUsable"
                 :send-hint="sendButtonHint"
                 :send-label="sendButtonLabel"
+                :can-gift="canSendGift"
+                :gift-open="giftOpen"
                 @cancel-reply="cancelReply"
                 @composer-click="onComposerClick"
                 @draft-enter="onDraftEnter"
                 @send="onSendClick('button')"
+                @gift="toggleGiftPanel"
               />
+
+              <!-- 房间送礼面板：复用直播礼物面板的交互，但按 room/info 的房主与 sendGift 权限独立加载 -->
+              <div
+                v-if="giftOpen && canSendGift && currentChannelId"
+                class="room-gift-layer"
+                :style="roomGiftLayerStyle"
+              >
+                <LiveGiftPanel
+                  ref="giftPanel"
+                  kind="room"
+                  :channel-id="currentChannelId"
+                  :account="giftAccount"
+                  :nickname="pocketAuthState.nickname || pocketAuthState.mobileMasked || pocketAuthState.userId"
+                  @close="giftOpen = false"
+                />
+              </div>
 
               <footer v-if="statusText" class="main-foot">
                 {{ statusText }}
@@ -3416,6 +3469,20 @@ watch([chatStatus, chatStatusText], () => {
   flex-direction: column;
   min-width: 0;
   container-type: inline-size;
+}
+
+/* 房间礼物浮层：铺满聊天列作为面板的定位容器（面板相对它贴左下、在输入条上方展开），不拦截空白处点击。
+ * 面板自身的尺寸与浅色房间主题令牌都在 LiveGiftPanel 的 room 变体内，这里只负责位置；
+ * 底边避让量由输入条实测高度写入 --dm-compose-clearance，面板始终悬在输入条上方。 */
+.room-gift-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 33;
+  pointer-events: none;
+
+  :deep(.gift-panel) {
+    pointer-events: auto;
+  }
 }
 
 /* 频道页签（大房间 / 小房间）：落在头部右侧，显示服务端真实频道名。强调色用房间主题青（页面里所有房间语义都用它），

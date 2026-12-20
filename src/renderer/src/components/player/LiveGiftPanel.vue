@@ -1,29 +1,44 @@
 <script setup lang="ts">
-import type { LiveGift, LiveGiftCatalog, LiveGiftPendingReview, LiveGiftQuantities, LiveGiftResult } from '@common/live-gift'
-import { giftOrderIssue, MAX_LIVE_GIFT_QUANTITY } from '@common/live-gift'
+import type { GiftPendingReview, LiveGift, LiveGiftCatalog, LiveGiftQuantities, LiveGiftResult, RoomGiftCatalog, RoomGiftResult } from '@common/live-gift'
+import { giftOrderIssue, MAX_LIVE_GIFT_QUANTITY, MAX_ROOM_GIFT_QUANTITY } from '@common/live-gift'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { pocketAuthErrorMessage } from '@renderer/stores/pocket-auth'
 import Tools from '@renderer/utils/tools'
 import { useEventListener } from '@vueuse/core'
 import { computed, onMounted, ref, shallowRef } from 'vue'
 
-const props = defineProps<{ liveId: string, account: string, nickname: string }>()
+/**
+ * 直播与房间共用同一套礼物面板。直播传 liveId；房间传 kind="room" 与 channelId。
+ * 两种业务的目录、送礼接口和数量策略不同，但展示、确认、待核对解除流程一致。
+ */
+const props = defineProps<{
+  kind?: 'live' | 'room'
+  liveId?: string
+  channelId?: string
+  account: string
+  nickname: string
+}>()
 const emit = defineEmits<{ close: [] }>()
 const stage = ref<'loading' | 'choose' | 'confirm' | 'sending' | 'error' | 'result' | 'review'>('loading')
-const catalog = shallowRef<LiveGiftCatalog>()
+const catalog = shallowRef<LiveGiftCatalog | RoomGiftCatalog>()
 const category = ref('')
 const selected = shallowRef<LiveGift>()
 const limits = shallowRef<LiveGiftQuantities>()
 const count = ref('1')
 const error = ref('')
-const result = shallowRef<LiveGiftResult>()
-const pendingReview = shallowRef<LiveGiftPendingReview>()
+const result = shallowRef<LiveGiftResult | RoomGiftResult>()
+const pendingReview = shallowRef<GiftPendingReview>()
 const clearingReview = ref(false)
+const consumeReminder = ref('')
+const consumeRemember = ref(false)
 const giftBalance = ref<number>()
 const balanceLoaded = ref(false)
 const failedImages = ref(new Set<string>())
 const categories = computed(() => [...new Set(catalog.value?.gifts.map(g => g.category))])
 const gifts = computed(() => catalog.value?.gifts.filter(g => g.category === category.value) ?? [])
+const isRoom = computed(() => props.kind === 'room')
+const targetId = computed(() => isRoom.value ? props.channelId ?? '' : props.liveId ?? '')
+const maxQuantity = computed(() => isRoom.value ? MAX_ROOM_GIFT_QUANTITY : MAX_LIVE_GIFT_QUANTITY)
 const quantity = computed(() => /^\d+$/.test(count.value) ? Number(count.value) : 0)
 const balancePending = computed(() => !balanceLoaded.value && !!selected.value && !selected.value.pocket)
 const issue = computed(() => {
@@ -31,6 +46,7 @@ const issue = computed(() => {
     return ''
   return giftOrderIssue(selected.value, quantity.value, limits.value, giftBalance.value, {
     balancePending: balancePending.value,
+    maxQuantity: maxQuantity.value,
   })
 })
 const cost = computed(() => {
@@ -45,6 +61,12 @@ defineExpose({ sending })
 function dismiss() {
   if (sending.value)
     return
+  if (consumeReminder.value) {
+    consumeReminder.value = ''
+    consumeRemember.value = false
+    stage.value = 'confirm'
+    return
+  }
   if (stage.value === 'confirm')
     stage.value = 'choose'
   else
@@ -66,32 +88,50 @@ async function load() {
   stage.value = 'loading'
   result.value = undefined
   pendingReview.value = undefined
+  consumeReminder.value = ''
+  consumeRemember.value = false
   giftBalance.value = undefined
   balanceLoaded.value = false
   catalog.value = undefined
   showCategory('')
   const account = props.account
-  const liveId = props.liveId
+  const kind = isRoom.value ? 'room' : 'live'
+  const target = targetId.value
+  const stale = () => account !== props.account || target !== targetId.value || kind !== (isRoom.value ? 'room' : 'live')
   try {
     // 先读本地待核对记录：不依赖网络或钱包接口，也不会因后端不可用而丢失阻断提示。
     const review = await window.mainAPI.pocketGetLiveGiftReview(account)
-    if (account !== props.account || liveId !== props.liveId)
+    if (stale())
       return
     if (review) {
       pendingReview.value = review
       stage.value = 'review'
       return
     }
-    const data = await window.mainAPI.pocketGetLiveGifts(props.liveId)
-    if (data.account !== props.account || data.liveId !== props.liveId)
-      throw new Error('直播或账号已变化，请重新打开礼物面板')
+    let data: LiveGiftCatalog | RoomGiftCatalog
+    if (kind === 'room') {
+      const roomData = await window.mainAPI.pocketGetRoomGifts(target)
+      if (stale())
+        return
+      if (roomData.account !== account || roomData.channelId !== target)
+        throw new Error('房间或账号已变化，请重新打开礼物面板')
+      data = roomData
+    }
+    else {
+      const liveData = await window.mainAPI.pocketGetLiveGifts(target)
+      if (stale())
+        return
+      if (liveData.account !== account || liveData.liveId !== target)
+        throw new Error('直播或账号已变化，请重新打开礼物面板')
+      data = liveData
+    }
     if (!data.gifts.length)
-      throw new Error('本场暂无可赠送的普通礼物')
+      throw new Error(kind === 'room' ? '当前房间暂无可赠送的普通礼物' : '本场暂无可赠送的普通礼物')
     catalog.value = data
     showCategory(data.gifts[0].category)
     stage.value = 'choose'
     // 钱包查询不参与目录加载：慢或失败都不挡浏览，也不挡不依赖余额的背包礼物。
-    void refreshBalance(account, liveId, data)
+    void refreshBalance(account, target, data)
   }
   catch (e) {
     error.value = pocketAuthErrorMessage(e)
@@ -100,7 +140,7 @@ async function load() {
 }
 onMounted(load)
 
-async function refreshBalance(account: string, liveId: string, snapshot: LiveGiftCatalog) {
+async function refreshBalance(account: string, target: string, snapshot: LiveGiftCatalog | RoomGiftCatalog) {
   let value: number | undefined
   try {
     value = await window.mainAPI.pocketGetLiveGiftBalance(account)
@@ -108,7 +148,7 @@ async function refreshBalance(account: string, liveId: string, snapshot: LiveGif
   catch {
     // 普通钱包故障返回 undefined；登录过期由全局登录态处理。这里只落地“余额暂不可用”。
   }
-  if (account !== props.account || liveId !== props.liveId || catalog.value !== snapshot)
+  if (account !== props.account || target !== targetId.value || catalog.value !== snapshot)
     return
   giftBalance.value = value
   balanceLoaded.value = true
@@ -119,7 +159,7 @@ function retryBalance() {
     return
   balanceLoaded.value = false
   giftBalance.value = undefined
-  void refreshBalance(props.account, props.liveId, catalog.value)
+  void refreshBalance(props.account, targetId.value, catalog.value)
 }
 
 let selection = 0
@@ -130,7 +170,9 @@ async function select(gift: LiveGift) {
   limits.value = undefined
   error.value = ''
   try {
-    const data = await window.mainAPI.pocketGetLiveGiftQuantities(gift.id)
+    const data = isRoom.value
+      ? await window.mainAPI.pocketGetRoomGiftQuantities(gift.id)
+      : await window.mainAPI.pocketGetLiveGiftQuantities(gift.id)
     if (request !== selection || selected.value !== gift)
       return
     limits.value = data
@@ -150,7 +192,41 @@ function beginConfirm() {
     stage.value = 'error'
     return
   }
+  consumeReminder.value = ''
+  consumeRemember.value = false
   stage.value = 'confirm'
+}
+
+async function submitSend(room: LiveGiftCatalog | RoomGiftCatalog, gift: LiveGift) {
+  if (isRoom.value) {
+    const target = room as RoomGiftCatalog
+    result.value = await window.mainAPI.pocketSendRoomGift({
+      account: target.account,
+      channelId: target.channelId,
+      memberId: target.memberId,
+      giftId: gift.id,
+      name: gift.name,
+      price: gift.price,
+      pocket: gift.pocket,
+      quantity: quantity.value,
+    })
+  }
+  else {
+    result.value = await window.mainAPI.pocketSendLiveGift({
+      account: room.account,
+      liveId: (room as LiveGiftCatalog).liveId,
+      memberId: room.memberId,
+      giftId: gift.id,
+      name: gift.name,
+      price: gift.price,
+      pocket: gift.pocket,
+      quantity: quantity.value,
+    })
+  }
+  consumeReminder.value = ''
+  consumeRemember.value = false
+  pendingReview.value = result.value.status === 'uncertain' ? result.value.pendingReview : undefined
+  stage.value = 'result'
 }
 
 async function confirmSend(event: MouseEvent) {
@@ -162,20 +238,45 @@ async function confirmSend(event: MouseEvent) {
     return
   stage.value = 'sending'
   try {
-    result.value = await window.mainAPI.pocketSendLiveGift({
-      account: room.account,
-      liveId: room.liveId,
-      memberId: room.memberId,
-      giftId: gift.id,
-      name: gift.name,
-      price: gift.price,
-      pocket: gift.pocket,
-      quantity: quantity.value,
-    })
-    pendingReview.value = result.value.status === 'uncertain' ? result.value.pendingReview : undefined
-    stage.value = 'result'
+    const reminder = await window.mainAPI.pocketCheckGiftConsumeReminder(room.account)
+    if (reminder) {
+      consumeReminder.value = reminder
+      consumeRemember.value = false
+      stage.value = 'confirm'
+      return
+    }
+    await submitSend(room, gift)
   }
   catch (e) {
+    consumeReminder.value = ''
+    consumeRemember.value = false
+    error.value = pocketAuthErrorMessage(e)
+    stage.value = 'error'
+  }
+}
+
+function cancelConsumeReminder() {
+  if (sending.value)
+    return
+  consumeReminder.value = ''
+  consumeRemember.value = false
+  stage.value = 'confirm'
+}
+
+async function acceptConsumeReminder() {
+  const gift = selected.value
+  const room = catalog.value
+  if (!consumeReminder.value || sending.value || !room || !gift)
+    return
+  stage.value = 'sending'
+  try {
+    if (consumeRemember.value)
+      await window.mainAPI.pocketRememberGiftConsumeReminder(room.account)
+    await submitSend(room, gift)
+  }
+  catch (e) {
+    consumeReminder.value = ''
+    consumeRemember.value = false
     error.value = pocketAuthErrorMessage(e)
     stage.value = 'error'
   }
@@ -205,13 +306,25 @@ function imageUrl(path: string) {
 </script>
 
 <template>
-  <section class="gift-panel" role="dialog" aria-label="直播送礼" @dblclick.stop>
+  <section
+    class="gift-panel"
+    :class="{ 'gift-panel--room': isRoom }"
+    role="dialog"
+    :aria-label="isRoom ? '房间送礼' : '直播送礼'"
+    @dblclick.stop
+  >
     <header>
       <MediaIcon name="gift" />
-      <strong>{{ stage === 'confirm' ? '确认赠送' : '送礼物' }}</strong>
-      <span v-if="catalog && stage === 'choose'" class="recipient" :title="catalog.memberName">给 {{ catalog.memberName }}</span>
-      <button class="player-capsule__btn close" aria-label="关闭礼物面板" :disabled="sending" @click="emit('close')">
-        <MediaIcon name="close" />
+      <strong>{{ stage === 'confirm' || stage === 'sending' ? '确认赠送' : stage === 'review' ? '待核对' : '送礼物' }}</strong>
+      <span v-if="catalog && stage === 'choose'" class="recipient ellipsis" :title="catalog.memberName">给 {{ catalog.memberName }}</span>
+      <button
+        type="button"
+        class="close detail-close"
+        aria-label="关闭礼物面板"
+        :disabled="sending"
+        @click="emit('close')"
+      >
+        <MediaIcon name="close" :size="14" />
       </button>
     </header>
 
@@ -237,7 +350,7 @@ function imageUrl(path: string) {
     </div>
 
     <template v-else-if="catalog && stage === 'choose'">
-      <nav aria-label="礼物分类">
+      <nav aria-label="礼物分类" class="no-scrollbar">
         <button v-for="name in categories" :key="name" :aria-pressed="name === category" @click="showCategory(name)">
           {{ name }}
         </button>
@@ -261,15 +374,15 @@ function imageUrl(path: string) {
             @error="failedImages.add(gift.image)"
           >
           <MediaIcon v-else name="gift" />
-          <span>{{ gift.name }}</span>
-          <small>{{ gift.restriction || (gift.pocket ? `库存 ${gift.stock}` : `${gift.price} 鸡腿`) }}</small>
+          <span class="ellipsis">{{ gift.name }}</span>
+          <small class="ellipsis">{{ gift.restriction || (gift.pocket ? `库存 ${gift.stock}` : `${gift.price} 鸡腿`) }}</small>
         </button>
       </div>
       <div class="quantities">
         <span v-if="!selected" class="hint">选择礼物后可设置数量</span>
         <template v-else-if="limits">
           <span>数量</span>
-          <div class="presets">
+          <div class="presets no-scrollbar">
             <button v-for="n in limits.choices" :key="n" :aria-pressed="quantity === n" @click="count = String(n)">
               {{ n }}
             </button>
@@ -281,7 +394,7 @@ function imageUrl(path: string) {
               inputmode="numeric"
               maxlength="3"
               aria-label="自定义礼物数量"
-              :title="`自定义数量，最多 ${MAX_LIVE_GIFT_QUANTITY} 个`"
+              :title="`自定义数量，最多 ${maxQuantity} 个`"
               placeholder="自定"
               @focus="($event.target as HTMLInputElement).select()"
             >
@@ -292,15 +405,15 @@ function imageUrl(path: string) {
         </button>
         <span v-else>正在获取可选数量…</span>
       </div>
-      <div v-if="issue" class="warning" role="alert">
-        {{ issue }}
-      </div>
       <footer>
-        <span v-if="giftBalance !== undefined">余额 <b>{{ giftBalance.toLocaleString() }}</b> 鸡腿</span>
-        <button v-else-if="balanceLoaded" type="button" class="balance-retry" @click="retryBalance">
-          余额 <b>暂不可用 · 重试</b>
-        </button>
-        <span v-else>余额 <b>查询中…</b></span>
+        <div class="footer-info">
+          <span v-if="giftBalance !== undefined" class="balance">余额 <b>{{ giftBalance.toLocaleString() }}</b> 鸡腿</span>
+          <button v-else-if="balanceLoaded" type="button" class="balance-retry" @click="retryBalance">
+            余额 <b>暂不可用 · 重试</b>
+          </button>
+          <span v-else class="balance">余额 <b>查询中…</b></span>
+          <span v-if="issue" class="footer-issue ellipsis" role="alert" :title="issue">{{ issue }}</span>
+        </div>
         <button class="primary" :disabled="!limits || !!issue || balancePending" @click="beginConfirm">
           {{ limits && !issue && !balancePending ? `赠送 · ${cost}` : '赠送' }}
         </button>
@@ -345,15 +458,34 @@ function imageUrl(path: string) {
         <strong>{{ nickname }} → {{ catalog.memberName }}</strong>
         <span>{{ selected.name }} × {{ quantity }}</span>
         <b>{{ selected.pocket ? '使用' : '共消耗' }} {{ cost }}</b>
-        <small>未成年人禁止消费，请理性赠送</small>
-        <div class="actions">
-          <button class="secondary" :disabled="sending" @click="dismiss">
-            返回
-          </button>
-          <button class="primary" :disabled="sending" @click="confirmSend">
-            {{ sending ? '正在赠送…' : '确认赠送' }}
-          </button>
-        </div>
+        <template v-if="consumeReminder">
+          <p class="consume-reminder" role="alert">
+            {{ consumeReminder }}
+          </p>
+          <label class="consume-remember">
+            <input v-model="consumeRemember" type="checkbox" :disabled="sending">
+            <span>今日不再提醒</span>
+          </label>
+          <div class="actions">
+            <button class="secondary" :disabled="sending" @click="cancelConsumeReminder">
+              取消
+            </button>
+            <button class="primary" :disabled="sending" @click="acceptConsumeReminder">
+              {{ sending ? '正在赠送…' : '已知晓并赠送' }}
+            </button>
+          </div>
+        </template>
+        <template v-else>
+          <small>未成年人禁止消费，请理性赠送</small>
+          <div class="actions">
+            <button class="secondary" :disabled="sending" @click="dismiss">
+              返回
+            </button>
+            <button class="primary" :disabled="sending" @click="confirmSend">
+              {{ sending ? '正在赠送…' : '确认赠送' }}
+            </button>
+          </div>
+        </template>
       </template>
     </div>
   </section>
@@ -363,6 +495,28 @@ function imageUrl(path: string) {
 @use '../../assets/css/fluid' as *;
 
 .gift-panel {
+  /* 直播窗默认深色玻璃主题；房间模式由 .gift-panel--room 整体换肤，避免依赖浮窗祖先的 token。 */
+  --gift-surface: rgba(22, 22, 35, 0.97);
+  --gift-ink: #fff;
+  --gift-muted: #c2c1d1;
+  --gift-ring: var(--player-glass-ring);
+  --gift-shadow: inset 0 0 0 1px var(--gift-ring), 0 8px 32px #0004;
+  --gift-button-bg: #ffffff0c;
+  --gift-button-hover: var(--player-glass-hover);
+  --gift-item-bg: #ffffff08;
+  --gift-header-icon: var(--brand-secondary);
+  --gift-icon: var(--brand-primary-light);
+  --gift-price: #ffd37e;
+  --gift-selected-bg: rgba(var(--brand-rgb), 0.3);
+  --gift-selected-ring: var(--brand-primary-light);
+  --gift-input-bg: #ffffff12;
+  --gift-warning: #ffb7bd;
+  --gift-primary: var(--brand-primary);
+  --gift-primary-hover: var(--brand-primary-dark);
+  --gift-secondary-bg: #ffffff15;
+  --gift-done: #78e5b3;
+  --gift-review-icon: var(--brand-secondary);
+
   position: absolute;
   z-index: 33;
   bottom: calc(var(--fp-control-gap) + var(--dm-compose-clearance));
@@ -376,27 +530,25 @@ function imageUrl(path: string) {
   gap: fp(8px, 12px);
   padding: var(--fp-inset);
   overflow-y: auto;
-  background: rgba(22, 22, 35, 0.97);
-  color: #fff;
+  background: var(--gift-surface);
+  color: var(--gift-ink);
   font-size: var(--fp-font);
   line-height: 1.4;
   border-radius: fp(14px, 18px);
-  box-shadow:
-    inset 0 0 0 1px var(--player-glass-ring),
-    0 8px 32px #0004;
+  box-shadow: var(--gift-shadow);
   user-select: none;
   cursor: default;
   -webkit-app-region: no-drag;
 }
 
-button,
+button:where(:not(.detail-close)),
 input {
   border: 0;
   font: inherit;
   color: inherit;
   background: transparent;
   padding: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 
 button {
@@ -408,13 +560,13 @@ button {
     opacity: 0.48;
   }
 
-  &:enabled:hover {
-    background: var(--player-glass-hover);
+  &:where(:not(.detail-close)):enabled:hover {
+    background: var(--gift-button-hover);
   }
 
   &[aria-pressed='true'] {
-    background: rgba(var(--brand-rgb), 0.3);
-    box-shadow: inset 0 0 0 1px var(--brand-primary-light);
+    background: var(--gift-selected-bg);
+    box-shadow: inset 0 0 0 1px var(--gift-selected-ring);
   }
 }
 
@@ -436,7 +588,7 @@ header {
 
   > .media-icon {
     font-size: var(--fp-icon);
-    color: var(--brand-secondary);
+    color: var(--gift-header-icon);
   }
 }
 
@@ -451,23 +603,24 @@ header strong,
 }
 
 .recipient,
-.item span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.recipient,
 .hint,
 small {
-  color: #c2c1d1;
+  color: var(--gift-muted);
   font-size: var(--fp-font-sm);
 }
 
+.recipient,
+.item > span,
+.item > small {
+  max-width: 100%;
+}
+
 .close {
+  position: static;
+  top: auto;
+  right: auto;
+  z-index: auto;
   margin-left: auto;
-  font-size: var(--fp-icon);
-  border-radius: 50%;
 }
 
 nav,
@@ -475,11 +628,10 @@ nav,
   overflow-x: auto;
   flex-shrink: 1;
   min-width: 0;
-  scrollbar-width: thin;
 
   button {
     padding: 4px 10px;
-    background: #ffffff0c;
+    background: var(--gift-button-bg);
   }
 }
 
@@ -503,7 +655,7 @@ nav {
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  background: #ffffff08;
+  background: var(--gift-item-bg);
   padding: 6px 2px;
 
   img,
@@ -511,17 +663,13 @@ nav {
     width: fp(36px, 48px);
     height: fp(36px, 48px);
     object-fit: contain;
-    color: var(--brand-primary-light);
-  }
-
-  span {
-    max-width: 100%;
+    color: var(--gift-icon);
   }
 }
 
 .item small,
 b {
-  color: #ffd37e;
+  color: var(--gift-price);
   font-variant-numeric: tabular-nums;
 }
 
@@ -535,17 +683,17 @@ b {
     gap: var(--fp-gap);
     margin-left: auto;
     flex: none;
-    color: #c2c1d1;
+    color: var(--gift-muted);
   }
 
   input {
     width: 4em;
     flex: none;
-    color: white;
+    color: var(--gift-ink);
     padding: 4px 0;
     text-align: center;
-    background: #ffffff12;
-    box-shadow: inset 0 0 0 1px var(--player-glass-ring);
+    background: var(--gift-input-bg);
+    box-shadow: inset 0 0 0 1px var(--gift-ring);
   }
 }
 
@@ -574,16 +722,28 @@ b {
 }
 
 .warning {
-  color: #ffb7bd;
+  color: var(--gift-warning);
   text-align: left;
   padding-inline: 4px;
 }
 
 footer {
-  border-top: 1px solid var(--player-glass-ring);
+  border-top: 1px solid var(--gift-ring);
   padding: var(--fp-inset) 3px 2px;
   justify-content: space-between;
-  flex-wrap: wrap;
+}
+
+.footer-info {
+  display: flex;
+  align-items: center;
+  gap: var(--fp-gap);
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.balance,
+.balance-retry {
+  flex: none;
 }
 
 .balance-retry {
@@ -591,19 +751,26 @@ footer {
   margin-left: -6px;
 }
 
+.footer-issue {
+  min-width: 0;
+  color: var(--gift-warning);
+  font-size: var(--fp-font-sm);
+}
+
 .primary,
 .secondary {
   font-weight: 600;
   border-radius: var(--radius-pill);
   padding: 7px 14px;
-  background: #ffffff15;
+  background: var(--gift-secondary-bg);
 }
 
 .primary {
-  background: var(--brand-primary);
+  color: #fff;
+  background: var(--gift-primary);
 
   &:enabled:hover {
-    background: var(--brand-primary-dark);
+    background: var(--gift-primary-hover);
   }
 }
 
@@ -640,17 +807,276 @@ footer {
 
   .done {
     font-size: 24px;
-    color: #78e5b3;
+    color: var(--gift-done);
   }
 }
 
 .state--review > .media-icon {
   font-size: 24px;
-  color: var(--brand-secondary);
+  color: var(--gift-review-icon);
 }
 
 .actions {
   gap: 10px;
   margin-top: 6px;
+}
+
+.consume-reminder {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--gift-warning) 14%, transparent);
+  color: var(--gift-warning);
+  font-weight: 600;
+  line-height: 1.5;
+  text-align: left;
+}
+
+.consume-remember {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fp-font-sm);
+  color: var(--gift-muted);
+  cursor: pointer;
+
+  input {
+    width: 14px;
+    height: 14px;
+    accent-color: var(--gift-primary);
+    cursor: pointer;
+
+    &:disabled {
+      cursor: default;
+    }
+  }
+}
+
+/* ===== 房间主题：浅色卡面 + 礼物金黄强调色 =====
+ * 房间页是主窗口的浅色 Element Plus 界面，不能沿用播放窗压在视频上的深色玻璃。
+ * 尺寸 token 直接声明在根节点上：即使不经过浮窗 / 房间浮层祖先也能独立算出完整样式。 */
+.gift-panel--room {
+  --fp-step: 1;
+  --fp-icon: 20px;
+  --fp-font: var(--el-font-size-base);
+  --fp-font-sm: var(--el-font-size-small);
+  --fp-gap: 7px;
+  --fp-control-gap: 12px;
+  --fp-inset: 14px;
+
+  --gift-surface: var(--el-bg-color-overlay, var(--el-bg-color));
+  --gift-ink: var(--el-text-color-primary);
+  --gift-muted: var(--el-text-color-secondary);
+  --gift-ring: var(--el-border-color-light);
+  --gift-button-bg: var(--el-fill-color-light);
+  --gift-button-hover: color-mix(in srgb, var(--color-gifts) 10%, var(--el-fill-color-light));
+  --gift-item-bg: transparent;
+  --gift-header-icon: color-mix(in srgb, var(--color-gifts) 52%, var(--ink-deep));
+  --gift-icon: color-mix(in srgb, var(--color-gifts) 52%, var(--ink-deep));
+  --gift-price: color-mix(in srgb, var(--el-color-warning) 52%, var(--ink-deep));
+  --gift-selected-bg: color-mix(in srgb, var(--color-gifts) 14%, transparent);
+  --gift-selected-ring: color-mix(in srgb, var(--color-gifts) 55%, transparent);
+  --gift-input-bg: var(--el-fill-color-light);
+  --gift-warning: var(--el-color-danger-dark-2);
+  --gift-primary: color-mix(in srgb, var(--color-gifts) 52%, var(--ink-deep));
+  --gift-secondary-bg: var(--el-fill-color);
+  --gift-done: var(--el-color-success-dark-2);
+  --gift-review-icon: color-mix(in srgb, var(--color-gifts) 52%, var(--ink-deep));
+  --detail-close-bg: color-mix(in srgb, var(--el-text-color-primary) 8%, transparent);
+  --detail-close-ink: var(--el-text-color-secondary);
+  --gift-shadow:
+    0 0 0 1px var(--el-border-color-lighter), 0 18px 44px -16px color-mix(in srgb, var(--color-gifts) 26%, transparent),
+    var(--shadow-lg);
+
+  /* 从房间输入条左下角的礼物入口上方展开：左缘与输入条内距对齐，不再居中悬浮。 */
+  left: var(--chat-pad-x, 16px);
+  right: auto;
+  width: min(560px, calc(100% - 2 * var(--chat-pad-x, 16px)));
+  gap: 10px;
+  padding: 14px 16px;
+  transform: none;
+  transform-origin: left bottom;
+  border-radius: var(--radius-lg);
+  animation: room-gift-in 0.16s ease-out;
+
+  header {
+    padding: 0 0 10px;
+    border-bottom: 1px solid var(--el-border-color-extra-light);
+  }
+
+  nav,
+  .presets {
+    button {
+      padding: 4px 12px;
+      border-radius: var(--radius-pill);
+      font-size: var(--el-font-size-extra-small);
+
+      &[aria-pressed='true'] {
+        color: var(--gift-header-icon);
+        font-weight: 600;
+      }
+    }
+  }
+
+  .grid {
+    --gift-grid-gap: 8px;
+    --gift-height: calc(48px + 24px + 1.4 * (var(--fp-font) + var(--fp-font-sm)));
+
+    grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+    grid-auto-rows: var(--gift-height);
+    align-content: start;
+    gap: var(--gift-grid-gap);
+    /* 固定三行视口：分类礼物只有一行或超过三行时面板高度都不变；
+     * 始终保留滚动条槽位，避免分类间滚动条出现 / 消失时列宽甚至列数发生变化。 */
+    height: calc(3 * var(--gift-height) + 2 * var(--gift-grid-gap));
+    max-height: none;
+    min-height: 0;
+    overflow-y: auto;
+    padding-right: 2px;
+    scrollbar-gutter: stable;
+  }
+
+  /* 白底上输入框 / 可选卡片靠填充与描边分层，聚焦态跟礼物金黄 */
+  .item {
+    box-sizing: border-box;
+    justify-content: flex-start;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    padding: 9px 6px;
+    gap: 3px;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    box-shadow: inset 0 0 0 1px var(--el-border-color-extra-light);
+    transition:
+      background-color 0.15s ease,
+      box-shadow 0.15s ease;
+
+    &:enabled:hover {
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-gifts) 40%, transparent);
+    }
+
+    &[aria-pressed='true'] {
+      box-shadow:
+        inset 0 0 0 1.5px var(--gift-selected-ring),
+        0 4px 12px -6px color-mix(in srgb, var(--color-gifts) 45%, transparent);
+    }
+
+    /* 图片尺寸不依赖 --fp-step 推导，并显式夹在按钮内容盒内，长图/大图不会撑出卡片。 */
+    img,
+    .media-icon {
+      display: block;
+      flex: none;
+      width: 48px;
+      height: 48px;
+      max-width: 100%;
+      max-height: 48px;
+      object-fit: contain;
+    }
+
+    span {
+      font-size: var(--el-font-size-small);
+      font-weight: 500;
+    }
+  }
+
+  .quantities {
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--el-fill-color-lighter);
+  }
+
+  .quantities input {
+    background: var(--el-bg-color);
+    box-shadow: inset 0 0 0 1px var(--el-border-color);
+    transition:
+      box-shadow 0.15s ease,
+      background-color 0.15s ease;
+
+    &::placeholder {
+      color: var(--el-text-color-placeholder);
+    }
+
+    &:focus {
+      outline: none;
+      box-shadow:
+        inset 0 0 0 1px color-mix(in srgb, var(--color-gifts) 66%, var(--ink-deep)),
+        0 0 0 2px color-mix(in srgb, var(--color-gifts) 18%, transparent);
+    }
+  }
+
+  .consume-reminder {
+    color: var(--el-color-warning-dark-2);
+    background: color-mix(in srgb, var(--el-color-warning) 12%, transparent);
+  }
+
+  .footer-issue {
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    background: var(--el-color-danger-light-9);
+  }
+
+  .balance-retry {
+    padding: 3px 10px;
+    margin-left: -4px;
+    border-radius: var(--radius-pill);
+  }
+
+  .state {
+    padding: 14px 10px 12px;
+
+    .preview {
+      width: 58px;
+      padding: 8px;
+      border-radius: var(--radius-md);
+      background: var(--el-fill-color-light);
+    }
+
+    b {
+      padding: 3px 12px;
+      border-radius: var(--radius-pill);
+      background: color-mix(in srgb, var(--el-color-warning) 12%, transparent);
+    }
+  }
+
+  /* 全局 :focus-visible 以 !important 隐藏了默认轮廓，但送礼/确认是关键操作，键盘聚焦必须有可见反馈 */
+  button:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--color-gifts) 66%, var(--ink-deep)) !important;
+    outline-offset: 2px;
+  }
+
+  footer {
+    padding-top: 10px;
+    border-top-color: var(--el-border-color-extra-light);
+  }
+
+  .primary {
+    background: var(--gradient-brand);
+    box-shadow: var(--shadow-glow);
+
+    &:enabled:hover {
+      background: var(--gradient-brand-hover);
+    }
+  }
+}
+
+@keyframes room-gift-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gift-panel--room {
+    animation: none;
+  }
 }
 </style>
