@@ -36,7 +36,10 @@ export interface LiveGiftOrder {
   quantity: number
 }
 
-export type LiveGiftResult = { status: 'sent', balance?: number } | { status: 'uncertain' }
+export interface LiveGiftResult {
+  status: 'sent' | 'uncertain'
+  balance?: number
+}
 
 export const MAX_LIVE_GIFT_QUANTITY = 999
 

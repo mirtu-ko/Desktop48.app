@@ -24,7 +24,7 @@ import {
   TOKEN_CHECK_URL,
   USER_MONEY_URL,
 } from '@common/pocket-api-urls'
-import { toApiId } from '@common/pocket-ids'
+import { revivePocketId, toApiId } from '@common/pocket-ids'
 import { debug, log } from '../logger'
 import {
   credentials,
@@ -142,7 +142,7 @@ async function finalizeLogin(mobile: string, token: string, area: string): Promi
   // 登录响应的 content 未必带资料，再校验一次顺手取昵称头像（失败不阻断）
   let info: PocketUserInfo = { nickname: '', avatar: '', userId: '' }
   try {
-    const check = await postPocket<Record<string, unknown>>(TOKEN_CHECK_URL, { from: 'appstart' }, token)
+    const check = await postPocket<Record<string, unknown>>(TOKEN_CHECK_URL, { from: 'appstart' }, token, undefined, revivePocketId)
     if (check.success)
       info = pickUserInfo(check.content)
   }
@@ -278,7 +278,7 @@ export async function loginByToken(
     mobile: maskMobile(mobile.trim()) || '***',
     tokenLength: trimmed.length,
   }))
-  const envelope = await postPocket<Record<string, unknown>>(TOKEN_CHECK_URL, { from: 'appstart' }, trimmed)
+  const envelope = await postPocket<Record<string, unknown>>(TOKEN_CHECK_URL, { from: 'appstart' }, trimmed, undefined, revivePocketId)
   if (!envelope.success) {
     const invalid = envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status)
     debug('[pocket-auth] ✕ token 登录失败：', JSON.stringify({
@@ -296,7 +296,7 @@ export async function loginByToken(
 }
 
 async function loadLinkedAccounts(token: string): Promise<PocketAccountList> {
-  const envelope = await postPocket<Record<string, unknown>>(TOKEN_CHECK_URL, { from: 'appstart' }, token)
+  const envelope = await postPocket<Record<string, unknown>>(TOKEN_CHECK_URL, { from: 'appstart' }, token, undefined, revivePocketId)
   if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
     throwAuthExpired()
   if (!envelope.success)
@@ -354,6 +354,8 @@ export async function switchLinkedAccount(userId: string): Promise<PocketAuthSta
       SWITCH_LINKED_ACCOUNT_URL,
       { toUserId: toApiId(target.userId), token },
       token,
+      undefined,
+      revivePocketId,
     )
     if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
       throwAuthExpired()
@@ -485,7 +487,7 @@ export async function verifyLogin(): Promise<PocketVerifyResult> {
   const generation = credentials.sessionGeneration()
   let envelope: Awaited<ReturnType<typeof postPocket<Record<string, unknown>>>>
   try {
-    envelope = await postPocket<Record<string, unknown>>(TOKEN_CHECK_URL, { from: 'appstart' }, token)
+    envelope = await postPocket<Record<string, unknown>>(TOKEN_CHECK_URL, { from: 'appstart' }, token, undefined, revivePocketId)
   }
   catch (error) {
     // 与钱包段保持同一表现：切换期间在途校验被判会话已变，返回无效结果而不是把异常抛给渲染层

@@ -12,30 +12,60 @@ export function readVerification(value: unknown): boolean | undefined {
   return undefined
 }
 
-function amount(value: unknown): number | undefined {
-  const n = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : value
-  return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : undefined
+// 在 JSON 解析时保留原始金额，避免 49.999999999999999 静默变成 50。
+function reviveAmount(key: string, value: unknown, context?: { source?: string }) {
+  return typeof value === 'number' && ['moneyPay', 'moneyFree', 'moneyTotal'].includes(key)
+    ? context?.source ?? value
+    : value
+}
+
+export function walletAmount(value: unknown): number | undefined {
+  if (typeof value !== 'number' && typeof value !== 'string')
+    return undefined
+  const raw = String(value).trim()
+  if (!/^\d+(?:\.\d+)?$/.test(raw))
+    return undefined
+  const [units, fraction = ''] = raw.split('.')
+  const digits = fraction.replace(/0+$/, '')
+  const n = Number(raw)
+  // 转换后必须能精确还原原始十进制；不允许用舍入后的数字作余额判断。
+  const decimal = units.replace(/^0+(?=\d)/, '') + (digits ? `.${digits}` : '')
+  if (n > Number.MAX_SAFE_INTEGER || String(n) !== decimal)
+    return undefined
+  return n
+}
+
+function sumAmounts(a: number, b: number): number | undefined {
+  const places = (n: number) => String(n).split('.')[1]?.length ?? 0
+  const precision = Math.max(places(a), places(b))
+  const scaled = (n: number) => {
+    const [units, fraction = ''] = String(n).split('.')
+    return BigInt(units + fraction.padEnd(precision, '0'))
+  }
+  const sum = String(scaled(a) + scaled(b)).padStart(precision + 1, '0')
+  return walletAmount(precision ? `${sum.slice(0, -precision)}.${sum.slice(-precision)}` : sum)
 }
 
 /** 翻牌和直播礼物共用鸡腿钱包。实际扣费由各自的业务接口完成。 */
 export async function getMoneyTotal(token: string, options: { allowPartial?: boolean } = {}): Promise<number> {
-  const result = await postPocket<Record<string, unknown>>(USER_MONEY_URL, { token }, token)
+  const result = await postPocket<Record<string, unknown>>(USER_MONEY_URL, { token }, token, undefined, reviveAmount)
   if (getToken() !== token)
     throw new Error('登录状态已变更，请重试')
   if (result.status !== undefined && TOKEN_INVALID_STATUSES.has(result.status))
     throwAuthExpired()
   const data = result.content
-  if (!isEnvelopeOk(result) || !data || typeof data !== 'object' || Array.isArray(data))
+  if (!isEnvelopeOk(result) || (result.success !== undefined && result.success !== true) || !data || typeof data !== 'object' || Array.isArray(data))
     throw new Error(result.message || '暂时无法确认鸡腿余额')
-  const total = amount(data.moneyTotal)
-  const pay = amount(data.moneyPay)
-  const free = amount(data.moneyFree)
+  const total = walletAmount(data.moneyTotal)
+  const pay = walletAmount(data.moneyPay)
+  const free = walletAmount(data.moneyFree)
   // 翻牌沿用原有的宽松估算。送礼时 0 是有效余额，缺少总额则必须拿全两项。
-  if (options.allowPartial)
-    return total || (pay ?? 0) + (free ?? 0)
+  if (options.allowPartial && !total)
+    return sumAmounts(pay ?? 0, free ?? 0) ?? 0
   if (total !== undefined)
     return total
-  if (pay === undefined || free === undefined || !Number.isSafeInteger(pay + free))
+  const sum = pay !== undefined && free !== undefined ? sumAmounts(pay, free) : undefined
+  if (data.moneyTotal != null || sum === undefined)
     throw new Error('暂时无法确认鸡腿余额')
-  return pay + free
+  return sum
 }

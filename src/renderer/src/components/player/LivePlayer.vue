@@ -550,8 +550,12 @@ const canGift = computed(() => props.source === 'user' && pocketAuthState.value.
 const giftAccount = computed(() => pocketAccountKey(pocketAuthState.value))
 const giftPanel = ref<InstanceType<typeof LiveGiftPanel>>()
 const giftOpen = ref(false)
-watch([giftAccount, () => props.liveId, canGift], () => {
+watch([giftAccount, () => props.liveId], () => {
   giftOpen.value = false
+}, { flush: 'sync' })
+watch(canGift, (allowed) => {
+  if (!allowed && !giftPanel.value?.hasOrder)
+    giftOpen.value = false
 }, { flush: 'sync' })
 
 function toggleGiftPanel() {
@@ -1589,8 +1593,9 @@ onUnmounted(() => {
       </div>
 
       <LiveGiftPanel
-        v-if="giftOpen && canGift"
+        v-if="giftOpen && (canGift || giftPanel?.hasOrder)"
         ref="giftPanel"
+        :can-send="canGift"
         :live-id="liveId"
         :account="giftAccount"
         :nickname="pocketAuthState.nickname || pocketAuthState.mobileMasked || pocketAuthState.userId"
@@ -1786,7 +1791,7 @@ onUnmounted(() => {
   align-items: center;
   position: relative;
   overflow: hidden;
-  min-height: 200px;
+  min-height: 0;
 }
 
 /* 加载期间隐藏媒体元素本体，避免浏览器原生 buffering 转圈与自定义 overlay 叠加 */

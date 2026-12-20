@@ -8,6 +8,7 @@
  * 对外入口统一是 `./pocket-auth`（barrel），消费方不要直接引用本文件。
  */
 import { IM_USER_INFO_URL, ROOM_MSG_DELETE_URL, TOKEN_CHECK_URL } from '@common/pocket-api-urls'
+import { revivePocketId } from '@common/pocket-ids'
 import { debug } from '../logger'
 import {
   credentials,
@@ -128,7 +129,7 @@ export async function getRoomSenderProfile(): Promise<PocketRoomSenderProfile> {
   const token = getToken()
   if (token) {
     try {
-      const envelope = await postPocket<Record<string, unknown>>(TOKEN_CHECK_URL, { from: 'appstart' }, token)
+      const envelope = await postPocket<Record<string, unknown>>(TOKEN_CHECK_URL, { from: 'appstart' }, token, undefined, revivePocketId)
       if (envelope.success) {
         const content = (envelope.content || {}) as Record<string, unknown>
         const user = (content.userInfo || content.user || content) as Record<string, unknown>
