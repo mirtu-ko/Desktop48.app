@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { LiveGift, LiveGiftCatalog, LiveGiftQuantities, LiveGiftResult } from '@common/live-gift'
+import type { LiveGift, LiveGiftCatalog, LiveGiftPendingReview, LiveGiftQuantities, LiveGiftResult } from '@common/live-gift'
 import { giftOrderIssue, MAX_LIVE_GIFT_QUANTITY } from '@common/live-gift'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { pocketAuthErrorMessage } from '@renderer/stores/pocket-auth'
@@ -9,7 +9,7 @@ import { computed, onMounted, ref, shallowRef } from 'vue'
 
 const props = defineProps<{ liveId: string, account: string, nickname: string }>()
 const emit = defineEmits<{ close: [] }>()
-const stage = ref<'loading' | 'choose' | 'confirm' | 'sending' | 'error' | 'result'>('loading')
+const stage = ref<'loading' | 'choose' | 'confirm' | 'sending' | 'error' | 'result' | 'review'>('loading')
 const catalog = shallowRef<LiveGiftCatalog>()
 const category = ref('')
 const selected = shallowRef<LiveGift>()
@@ -17,14 +17,21 @@ const limits = shallowRef<LiveGiftQuantities>()
 const count = ref('1')
 const error = ref('')
 const result = shallowRef<LiveGiftResult>()
+const pendingReview = shallowRef<LiveGiftPendingReview>()
+const clearingReview = ref(false)
+const giftBalance = ref<number>()
+const balanceLoaded = ref(false)
 const failedImages = ref(new Set<string>())
 const categories = computed(() => [...new Set(catalog.value?.gifts.map(g => g.category))])
 const gifts = computed(() => catalog.value?.gifts.filter(g => g.category === category.value) ?? [])
 const quantity = computed(() => /^\d+$/.test(count.value) ? Number(count.value) : 0)
+const balancePending = computed(() => !balanceLoaded.value && !!selected.value && !selected.value.pocket)
 const issue = computed(() => {
   if (!catalog.value || !selected.value || !limits.value)
     return ''
-  return giftOrderIssue(selected.value, quantity.value, limits.value, catalog.value.balance)
+  return giftOrderIssue(selected.value, quantity.value, limits.value, giftBalance.value, {
+    balancePending: balancePending.value,
+  })
 })
 const cost = computed(() => {
   const gift = selected.value
@@ -58,9 +65,23 @@ function showCategory(name: string) {
 async function load() {
   stage.value = 'loading'
   result.value = undefined
+  pendingReview.value = undefined
+  giftBalance.value = undefined
+  balanceLoaded.value = false
   catalog.value = undefined
   showCategory('')
+  const account = props.account
+  const liveId = props.liveId
   try {
+    // 先读本地待核对记录：不依赖网络或钱包接口，也不会因后端不可用而丢失阻断提示。
+    const review = await window.mainAPI.pocketGetLiveGiftReview(account)
+    if (account !== props.account || liveId !== props.liveId)
+      return
+    if (review) {
+      pendingReview.value = review
+      stage.value = 'review'
+      return
+    }
     const data = await window.mainAPI.pocketGetLiveGifts(props.liveId)
     if (data.account !== props.account || data.liveId !== props.liveId)
       throw new Error('直播或账号已变化，请重新打开礼物面板')
@@ -69,6 +90,8 @@ async function load() {
     catalog.value = data
     showCategory(data.gifts[0].category)
     stage.value = 'choose'
+    // 钱包查询不参与目录加载：慢或失败都不挡浏览，也不挡不依赖余额的背包礼物。
+    void refreshBalance(account, liveId, data)
   }
   catch (e) {
     error.value = pocketAuthErrorMessage(e)
@@ -76,6 +99,28 @@ async function load() {
   }
 }
 onMounted(load)
+
+async function refreshBalance(account: string, liveId: string, snapshot: LiveGiftCatalog) {
+  let value: number | undefined
+  try {
+    value = await window.mainAPI.pocketGetLiveGiftBalance(account)
+  }
+  catch {
+    // 普通钱包故障返回 undefined；登录过期由全局登录态处理。这里只落地“余额暂不可用”。
+  }
+  if (account !== props.account || liveId !== props.liveId || catalog.value !== snapshot)
+    return
+  giftBalance.value = value
+  balanceLoaded.value = true
+}
+
+function retryBalance() {
+  if (!catalog.value || !balanceLoaded.value)
+    return
+  balanceLoaded.value = false
+  giftBalance.value = undefined
+  void refreshBalance(props.account, props.liveId, catalog.value)
+}
 
 let selection = 0
 async function select(gift: LiveGift) {
@@ -98,7 +143,7 @@ async function select(gift: LiveGift) {
 }
 
 function beginConfirm() {
-  if (!catalog.value || !limits.value || issue.value)
+  if (!catalog.value || !limits.value || issue.value || balancePending.value)
     return
   if (catalog.value.verificationIssue) {
     error.value = catalog.value.verificationIssue
@@ -127,11 +172,30 @@ async function confirmSend(event: MouseEvent) {
       pocket: gift.pocket,
       quantity: quantity.value,
     })
+    pendingReview.value = result.value.status === 'uncertain' ? result.value.pendingReview : undefined
     stage.value = 'result'
   }
   catch (e) {
     error.value = pocketAuthErrorMessage(e)
     stage.value = 'error'
+  }
+}
+
+async function confirmReviewed() {
+  const review = pendingReview.value
+  if (!review || clearingReview.value)
+    return
+  clearingReview.value = true
+  try {
+    await window.mainAPI.pocketClearLiveGiftReview(props.account, review.id)
+    await load()
+  }
+  catch (e) {
+    error.value = pocketAuthErrorMessage(e)
+    stage.value = 'error'
+  }
+  finally {
+    clearingReview.value = false
   }
 }
 
@@ -158,6 +222,20 @@ function imageUrl(path: string) {
       </button>
     </div>
 
+    <div v-else-if="stage === 'review' && pendingReview" class="state state--review" role="alert">
+      <MediaIcon name="gift" />
+      <strong>上一笔赠送结果待确认</strong>
+      <span>{{ pendingReview.giftName }} × {{ pendingReview.quantity }} · 给 {{ pendingReview.memberName }}</span>
+      <small>
+        请先在口袋48 App 核对送礼记录和余额。结果未确认前，本账号暂时不能继续送礼；确认记录后再手动解除限制。
+      </small>
+      <div class="actions">
+        <button class="primary" :disabled="clearingReview" @click="confirmReviewed">
+          {{ clearingReview ? '正在解除…' : '我已核对，解除限制' }}
+        </button>
+      </div>
+    </div>
+
     <template v-else-if="catalog && stage === 'choose'">
       <nav aria-label="礼物分类">
         <button v-for="name in categories" :key="name" :aria-pressed="name === category" @click="showCategory(name)">
@@ -167,7 +245,7 @@ function imageUrl(path: string) {
       <div :key="category" class="grid">
         <button
           v-for="gift in gifts"
-          :key="gift.id"
+          :key="`${gift.id}:${gift.pocket ? 1 : 0}`"
           class="item"
           :aria-pressed="selected === gift"
           :disabled="!!gift.restriction"
@@ -218,9 +296,13 @@ function imageUrl(path: string) {
         {{ issue }}
       </div>
       <footer>
-        <span>余额 <b>{{ catalog.balance.toLocaleString() }}</b> 鸡腿</span>
-        <button class="primary" :disabled="!limits || !!issue" @click="beginConfirm">
-          {{ limits && !issue ? `赠送 · ${cost}` : '赠送' }}
+        <span v-if="giftBalance !== undefined">余额 <b>{{ giftBalance.toLocaleString() }}</b> 鸡腿</span>
+        <button v-else-if="balanceLoaded" type="button" class="balance-retry" @click="retryBalance">
+          余额 <b>暂不可用 · 重试</b>
+        </button>
+        <span v-else>余额 <b>查询中…</b></span>
+        <button class="primary" :disabled="!limits || !!issue || balancePending" @click="beginConfirm">
+          {{ limits && !issue && !balancePending ? `赠送 · ${cost}` : '赠送' }}
         </button>
       </footer>
     </template>
@@ -235,8 +317,19 @@ function imageUrl(path: string) {
         <template v-else>
           <strong>赠送结果待确认</strong>
           <span>请先在口袋48 App 核对余额和送礼记录，避免重复扣费。</span>
+          <small v-if="pendingReview">
+            {{ pendingReview.giftName }} × {{ pendingReview.quantity }} · 给 {{ pendingReview.memberName }}
+          </small>
         </template>
-        <button class="secondary" @click="emit('close')">
+        <div v-if="result?.status === 'uncertain' && pendingReview" class="actions">
+          <button class="primary" :disabled="clearingReview" @click="confirmReviewed">
+            {{ clearingReview ? '正在解除…' : '我已核对，解除限制' }}
+          </button>
+          <button class="secondary" :disabled="clearingReview" @click="emit('close')">
+            稍后核对
+          </button>
+        </div>
+        <button v-else class="secondary" @click="emit('close')">
           完成
         </button>
       </template>
@@ -493,6 +586,11 @@ footer {
   flex-wrap: wrap;
 }
 
+.balance-retry {
+  padding: 2px 6px;
+  margin-left: -6px;
+}
+
 .primary,
 .secondary {
   font-weight: 600;
@@ -530,10 +628,25 @@ footer {
     font-size: calc(var(--fp-font) + 2px);
   }
 
+  small {
+    max-width: 30em;
+    line-height: 1.5;
+  }
+
+  .actions {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
   .done {
     font-size: 24px;
     color: #78e5b3;
   }
+}
+
+.state--review > .media-icon {
+  font-size: 24px;
+  color: var(--brand-secondary);
 }
 
 .actions {

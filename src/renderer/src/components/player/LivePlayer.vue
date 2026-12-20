@@ -2,7 +2,7 @@
 import type { BilibiliRoomHint } from '@common/bilibili-rooms'
 import type { LiveResultView } from '@renderer/services/live-result'
 import type { LoadFailureKind } from '@renderer/utils/live-stream'
-import type { PocketDisableNotice, PocketRankUser } from '@renderer/utils/pocket-chat-message'
+import type { LiveAnnouncement, PocketDisableNotice, PocketRankUser } from '@renderer/utils/pocket-chat-message'
 import type { PropType } from 'vue'
 import { formatBilibiliQnLabel } from '@common/bilibili-rooms'
 import { POCKET_DANMAKU_MAX_LENGTH } from '@common/live-danmaku'
@@ -72,7 +72,7 @@ const props = defineProps({
   nickname: { type: String, default: '' },
 })
 
-const emit = defineEmits(['close', 'avatar', 'aspect', 'playing', 'source'])
+const emit = defineEmits(['close', 'avatar', 'aspect', 'playing', 'source', 'announcement'])
 
 const nativeVideo = ref<HTMLVideoElement | null>(null)
 // 电台模式的 audio 元素由 RadioStage 挂载/卸载时经 @audio 事件回传
@@ -249,6 +249,8 @@ const session = useLiveSession({
 const { announcement } = session.notice
 const { localPlaybackUrl, coverImage, realName, carousels, carouselTime, chatroomId, ownerUserId, activeRtmpUrl } = session
 const { activeStreamSource, activeBilibiliQn } = session
+// 公告入口已提升到浮窗标题栏；播放器只上报状态，不再在画面上渲染公告面板。
+watch(announcement, (value: LiveAnnouncement | undefined) => emit('announcement', value ?? null), { immediate: true })
 
 // ── 成员房间禁言检测（限制直播弹幕发送）──────────────────────────
 // 与房间页（Rooms.vue）同一判据：room/info 的 userFunction.sendText === false 表示当前账号
@@ -424,11 +426,9 @@ function toggleDanmaku() {
     composing.value = false
 }
 
-// 公告和互动榜独立记忆显隐与展开状态，收到新内容时保留当前选择。
+// 互动榜记忆显隐与展开状态，收到新内容时保留当前选择。
 const rankUsers = ref<PocketRankUser[]>([])
-const announcementVisible = useLivePanelVisibility('announcement', props.compact)
 const rankVisible = useLivePanelVisibility('rank', props.compact)
-const announcementPanel = useLivePanelExpansion('announcement')
 const rankPanel = useLivePanelExpansion('rank')
 
 /** 加载失败的榜单头像（按 userId 记账）：回退首字母占位 */
@@ -1456,51 +1456,14 @@ onUnmounted(() => {
         </button>
       </div>
 
-      <!-- 公告和互动榜共用画面锚点，随弹幕位置移动，独立于弹幕开关。 -->
+      <!-- 互动榜共用弹幕层的画面锚点，独立于弹幕开关；公告入口在浮窗标题栏。 -->
       <div
-        v-if="!mediaLoading && !liveEnded && !loadFailed && (announcement || rankUsers.length)"
+        v-if="!mediaLoading && !liveEnded && !loadFailed && rankUsers.length"
         class="live-panels"
+        :class="{ 'has-rotate-actions': liveType === 1, 'has-record-action': props.source !== 'bilibili' }"
         :style="rankPosition"
         @dblclick.stop
       >
-        <template v-if="announcement && announcementVisible">
-          <button
-            v-if="!announcementPanel.expanded.value"
-            :ref="announcementPanel.toggleEl"
-            type="button"
-            class="live-panel-summary"
-            :title="announcement.text"
-            :aria-label="`展开公告，${announcement.text}`"
-            aria-expanded="false"
-            @click="announcementPanel.toggle"
-          >
-            <MediaIcon name="megaphone" class="live-panel-summary__icon" />
-            <span class="live-notice__summary" aria-live="polite">{{ announcement.text }}</span>
-          </button>
-          <section v-else class="live-panel" aria-label="直播公告">
-            <button
-              :ref="announcementPanel.toggleEl"
-              type="button"
-              class="live-panel__title"
-              title="收起公告"
-              aria-label="收起公告"
-              aria-expanded="true"
-              @click="announcementPanel.toggle"
-            >
-              <MediaIcon name="megaphone" />
-              <span>公告</span>
-              <span class="live-panel__end">
-                <span v-if="announcement.time" class="live-panel__meta">
-                  更新于 {{ new Date(announcement.time).toLocaleTimeString('zh-CN') }}
-                </span>
-                <MediaIcon name="chevronDown" class="live-panel__chevron is-open" />
-              </span>
-            </button>
-            <div class="live-panel__body live-notice__body" aria-live="polite">
-              {{ announcement.text }}
-            </div>
-          </section>
-        </template>
         <template v-if="rankUsers.length && rankVisible">
           <button
             v-if="!rankPanel.expanded.value"
@@ -1599,7 +1562,7 @@ onUnmounted(() => {
 
       <MiniControls
         v-if="!mediaLoading && !liveEnded && !loadFailed"
-        :class="{ 'has-announcement': !!announcement, 'has-gifts': canGift }"
+        :class="{ 'has-gifts': canGift }"
         :playing="playing"
         :muted="muted"
         :volume="volume"
@@ -1664,18 +1627,7 @@ onUnmounted(() => {
             <MediaIcon name="gift" />
           </button>
 
-          <!-- 两个面板独立开关，有内容才显示对应入口。 -->
-          <button
-            v-if="announcement"
-            class="player-capsule__btn live-panel-toggle"
-            :class="{ 'is-on': announcementVisible }"
-            :aria-expanded="announcementVisible"
-            :title="announcementVisible ? '隐藏公告' : '显示公告'"
-            :aria-label="announcementVisible ? '隐藏公告' : '显示公告'"
-            @click="announcementVisible = !announcementVisible"
-          >
-            <MediaIcon name="megaphone" />
-          </button>
+          <!-- 互动榜入口：只在本场有榜单数据时出现。 -->
           <button
             v-if="rankUsers.length"
             class="player-capsule__btn live-panel-toggle"
@@ -1957,12 +1909,18 @@ onUnmounted(() => {
   height: 20px;
 }
 
-.gift-toggle.is-on {
-  color: var(--brand-secondary);
-  background: var(--player-glass-hover);
+/* 送礼默认用互动榜同款金色；弹框展开时与发送弹幕开关同款实色常亮，移入弹框也不回退。 */
+.gift-toggle {
+  color: #f7ba2a;
+
+  &.is-on,
+  &.is-on:hover {
+    background: var(--color-lives);
+    color: #fff;
+  }
 }
 
-/* 送礼与公告同时可用时，小窗最多 9 个按钮，优先保留时长。 */
+/* 送礼可用时，小窗最多 8 个按钮，优先保留时长。 */
 @media (width < 390px) {
   .has-gifts .live-online {
     display: none;
@@ -2018,30 +1976,6 @@ onUnmounted(() => {
   opacity: 0.85;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-/* 公告入口占一格，最窄 240px 的浮窗最多同时显示 8 个按钮。 */
-@media (width < 360px) {
-  .has-announcement .live-status {
-    padding-inline: 4px;
-    gap: 3px;
-    font-size: var(--fp-font-sm);
-  }
-
-  .has-announcement .danmaku-float-toggle ~ .live-status .live-online {
-    display: none;
-  }
-}
-
-@media (width < 310px) {
-  .has-announcement:not(.has-gifts) {
-    --fp-capsule-btn: clamp(20px, calc((100vw - 80px) / 8), 25px);
-
-    .live-online,
-    .live-label {
-      display: none;
-    }
-  }
 }
 
 /* 弹幕缺口的空态：只解释不催促（可能只是官方还没开播），em 性弱于在线人数 */
@@ -2268,12 +2202,12 @@ onUnmounted(() => {
   cursor: default;
 }
 
-/* 公告和互动榜共用开关高亮、面板尺寸与排版。 */
+/* 互动榜开关激活时转金色。 */
 .live-panel-toggle.is-on {
   color: #f7ba2a;
 }
 
-/* 公告和互动榜共用摘要按钮，短内容按实际宽度显示。 */
+/* 互动榜收起态：一条可点的排行摘要，短内容按实际宽度显示。 */
 .live-panel-summary {
   flex: none;
   display: flex;
@@ -2310,13 +2244,6 @@ onUnmounted(() => {
   color: #f7ba2a;
 }
 
-.live-notice__summary {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .rank-collapsed__gift {
   flex: none;
   font-size: var(--fp-font-sm);
@@ -2341,10 +2268,12 @@ onUnmounted(() => {
 }
 
 .live-panels {
+  /* 右上角操作组实际占用的宽度 + 与面板之间的安全间距；由下方按存在的按钮组合取值。 */
+  --panel-action-reserve: 0px;
+
   position: absolute;
   right: var(--fp-inset);
   bottom: calc(var(--fp-control-gap) + var(--dm-compose-clearance));
-  container-type: inline-size;
   z-index: 29;
   display: flex;
   flex-direction: column;
@@ -2353,7 +2282,22 @@ onUnmounted(() => {
   pointer-events: none;
 
   > * {
+    /* 始终贴左上角：窄窗不与右上角按钮抢位，改为连续收窄，避免跨断点时整组向下跳。 */
+    max-width: min(calc(100% - var(--panel-action-reserve)), #{fp(232px, 288px)});
     pointer-events: auto;
+  }
+
+  &.has-rotate-actions {
+    --panel-action-reserve: calc(3 * var(--fp-btn) + 4px + var(--fp-gap));
+  }
+
+  &.has-record-action {
+    --panel-action-reserve: calc(var(--fp-btn) + var(--fp-gap));
+  }
+
+  /* 旋转胶囊（3 个按钮，中间角度多 4px）+ 间距 + 录制按钮，再留一个间距。 */
+  &.has-rotate-actions.has-record-action {
+    --panel-action-reserve: calc(4 * var(--fp-btn) + 4px + 2 * var(--fp-gap));
   }
 }
 
@@ -2372,14 +2316,6 @@ onUnmounted(() => {
   font-size: var(--fp-font);
   line-height: 1.4;
   user-select: none;
-}
-
-/* 无论哪个面板排在最前，窄窗都给旋转、录制按钮让出首行。 */
-@container (width < 420px) {
-  .live-panel:first-child,
-  .live-panel-summary:first-child {
-    margin-top: calc(var(--fp-btn) + var(--fp-gap));
-  }
 }
 
 .live-panel__title {
@@ -2426,15 +2362,9 @@ onUnmounted(() => {
 }
 
 .live-panel__body {
+  overflow-x: hidden;
   overflow-y: auto;
   padding-block: fp(1.5px, 3px);
-}
-
-.live-notice__body {
-  overflow-wrap: anywhere;
-  white-space: pre-line;
-  user-select: text;
-  cursor: text;
 }
 
 .live-panel__chevron {
@@ -2548,6 +2478,32 @@ onUnmounted(() => {
   color: #f7ba2a;
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+@media (width < 340px) {
+  .live-panels.has-rotate-actions {
+    .rank-panel__row .rank-panel__avatar,
+    .rank-panel__level {
+      display: none;
+    }
+
+    .rank-panel__money {
+      min-width: 0;
+    }
+  }
+}
+
+@media (width < 280px) {
+  .live-panels {
+    .rank-panel__row .rank-panel__avatar,
+    .rank-panel__level {
+      display: none;
+    }
+
+    .rank-panel__money {
+      min-width: 0;
+    }
+  }
 }
 
 /* 悬浮按钮（录制）与右上角容器样式为全局 .player-actions / .action-btn，见 app.scss */

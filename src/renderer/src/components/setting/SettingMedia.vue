@@ -14,7 +14,7 @@ import { ElMessage } from 'element-plus'
 import { computed, onMounted, ref } from 'vue'
 
 /**
- * 播放与文件组：下载目录、弹幕驻留、公演直播源、FFmpeg、置顶策略。
+ * 播放与文件组：下载目录、弹幕常驻、公演直播源、FFmpeg、置顶策略。
  * 状态都在外部 composable / store，本组件只做模板接线与提示。
  * 缓存占用归「应用」组（见 SettingApp.vue）：那是应用级维护。
  * ⚠️ composable 返回普通对象、内部 ref 不会自动解包，需解构到 setup 顶层。
@@ -41,7 +41,7 @@ async function setRetainedCount(value: number | null | undefined) {
     await window.mainAPI.setConfig('danmakuRetainedCount', String(value))
   }
   catch {
-    ElMessage.error('保存弹幕驻留条数失败')
+    ElMessage.error('保存常驻弹幕设置失败')
   }
 }
 
@@ -334,20 +334,21 @@ onMounted(() => {
       </span>
       <div class="row-text row-text--fluid">
         <div class="row-title">
-          弹幕驻留条数
+          常驻最近弹幕
         </div>
         <div class="row-desc">
-          直播和个人回放最多保留最近 {{ MAX_DANMAKU_ITEMS }} 条弹幕。设为 0 时，弹幕显示 6 秒后消失。
+          关闭时每条弹幕显示 6 秒后消失；开启后，最新的几条会一直留在屏幕上，直到被新弹幕替换（直播与个人回放生效）。
         </div>
       </div>
       <div class="row-actions">
         <el-input-number
           :model-value="retainedCount"
+          class="retention-stepper"
           :min="0"
           :max="MAX_DANMAKU_ITEMS"
           :precision="0"
           :value-on-clear="0"
-          aria-label="弹幕驻留条数"
+          aria-label="常驻最近弹幕条数"
           @change="setRetainedCount"
         />
       </div>
@@ -586,6 +587,119 @@ onMounted(() => {
 </template>
 
 <style scoped lang="scss">
+/* 常驻弹幕步进器：沿用分段单选的胶囊底、主题描边与按压反馈，保留「减 / 数值 / 加」三段结构。 */
+.retention-stepper {
+  --stepper-height: 32px;
+  --stepper-btn-width: 28px;
+
+  width: 104px;
+  height: var(--stepper-height);
+  line-height: calc(var(--stepper-height) - 2px);
+  border-radius: var(--radius-pill);
+  background: transparent;
+
+  /* 热区保持整高，视觉胶囊上下各收 1px，抵消实色底 + 完整描边的膨胀感。 */
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 1px 0;
+    z-index: 0;
+    border-radius: inherit;
+    background: var(--el-fill-color-blank);
+    box-shadow: inset 0 0 0 1px var(--el-border-color);
+    pointer-events: none;
+    transition: box-shadow 0.16s ease;
+  }
+
+  &:hover::before {
+    box-shadow: inset 0 0 0 1px var(--el-border-color-hover);
+  }
+
+  &:focus-within::before {
+    box-shadow: inset 0 0 0 1px var(--el-color-primary);
+  }
+
+  :deep(.el-input) {
+    position: relative;
+    /* 必须在加减按钮（z-index: 1）之下，否则透明的输入容器会盖住两侧点击热区。 */
+    z-index: 0;
+    width: 100%;
+    height: 100%;
+    --el-input-height: var(--stepper-height);
+  }
+
+  :deep(.el-input__wrapper) {
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    padding: 0 calc(var(--stepper-btn-width) + 6px);
+    border-radius: inherit;
+    background: transparent;
+    box-shadow: none !important;
+  }
+
+  :deep(.el-input__inner) {
+    height: 100%;
+    font-size: 13px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    text-align: center;
+    color: var(--el-text-color-primary);
+  }
+
+  :deep(.el-input-number__decrease),
+  :deep(.el-input-number__increase) {
+    top: 2px;
+    bottom: 2px;
+    width: var(--stepper-btn-width);
+    height: auto;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    font-size: 12px;
+    color: var(--el-text-color-regular);
+    transition:
+      color 0.16s ease,
+      background-color 0.16s ease,
+      transform 0.1s ease;
+  }
+
+  :deep(.el-input-number__decrease) {
+    left: 2px;
+  }
+
+  :deep(.el-input-number__increase) {
+    right: 2px;
+  }
+
+  :deep(.el-input-number__decrease:not(.is-disabled):hover),
+  :deep(.el-input-number__increase:not(.is-disabled):hover) {
+    color: var(--el-text-color-primary);
+    background: var(--el-fill-color);
+  }
+
+  :deep(.el-input-number__decrease:not(.is-disabled):active),
+  :deep(.el-input-number__increase:not(.is-disabled):active) {
+    color: #fff;
+    background: var(--gradient-brand);
+    transform: scale(0.92);
+  }
+
+  :deep(.el-input-number__decrease.is-disabled),
+  :deep(.el-input-number__increase.is-disabled) {
+    color: var(--el-text-color-placeholder);
+    background: transparent;
+    cursor: not-allowed;
+  }
+}
+
+:global(html[data-density='compact'] .retention-stepper) {
+  --stepper-height: 28px;
+  --stepper-btn-width: 24px;
+  width: 96px;
+}
+
 /* FFmpeg 状态：圆点 + 结论 + 原因，broken 态补一条可直接照做的修复提示。
    行的横向骨架由 setting-shared 提供 */
 .ffmpeg-state,

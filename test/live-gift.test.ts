@@ -1,5 +1,6 @@
-import type { LiveGiftOrder } from '../src/common/live-gift'
+import type { LiveGiftOrder, LiveGiftPendingReview } from '../src/common/live-gift'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { giftOrderIssue } from '../src/common/live-gift'
 import {
   LIVE_GIFT_LIST_URL,
   LIVE_GIFT_QUANTITY_URL,
@@ -9,7 +10,7 @@ import {
   TOKEN_CHECK_URL,
   USER_MONEY_URL,
 } from '../src/common/pocket-api-urls'
-import { getLiveGiftQuantities, getLiveGifts, sendLiveGift } from '../src/main/pocket48/pocket-live-gift'
+import { clearLiveGiftReview, getLiveGiftBalance, getLiveGiftQuantities, getLiveGiftReview, getLiveGifts, sendLiveGift } from '../src/main/pocket48/pocket-live-gift'
 
 const core = vi.hoisted(() => ({
   getToken: vi.fn(() => 'token'),
@@ -18,8 +19,26 @@ const core = vi.hoisted(() => ({
   isEnvelopeOk: (r: { status: number, success?: boolean }) => r.status === 200 && r.success !== false,
   throwAuthExpired: () => { throw new Error('登录已过期') },
   TOKEN_INVALID_STATUSES: new Set([401003]),
+  reviews: new Map<string, LiveGiftPendingReview>(),
+  failBegin: false,
+  failClear: false,
 }))
 vi.mock('../src/main/pocket48/pocket-auth-core', () => core)
+vi.mock('../src/main/pocket48/live-gift-review-store', () => ({
+  liveGiftReviews: () => ({
+    read: (owner: string) => core.reviews.get(owner),
+    begin: (owner: string, pending: LiveGiftPendingReview) => {
+      if (core.failBegin)
+        throw new Error('无法保存待核对记录')
+      core.reviews.set(owner, pending)
+    },
+    clear: (owner: string) => {
+      if (core.failClear)
+        throw new Error('无法删除待核对记录')
+      core.reviews.delete(owner)
+    },
+  }),
+}))
 
 const memberId = '1234567890123456789'
 const gift = { giftId: 9, giftName: '蛋糕', money: '10', picPath: '/cake.png' }
@@ -39,6 +58,9 @@ let nextLiveId = 100
 beforeEach(() => {
   order.liveId = String(++nextLiveId)
   core.getToken.mockReturnValue('token')
+  core.reviews.clear()
+  core.failBegin = false
+  core.failClear = false
   Object.assign(responses, {
     [LIVE_ONE_URL]: { user: { userId: memberId, userName: '星月' }, crm: 'channel', roomId: 123 },
     [TOKEN_CHECK_URL]: { userInfo: { userRole: 1, verification: true } },
@@ -79,6 +101,8 @@ describe('直播礼物', () => {
     expect(data.gifts[2]).toMatchObject({ category: '背包', price: 0, stock: 3 })
     expect(core.postPocket).toHaveBeenCalledWith(LIVE_GIFT_STATE_URL, { moduleType: 5, starIds: memberId, msgType: 1 }, 'token', undefined, expect.any(Function))
     expect(await getLiveGiftQuantities('9')).toEqual({ choices: [5], custom: false })
+    expect(await getLiveGiftBalance(order.account)).toBe(50)
+    await expect(getLiveGiftBalance('other-account')).rejects.toThrow('账号已变化')
   })
 
   it.each([false, 0, '0'])('未实名（%s）可浏览，发言正常也不能送付费或背包礼物', async (verification) => {
@@ -164,8 +188,108 @@ describe('直播礼物', () => {
 
   it.each([new Error('超时'), {}, { giftNum: 1 }])('无法确认回执时禁止重复提交 %j', async (receipt) => {
     responses[LIVE_GIFT_SEND_URL] = receipt
-    await expect(sendLiveGift(order)).resolves.toEqual({ status: 'uncertain' })
+    const result = await sendLiveGift(order)
+    expect(result).toMatchObject({ status: 'uncertain', pendingReview: { giftName: '蛋糕', quantity: 5, pocket: false } })
+    expect(core.reviews.get('77')).toEqual(result.status === 'uncertain' ? result.pendingReview : undefined)
     await expect(sendLiveGift(order)).rejects.toThrow('重复')
     expect(payments()).toHaveLength(1)
+  })
+
+  it('结果不明后即使另一进程/订单也应等待人工核对；显式解除后才能再次赠送', async () => {
+    responses[LIVE_GIFT_SEND_URL] = new Error('超时')
+    const first = await sendLiveGift(order)
+    expect(first.status).toBe('uncertain')
+    const pending = core.reviews.get('77')
+    expect(pending).toBeDefined()
+    // 换数量/换礼物也属于同账号的新扣费，不能绕过待核对锁。
+    await expect(sendLiveGift({ ...order, quantity: 1 })).rejects.toThrow('待确认')
+    await expect(sendLiveGift({ ...order, giftId: '10', name: '鲜花' })).rejects.toThrow('待确认')
+    expect(payments()).toHaveLength(1)
+    expect(await getLiveGiftReview(order.account)).toEqual(pending)
+    // 错误的 reviewId 不能解除新记录；账号不符也不能读取或解除。
+    expect(() => clearLiveGiftReview(order.account, 'wrong-id')).toThrow('待核对记录已变化')
+    expect(() => getLiveGiftReview('other-account')).toThrow('账号已变化')
+    expect(core.reviews.has('77')).toBe(true)
+    clearLiveGiftReview(order.account, pending!.id)
+    expect(core.reviews.has('77')).toBe(false)
+    expect(await getLiveGiftReview(order.account)).toBeNull()
+    responses[LIVE_GIFT_SEND_URL] = { giftNum: 5 }
+    responses[USER_MONEY_URL] = { moneyTotal: '50' }
+    await expect(sendLiveGift({ ...order, quantity: 5 })).resolves.toMatchObject({ status: 'sent' })
+    expect(payments()).toHaveLength(2)
+  })
+
+  it('明确成功或业务拒绝会移除待核对记录；待核对记录删除失败时仍保留锁定', async () => {
+    await expect(sendLiveGift(order)).resolves.toMatchObject({ status: 'sent' })
+    expect(core.reviews.size).toBe(0)
+    // 服务端成功但本地删除失败：返回已成功，记录仍保留，下一次提交必须被待核对锁拦住。
+    core.failClear = true
+    responses[USER_MONEY_URL] = { moneyTotal: '50' }
+    await expect(sendLiveGift({ ...order, liveId: '101' })).resolves.toMatchObject({ status: 'sent' })
+    expect(payments()).toHaveLength(2)
+    expect(core.reviews.get('77')).toMatchObject({ liveId: '101', giftName: '蛋糕' })
+    await expect(sendLiveGift({ ...order, liveId: '102' })).rejects.toThrow('待确认')
+    expect(payments()).toHaveLength(2)
+    core.failClear = false
+    clearLiveGiftReview(order.account, core.reviews.get('77')!.id)
+    // 非 5xx 的业务错误是明确未成功，发送前预写的记录要撤销。
+    responses[USER_MONEY_URL] = { moneyTotal: '50' }
+    core.postPocket.mockImplementation(async (url: string) => {
+      if (url === LIVE_GIFT_SEND_URL)
+        return { status: 400, success: false, message: '礼物已下架' }
+      const content = responses[url]
+      if (content instanceof Error)
+        throw content
+      return { status: 200, content }
+    })
+    await expect(sendLiveGift({ ...order, liveId: '103' })).rejects.toThrow('礼物已下架')
+    expect(core.reviews.has('77')).toBe(false)
+  })
+
+  it('待核对凭据写盘失败时在发请求前取消，不产生扣费', async () => {
+    core.failBegin = true
+    await expect(sendLiveGift(order)).rejects.toThrow('无法保存待核对记录')
+    expect(payments()).toHaveLength(0)
+    expect(core.reviews.size).toBe(0)
+  })
+
+  it('钱包故障不挡礼物目录与背包送礼，付费礼物仍严格拒绝', async () => {
+    responses[LIVE_GIFT_LIST_URL] = [
+      { typeName: '人气', giftList: [gift] },
+      { typeName: '背包', giftList: [{ ...gift, giftId: 21, giftName: '库存花', isPocketGift: 1, giftTotal: 2 }] },
+    ]
+    responses[USER_MONEY_URL] = new Error('钱包维护中')
+    const catalog = await getLiveGifts(order.liveId)
+    expect(catalog.gifts.map(g => [g.id, g.price, g.stock])).toEqual([['9', 10, 0], ['21', 0, 2]])
+    // 目录加载完全不等钱包，连请求都不发。
+    expect(core.postPocket.mock.calls.some(([url]) => url === USER_MONEY_URL)).toBe(false)
+    await expect(getLiveGiftBalance(order.account)).resolves.toBeUndefined()
+    const paid = order
+    await expect(sendLiveGift(paid)).rejects.toThrow('钱包维护中')
+    expect(payments()).toHaveLength(0)
+    responses[LIVE_GIFT_QUANTITY_URL] = { quantitySelectList: [{ quantity: 1 }] }
+    responses[LIVE_GIFT_SEND_URL] = { giftNum: 1 }
+    const pocket = { ...order, giftId: '21', name: '库存花', pocket: true, price: 0, quantity: 1 }
+    await expect(sendLiveGift(pocket)).resolves.toMatchObject({ status: 'sent' })
+    expect(payments()).toHaveLength(1)
+    expect(payments()[0][1]).toMatchObject({ giftId: '21', giftNum: 1, isPocketGift: 1 })
+    expect(core.reviews.size).toBe(0)
+  })
+
+  it('钱包只返回部分余额字段时目录仍可使用，但付费礼物不把它当可用余额', async () => {
+    responses[USER_MONEY_URL] = {}
+    const catalog = await getLiveGifts(order.liveId)
+    expect(catalog.gifts).toHaveLength(1)
+    await expect(getLiveGiftBalance(order.account)).resolves.toBeUndefined()
+    await expect(sendLiveGift(order)).rejects.toThrow('暂时无法确认鸡腿余额')
+    expect(payments()).toHaveLength(0)
+  })
+
+  it('余额查询中仅抑制未知余额警告，仍校验数量和限制条件', () => {
+    const paidGift = { id: '9', name: '蛋糕', image: '', category: '人气', price: 10, pocket: false, stock: 0 }
+    const limits = { choices: [1, 5], custom: false }
+    expect(giftOrderIssue(paidGift, 1, limits, undefined, { balancePending: true })).toBe('')
+    expect(giftOrderIssue(paidGift, 2, limits, undefined, { balancePending: true })).toBe('请选择可赠送的数量')
+    expect(giftOrderIssue(paidGift, 1, limits, undefined)).toContain('暂时无法确认鸡腿余额')
   })
 })

@@ -1,4 +1,5 @@
-import type { LiveGift, LiveGiftCatalog, LiveGiftOrder, LiveGiftQuantities, LiveGiftResult } from '@common/live-gift'
+import type { LiveGift, LiveGiftCatalog, LiveGiftOrder, LiveGiftPendingReview, LiveGiftQuantities, LiveGiftResult } from '@common/live-gift'
+import { randomUUID } from 'node:crypto'
 import { giftOrderIssue, MAX_LIVE_GIFT_QUANTITY } from '@common/live-gift'
 import { pocketAccountKey } from '@common/pocket-accounts'
 import {
@@ -9,6 +10,8 @@ import {
   LIVE_ONE_URL,
   TOKEN_CHECK_URL,
 } from '@common/pocket-api-urls'
+import { warn } from '../logger'
+import { liveGiftReviews } from './live-gift-review-store'
 import { getAuthState, getToken, isEnvelopeOk, postPocket, throwAuthExpired, TOKEN_INVALID_STATUSES } from './pocket-auth-core'
 import { getMoneyTotal, readVerification, REALNAME_REQUIRED } from './pocket-consumption'
 
@@ -119,14 +122,13 @@ async function loadCatalog(token: string, liveId: string) {
   if (session.userId && userId && session.userId !== userId)
     throw new Error('账号已切换，请重新打开礼物面板')
   const businessCode = Number(live.liveType) === 5 ? 7 : 0
-  const [data, state, balance] = await Promise.all([
+  const [data, state] = await Promise.all([
     read(token, LIVE_GIFT_LIST_URL, { memberId, businessCode, businessId: liveId }),
     read(token, LIVE_GIFT_STATE_URL, {
       moduleType: 5,
       starIds: memberId,
       msgType: [2, 3, 4, 5].includes(Number(user.userRole)) ? 2 : 1,
     }),
-    getMoneyTotal(token),
   ])
   const receive = row(state)
   if (Number(receive.receiveGiftStatus) !== 1)
@@ -134,12 +136,83 @@ async function loadCatalog(token: string, liveId: string) {
   const gifts = normalizeGifts(data, user)
   const verified = readVerification(user.verification)
   const verificationIssue = verified === undefined ? '暂时无法确认实名状态，请重新加载' : verified ? '' : REALNAME_REQUIRED
-  const catalog: LiveGiftCatalog = { account, liveId, memberId, memberName, balance, gifts, verificationIssue }
+  const catalog: LiveGiftCatalog = {
+    account,
+    liveId,
+    memberId,
+    memberName,
+    gifts,
+    verificationIssue,
+  }
   return { catalog, businessCode, routing: crm ? { crm } : { sendToRoomId } }
 }
 
 export async function getLiveGifts(liveId: string) {
   return (await loadCatalog(getToken(), liveId)).catalog
+}
+
+/** 独立读取当前账号钱包：目录加载不等待它；钱包故障只返回 undefined，让付费礼物暂不可用 */
+export async function getLiveGiftBalance(account: string): Promise<number | undefined> {
+  const token = getToken()
+  requireSession(token)
+  const state = getAuthState()
+  if (account !== pocketAccountKey(state))
+    throw new Error('账号已变化，请重新打开礼物面板')
+  try {
+    return await getMoneyTotal(token)
+  }
+  catch (error) {
+    // 登录过期必须上抛；普通网络/字段异常只代表余额暂时未知。
+    if (getToken() !== token)
+      throw error
+    return undefined
+  }
+}
+
+function reviewOwner(): string {
+  const state = getAuthState()
+  const owner = state.userId || state.accountId
+  if (!owner)
+    throw new Error('无法识别当前账号，请重新登录口袋48账号')
+  return owner
+}
+
+function reviewBlocked(review: LiveGiftPendingReview): Error {
+  return new Error(`请勿重复赠送：${review.giftName} × ${review.quantity} 的赠送结果待确认，请先在口袋48 App 核对送礼记录和余额，再解除限制`)
+}
+
+function releaseReview(owner: string): void {
+  try {
+    liveGiftReviews().clear(owner)
+  }
+  catch (error) {
+    // 删不掉就保留锁定，宁可让用户再次核对，也不能静默放开重复扣费。
+    warn('[live-gifts] 清除待核对记录失败，保留锁定:', error)
+  }
+}
+
+/** 当前账号是否有结果待确认的赠送；换号后按新账号隔离 */
+export function getLiveGiftReview(account: string): LiveGiftPendingReview | null {
+  requireSession(getToken())
+  const state = getAuthState()
+  if (account !== pocketAccountKey(state))
+    throw new Error('账号已变化，请重新打开礼物面板')
+  return liveGiftReviews().read(reviewOwner()) ?? null
+}
+
+/** 用户已核对送礼记录和余额后，显式解除当前账号的待确认锁定 */
+export function clearLiveGiftReview(account: string, reviewId: string): void {
+  requireSession(getToken())
+  const state = getAuthState()
+  if (account !== pocketAccountKey(state))
+    throw new Error('账号已变化，请重新打开礼物面板')
+  const owner = reviewOwner()
+  const review = liveGiftReviews().read(owner)
+  if (!review)
+    return
+  if (review.id !== reviewId)
+    throw new Error('待核对记录已变化，请重新打开礼物面板')
+  liveGiftReviews().clear(owner)
 }
 
 async function quantities(token: string, giftId: string): Promise<LiveGiftQuantities> {
@@ -162,8 +235,9 @@ export function getLiveGiftQuantities(giftId: string) {
   return quantities(getToken(), giftId)
 }
 
-// 同一账号的多个播放窗不能并发扣费。请求一旦发出，结果不明时也不自动重发。
+// 同一账号的多个播放窗不能并发扣费；结果不明时由落盘的待核对记录持续锁定到用户显式解除。
 const pending = new Set<string>()
+// 已确认成功的订单在短时间内拒绝完全相同的重复点击；结果不明的订单由 liveGiftReviews 管理。
 const recent = new Map<string, number>()
 
 export async function sendLiveGift(order: LiveGiftOrder): Promise<LiveGiftResult> {
@@ -172,6 +246,10 @@ export async function sendLiveGift(order: LiveGiftOrder): Promise<LiveGiftResult
   requireSession(token)
   if (account !== order.account)
     throw new Error('账号已切换，请重新打开礼物面板')
+  const owner = reviewOwner()
+  const existingReview = liveGiftReviews().read(owner)
+  if (existingReview)
+    throw reviewBlocked(existingReview)
   const key = JSON.stringify([account, order.liveId, order.giftId, order.pocket, order.quantity])
   for (const [entry, until] of recent) {
     if (until <= Date.now())
@@ -191,13 +269,25 @@ export async function sendLiveGift(order: LiveGiftOrder): Promise<LiveGiftResult
     const gift = catalog.gifts.find(g => g.id === order.giftId && g.pocket === order.pocket)
     if (catalog.memberId !== order.memberId || !gift || gift.price !== order.price || gift.name !== order.name)
       throw new Error('成员或礼物信息已变化，请重新选择')
-    const issue = giftOrderIssue(gift, order.quantity, limits, catalog.balance)
+    // 背包礼物不依赖余额；付费礼物在提交前现查严格余额，查询失败直接拒绝，不进入扣费请求。
+    const balance = gift.pocket ? undefined : await getMoneyTotal(token)
+    const issue = giftOrderIssue(gift, order.quantity, limits, balance)
     if (issue)
       throw new Error(issue)
     requireSession(token)
     if (pocketAccountKey(getAuthState()) !== account)
       throw new Error('账号已切换，请重新确认')
-    recent.set(key, Date.now() + 60000)
+    const review: LiveGiftPendingReview = {
+      id: randomUUID(),
+      createdAt: Date.now(),
+      liveId: catalog.liveId,
+      memberName: catalog.memberName,
+      giftName: gift.name,
+      quantity: order.quantity,
+      pocket: gift.pocket,
+    }
+    // 写前日志：请求一旦可能到达服务端，任何崩溃/超时都要留下可恢复的待核对凭据。
+    liveGiftReviews().begin(owner, review)
     const response = await postPocket<Row>(LIVE_GIFT_SEND_URL, {
       acceptUserId: catalog.memberId,
       businessId: catalog.liveId,
@@ -208,9 +298,10 @@ export async function sendLiveGift(order: LiveGiftOrder): Promise<LiveGiftResult
       ...routing,
     }, token).catch(() => null)
     if (!response || typeof response.status !== 'number' || (response.status >= 500 && response.status < 600))
-      return { status: 'uncertain' }
+      return { status: 'uncertain', pendingReview: review }
     if (!isEnvelopeOk(response)) {
-      recent.delete(key)
+      // 服务端明确拒绝（非 5xx 业务失败）：本次未成功，撤销发送前写入的待核对记录。
+      releaseReview(owner)
       if (getToken() === token && TOKEN_INVALID_STATUSES.has(response.status))
         throwAuthExpired()
       throw new Error(response.message || '赠送失败，请重新检查礼物信息')
@@ -218,11 +309,12 @@ export async function sendLiveGift(order: LiveGiftOrder): Promise<LiveGiftResult
     const receipt = row(response.content)
     if ((receipt.giftNum != null && integer(receipt.giftNum) !== order.quantity)
       || (receipt.giftNum == null && integer(receipt.money) < 0)) {
-      return { status: 'uncertain' }
+      return { status: 'uncertain', pendingReview: review }
     }
+    releaseReview(owner)
     recent.set(key, Date.now() + 5000)
-    const balance = await getMoneyTotal(token).catch(() => undefined)
-    return { status: 'sent', balance }
+    const latestBalance = await getMoneyTotal(token).catch(() => undefined)
+    return { status: 'sent', balance: latestBalance }
   }
   finally {
     pending.delete(account)

@@ -67,7 +67,7 @@ export type {
 } from './pocket-im'
 
 // ===== 直播送礼 =====
-export { getLiveGiftQuantities, getLiveGifts, sendLiveGift } from './pocket-live-gift'
+export { clearLiveGiftReview, getLiveGiftBalance, getLiveGiftQuantities, getLiveGiftReview, getLiveGifts, sendLiveGift } from './pocket-live-gift'
 
 // ===== 消息盒子 =====
 export { getConversationMessages, getConversations } from './pocket-message-api'

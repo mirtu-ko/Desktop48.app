@@ -7,7 +7,7 @@ import type { AppConfig, ConfigKey, FloatTopmost } from '@common/app-config'
 import type { BilibiliLiveErrorInfo } from '@common/bilibili-rooms'
 import type { FeedbackInput, FeedbackMetaResponse } from '@common/feedback'
 import type { LiveDanmaku } from '@common/live-danmaku'
-import type { LiveGiftCatalog, LiveGiftOrder, LiveGiftQuantities, LiveGiftResult } from '@common/live-gift'
+import type { LiveGiftCatalog, LiveGiftOrder, LiveGiftPendingReview, LiveGiftQuantities, LiveGiftResult } from '@common/live-gift'
 import type { MemberFlag, MemberFlagKind } from '@common/member-flags'
 import type { MemberTeamPromotion } from '@common/member-team-promotion'
 import type { PocketAccountEntry, PocketAccountList } from '@common/pocket-accounts'
@@ -789,8 +789,14 @@ interface StaticIpcInvokeMap {
   /** 登录后补取聊天室和公告，未登录返回 null */
   pocketGetLiveRoom: InvokeSpec<[liveId: string], { chatroomId: string, announcement?: string } | null>
   pocketGetLiveGifts: InvokeSpec<[liveId: string], LiveGiftCatalog>
+  /** 独立读取钱包余额；暂时无法确认时返回 undefined，不阻断目录和背包送礼 */
+  pocketGetLiveGiftBalance: InvokeSpec<[account: string], number | undefined>
   pocketGetLiveGiftQuantities: InvokeSpec<[giftId: string], LiveGiftQuantities>
   pocketSendLiveGift: InvokeSpec<[order: LiveGiftOrder], LiveGiftResult>
+  /** 当前账号是否有结果待确认的赠送（本地持久化记录，不依赖网络） */
+  pocketGetLiveGiftReview: InvokeSpec<[account: string], LiveGiftPendingReview | null>
+  /** 用户核对送礼记录和余额后显式解除待确认锁定 */
+  pocketClearLiveGiftReview: InvokeSpec<[account: string, reviewId: string], void>
   /** 拉直播结束复盘（live/result，需登录）：原样回传 content（字段多为字符串数字，宽松解析归渲染层 live-result.ts）；失败 reject，调用方降级简版结束卡 */
   pocketGetLiveResult: InvokeSpec<[liveId: string], Record<string, unknown>>
   /** 验证登录有效性：真实请求 token 校验与 IM 凭据两个需登录接口 */
