@@ -19,6 +19,7 @@ import Tools from '@renderer/utils/tools'
 import { trackEvent } from '@renderer/utils/umami'
 import { ElMessage } from 'element-plus'
 import { ref, watch } from 'vue'
+import { useLiveAnnouncement } from './use-live-announcement'
 
 async function createBilibiliLiveStream(roomId: number, liveId: string, forceRefresh: boolean, qn?: number) {
   const result = await window.mainAPI.createBilibiliLiveStream(roomId, liveId, forceRefresh, qn)
@@ -83,7 +84,11 @@ export function useLiveSession(options: {
   const userAvatar = ref('')
   /** 口袋聊天室 ID：口袋互动弹幕的会话锚点；空串 = 无（公演/回放/已结束） */
   const chatroomId = ref('')
-  /** 房主 userId：禁言/拉黑通知比对管理员操作者用；换场必须清空防串场 */
+  const notice = useLiveAnnouncement(options.liveId)
+  watch(options.liveId, () => {
+    chatroomId.value = ''
+  }, { flush: 'sync' })
+  /** 房主 userId（getLiveOne 详情携带）：禁言/拉黑通知门控比对管理员操作者用；换场必须清空防串场 */
   const ownerUserId = ref('')
   /** 当前会话在用的远程 RTMP 地址：换流信号时比对用（连麦时地址主体不变、token 变） */
   const activeRtmpUrl = ref('')
@@ -143,7 +148,9 @@ export function useLiveSession(options: {
   function applyLiveDetail(view: LiveDetailView) {
     if (view.coverUrl)
       coverImage.value = view.coverUrl
-    chatroomId.value = view.chatroomId || ''
+    // 同场换流、重试的游客详情可能缺少房间 ID，保留登录补拉的连接以继续接收公告。
+    if (view.chatroomId)
+      chatroomId.value = view.chatroomId
     ownerUserId.value = view.ownerUserId || ''
     // 电台无轮播图时回退封面单张（resolveCarouselImages 的既定契约）
     carousels.value = resolveCarouselImages(
@@ -166,7 +173,7 @@ export function useLiveSession(options: {
    * 返回的 playStreamPath 是**远程 rtmp 地址**（不是本地播放地址）；异常原样上抛，由调用方判业务错误后关窗或进结束态。
    * fetchOptions.silent = 后台轮询，失败不弹提示。
    */
-  async function fetchLiveDetail(fetchOptions?: { silent?: boolean }): Promise<LiveDetailView> {
+  async function fetchLiveDetail(fetchOptions?: { silent?: boolean, syncAnnouncement?: boolean }): Promise<LiveDetailView> {
     if (options.source() === 'bilibili') {
       // B 站关注直播间：不查 48 详情/聊天室，直接用浮窗载荷合成详情视图
       const cover = options.coverUrl?.() || options.avatarUrl() || ''
@@ -184,6 +191,8 @@ export function useLiveSession(options: {
       }
     }
     const source = options.source() === 'open' ? 'open' : 'user'
+    // 只有进房、重试和换流同步公告，录制取址与人数轮询不改变公告状态。
+    const applyAnnouncement = source === 'user' && fetchOptions?.syncAnnouncement ? notice.beginDetail() : undefined
     debugLog('live', `②拉详情: source=${source} → ${source === 'open' ? 'openLive 接口（多档清晰度数组，需选流）' : 'getLiveOne 接口（单档 rtmp 地址）'}`, `liveId=${options.liveId()}`)
     const view = await loadLiveDetail({
       liveId: options.liveId(),
@@ -192,26 +201,34 @@ export function useLiveSession(options: {
       avatarUrl: options.avatarUrl(),
       silent: fetchOptions?.silent,
     })
+    if (applyAnnouncement && !options.isDisposed.value && !isEndedLiveDetail(view, source))
+      applyAnnouncement(view.announcement)
     debugLog('live', `②拉详情: 归一结果 streamType=${view.streamType ?? '单档'} cover=${view.coverUrl ? '有' : '无'}`, view)
     return view
   }
 
   /**
-   * 补拉聊天室 ID：渲染层 getLiveOne 不带登录 token，服务端不返回 chatroomId（roomId 恒 0），
-   * 详情归一后必须用主进程带 token 的接口再取；未登录返回空串（登录后由 watch 重试）。
+   * 补拉聊天室 ID 和直播公告。
+   * 渲染层 getLiveOne 不带登录 token，服务端不返回 chatroomId（roomId 恒 0），
+   * 所以详情归一后必须用主进程带 token 的接口再取一次；未登录返回 null（登录后由 watch 重试）。
    */
-  async function refreshChatroomId() {
+  async function refreshLiveRoom() {
     if (options.source() === 'open' || options.source() === 'bilibili')
       return
     const liveId = options.liveId()
     if (!liveId || options.isDisposed.value)
       return
-    // 触发登录态镜像初始化：未登录返回空串，登录到达后由下方 watch 重试
+    // 触发登录态镜像初始化：未登录时主进程返回 null，等真实登录态到达后由下方 watch 重试
     ensurePocketAuthState()
     try {
-      const id = await window.mainAPI.pocketGetChatroomId(liveId)
-      if (id && !options.isDisposed.value && liveId === options.liveId())
-        chatroomId.value = id
+      const account = pocketAccountKey(pocketAuthState.value)
+      const applyAnnouncement = notice.beginDetail()
+      const room = await window.mainAPI.pocketGetLiveRoom(liveId)
+      if (!room || options.isDisposed.value || liveId !== options.liveId() || account !== pocketAccountKey(pocketAuthState.value))
+        return
+      if (room.chatroomId)
+        chatroomId.value = room.chatroomId
+      applyAnnouncement(room.announcement)
     }
     catch (error) {
       debugLog('live', '口袋聊天室 ID 获取失败:', error)
@@ -225,7 +242,7 @@ export function useLiveSession(options: {
     // 新身份的聊天室 ID 尚未确认前，不沿用上一个账号的会话锚点
     chatroomId.value = ''
     if (pocketAuthState.value.loggedIn)
-      void refreshChatroomId()
+      void refreshLiveRoom()
   })
 
   /** 停掉当前会话并等主进程确认（重建前调用，确保旧 FFmpeg 已退出） */
@@ -444,7 +461,7 @@ export function useLiveSession(options: {
   async function getLiveOne() {
     options.onSessionStart()
     try {
-      const data = await fetchLiveDetail()
+      const data = await fetchLiveDetail({ syncAnnouncement: true })
       debugLog('live', `②拉详情: 直播详情 -> data`, data)
       if (options.isDisposed.value)
         return
@@ -466,7 +483,7 @@ export function useLiveSession(options: {
         options.onSessionError(new Error('未获取到直播播放地址'))
         return
       }
-      void refreshChatroomId()
+      void refreshLiveRoom()
       await restartLiveStream(data.playStreamPath)
     }
     catch (error: any) {
@@ -508,6 +525,7 @@ export function useLiveSession(options: {
     realName,
     carousels,
     carouselTime,
+    notice,
     chatroomId,
     ownerUserId,
     activeRtmpUrl,
@@ -519,7 +537,7 @@ export function useLiveSession(options: {
     switchBilibiliQuality,
     fetchLiveDetail,
     applyLiveDetail,
-    refreshChatroomId,
+    refreshLiveRoom,
     getLiveOne,
     restartLiveStream,
     stopStreamNow,

@@ -130,6 +130,13 @@ describe('submitFanpaiQuestion 校验顺序', () => {
     await expect(submitFanpaiQuestion({ ...base, cost: 10 })).rejects.toThrow('鸡腿不足请充值')
   })
 
+  it('缺少总额时用付费和免费鸡腿估算余额，保留翻牌的部分字段兼容', async () => {
+    routePost({ money: () => ({ status: 200, content: { moneyPay: '4', moneyFree: '5' } }) })
+    await expect(submitFanpaiQuestion({ ...base, cost: 10 })).rejects.toThrow('鸡腿不足')
+    routePost({ money: () => ({ status: 200, content: { moneyPay: '10' } }) })
+    await expect(submitFanpaiQuestion({ ...base, content: '只有付费余额', cost: 10 })).resolves.toMatchObject({ cost: 10 })
+  })
+
   it('钱包接口失败时跳过余额校验，不挡提问', async () => {
     routePost({ money: () => ({ status: 500, success: false, message: 'boom' }) })
     await expect(submitFanpaiQuestion({ ...base, content: '钱包挂了也要能提问' })).resolves.toEqual({ totalMoney: 900, cost: 10 })

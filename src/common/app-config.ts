@@ -6,6 +6,9 @@
 /** 弹幕摆放：video = 画面内；left = 移到左侧黑边（黑边不够宽会自动回落 video） */
 export type DanmakuPlacement = 'video' | 'left'
 
+/** 弹幕堆叠容量，同时也是可设置的最大驻留条数 */
+export const MAX_DANMAKU_ITEMS = 30
+
 /** 关闭主窗口的行为（仅 Windows 托盘模式生效）：on = 最小化到托盘；off = 按原逻辑关闭退出 */
 export type TrayOnClose = 'on' | 'off'
 
@@ -27,6 +30,7 @@ export interface AppConfigTypes {
   downloadDirectory: string
   ffmpegDirectory: string
   danmakuPlacement: DanmakuPlacement
+  danmakuRetainedCount: string
   trayOnClose: TrayOnClose
   floatTopmost: FloatTopmost
   messageFontSize: MessageFontSize
@@ -47,6 +51,8 @@ export const CONFIG_DEFAULTS: AppConfig = {
   ffmpegDirectory: '',
   /** 弹幕摆放偏好：竖屏直播是否移到左侧黑边，默认留在画面内 */
   danmakuPlacement: 'video',
+  /** 直播和个人回放默认不驻留，弹幕到期后自动消失 */
+  danmakuRetainedCount: '0',
   /** 关闭主窗口是否最小化到 Windows 系统托盘 */
   trayOnClose: 'on',
   /** 独立播放窗置顶策略：默认沿用「播放中置顶、暂停让出层级」 */
@@ -60,6 +66,7 @@ export const CONFIG_DEFAULTS: AppConfig = {
 /** 枚举型配置的合法取值：载入与写入两侧共用，拦住脏值落盘 */
 export const CONFIG_ENUMS: Partial<Record<ConfigKey, readonly string[]>> = {
   danmakuPlacement: ['video', 'left'],
+  danmakuRetainedCount: Array.from({ length: MAX_DANMAKU_ITEMS + 1 }, (_, count) => String(count)),
   trayOnClose: ['on', 'off'],
   floatTopmost: ['always', 'playing', 'never'],
   messageFontSize: ['compact', 'normal', 'large'],

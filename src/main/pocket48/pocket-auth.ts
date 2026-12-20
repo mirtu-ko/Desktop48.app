@@ -53,6 +53,12 @@ export type {
 // ===== 翻牌（问答） =====
 export { getFanpaiCosts, getSpeakPermission, minCostFor, submitFanpaiQuestion } from './pocket-fanpai-api'
 
+// ===== 送礼理性消费提醒 =====
+export {
+  getGiftConsumeReminder,
+  rememberGiftConsumeReminder,
+} from './pocket-gift-consume'
+
 // ===== 网易云信 IM =====
 export {
   deleteRoomMessage,
@@ -65,6 +71,19 @@ export type {
   PocketImCredentials,
   PocketRoomSenderProfile,
 } from './pocket-im'
+
+// ===== 直播 / 房间送礼（共用账号级待核对锁与钱包） =====
+export {
+  clearLiveGiftReview,
+  getLiveGiftBalance,
+  getLiveGiftQuantities,
+  getLiveGiftReview,
+  getLiveGifts,
+  getRoomGiftQuantities,
+  getRoomGifts,
+  sendLiveGift,
+  sendRoomGift,
+} from './pocket-live-gift'
 
 // ===== 消息盒子 =====
 export { getConversationMessages, getConversations } from './pocket-message-api'
@@ -108,8 +127,8 @@ export type {
 // ===== 关注 / 直播 =====
 export {
   followMember,
-  getChatroomId,
   getFollowedIds,
   getLiveResult,
+  getLiveRoom,
   unfollowMember,
 } from './pocket-social-api'

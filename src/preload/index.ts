@@ -73,6 +73,7 @@ const api = {
   // 线上返回 string；键值关联在此断言
   getConfig: <K extends ConfigKey>(key: K) => invokeIpc('getConfig', key) as Promise<AppConfig[K]>,
   setConfig: <K extends ConfigKey>(key: K, value: AppConfig[K]) => invokeIpc('setConfig', key, value),
+  danmakuRetainedCountChanged: (callback: (count: number) => void) => onIpc('danmakuRetainedCountChanged', callback),
 
   // ===== 文件系统与目录 =====
   // 对端：main/ipc/register-system-ipc.ts（相册下载在 main/pocket48/room-album-download.ts）
@@ -215,7 +216,18 @@ const api = {
   pocketSwitchToGuest: () => invokeIpc('pocketSwitchToGuest'),
   pocketRemoveAccount: (accountId: string) => invokeIpc('pocketRemoveAccount', accountId),
   pocketLogout: () => invokeIpc('pocketLogout'),
-  pocketGetChatroomId: (liveId: string) => invokeIpc('pocketGetChatroomId', liveId),
+  pocketGetLiveGifts: (liveId: string) => invokeIpc('pocketGetLiveGifts', liveId),
+  pocketGetLiveGiftBalance: (account: string) => invokeIpc('pocketGetLiveGiftBalance', account),
+  pocketGetLiveGiftQuantities: (giftId: string) => invokeIpc('pocketGetLiveGiftQuantities', giftId),
+  pocketSendLiveGift: order => invokeIpc('pocketSendLiveGift', order),
+  pocketGetRoomGifts: (channelId: string) => invokeIpc('pocketGetRoomGifts', channelId),
+  pocketGetRoomGiftQuantities: (giftId: string) => invokeIpc('pocketGetRoomGiftQuantities', giftId),
+  pocketSendRoomGift: order => invokeIpc('pocketSendRoomGift', order),
+  pocketCheckGiftConsumeReminder: (account: string) => invokeIpc('pocketCheckGiftConsumeReminder', account),
+  pocketRememberGiftConsumeReminder: (account: string) => invokeIpc('pocketRememberGiftConsumeReminder', account),
+  pocketGetLiveGiftReview: (account: string) => invokeIpc('pocketGetLiveGiftReview', account),
+  pocketClearLiveGiftReview: (account: string, reviewId: string) => invokeIpc('pocketClearLiveGiftReview', account, reviewId),
+  pocketGetLiveRoom: (liveId: string) => invokeIpc('pocketGetLiveRoom', liveId),
   pocketGetLiveResult: (liveId: string) => invokeIpc('pocketGetLiveResult', liveId),
   pocketVerifyLogin: () => invokeIpc('pocketVerifyLogin'),
   pocketCheckIn: () => invokeIpc('pocketCheckIn'),

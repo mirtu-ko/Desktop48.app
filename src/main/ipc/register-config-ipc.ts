@@ -5,6 +5,7 @@
 import type { ConfigKey } from '@common/app-config'
 import { parseConfigValue } from '@common/app-config'
 import { ConfigStore } from '../config-store'
+import { broadcastIpc } from './send'
 import { handleTraced } from './trace'
 
 export function registerConfigIPC(): void {
@@ -12,5 +13,9 @@ export function registerConfigIPC(): void {
 
   handleTraced('getConfig', async (_event, key: ConfigKey) => store().getConfig(key))
   // IPC 线格式仍是 string：入口处收窄一次，非法键/取值在此抛错，不落库
-  handleTraced('setConfig', async (_event, key: ConfigKey, value: string) => store().setConfig(key, parseConfigValue(key, value)))
+  handleTraced('setConfig', async (_event, key: ConfigKey, value: string) => {
+    store().setConfig(key, parseConfigValue(key, value))
+    if (key === 'danmakuRetainedCount')
+      broadcastIpc('danmakuRetainedCountChanged', Number(value))
+  })
 }

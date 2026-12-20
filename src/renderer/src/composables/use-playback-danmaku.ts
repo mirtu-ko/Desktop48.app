@@ -4,7 +4,7 @@ import Apis from '@renderer/services/apis'
 import Tools from '@renderer/utils/tools'
 import { trackEvent } from '@renderer/utils/umami'
 import { ElMessage } from 'element-plus'
-import { computed, ref, shallowRef } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 
 /** Tools.lyricsParse 的输出形态：[hh:mm:ss]用户名\t内容 */
 interface RawLyricLine {
@@ -16,6 +16,7 @@ interface RawLyricLine {
 /** 录播弹幕编排：数据源 + 叠加层引擎的唯一入口；推进只走 onTimeUpdate，seek/重播只走 seekBarragesTo */
 export function usePlaybackDanmaku(options: {
   getMedia: () => HTMLMediaElement | null
+  getRetainedCount?: () => number
 }) {
   // 播放进度（秒）：进度条与弹幕游标的共同基准
   const currentTime = ref(0)
@@ -69,7 +70,12 @@ export function usePlaybackDanmaku(options: {
     seekTo: seekOverlayTo,
   } = useDanmakuOverlay({
     getEntries: () => barrageEntries.value,
+    getRetainedCount: options.getRetainedCount,
   })
+
+  // 暂停时也按新条数恢复当前进度的弹幕。
+  if (options.getRetainedCount)
+    watch(options.getRetainedCount, () => seekOverlayTo(currentTime.value))
 
   /** seek / 重播：游标二分定位 */
   function seekBarragesTo(time: number) {

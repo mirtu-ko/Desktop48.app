@@ -243,7 +243,6 @@ function timeText(): string {
 </script>
 
 <template>
-  <!-- 全自绘控制条：直播与录播共用。直播经 #leading 插槽放状态段，录播用内置进度段 -->
   <div
     class="mini-controls player-capsule"
     :class="{ 'mini-controls--progress': showProgress, 'is-hidden': !visible }"
@@ -253,6 +252,7 @@ function timeText(): string {
     @focusin="emit('controlEnter')"
     @focusout="onControlFocusOut"
   >
+    <!-- 全自绘控制条：直播与录播共用。直播经 #leading 插槽放状态段，录播用内置进度段 -->
     <slot name="leading" />
     <slot name="quality" />
 

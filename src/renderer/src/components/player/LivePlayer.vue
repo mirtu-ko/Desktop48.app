@@ -2,14 +2,17 @@
 import type { BilibiliRoomHint } from '@common/bilibili-rooms'
 import type { LiveResultView } from '@renderer/services/live-result'
 import type { LoadFailureKind } from '@renderer/utils/live-stream'
-import type { PocketDisableNotice, PocketRankUser } from '@renderer/utils/pocket-chat-message'
+import type { LiveAnnouncement, PocketDisableNotice, PocketRankUser } from '@renderer/utils/pocket-chat-message'
 import type { PropType } from 'vue'
 import { formatBilibiliQnLabel } from '@common/bilibili-rooms'
 import { POCKET_DANMAKU_MAX_LENGTH } from '@common/live-danmaku'
+import { pocketAccountKey } from '@common/pocket-accounts'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { useBilibiliRoom } from '@renderer/composables/use-bilibili-room'
 import { useDanmakuLayer } from '@renderer/composables/use-danmaku-layer'
+import { useDanmakuRetention } from '@renderer/composables/use-danmaku-retention'
 import { useLiveDanmaku } from '@renderer/composables/use-live-danmaku'
+import { useLivePanelExpansion, useLivePanelVisibility } from '@renderer/composables/use-live-panel-visibility'
 import { useLivePlayer } from '@renderer/composables/use-live-player'
 import { useLiveSession } from '@renderer/composables/use-live-session'
 import useMediaDownload from '@renderer/composables/use-media-download'
@@ -23,6 +26,7 @@ import { useVideoRotation } from '@renderer/composables/use-video-rotation'
 import Apis from '@renderer/services/apis'
 import EventBus from '@renderer/services/event-bus'
 import { loadLiveResult } from '@renderer/services/live-result'
+import { resolveMemberRoomChannel } from '@renderer/services/room-channel'
 import { danmakuPlacement, ensureDanmakuPlacement, setDanmakuPlacement } from '@renderer/stores/danmaku-placement'
 import { useLiveStatusStore } from '@renderer/stores/live-status'
 import { pocketAuthState } from '@renderer/stores/pocket-auth'
@@ -39,6 +43,7 @@ import { useDocumentVisibility, useIntervalFn, useOnline } from '@vueuse/core'
 import { ElMessage } from 'element-plus'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import DanmakuBubbles from './DanmakuBubbles.vue'
+import LiveGiftPanel from './LiveGiftPanel.vue'
 import MiniControls from './MiniControls.vue'
 import PlayerLoading from './PlayerLoading.vue'
 import RadioStage from './RadioStage.vue'
@@ -67,7 +72,7 @@ const props = defineProps({
   nickname: { type: String, default: '' },
 })
 
-const emit = defineEmits(['close', 'avatar', 'aspect', 'playing', 'source'])
+const emit = defineEmits(['close', 'avatar', 'aspect', 'playing', 'source', 'announcement'])
 
 const nativeVideo = ref<HTMLVideoElement | null>(null)
 // 电台模式的 audio 元素由 RadioStage 挂载/卸载时经 @audio 事件回传
@@ -239,9 +244,65 @@ const session = useLiveSession({
   onSessionStart: beginSession,
 })
 
-// 详情展示状态直接解构给模板（解构出的仍是 ref，不丢响应性）
+// 详情展示状态直接解构给模板（解构出的仍是 ref，不丢响应性）。
+// localPlaybackUrl = 本地 HTTP-FLV 地址，下方 watch 盯着它重建播放器
+const { announcement } = session.notice
 const { localPlaybackUrl, coverImage, realName, carousels, carouselTime, chatroomId, ownerUserId, activeRtmpUrl } = session
 const { activeStreamSource, activeBilibiliQn } = session
+// 公告入口已提升到浮窗标题栏；播放器只上报状态，不再在画面上渲染公告面板。
+watch(announcement, (value: LiveAnnouncement | undefined) => emit('announcement', value ?? null), { immediate: true })
+
+// ── 成员房间禁言检测（限制直播弹幕发送）──────────────────────────
+// 与房间页（Rooms.vue）同一判据：room/info 的 userFunction.sendText === false 表示当前账号
+// 在该成员房间被禁言（房间级或个人禁言都被服务端合并进这个布尔值）。未知（未取到 / 接口失败 /
+// 没有成员房间）一律按可发言处理，交给服务端兜底——不能把「没查到」当成「被禁言」。
+const roomMuted = ref(false)
+/** 检测序号：换场 / 换号 / 重复检测时旧回包作废，不能覆盖新的禁言态 */
+let roomMuteToken = 0
+
+/**
+ * 检测当前账号是否在（当前直播对应的）成员房间被禁言。
+ * 仅个人直播有口袋弹幕与成员房间：房主 userId 来自直播详情，经 room-channel（与房间页 / 成员详情卡
+ * 共用缓存的频道解析）拿到大房间频道后再拉 room/info 权限。
+ */
+async function detectMemberRoomMute(): Promise<boolean | null> {
+  const token = ++roomMuteToken
+  const ownerId = ownerUserId.value
+  const account = pocketAccountKey(pocketAuthState.value)
+  if (props.source !== 'user' || !pocketAuthState.value.loggedIn || !ownerId) {
+    roomMuted.value = false
+    return false
+  }
+  let muted = false
+  try {
+    const channel = await resolveMemberRoomChannel(ownerId)
+    if (channel) {
+      const permission = await window.mainAPI.pocketGetRoomPermissions(channel.channelId)
+      // 房间关闭后 jump 退到直播频道（hasMsgBoard=false、userFunction 不可作禁言判据），
+      // 那不是成员房间本身，不能据此拦弹幕；正常房间只认 sendText === false
+      muted = permission?.hasMsgBoard !== false && permission?.sendText === false
+    }
+  }
+  catch (error) {
+    debugLog('live', `①直播:成员房间禁言检测失败，按可发言处理 ${error}`)
+  }
+  // 回包期间切场 / 换号 / 又发起了一轮检测：旧结论既不写回状态，也不作为发送拦截依据返回
+  if (token !== roomMuteToken || ownerUserId.value !== ownerId || pocketAccountKey(pocketAuthState.value) !== account)
+    return null
+  roomMuted.value = muted
+  return muted
+}
+
+// 房主 / 登录账号 / 直播来源变化即重检：登录态异步到达时也能从「未知」补成准确结论
+watch(
+  [ownerUserId, () => pocketAccountKey(pocketAuthState.value), () => props.source],
+  () => {
+    // 换身份 / 换场先回到「未知 = 可发言」，等新回包再落结论，避免旧禁言态残留
+    roomMuted.value = false
+    void detectMemberRoomMute()
+  },
+  { immediate: true },
+)
 const { activeBilibiliQualities, bilibiliMaxAvailableQn, preferredBilibiliQn, switchBilibiliQuality } = session
 /** 源角标：公演显示 48 源 / B 站源；B 站关注直播固定显示 B 站源；个人直播不显示 */
 const streamSourceLabel = computed(() => {
@@ -365,43 +426,11 @@ function toggleDanmaku() {
     composing.value = false
 }
 
-// ── 互动榜单（口袋 LIVEUPDATE 消息）─────────────────────────────
-// 榜单不进气泡层（锚点见 useDanmakuLayer.topLeft）；收起时留一条标题胶囊，点击展开；
-// 同报文的 online / allMoney 路由到胶囊在线人数与榜单礼物流水段。
-// 控制条上的奖杯按钮只控整体显隐（rankVisible），与榜单自身收起/展开（rankExpanded）解耦
-const RANK_EXPANDED_STORAGE_KEY = 'desktop48:live:rank-expanded'
-function loadSavedRankExpanded(): boolean {
-  try {
-    return globalThis.localStorage?.getItem(RANK_EXPANDED_STORAGE_KEY) === '1'
-  }
-  catch {
-    // 忽略存储读取失败
-  }
-  return false
-}
+// 互动榜记忆显隐与展开状态，收到新内容时保留当前选择。
 const rankUsers = ref<PocketRankUser[]>([])
-/** 控制条奖杯按钮：整体显示/隐藏互动榜，不改变收起/展开状态 */
-const rankVisible = ref(true)
-const rankExpanded = ref(loadSavedRankExpanded())
-/** 收起入口与展开标题栏：切换后把焦点交给新出现的那个，键盘操作不丢位置 */
-const rankCollapsedEl = ref<HTMLButtonElement | null>(null)
-const rankHeaderEl = ref<HTMLButtonElement | null>(null)
-function setRankExpanded(next: boolean, moveFocus = false) {
-  if (rankExpanded.value === next)
-    return
-  rankExpanded.value = next
-  try {
-    globalThis.localStorage?.setItem(RANK_EXPANDED_STORAGE_KEY, next ? '1' : '0')
-  }
-  catch {
-    // 忽略存储写入失败
-  }
-  if (moveFocus)
-    void nextTick(() => (next ? rankHeaderEl.value : rankCollapsedEl.value)?.focus())
-}
-function toggleRankVisible() {
-  rankVisible.value = !rankVisible.value
-}
+const rankVisible = useLivePanelVisibility('rank', props.compact)
+const rankPanel = useLivePanelExpansion('rank')
+
 /** 加载失败的榜单头像（按 userId 记账）：回退首字母占位 */
 const failedRankAvatars = reactive(new Set<string>())
 
@@ -457,12 +486,17 @@ async function handleDisableSpeak(notice: PocketDisableNotice) {
   }
 }
 
+const retainedCount = useDanmakuRetention()
 const { danmakuItems, stop: stopDanmaku, sendBarrage, pocketStatus } = useLiveDanmaku({
+  getRetainedCount: () => retainedCount.value,
   roomId: () => danmakuRoomId.value,
   liveId: () => props.liveId,
   pocketRoomId: () => pocketChatroomId.value,
   // 恒连：显隐由 danmakuEnabled 控制；关掉再开会话会让榜单 / 在线人数 / 下播推送失联
   enabled: () => true,
+  onAnnouncement: session.notice.fromChat,
+  // 聊天室可以独立于视频流断线，恢复时补取期间错过的公告。
+  onPocketReconnected: session.refreshLiveRoom,
   onRank: (users) => {
     rankUsers.value = users
     debugLog('rankUsers', users)
@@ -490,8 +524,42 @@ const canSendDanmaku = computed(() => props.source === 'user'
   && !!pocketChatroomId.value
   && !liveEnded.value
   && !loadFailed.value)
-/** 输入条展开态：隐藏消息时收起（气泡层已收，输入条没有落点） */
-const danmakuComposeOpen = computed(() => canSendDanmaku.value && danmakuEnabled.value && composing.value)
+/** 输入条展开态：隐藏消息时收起（气泡层已收，输入条没有落点）；禁言态同样不展开 */
+const danmakuComposeOpen = computed(() => canSendDanmaku.value && danmakuEnabled.value && composing.value && !roomMuted.value)
+
+/** 禁言提示节流：连点发送入口时只每 3s 提示一次，不堆一屏 toast */
+let roomMuteToastAt = 0
+function notifyRoomMuted(): void {
+  const now = Date.now()
+  if (now - roomMuteToastAt < 3000)
+    return
+  roomMuteToastAt = now
+  ElMessage.warning('你已被禁言，暂时不能发送弹幕')
+}
+
+// 检测到禁言时收起已展开的输入条并告知原因（例如输入到一半被禁言）
+watch(roomMuted, (muted) => {
+  if (!muted || !composing.value)
+    return
+  composing.value = false
+  notifyRoomMuted()
+})
+
+// 礼物面板仅在登录后的个人直播和电台中提供，账号或场次变化时丢弃旧选择。
+const canGift = computed(() => props.source === 'user' && pocketAuthState.value.loggedIn && !liveEnded.value && !loadFailed.value)
+const giftAccount = computed(() => pocketAccountKey(pocketAuthState.value))
+const giftPanel = ref<InstanceType<typeof LiveGiftPanel>>()
+const giftOpen = ref(false)
+watch([giftAccount, () => props.liveId, canGift], () => {
+  giftOpen.value = false
+}, { flush: 'sync' })
+
+function toggleGiftPanel() {
+  if (giftPanel.value?.sending)
+    return
+  composing.value = false
+  giftOpen.value = !giftOpen.value
+}
 
 // ── 无操作自动隐藏控件 ──────────────────────────────────────────
 const {
@@ -503,7 +571,7 @@ const {
   onContainerLeave,
 } = usePlayerControlsVisibility({
   isFullscreen,
-  keepVisible: () => !playing.value || danmakuComposeOpen.value || mediaLoading.value || liveEnded.value,
+  keepVisible: () => !playing.value || giftOpen.value || danmakuComposeOpen.value || mediaLoading.value || liveEnded.value,
 })
 
 function onActionsFocusOut(event: FocusEvent) {
@@ -543,9 +611,11 @@ function toggleDanmakuPlacement() {
 /** 弹幕输入条展开时按下画面空白处收起（与录播全部弹幕面板同口径） */
 function onVideoPointerDown(event: PointerEvent) {
   revealControls()
+  const target = event.target as HTMLElement | null
+  if (giftOpen.value && !giftPanel.value?.sending && !target?.closest('.gift-panel, .gift-toggle'))
+    giftOpen.value = false
   if (!danmakuComposeOpen.value)
     return
-  const target = event.target as HTMLElement | null
   if (target?.closest('.danmaku-compose, .mini-controls, .player-actions'))
     return
   composing.value = false
@@ -563,11 +633,24 @@ watch(nativeAudio, (el) => {
 
 /** 展开/收起输入条；若房间消息当前处于隐藏态，点发送时一并开启消息层并聚焦 */
 function toggleDanmakuCompose() {
+  // 成员房间禁言：入口保留（点击给出原因），但不展开输入条；顺带后台复核一次，
+  // 禁言解除后按钮自动恢复可点，不会一直卡在旧的禁言态
+  if (roomMuted.value) {
+    composing.value = false
+    notifyRoomMuted()
+    void detectMemberRoomMute()
+    return
+  }
+  if (giftPanel.value?.sending)
+    return
+  giftOpen.value = false
   const willOpen = !danmakuComposeOpen.value
   composing.value = willOpen
   if (willOpen) {
     if (!danmakuEnabled.value)
       danmakuEnabled.value = true
+    // 展开时后台复核一次：进房时的结论可能已过缓存窗口，期间新加的禁言不应等发送才被拦
+    void detectMemberRoomMute()
     void nextTick(() => inputRef.value?.focus())
   }
 }
@@ -602,8 +685,23 @@ async function submitDanmaku() {
     ElMessage.warning('互动消息尚未连接，请稍后再试')
     return
   }
+  if (roomMuted.value) {
+    composing.value = false
+    notifyRoomMuted()
+    return
+  }
   sending.value = true
   try {
+    // 发言时再检测一次：既拦住「知道禁言后仍点击」，也捕获输入期间刚被禁言的情况；
+    // 返回 null 表示检测在途时已切场 / 换号 / 发起新检测，直接跳过本次发送且不误弹禁言提示
+    const muted = await detectMemberRoomMute()
+    if (muted === null)
+      return
+    if (muted) {
+      composing.value = false
+      notifyRoomMuted()
+      return
+    }
     await sendBarrage(content)
     draft.value = ''
     trackDanmakuSend('ok')
@@ -813,7 +911,7 @@ async function recoverStream() {
     return
   debugLog('live', `①直播:重试恢复尝试（第 ${retry.retryCount.value + 1} 次）`)
   try {
-    const data = await session.fetchLiveDetail()
+    const data = await session.fetchLiveDetail({ syncAnnouncement: true })
     // 拉详情期间可能已进结束态（CLOSELIVE 与断流常结伴而来）：此时再重建就是把停掉的流拉回来
     if (isManuallyUnmounted.value || liveEnded.value)
       return
@@ -829,7 +927,7 @@ async function recoverStream() {
       throw new Error('未获取到直播播放地址')
     }
     if (!chatroomId.value)
-      void session.refreshChatroomId()
+      void session.refreshLiveRoom()
     // 公演 B 站源可能没有 48 源地址（空串），仍交给会话按配置尝试 B 站后再回落
     const started = await session.restartLiveStream(data.playStreamPath)
     if (!started && !data.playStreamPath)
@@ -1034,7 +1132,7 @@ async function handleLiveRestream() {
   debugLog('live', '①直播:收到换流信号（连麦/PK），拉详情换 token 重建流')
   mediaLoading.value = true
   try {
-    const data = await session.fetchLiveDetail()
+    const data = await session.fetchLiveDetail({ syncAnnouncement: true })
     if (isManuallyUnmounted.value || liveEnded.value)
       return
     // 换流期间若已转回放态，直接进下播结束卡，不把 VOD 地址喂给直播转流链
@@ -1050,7 +1148,7 @@ async function handleLiveRestream() {
       return
     }
     if (!chatroomId.value)
-      void session.refreshChatroomId()
+      void session.refreshLiveRoom()
     if (props.source !== 'bilibili' && data.playStreamPath && data.playStreamPath === activeRtmpUrl.value) {
       debugLog('live', '①直播:换流信号但详情地址未变，跳过重建')
       mediaLoading.value = false
@@ -1358,95 +1456,113 @@ onUnmounted(() => {
         </button>
       </div>
 
-      <!-- 互动榜单：收起只留标题胶囊；点击展开，展开后的标题栏再点收起 -->
-      <template v-if="rankUsers.length && rankVisible && !mediaLoading && !liveEnded">
-        <button
-          v-if="!rankExpanded"
-          ref="rankCollapsedEl"
-          type="button"
-          class="rank-collapsed"
-          :style="rankPosition"
-          :title="liveAllMoney > 0 ? `展开互动榜，本场累计礼物 ${liveAllMoney.toLocaleString()}` : '展开互动榜'"
-          :aria-label="`展开互动榜，共 ${rankUsers.length} 人${liveAllMoney > 0 ? `，本场累计礼物 ${liveAllMoney.toLocaleString()}` : ''}`"
-          aria-expanded="false"
-          @click="setRankExpanded(true, true)"
-        >
-          <MediaIcon name="trophy" class="rank-collapsed__icon" />
-          <span class="rank-collapsed__avatars" aria-hidden="true">
-            <template v-for="(user, index) in rankUsers.slice(0, 3)" :key="user.userId || index">
-              <img
-                v-if="user.avatar && !failedRankAvatars.has(user.userId || String(index))"
-                class="rank-panel__avatar rank-collapsed__avatar"
-                :src="Tools.sourceUrl(user.avatar)"
-                referrerpolicy="no-referrer"
-                loading="lazy"
-                alt=""
-                @error="failedRankAvatars.add(user.userId || String(index))"
-              >
-              <span
-                v-else
-                class="rank-panel__avatar rank-panel__avatar--fallback rank-collapsed__avatar"
-              >{{ (user.userName || '神')[0] }}</span>
-            </template>
-          </span>
-          <span v-if="liveAllMoney > 0" class="rank-collapsed__gift">
-            {{ formatViewNum(liveAllMoney) }}
-          </span>
-        </button>
-
-        <div
-          v-else
-          id="live-rank-panel"
-          class="rank-panel"
-          :style="rankPosition"
-          role="region"
-          aria-label="互动榜"
-        >
+      <!-- 互动榜共用弹幕层的画面锚点，独立于弹幕开关；公告入口在浮窗标题栏。 -->
+      <div
+        v-if="!mediaLoading && !liveEnded && !loadFailed && rankUsers.length"
+        class="live-panels"
+        :class="{ 'has-rotate-actions': liveType === 1, 'has-record-action': props.source !== 'bilibili' }"
+        :style="rankPosition"
+        @dblclick.stop
+      >
+        <template v-if="rankUsers.length && rankVisible">
           <button
-            ref="rankHeaderEl"
+            v-if="!rankPanel.expanded.value"
+            :ref="rankPanel.toggleEl"
             type="button"
-            class="rank-panel__title"
-            title="收起互动榜"
-            aria-label="收起互动榜"
-            aria-expanded="true"
-            @click="setRankExpanded(false, true)"
+            class="live-panel-summary"
+            :title="liveAllMoney > 0 ? `展开互动榜，本场累计礼物 ${liveAllMoney.toLocaleString()}` : '展开互动榜'"
+            :aria-label="`展开互动榜，共 ${rankUsers.length} 人${liveAllMoney > 0 ? `，本场累计礼物 ${liveAllMoney.toLocaleString()}` : ''}`"
+            aria-expanded="false"
+            @click="rankPanel.toggle"
           >
-            <MediaIcon name="trophy" />
-            <span>互动榜</span>
-            <span class="rank-panel__end">
-              <span v-if="liveAllMoney > 0" class="rank-panel__gift" :title="`本场累计礼物 ${liveAllMoney.toLocaleString()}`">
-                礼物 {{ formatViewNum(liveAllMoney) }}
-              </span>
-              <MediaIcon name="chevronDown" class="rank-panel__chevron is-open" />
+            <MediaIcon name="trophy" class="live-panel-summary__icon" />
+            <span class="rank-collapsed__avatars" aria-hidden="true">
+              <template v-for="(user, index) in rankUsers.slice(0, 3)" :key="user.userId || index">
+                <img
+                  v-if="user.avatar && !failedRankAvatars.has(user.userId || String(index))"
+                  class="rank-panel__avatar rank-collapsed__avatar"
+                  :src="Tools.sourceUrl(user.avatar)"
+                  referrerpolicy="no-referrer"
+                  loading="lazy"
+                  alt=""
+                  @error="failedRankAvatars.add(user.userId || String(index))"
+                >
+                <span
+                  v-else
+                  class="rank-panel__avatar rank-panel__avatar--fallback rank-collapsed__avatar"
+                >{{ (user.userName || '神')[0] }}</span>
+              </template>
+            </span>
+            <span v-if="liveAllMoney > 0" class="rank-collapsed__gift">
+              {{ formatViewNum(liveAllMoney) }}
             </span>
           </button>
+
           <div
-            v-for="(user, index) in rankUsers.slice(0, 10)"
-            :key="user.userId || index"
-            class="rank-panel__row"
+            v-else
+            id="live-rank-panel"
+            class="live-panel"
+            role="region"
+            aria-label="互动榜"
           >
-            <span class="rank-panel__index" :class="{ 'is-top': index < 3 }">{{ index + 1 }}</span>
-            <img
-              v-if="user.avatar && !failedRankAvatars.has(user.userId || String(index))"
-              class="rank-panel__avatar"
-              :src="Tools.sourceUrl(user.avatar)"
-              referrerpolicy="no-referrer"
-              loading="lazy"
-              alt=""
-              @error="failedRankAvatars.add(user.userId || String(index))"
+            <button
+              :ref="rankPanel.toggleEl"
+              type="button"
+              class="live-panel__title"
+              title="收起互动榜"
+              aria-label="收起互动榜"
+              aria-expanded="true"
+              @click="rankPanel.toggle"
             >
-            <span v-else class="rank-panel__avatar rank-panel__avatar--fallback">{{ (user.userName || '神')[0] }}</span>
-            <span class="rank-panel__name" :title="user.userName || '神秘用户'">{{ user.userName || '神秘用户' }}</span>
-            <span v-if="user.level || user.money" class="rank-panel__meta">
-              <span v-if="user.level" class="rank-panel__level">Lv.{{ user.level }}</span>
-              <span v-if="user.money" class="rank-panel__money">{{ user.money.toLocaleString() }}</span>
-            </span>
+              <MediaIcon name="trophy" />
+              <span>互动榜</span>
+              <span class="live-panel__end">
+                <span v-if="liveAllMoney > 0" class="live-panel__meta" :title="`本场累计礼物 ${liveAllMoney.toLocaleString()}`">
+                  礼物 {{ formatViewNum(liveAllMoney) }}
+                </span>
+                <MediaIcon name="chevronDown" class="live-panel__chevron is-open" />
+              </span>
+            </button>
+            <div class="live-panel__body">
+              <div
+                v-for="(user, index) in rankUsers.slice(0, 10)"
+                :key="user.userId || index"
+                class="rank-panel__row"
+              >
+                <span class="rank-panel__index" :class="{ 'is-top': index < 3 }">{{ index + 1 }}</span>
+                <img
+                  v-if="user.avatar && !failedRankAvatars.has(user.userId || String(index))"
+                  class="rank-panel__avatar"
+                  :src="Tools.sourceUrl(user.avatar)"
+                  referrerpolicy="no-referrer"
+                  loading="lazy"
+                  alt=""
+                  @error="failedRankAvatars.add(user.userId || String(index))"
+                >
+                <span v-else class="rank-panel__avatar rank-panel__avatar--fallback">{{ (user.userName || '神')[0] }}</span>
+                <span class="rank-panel__name" :title="user.userName || '神秘用户'">{{ user.userName || '神秘用户' }}</span>
+                <span v-if="user.level || user.money" class="rank-panel__meta">
+                  <span v-if="user.level" class="rank-panel__level">Lv.{{ user.level }}</span>
+                  <span v-if="user.money" class="rank-panel__money">{{ user.money.toLocaleString() }}</span>
+                </span>
+              </div>
+            </div>
           </div>
-        </div>
-      </template>
+        </template>
+      </div>
+
+      <LiveGiftPanel
+        v-if="giftOpen && canGift"
+        ref="giftPanel"
+        :live-id="liveId"
+        :account="giftAccount"
+        :nickname="pocketAuthState.nickname || pocketAuthState.mobileMasked || pocketAuthState.userId"
+        @close="giftOpen = false"
+      />
 
       <MiniControls
         v-if="!mediaLoading && !liveEnded && !loadFailed"
+        :class="{ 'has-gifts': canGift }"
         :playing="playing"
         :muted="muted"
         :volume="volume"
@@ -1465,9 +1581,10 @@ onUnmounted(() => {
           <button
             v-if="canSendDanmaku"
             class="player-capsule__btn danmaku-send-toggle"
-            :class="{ 'is-on': danmakuComposeOpen }"
-            :title="danmakuComposeOpen ? '收起弹幕输入' : '发送弹幕'"
-            :aria-label="danmakuComposeOpen ? '收起弹幕输入' : '发送弹幕'"
+            :class="{ 'is-on': danmakuComposeOpen, 'is-disabled': roomMuted }"
+            :title="roomMuted ? '你已被禁言，暂时不能发送弹幕' : danmakuComposeOpen ? '收起弹幕输入' : '发送弹幕'"
+            :aria-label="roomMuted ? '你已被禁言，暂时不能发送弹幕' : danmakuComposeOpen ? '收起弹幕输入' : '发送弹幕'"
+            :aria-disabled="roomMuted || undefined"
             @click="toggleDanmakuCompose"
           >
             <MediaIcon name="send" />
@@ -1498,15 +1615,27 @@ onUnmounted(() => {
             <MediaIcon name="panelLeft" />
           </button>
 
-          <!-- 榜单显隐开关：只控整体显示，与榜单自身收起/展开无关；有榜单数据才给入口 -->
+          <button
+            v-if="canGift"
+            class="player-capsule__btn gift-toggle"
+            :class="{ 'is-on': giftOpen }"
+            :aria-expanded="giftOpen"
+            :title="giftOpen ? '收起礼物' : '送礼物'"
+            :aria-label="giftOpen ? '收起礼物' : '送礼物'"
+            @click="toggleGiftPanel"
+          >
+            <MediaIcon name="gift" />
+          </button>
+
+          <!-- 互动榜入口：只在本场有榜单数据时出现。 -->
           <button
             v-if="rankUsers.length"
-            class="player-capsule__btn rank-toggle"
+            class="player-capsule__btn live-panel-toggle"
             :class="{ 'is-on': rankVisible }"
             :title="rankVisible ? '隐藏互动榜' : '显示互动榜'"
             :aria-label="rankVisible ? '隐藏互动榜' : '显示互动榜'"
             :aria-expanded="rankVisible"
-            @click="toggleRankVisible"
+            @click="rankVisible = !rankVisible"
           >
             <MediaIcon name="trophy" />
           </button>
@@ -1780,8 +1909,47 @@ onUnmounted(() => {
   height: 20px;
 }
 
-/* LIVE 状态段：内嵌在 MiniControls 胶囊最左段的芯片（样式作用于插槽内容）。
-   胶囊里唯一可收缩的一段：放不下时先由在线人数让位，圆点 / LIVE / 时长始终完整 */
+/* 送礼默认用互动榜同款金色；弹框展开时与发送弹幕开关同款实色常亮，移入弹框也不回退。 */
+.gift-toggle {
+  color: #f7ba2a;
+
+  &.is-on,
+  &.is-on:hover {
+    background: var(--color-lives);
+    color: #fff;
+  }
+}
+
+/* 送礼可用时，小窗最多 8 个按钮，优先保留时长。 */
+@media (width < 390px) {
+  .has-gifts .live-online {
+    display: none;
+  }
+}
+
+@media (width < 340px) {
+  .has-gifts {
+    --fp-capsule-btn: clamp(20px, calc((100vw - 80px) / 9), 25px);
+
+    .live-label {
+      display: none;
+    }
+
+    .live-status {
+      padding-inline: 4px;
+      gap: 3px;
+      font-size: var(--fp-font-sm);
+    }
+  }
+}
+
+@media (width < 260px) {
+  .has-gifts:has(.danmaku-float-toggle) .live-status {
+    display: none;
+  }
+}
+
+/* 工具栏状态段：放不下时优先保留直播时长。 */
 .live-status {
   display: inline-flex;
   align-items: center;
@@ -1967,6 +2135,17 @@ onUnmounted(() => {
     background: var(--color-lives);
     color: #fff;
   }
+
+  /* 成员房间禁言：视觉置灰但保留点击（点击 toast 说明原因，与未登录弹幕开关同款） */
+  &.is-disabled {
+    opacity: 0.45;
+
+    &:hover,
+    &:active {
+      background: transparent;
+      transform: none;
+    }
+  }
 }
 
 .danmaku-compose {
@@ -2023,19 +2202,19 @@ onUnmounted(() => {
   cursor: default;
 }
 
-/* 榜单开关与面板：开关同弹幕语言 */
-.rank-toggle.is-on {
+/* 互动榜开关激活时转金色。 */
+.live-panel-toggle.is-on {
   color: #f7ba2a;
 }
 
-/* 收起态：一条可点的排行摘要，锚点、圆角和底色与展开面板同源 */
-.rank-collapsed {
-  position: absolute;
-  z-index: 29;
+/* 互动榜收起态：一条可点的排行摘要，短内容按实际宽度显示。 */
+.live-panel-summary {
+  flex: none;
   display: flex;
   align-items: center;
   gap: fp(4px, 6px);
-  max-width: fp(232px, 288px);
+  box-sizing: border-box;
+  max-width: min(100%, #{fp(232px, 288px)});
   padding: fp(4px, 7px) fp(8px, 11px);
   border: 0;
   border-radius: fp(9px, 13px);
@@ -2059,7 +2238,7 @@ onUnmounted(() => {
   }
 }
 
-.rank-collapsed__icon {
+.live-panel-summary__icon {
   flex: none;
   font-size: fp(16px, 20px);
   color: #f7ba2a;
@@ -2088,25 +2267,60 @@ onUnmounted(() => {
   }
 }
 
-.rank-panel {
+.live-panels {
+  /* 右上角操作组实际占用的宽度 + 与面板之间的安全间距；由下方按存在的按钮组合取值。 */
+  --panel-action-reserve: 0px;
+
   position: absolute;
-  /* left / top 由 useDanmakuLayer.topLeft 注入，与气泡层同一内缩量；宽度 / 内距 / 字号随 --fp-step 放大 */
+  right: var(--fp-inset);
+  bottom: calc(var(--fp-control-gap) + var(--dm-compose-clearance));
   z-index: 29;
-  min-width: fp(118px, 148px);
-  max-width: fp(232px, 288px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--fp-gap);
+  pointer-events: none;
+
+  > * {
+    /* 始终贴左上角：窄窗不与右上角按钮抢位，改为连续收窄，避免跨断点时整组向下跳。 */
+    max-width: min(calc(100% - var(--panel-action-reserve)), #{fp(232px, 288px)});
+    pointer-events: auto;
+  }
+
+  &.has-rotate-actions {
+    --panel-action-reserve: calc(3 * var(--fp-btn) + 4px + var(--fp-gap));
+  }
+
+  &.has-record-action {
+    --panel-action-reserve: calc(var(--fp-btn) + var(--fp-gap));
+  }
+
+  /* 旋转胶囊（3 个按钮，中间角度多 4px）+ 间距 + 录制按钮，再留一个间距。 */
+  &.has-rotate-actions.has-record-action {
+    --panel-action-reserve: calc(4 * var(--fp-btn) + 4px + 2 * var(--fp-gap));
+  }
+}
+
+.live-panel {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(100%, #{fp(232px, 288px)});
   max-height: 45%;
-  overflow-y: auto;
+  min-height: 0;
   padding: fp(7px, 12px) fp(8px, 14px);
   border-radius: fp(9px, 13px);
   /* 实色深底（非磨砂）：理由同 .live-end */
   background: rgba(0, 0, 0, 0.72);
   color: #fff;
   font-size: var(--fp-font);
+  line-height: 1.4;
   user-select: none;
 }
 
-.rank-panel__title {
+.live-panel__title {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: var(--fp-gap);
   width: 100%;
@@ -2130,7 +2344,7 @@ onUnmounted(() => {
   }
 }
 
-.rank-panel__end {
+.live-panel__end {
   display: inline-flex;
   align-items: center;
   gap: var(--fp-gap);
@@ -2138,14 +2352,22 @@ onUnmounted(() => {
   margin-left: auto;
 }
 
-.rank-panel__gift {
+.live-panel__meta {
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--fp-font-sm);
-  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: #f7ba2a;
 }
 
-.rank-panel__chevron {
+.live-panel__body {
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding-block: fp(1.5px, 3px);
+}
+
+.live-panel__chevron {
   flex: none;
   color: rgba(255, 255, 255, 0.68);
   transition:
@@ -2157,20 +2379,20 @@ onUnmounted(() => {
   }
 }
 
-.rank-panel__title:hover .rank-panel__chevron {
+.live-panel__title:hover .live-panel__chevron {
   color: #fff;
 }
 
-.rank-collapsed:focus-visible,
-.rank-panel__title:focus-visible,
-.rank-toggle:focus-visible {
+.live-panel-summary:focus-visible,
+.live-panel__title:focus-visible,
+.live-panel-toggle:focus-visible {
   outline: 2px solid #f7ba2a !important;
   outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rank-collapsed,
-  .rank-panel__chevron {
+  .live-panel-summary,
+  .live-panel__chevron {
     transition: none;
   }
 }
@@ -2179,8 +2401,9 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: fp(5px, 8px);
-  padding: fp(1.5px, 3px) 0;
-  line-height: 1.4;
+  & + & {
+    margin-top: fp(3px, 6px);
+  }
 }
 
 /* 序号与尾部徽标按 em 定宽：字号已随浮层曲线走，宽跟着字号走即可，不必再写一条曲线 */
@@ -2255,6 +2478,32 @@ onUnmounted(() => {
   color: #f7ba2a;
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+@media (width < 340px) {
+  .live-panels.has-rotate-actions {
+    .rank-panel__row .rank-panel__avatar,
+    .rank-panel__level {
+      display: none;
+    }
+
+    .rank-panel__money {
+      min-width: 0;
+    }
+  }
+}
+
+@media (width < 280px) {
+  .live-panels {
+    .rank-panel__row .rank-panel__avatar,
+    .rank-panel__level {
+      display: none;
+    }
+
+    .rank-panel__money {
+      min-width: 0;
+    }
+  }
 }
 
 /* 悬浮按钮（录制）与右上角容器样式为全局 .player-actions / .action-btn，见 app.scss */

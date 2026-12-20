@@ -196,6 +196,11 @@ export function usePocketRooms() {
    * 供输入框直接显示禁言态，并在点击前就拦住发送。
    */
   const canSpeak = computed(() => roomPermission.value?.sendText !== false)
+  /**
+   * 房间送礼入口只看 room/info 的 sendGift：未知 / 缺失 / 非 true 一律不显示，
+   * 与发言的「未知按可发言」相反。真正的发送复核仍在主进程现查 room/info。
+   */
+  const canSendGift = computed(() => roomPermission.value?.sendGift === true)
   /** 正在拉权限的频道 id：切房后旧回包不得覆盖新房间 */
   let permissionChannelId = ''
   /**
@@ -355,7 +360,6 @@ export function usePocketRooms() {
     viewMode.value === 'small'
     && (smallRequiresAnswer.value || smallGateNotice.value !== null),
   )
-
   /** userId → 频道缓存：首灌批量解析后写入（懒解析 / 临时房间单发补入），选中/切回不重复解析 */
   const channelCache = new Map<number, { serverId: string, channelId: string }>()
   /** 首灌请求序号：丢弃过期回包，避免快速刷新时数据错乱 */
@@ -399,6 +403,12 @@ export function usePocketRooms() {
   const selectedRoom = computed<PocketRoom | null>(
     () => rooms.value.find(room => room.userId === selectedUserId.value) ?? null,
   )
+  /** 当前真正打开的频道：小房间视图取小房间频道，大房间取选中成员的主频道；锁定 / 未解析为空 */
+  const currentChannelId = computed(() => {
+    if (viewMode.value === 'small')
+      return smallLocked.value ? '' : smallChannel.value?.channelId ?? ''
+    return selectedRoom.value?.channelId ?? ''
+  })
 
   /** 大房间（选中成员主频道）的真实频道名；空串 = 未取到，由渲染层回退通用名 */
   const roomChannelName = computed(() => {
@@ -2299,6 +2309,8 @@ export function usePocketRooms() {
     qchatHint,
     /** 当前房间是否允许发言（房主房间级禁言时 false，输入框据此禁用并跳过建连） */
     canSpeak,
+    canSendGift,
+    currentChannelId,
     sendBusy,
     sendCooldownLeft,
     replyTarget,

@@ -40,12 +40,13 @@ describe('app.scss 语义主题色', () => {
   const matches = [...source.matchAll(/--color-([a-z]+):([^;]+);/gi)]
   const themeColors = new Map(matches.map(match => [match[1].toLowerCase(), resolve(match[2].trim())]))
 
-  it('覆盖每个 Menu 页面与非菜单语义色（downloads / follow / messages / unread / neutral），且键不重复', () => {
-    // 这些不是 Dock 菜单项，但仍保留语义色：右下角常驻件、房间子页、未读角标、无队伍色兜底
+  it('覆盖每个 Menu 页面与非菜单语义色（downloads / follow / gifts / messages / unread / neutral），且键不重复', () => {
+    // 这些不是 Dock 菜单项，但仍保留语义色：右下角常驻件、房间子页、礼物强调色、未读角标、无队伍色兜底
     const expectedKeys = [
       ...Object.keys(Constants.Menu).map(key => key.toLowerCase()),
       'downloads',
       'follow',
+      'gifts',
       'messages',
       'unread',
       'neutral',

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { FloatTopmost } from '@common/app-config'
 import type { FloatPlayerKind, FloatPlayerPayload } from '@preload/ipc-contract'
+import type { LiveAnnouncement } from '@renderer/utils/pocket-chat-message'
 import { isFloatTopmostPinned, nextFloatTopmost } from '@common/float-window'
 import LivePlayer from '@renderer/components/player/LivePlayer.vue'
 import PlaybackPlayer from '@renderer/components/player/PlaybackPlayer.vue'
@@ -11,7 +12,7 @@ import { copyText } from '@renderer/utils/clipboard'
 import { debugLog } from '@renderer/utils/debug'
 import { flushPlayDuration, openPlayDuration } from '@renderer/utils/play-duration'
 import { useEventListener } from '@vueuse/core'
-import { computed, onMounted, onUnmounted, ref, watchEffect } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 
 /**
  * 独立播放窗根组件（无边框 + 自定义标题栏）。
@@ -46,6 +47,22 @@ let disposeTopmostChange: (() => void) | undefined
 const playing = ref<boolean | null>(null)
 // 播放器上报的原始流地址（直播 rtmp / 回放 m3u8·mp4）：详情解析后才有值，下播后为空
 const streamUrl = ref('')
+
+// ── 标题栏公告：状态由 LivePlayer 上抛，浮层锚定在胶囊下方 ──────────────
+const rootEl = ref<HTMLElement | null>(null)
+const barEl = ref<HTMLElement | null>(null)
+const announcement = ref<LiveAnnouncement | null>(null)
+const announcementOpen = ref(false)
+const announcementUnread = ref(false)
+const announcementButton = ref<HTMLButtonElement | null>(null)
+const announcementPopover = ref<HTMLElement | null>(null)
+const announcementPopoverStyle = ref<Record<string, string>>({})
+/** 本窗是否已经自动展示过一次公告；后续更新只标未读，不再自动弹出 */
+const announcementAutoShown = ref(false)
+const ANNOUNCEMENT_AUTO_CLOSE_MS = 7_000
+let announcementAutoCloseTimer: ReturnType<typeof setTimeout> | undefined
+// 全屏时整条标题栏收起（窗口按钮与原生拖拽区一并让出）；提到前面供公告调度判断
+const htmlFullscreen = ref(false)
 
 /** 图钉点亮 = 窗口当前实际在最前（含「仅播放时」策略下的播放中）；平台不支持置顶时永不变亮 */
 const pinned = computed(() => topmostSupported.value && isFloatTopmostPinned(topmost.value, playing.value))
@@ -127,6 +144,112 @@ function onSource(url: string) {
   streamUrl.value = url
 }
 
+/** 子播放器上抛公告：更新内容；未展开时标新，已展开时原地刷新并清除新消息提示 */
+function onAnnouncement(value: LiveAnnouncement | null) {
+  const previous = announcement.value
+  if (!value) {
+    announcement.value = null
+    clearAnnouncementAutoClose()
+    announcementOpen.value = false
+    announcementUnread.value = false
+    return
+  }
+  const changed = !previous || previous.text !== value.text || previous.time !== value.time
+  announcement.value = value
+  if (!changed)
+    return
+  if (!announcementAutoShown.value) {
+    if (htmlFullscreen.value) {
+      announcementUnread.value = true
+      return
+    }
+    autoShowAnnouncement()
+    return
+  }
+  if (announcementOpen.value) {
+    void nextTick(updateAnnouncementPopoverPosition)
+    if (announcementAutoCloseTimer !== undefined)
+      scheduleAnnouncementAutoClose()
+  }
+  else {
+    announcementUnread.value = true
+  }
+}
+
+function clearAnnouncementAutoClose() {
+  if (announcementAutoCloseTimer === undefined)
+    return
+  clearTimeout(announcementAutoCloseTimer)
+  announcementAutoCloseTimer = undefined
+}
+
+function scheduleAnnouncementAutoClose() {
+  clearAnnouncementAutoClose()
+  announcementAutoCloseTimer = setTimeout(() => {
+    announcementAutoCloseTimer = undefined
+    if (announcementOpen.value)
+      announcementOpen.value = false
+  }, ANNOUNCEMENT_AUTO_CLOSE_MS)
+}
+
+/** 首次有公告时自动展开一次；若未被用户提前关闭，7 秒后自动收起 */
+function autoShowAnnouncement() {
+  if (announcementAutoShown.value || !announcement.value || htmlFullscreen.value)
+    return
+  announcementAutoShown.value = true
+  announcementOpen.value = true
+  announcementUnread.value = false
+  void nextTick(updateAnnouncementPopoverPosition)
+  scheduleAnnouncementAutoClose()
+}
+
+/** 浮层落在标题栏下方并右对齐胶囊；窄窗夹取到窗口内，避免越界或贴住边缘 */
+function updateAnnouncementPopoverPosition() {
+  const trigger = announcementButton.value
+  const popover = announcementPopover.value
+  const root = rootEl.value
+  const bar = barEl.value
+  if (!trigger || !popover || !root || !bar)
+    return
+  const triggerRect = trigger.getBoundingClientRect()
+  const popoverRect = popover.getBoundingClientRect()
+  const rootRect = root.getBoundingClientRect()
+  const barRect = bar.getBoundingClientRect()
+  const edge = 10
+  const gap = 8
+  const maxLeft = Math.max(edge, rootRect.width - popoverRect.width - edge)
+  const preferredLeft = triggerRect.right - rootRect.left - popoverRect.width
+  const left = Math.min(Math.max(preferredLeft, edge), maxLeft)
+  announcementPopoverStyle.value = {
+    left: `${Math.round(left)}px`,
+    top: `${Math.round(barRect.bottom - rootRect.top + gap)}px`,
+  }
+}
+
+function toggleAnnouncement() {
+  if (!announcement.value)
+    return
+  if (announcementOpen.value) {
+    clearAnnouncementAutoClose()
+    announcementOpen.value = false
+    return
+  }
+  announcementOpen.value = true
+  announcementUnread.value = false
+  void nextTick(updateAnnouncementPopoverPosition)
+}
+
+function closeAnnouncement() {
+  clearAnnouncementAutoClose()
+  announcementOpen.value = false
+  void nextTick(() => announcementButton.value?.focus())
+}
+
+const announcementTimeText = computed(() => {
+  const time = announcement.value?.time
+  return time ? `更新于 ${new Date(time).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}` : ''
+})
+
 /** 播放状态变化 → 主进程据此决定置顶：播放中置顶，暂停 / 结束取消；本地留一份决定图钉亮灭 */
 function onPlaying(value: boolean) {
   playing.value = value
@@ -184,6 +307,8 @@ function onLiveUnavailable(id: string) {
 
 useEventListener(window, 'resize', () => {
   viewportWidth.value = window.innerWidth
+  if (announcementOpen.value)
+    void nextTick(updateAnnouncementPopoverPosition)
 })
 
 useEventListener(window, 'pagehide', () => {
@@ -195,22 +320,63 @@ onUnmounted(() => {
   disposeMaximizeChange?.()
   disposeTopmostChange?.()
   clearTimeout(hintTimer)
+  clearAnnouncementAutoClose()
 })
 
-// 全屏时整条标题栏收起（窗口按钮与原生拖拽区一并让出）
-const htmlFullscreen = ref(false)
 useEventListener(document, 'fullscreenchange', () => {
   htmlFullscreen.value = !!document.fullscreenElement
+})
+
+watch(htmlFullscreen, (fullscreen) => {
+  if (fullscreen) {
+    clearAnnouncementAutoClose()
+    announcementOpen.value = false
+  }
+  else if (!announcementAutoShown.value) {
+    autoShowAnnouncement()
+  }
+})
+
+watch(announcementOpen, (open) => {
+  if (open)
+    void nextTick(updateAnnouncementPopoverPosition)
+})
+
+watch(() => payload.value?.liveId, () => {
+  clearAnnouncementAutoClose()
+  announcementAutoShown.value = false
+  announcement.value = null
+  announcementOpen.value = false
+  announcementUnread.value = false
+})
+
+useEventListener(document, 'pointerdown', (event: PointerEvent) => {
+  if (!announcementOpen.value)
+    return
+  const target = event.target as Node | null
+  if (announcementButton.value?.contains(target) || announcementPopover.value?.contains(target))
+    return
+  clearAnnouncementAutoClose()
+  announcementOpen.value = false
+})
+
+useEventListener(window, 'keydown', (event: KeyboardEvent) => {
+  if (event.key !== 'Escape' || !announcementOpen.value)
+    return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  closeAnnouncement()
 })
 </script>
 
 <template>
   <!-- 不挂 frosted-surface：全窗口 backdrop-filter 被不透明标题栏与视频区完全遮盖，
        视觉零贡献，却每帧对整窗做 26px 模糊，DWM 合成退化时是双倍成本 -->
-  <div class="fw-root">
+  <div ref="rootEl" class="fw-root">
     <!-- 皮肤类 app-title-bar 提供底色 / 边框 / 拖拽 / 按钮外观（与主窗同源），
          fw-bar 只补本窗特有的内容排布 -->
     <div
+      ref="barEl"
       class="fw-bar app-title-bar"
       :class="{ 'is-html-fullscreen': htmlFullscreen }"
       @dblclick="onToggleMaximize"
@@ -241,6 +407,25 @@ useEventListener(document, 'fullscreenchange', () => {
       </button>
       <img v-if="avatarUrl" :src="avatarUrl" alt="avatar" class="fw-avatar" draggable="false">
       <span class="fw-title ellipsis" :title="barTitle">{{ barTitle }}</span>
+      <!-- 公告入口：标题栏内自适应胶囊，详情由根节点下的锚定浮层展示 -->
+      <button
+        v-if="announcement"
+        ref="announcementButton"
+        type="button"
+        class="fw-announcement"
+        :class="{ 'is-open': announcementOpen, 'is-unread': announcementUnread }"
+        :title="announcementOpen ? '收起公告' : announcement.text"
+        :aria-label="announcementUnread ? '有新公告，点击查看' : announcementOpen ? '收起公告' : '查看直播公告'"
+        :aria-expanded="announcementOpen"
+        aria-controls="fw-announcement-popover"
+        @click.stop="toggleAnnouncement"
+        @dblclick.stop
+      >
+        <MediaIcon name="megaphone" class="fw-announcement__icon" />
+        <span class="fw-announcement__label">公告</span>
+        <span class="fw-announcement__snippet">{{ announcement.text }}</span>
+        <span v-if="announcementUnread" class="fw-announcement__dot" aria-hidden="true" />
+      </button>
       <!-- 双击标题栏同效；按钮区拦住冒泡，免得双击按钮时顺带切换最大化 -->
       <div class="app-title-bar-actions" @dblclick.stop>
         <button class="app-title-bar-btn" title="最小化" @click.stop="onMinimize">
@@ -274,6 +459,7 @@ useEventListener(document, 'fullscreenchange', () => {
         @aspect="onAspect"
         @playing="onPlaying"
         @source="onSource"
+        @announcement="onAnnouncement"
         @close="onClose"
       />
       <!-- PlaybackPlayer 无 close emit（回放不依赖「直播下架」关闭路径），故不绑 @close：
@@ -306,6 +492,39 @@ useEventListener(document, 'fullscreenchange', () => {
         </div>
       </Transition>
     </div>
+
+    <!-- 公告浮层挂在根节点而非标题栏内：不被标题栏高度/拖拽区裁剪，定位由胶囊实时矩形计算 -->
+    <Transition name="fw-notice">
+      <aside
+        v-if="announcement && announcementOpen && !htmlFullscreen"
+        id="fw-announcement-popover"
+        ref="announcementPopover"
+        class="fw-notice"
+        :style="announcementPopoverStyle"
+        role="dialog"
+        aria-modal="false"
+        aria-label="直播公告"
+        @dblclick.stop
+      >
+        <header class="fw-notice__head">
+          <MediaIcon name="megaphone" class="fw-notice__icon" />
+          <strong class="fw-notice__title">直播公告</strong>
+          <span v-if="announcementTimeText" class="fw-notice__time">{{ announcementTimeText }}</span>
+          <button
+            type="button"
+            class="fw-notice__close"
+            title="关闭公告"
+            aria-label="关闭公告"
+            @click="closeAnnouncement"
+          >
+            <MediaIcon name="close" />
+          </button>
+        </header>
+        <div class="fw-notice__body" aria-live="polite">
+          {{ announcement.text }}
+        </div>
+      </aside>
+    </Transition>
   </div>
 </template>
 
@@ -313,6 +532,7 @@ useEventListener(document, 'fullscreenchange', () => {
 @use '../../assets/css/fluid' as *;
 
 .fw-root {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -465,12 +685,231 @@ useEventListener(document, 'fullscreenchange', () => {
   color: var(--el-text-color-primary);
 }
 
+/* 公告胶囊：浅金底 + 深琥珀字，贴合浅色标题栏；窄窗只留图标，宽窗逐级展开标签与摘要。 */
+.fw-announcement {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: fp(24px, 28px, 1);
+  min-width: fp(24px, 28px, 1);
+  padding: 0 fp(5px, 7px, 1);
+  border: 0;
+  border-radius: var(--radius-pill);
+  font-family: inherit;
+  font-size: fp(10px, 11px, 1);
+  line-height: 1;
+  color: #7a5200;
+  background: rgba(247, 186, 42, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(190, 133, 15, 0.26);
+  cursor: pointer;
+  /* 标题栏整条是拖拽区，胶囊必须让出 */
+  -webkit-app-region: no-drag;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.1s ease;
+
+  &:hover {
+    color: #6b4500;
+    background: rgba(247, 186, 42, 0.25);
+  }
+
+  &:active {
+    transform: scale(0.94);
+  }
+
+  &.is-open {
+    color: #5f3d00;
+    background: rgba(247, 186, 42, 0.34);
+    box-shadow: inset 0 0 0 1px rgba(181, 123, 7, 0.52);
+  }
+}
+
+.fw-announcement__icon {
+  flex: none;
+  font-size: var(--bar-icon-size);
+}
+
+.fw-announcement__label {
+  display: none;
+  flex: none;
+  margin-left: fp(4px, 5px, 1);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.fw-announcement__snippet {
+  display: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: clamp(0px, calc(100vw - 640px), #{fp(4px, 5px, 1)});
+  overflow: hidden;
+  font-weight: 400;
+  color: #6d5a37;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fw-announcement.is-open .fw-announcement__snippet {
+  color: #5f4108;
+}
+
+.fw-announcement__dot {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-lives);
+  box-shadow: 0 0 0 1.5px #f3f0fb;
+  pointer-events: none;
+}
+
+@media (width >= 420px) {
+  .fw-announcement {
+    max-width: min(240px, 30vw);
+    padding-inline: fp(7px, 9px, 1);
+  }
+
+  .fw-announcement__label {
+    display: inline;
+  }
+
+  .fw-announcement__snippet {
+    display: block;
+    /* 640px 起才开始露出摘要，随窗口变宽连续展开到 180px；避免某个断点突然把标题挤短一截。 */
+    max-width: clamp(0px, calc(100vw - 640px), 180px);
+  }
+}
+
 .fw-body {
   position: relative;
   flex: 1;
   min-height: 0;
   overflow: hidden;
   background: var(--stage-bg);
+}
+
+/* 公告浮层：与标题栏同源的浅色纸面，不用深色蒙层压视频；位置由脚本夹取到标题栏下方。 */
+.fw-notice {
+  position: absolute;
+  z-index: 38;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(360px, calc(100vw - 20px));
+  max-height: min(48vh, 320px);
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid rgba(var(--brand-rgb), 0.14);
+  color: var(--el-text-color-primary);
+  background:
+    radial-gradient(260px 90px at 0% 0%, rgba(var(--brand-rgb), 0.1), transparent 72%),
+    linear-gradient(180deg, #fff 0%, #f7f4fd 100%);
+  box-shadow:
+    0 2px 6px -1px rgba(var(--shadow-rgb), 0.14),
+    0 18px 40px -14px rgba(20, 18, 32, 0.46);
+  -webkit-app-region: no-drag;
+}
+
+.fw-notice__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: fp(5px, 7px, 1);
+  padding: 11px 10px 10px 12px;
+  border-bottom: 1px solid rgba(var(--brand-rgb), 0.08);
+}
+
+.fw-notice__icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: 15px;
+  color: #9a6500;
+  background: rgba(247, 186, 42, 0.2);
+  box-shadow: inset 0 0 0 1px rgba(190, 133, 15, 0.12);
+}
+
+.fw-notice__title {
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #6b4500;
+}
+
+.fw-notice__time {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--el-text-color-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fw-notice__close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  font-size: 14px;
+  color: var(--el-text-color-secondary);
+  background: transparent;
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    background-color 0.15s ease;
+
+  &:hover {
+    color: var(--brand-primary);
+    background: rgba(var(--brand-rgb), 0.1);
+  }
+}
+
+.fw-notice__body {
+  min-height: 0;
+  padding: 11px 14px 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--brand-rgb), 0.24) transparent;
+  font-size: fp(12px, 13px);
+  line-height: 1.75;
+  color: var(--el-text-color-regular);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  user-select: text;
+  cursor: text;
+}
+
+.fw-notice-enter-active,
+.fw-notice-leave-active {
+  transition:
+    opacity 0.16s ease,
+    transform 0.16s ease;
+}
+
+.fw-notice-enter-from,
+.fw-notice-leave-to {
+  opacity: 0;
+  transform: translateY(-5px);
 }
 
 /* 切换提示：压在画面顶部居中，深底浅字保证在亮暗画面上都读得清；
@@ -513,7 +952,9 @@ useEventListener(document, 'fullscreenchange', () => {
 
 @media (prefers-reduced-motion: reduce) {
   .fw-toast-enter-active,
-  .fw-toast-leave-active {
+  .fw-toast-leave-active,
+  .fw-notice-enter-active,
+  .fw-notice-leave-active {
     transition: none;
   }
 }
