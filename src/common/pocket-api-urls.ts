@@ -27,6 +27,12 @@ export const LIVE_ONE_URL = `${ORIGIN}/live/api/v1/live/getLiveOne`
  */
 export const LIVE_RESULT_URL = `${ORIGIN}/live/api/v1/live/result`
 
+// 个人直播礼物
+export const LIVE_GIFT_LIST_URL = `${ORIGIN}/gift/api/v1/gift/list`
+export const LIVE_GIFT_STATE_URL = `${ORIGIN}/gift/api/v1/gift/get_receive_gift_state`
+export const LIVE_GIFT_QUANTITY_URL = `${ORIGIN}/gift/api/v1/gift/quantity_select`
+export const LIVE_GIFT_SEND_URL = `${ORIGIN}/gift/api/v1/gift/send`
+
 // ===== 成员数据同步（starInfo / teamInfo 等分节的全量拉取） =====
 
 export const UPDATE_INFO_URL = `${ORIGIN}/user/api/v1/client/update/group_team_star`

@@ -6,6 +6,7 @@ import type { PocketDisableNotice, PocketRankUser } from '@renderer/utils/pocket
 import type { PropType } from 'vue'
 import { formatBilibiliQnLabel } from '@common/bilibili-rooms'
 import { POCKET_DANMAKU_MAX_LENGTH } from '@common/live-danmaku'
+import { pocketAccountKey } from '@common/pocket-accounts'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { useBilibiliRoom } from '@renderer/composables/use-bilibili-room'
 import { useDanmakuLayer } from '@renderer/composables/use-danmaku-layer'
@@ -41,6 +42,7 @@ import { useDocumentVisibility, useIntervalFn, useOnline } from '@vueuse/core'
 import { ElMessage } from 'element-plus'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import DanmakuBubbles from './DanmakuBubbles.vue'
+import LiveGiftPanel from './LiveGiftPanel.vue'
 import MiniControls from './MiniControls.vue'
 import PlayerLoading from './PlayerLoading.vue'
 import RadioStage from './RadioStage.vue'
@@ -472,6 +474,22 @@ const canSendDanmaku = computed(() => props.source === 'user'
 /** 输入条展开态：隐藏消息时收起（气泡层已收，输入条没有落点） */
 const danmakuComposeOpen = computed(() => canSendDanmaku.value && danmakuEnabled.value && composing.value)
 
+// 礼物面板仅在登录后的个人直播和电台中提供，账号或场次变化时丢弃旧选择。
+const canGift = computed(() => props.source === 'user' && pocketAuthState.value.loggedIn && !liveEnded.value && !loadFailed.value)
+const giftAccount = computed(() => pocketAccountKey(pocketAuthState.value))
+const giftPanel = ref<InstanceType<typeof LiveGiftPanel>>()
+const giftOpen = ref(false)
+watch([giftAccount, () => props.liveId, canGift], () => {
+  giftOpen.value = false
+}, { flush: 'sync' })
+
+function toggleGiftPanel() {
+  if (giftPanel.value?.sending)
+    return
+  composing.value = false
+  giftOpen.value = !giftOpen.value
+}
+
 // ── 无操作自动隐藏控件 ──────────────────────────────────────────
 const {
   controlsVisible,
@@ -482,7 +500,7 @@ const {
   onContainerLeave,
 } = usePlayerControlsVisibility({
   isFullscreen,
-  keepVisible: () => !playing.value || danmakuComposeOpen.value || mediaLoading.value || liveEnded.value,
+  keepVisible: () => !playing.value || giftOpen.value || danmakuComposeOpen.value || mediaLoading.value || liveEnded.value,
 })
 
 function onActionsFocusOut(event: FocusEvent) {
@@ -522,9 +540,11 @@ function toggleDanmakuPlacement() {
 /** 弹幕输入条展开时按下画面空白处收起（与录播全部弹幕面板同口径） */
 function onVideoPointerDown(event: PointerEvent) {
   revealControls()
+  const target = event.target as HTMLElement | null
+  if (giftOpen.value && !giftPanel.value?.sending && !target?.closest('.gift-panel, .gift-toggle'))
+    giftOpen.value = false
   if (!danmakuComposeOpen.value)
     return
-  const target = event.target as HTMLElement | null
   if (target?.closest('.danmaku-compose, .mini-controls, .player-actions'))
     return
   composing.value = false
@@ -542,6 +562,9 @@ watch(nativeAudio, (el) => {
 
 /** 展开/收起输入条；若房间消息当前处于隐藏态，点发送时一并开启消息层并聚焦 */
 function toggleDanmakuCompose() {
+  if (giftPanel.value?.sending)
+    return
+  giftOpen.value = false
   const willOpen = !danmakuComposeOpen.value
   composing.value = willOpen
   if (willOpen) {
@@ -1469,9 +1492,18 @@ onUnmounted(() => {
         </template>
       </div>
 
+      <LiveGiftPanel
+        v-if="giftOpen && canGift"
+        ref="giftPanel"
+        :live-id="liveId"
+        :account="giftAccount"
+        :nickname="pocketAuthState.nickname || pocketAuthState.mobileMasked || pocketAuthState.userId"
+        @close="giftOpen = false"
+      />
+
       <MiniControls
         v-if="!mediaLoading && !liveEnded && !loadFailed"
-        :class="{ 'has-announcement': !!announcement }"
+        :class="{ 'has-announcement': !!announcement, 'has-gifts': canGift }"
         :playing="playing"
         :muted="muted"
         :volume="volume"
@@ -1521,6 +1553,18 @@ onUnmounted(() => {
             @click="toggleDanmakuPlacement"
           >
             <MediaIcon name="panelLeft" />
+          </button>
+
+          <button
+            v-if="canGift"
+            class="player-capsule__btn gift-toggle"
+            :class="{ 'is-on': giftOpen }"
+            :aria-expanded="giftOpen"
+            :title="giftOpen ? '收起礼物' : '送礼物'"
+            :aria-label="giftOpen ? '收起礼物' : '送礼物'"
+            @click="toggleGiftPanel"
+          >
+            <MediaIcon name="gift" />
           </button>
 
           <!-- 两个面板独立开关，有内容才显示对应入口。 -->
@@ -1816,6 +1860,40 @@ onUnmounted(() => {
   height: 20px;
 }
 
+.gift-toggle.is-on {
+  color: var(--brand-secondary);
+  background: var(--player-glass-hover);
+}
+
+/* 送礼与公告同时可用时，小窗最多 9 个按钮，优先保留时长。 */
+@media (width < 390px) {
+  .has-gifts .live-online {
+    display: none;
+  }
+}
+
+@media (width < 340px) {
+  .has-gifts {
+    --fp-capsule-btn: clamp(20px, calc((100vw - 80px) / 9), 25px);
+
+    .live-label {
+      display: none;
+    }
+
+    .live-status {
+      padding-inline: 4px;
+      gap: 3px;
+      font-size: var(--fp-font-sm);
+    }
+  }
+}
+
+@media (width < 260px) {
+  .has-gifts:has(.danmaku-float-toggle) .live-status {
+    display: none;
+  }
+}
+
 /* 工具栏状态段：放不下时优先保留直播时长。 */
 .live-status {
   display: inline-flex;
@@ -1859,7 +1937,7 @@ onUnmounted(() => {
 }
 
 @media (width < 310px) {
-  .has-announcement {
+  .has-announcement:not(.has-gifts) {
     --fp-capsule-btn: clamp(20px, calc((100vw - 80px) / 8), 25px);
 
     .live-online,
