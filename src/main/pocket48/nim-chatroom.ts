@@ -357,13 +357,14 @@ export class NimChatroomClient {
     const msgType = Number(text(properties.get(2)) || -1)
     const isText = msgType === 0
     const attach = text(properties.get(3))
+    const bodyKey = isText ? 3 : 13
     const message: PocketRawChatMessage = {
       uuid,
       type: isText ? 'text' : 'custom',
       msgType,
       attach,
       custom: text(properties.get(4)),
-      text: isText ? attach : text(properties.get(13)),
+      text: properties.has(bodyKey) ? text(properties.get(bodyKey)) : undefined,
       fromNick: text(properties.get(7)),
       fromAvatar: text(properties.get(8)),
       from: text(properties.get(21)),

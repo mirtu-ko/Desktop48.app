@@ -1,3 +1,10 @@
+/** JSON 数字形式的雪花 ID 必须在解析时保留原文，转成 Number 后无法恢复。 */
+export function revivePocketId(key: string, value: unknown, context?: { source?: string }) {
+  if (/id$/i.test(key) && typeof value === 'number' && !Number.isSafeInteger(value))
+    return context?.source ?? ''
+  return value
+}
+
 /**
  * 口袋接口 ID 字段的请求体形状。
  *

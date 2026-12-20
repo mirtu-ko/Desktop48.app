@@ -1,10 +1,12 @@
-import type { Buffer } from 'node:buffer'
 import type { WirePacket } from '../src/main/pocket48/nim-common'
 import type { NimSession, SessionOptions } from '../src/main/pocket48/nim-session'
+import type { PocketRawChatMessage } from '../src/preload/ipc-contract'
+import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildChatroomLoginBody, buildChatroomMessageBody, NimChatroomClient } from '../src/main/pocket48/nim-chatroom'
 import { decodeProperties, encodeProperties, text } from '../src/main/pocket48/nim-common'
+import { normalizePocketChatMessage } from '../src/renderer/src/utils/pocket-chat-message'
 
 /**
  * 聊天室客户端的会话消费行为：消息归一与去重、回执（13/35 走 session.send）、
@@ -93,7 +95,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function createClient(firstSessionFails = false): NimChatroomClient {
+function createClient(firstSessionFails = false, onMessage?: (message: PocketRawChatMessage) => void): NimChatroomClient {
   return new NimChatroomClient({
     appKey: 'app-key',
     account: 'acc-1',
@@ -109,12 +111,23 @@ function createClient(firstSessionFails = false): NimChatroomClient {
     onConnected: () => events.push('connected'),
     onDisconnected: () => events.push('disconnected'),
     onReconnecting: attempt => events.push(`reconnecting:${attempt}`),
-    onMessage: message => events.push(`message:${message.uuid}:${message.text}`),
+    onMessage: onMessage ?? (message => events.push(`message:${message.uuid}:${message.text}`)),
     onError: error => events.push(`error:${error.message}`),
   })
 }
 
 describe('nim-chatroom / 会话消费', () => {
+  it('公告报文缺少正文时忽略，明确传空串时才撤销', async () => {
+    const received: unknown[] = []
+    const client = createClient(false, msg => received.push(normalizePocketChatMessage({ ...msg }, '1')?.announcement?.text))
+    await client.connect()
+    const custom = JSON.stringify({ messageType: 'LIVE_ANNOUNCE', sourceId: 1 })
+    sessions[0].deliver(encodeProperties({ 1: 'no', 2: '0', 4: custom }))
+    // 编码器会省略空字符串。用零长度字节表示明确存在的空正文。
+    sessions[0].deliver(encodeProperties({ 1: 'clear', 2: '0', 3: Buffer.alloc(0), 4: custom }))
+    expect(received).toEqual([undefined, ''])
+  })
+
   it('消息归一为 text 视图并按 uuid 去重（长直播不重复上屏）', async () => {
     const client = createClient()
     await client.connect()
