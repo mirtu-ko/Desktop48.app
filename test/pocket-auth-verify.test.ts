@@ -104,7 +104,7 @@ vi.mock('electron', () => {
           for (const callback of responseHandlers)
             callback(response)
           if (reply.body !== undefined) {
-            const payload = Buffer.from(JSON.stringify(reply.body), 'utf8')
+            const payload = Buffer.from(typeof reply.body === 'string' ? reply.body : JSON.stringify(reply.body), 'utf8')
             for (const callback of dataHandlers)
               callback(payload)
           }
@@ -219,6 +219,11 @@ beforeEach(async () => {
 })
 
 describe('pocket-auth verifyLogin', () => {
+  it('验证登录时保留数字形式的 19 位账号 ID', async () => {
+    env.replies['user/info/reload'] = { status: 200, body: '{"status":200,"success":true,"content":{"userId":1234567890123456789,"nickname":"星月"}}' }
+    expect((await verifyLogin()).userId).toBe('1234567890123456789')
+  })
+
   it('验证通过时汇总服务端资料、社交数据与钱包余额', async () => {
     const result = await verifyLogin()
     expect(result.valid).toBe(true)

@@ -181,7 +181,7 @@ describe('房间礼物', () => {
       isScore: 0,
       sendToRoomId: 555,
       tpNum: '0',
-    }, 'token']])
+    }, 'token', undefined, expect.any(Function)]])
     const body = payments()[0][1] as Record<string, unknown>
     for (const field of ['businessId', 'isPocketGift', 'isScore', 'sendToRoomId'])
       expect(typeof body[field], field).toBe('number')
@@ -199,6 +199,25 @@ describe('房间礼物', () => {
     expect((payments()[0][1] as Record<string, unknown>).giftId).toBe(giftId)
   })
 
+  it('房间回执已知字段与订单不符时保持待核对，不误报成功', async () => {
+    responses[LIVE_GIFT_SEND_URL] = {
+      giftNum: 1,
+      giftId: '9',
+      acceptUserId: OWNER_ID,
+      businessId: '901',
+      businessCode: 5,
+      isPocketGift: 0,
+    }
+    const result = await sendRoomGift(order)
+    expect(result).toMatchObject({
+      status: 'uncertain',
+      pendingReview: { kind: 'room', roomId: CHANNEL_ID, quantity: 1 },
+    })
+    expect(core.reviews.get('77')).toEqual(result.status === 'uncertain' ? result.pendingReview : undefined)
+    await expect(sendRoomGift(order)).rejects.toThrow('待确认')
+    expect(payments()).toHaveLength(1)
+  })
+
   it('背包礼物不依赖钱包，库存足够时发送 1 且不发付费余额预检', async () => {
     // 目录加载不等钱包；若误走付费分支会直接因该错误被拒。
     responses[USER_MONEY_URL] = new Error('钱包维护中')
@@ -209,7 +228,7 @@ describe('房间礼物', () => {
       giftNum: 2,
       isPocketGift: 1,
       sendToRoomId: 555,
-    }), 'token']])
+    }), 'token', undefined, expect.any(Function)]])
   })
 
   it.each([

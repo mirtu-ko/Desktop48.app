@@ -4,8 +4,8 @@ import { giftOrderIssue, MAX_LIVE_GIFT_QUANTITY, MAX_ROOM_GIFT_QUANTITY } from '
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { pocketAuthErrorMessage } from '@renderer/stores/pocket-auth'
 import Tools from '@renderer/utils/tools'
-import { useEventListener } from '@vueuse/core'
-import { computed, onMounted, ref, shallowRef } from 'vue'
+import { useEventListener, useResizeObserver } from '@vueuse/core'
+import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef } from 'vue'
 
 /**
  * 直播与房间共用同一套礼物面板。直播传 liveId；房间传 kind="room" 与 channelId。
@@ -17,9 +17,10 @@ const props = defineProps<{
   channelId?: string
   account: string
   nickname: string
+  canSend: boolean
 }>()
 const emit = defineEmits<{ close: [] }>()
-const stage = ref<'loading' | 'choose' | 'confirm' | 'sending' | 'error' | 'result' | 'review'>('loading')
+const stage = ref<'loading' | 'choose' | 'confirm' | 'sending' | 'error' | 'submit-error' | 'result' | 'review'>('loading')
 const catalog = shallowRef<LiveGiftCatalog | RoomGiftCatalog>()
 const category = ref('')
 const selected = shallowRef<LiveGift>()
@@ -34,6 +35,7 @@ const consumeRemember = ref(false)
 const giftBalance = ref<number>()
 const balanceLoaded = ref(false)
 const failedImages = ref(new Set<string>())
+const balanceFormat = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 17 })
 const categories = computed(() => [...new Set(catalog.value?.gifts.map(g => g.category))])
 const gifts = computed(() => catalog.value?.gifts.filter(g => g.category === category.value) ?? [])
 const isRoom = computed(() => props.kind === 'room')
@@ -56,7 +58,25 @@ const cost = computed(() => {
   return gift.pocket ? `背包 × ${quantity.value}` : `${(gift.price * quantity.value).toLocaleString()} 鸡腿`
 })
 const sending = computed(() => stage.value === 'sending')
-defineExpose({ sending })
+const hasOrder = computed(() => sending.value || stage.value === 'result' || stage.value === 'submit-error')
+const cancelButton = ref<HTMLButtonElement | null>(null)
+const panel = ref<HTMLElement | null>(null)
+const summary = ref<HTMLElement | null>(null)
+const fits = ref(false)
+function measure() {
+  const el = panel.value
+  const box = el?.getBoundingClientRect()
+  // 矮窗不靠裁切隐藏确认操作：面板有任一滚动溢出或越出视口，就暂不允许提交。
+  fits.value = !!el && !!box && box.height > 0 && box.top >= 0 && box.bottom <= window.innerHeight
+    && box.left >= 0 && box.right <= window.innerWidth
+    && el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth
+}
+useResizeObserver([panel, summary], measure)
+useEventListener(window, 'resize', measure)
+const ready = ref(false)
+let readyTimer: ReturnType<typeof setTimeout> | undefined
+onScopeDispose(() => clearTimeout(readyTimer))
+defineExpose({ sending, hasOrder })
 
 function dismiss() {
   if (sending.value)
@@ -86,6 +106,8 @@ function showCategory(name: string) {
 
 async function load() {
   stage.value = 'loading'
+  ready.value = false
+  clearTimeout(readyTimer)
   result.value = undefined
   pendingReview.value = undefined
   consumeReminder.value = ''
@@ -185,7 +207,7 @@ async function select(gift: LiveGift) {
 }
 
 function beginConfirm() {
-  if (!catalog.value || !limits.value || issue.value || balancePending.value)
+  if (!props.canSend || !catalog.value || !limits.value || issue.value || balancePending.value)
     return
   if (catalog.value.verificationIssue) {
     error.value = catalog.value.verificationIssue
@@ -195,6 +217,16 @@ function beginConfirm() {
   consumeReminder.value = ''
   consumeRemember.value = false
   stage.value = 'confirm'
+  ready.value = false
+  clearTimeout(readyTimer)
+  readyTimer = setTimeout(() => {
+    ready.value = true
+  }, 400)
+  void nextTick(() => {
+    panel.value?.scrollTo(0, 0)
+    measure()
+    cancelButton.value?.focus({ preventScroll: true })
+  })
 }
 
 async function submitSend(room: LiveGiftCatalog | RoomGiftCatalog, gift: LiveGift) {
@@ -230,7 +262,8 @@ async function submitSend(room: LiveGiftCatalog | RoomGiftCatalog, gift: LiveGif
 }
 
 async function confirmSend(event: MouseEvent) {
-  if (event.detail > 1)
+  measure()
+  if (!fits.value || !ready.value || !props.canSend || event.detail > 1)
     return
   const gift = selected.value
   const room = catalog.value
@@ -251,7 +284,7 @@ async function confirmSend(event: MouseEvent) {
     consumeReminder.value = ''
     consumeRemember.value = false
     error.value = pocketAuthErrorMessage(e)
-    stage.value = 'error'
+    stage.value = 'submit-error'
   }
 }
 
@@ -266,7 +299,8 @@ function cancelConsumeReminder() {
 async function acceptConsumeReminder() {
   const gift = selected.value
   const room = catalog.value
-  if (!consumeReminder.value || sending.value || !room || !gift)
+  measure()
+  if (!fits.value || !ready.value || !props.canSend || !consumeReminder.value || sending.value || !room || !gift)
     return
   stage.value = 'sending'
   try {
@@ -278,7 +312,7 @@ async function acceptConsumeReminder() {
     consumeReminder.value = ''
     consumeRemember.value = false
     error.value = pocketAuthErrorMessage(e)
-    stage.value = 'error'
+    stage.value = 'submit-error'
   }
 }
 
@@ -307,8 +341,9 @@ function imageUrl(path: string) {
 
 <template>
   <section
+    ref="panel"
     class="gift-panel"
-    :class="{ 'gift-panel--room': isRoom }"
+    :class="{ 'gift-panel--room': isRoom, 'is-confirm': !isRoom && (stage === 'confirm' || sending) }"
     role="dialog"
     :aria-label="isRoom ? '房间送礼' : '直播送礼'"
     @dblclick.stop
@@ -328,9 +363,9 @@ function imageUrl(path: string) {
       </button>
     </header>
 
-    <div v-if="stage === 'loading' || stage === 'error'" class="state" role="status">
+    <div v-if="stage === 'loading' || stage === 'error' || stage === 'submit-error'" class="state" role="status">
       <span>{{ stage === 'loading' ? '正在加载礼物…' : error }}</span>
-      <button v-if="stage === 'error'" class="secondary" @click="load">
+      <button v-if="stage !== 'loading' && canSend" class="secondary" @click="load">
         重新加载
       </button>
     </div>
@@ -407,7 +442,7 @@ function imageUrl(path: string) {
       </div>
       <footer>
         <div class="footer-info">
-          <span v-if="giftBalance !== undefined" class="balance">余额 <b>{{ giftBalance.toLocaleString() }}</b> 鸡腿</span>
+          <span v-if="giftBalance !== undefined" class="balance">余额 <b>{{ balanceFormat.format(giftBalance) }}</b> 鸡腿</span>
           <button v-else-if="balanceLoaded" type="button" class="balance-retry" @click="retryBalance">
             余额 <b>暂不可用 · 重试</b>
           </button>
@@ -420,12 +455,12 @@ function imageUrl(path: string) {
       </footer>
     </template>
 
-    <div v-else-if="catalog && selected" class="state" aria-live="polite">
+    <div v-else-if="catalog && selected" ref="summary" class="state" aria-live="polite">
       <template v-if="stage === 'result'">
         <template v-if="result?.status === 'sent'">
           <MediaIcon name="check" class="done" />
           <strong>已向 {{ catalog.memberName }} 赠送 {{ selected.name }} × {{ quantity }}</strong>
-          <span>{{ result.balance == null ? '余额暂未同步' : `余额 ${result.balance.toLocaleString()} 鸡腿` }}</span>
+          <span>{{ result.balance == null ? '余额暂未同步' : `余额 ${balanceFormat.format(result.balance)} 鸡腿` }}</span>
         </template>
         <template v-else>
           <strong>赠送结果待确认</strong>
@@ -467,22 +502,22 @@ function imageUrl(path: string) {
             <span>今日不再提醒</span>
           </label>
           <div class="actions">
-            <button class="secondary" :disabled="sending" @click="cancelConsumeReminder">
+            <button ref="cancelButton" class="secondary" :disabled="sending" @click="cancelConsumeReminder">
               取消
             </button>
-            <button class="primary" :disabled="sending" @click="acceptConsumeReminder">
-              {{ sending ? '正在赠送…' : '已知晓并赠送' }}
+            <button class="primary" :disabled="sending || !ready || !fits || !canSend" @click="acceptConsumeReminder">
+              {{ sending ? '正在赠送…' : !fits ? '请放大窗口' : '已知晓并赠送' }}
             </button>
           </div>
         </template>
         <template v-else>
           <small>未成年人禁止消费，请理性赠送</small>
           <div class="actions">
-            <button class="secondary" :disabled="sending" @click="dismiss">
+            <button ref="cancelButton" class="secondary" :disabled="sending" @click="dismiss">
               返回
             </button>
-            <button class="primary" :disabled="sending" @click="confirmSend">
-              {{ sending ? '正在赠送…' : '确认赠送' }}
+            <button class="primary" :disabled="sending || !ready || !fits || !canSend" @click="confirmSend">
+              {{ sending ? '正在赠送…' : !fits ? '请放大窗口' : '确认赠送' }}
             </button>
           </div>
         </template>
@@ -518,7 +553,7 @@ function imageUrl(path: string) {
   --gift-review-icon: var(--brand-secondary);
 
   position: absolute;
-  z-index: 33;
+  z-index: 36;
   bottom: calc(var(--fp-control-gap) + var(--dm-compose-clearance));
   left: 50%;
   transform: translateX(-50%);
@@ -1058,6 +1093,40 @@ footer {
 
     &:enabled:hover {
       background: var(--gradient-brand-hover);
+    }
+  }
+}
+
+/* 矮窗确认页临时覆盖底栏，保留双方、礼物、总价、消费提示和操作；房间面板不使用这套紧凑覆盖。 */
+@media (height < 420px) {
+  .gift-panel.is-confirm:not(.gift-panel--room) {
+    bottom: 4px;
+    max-height: calc(100% - 8px);
+    padding: 4px;
+    font-size: 11px;
+    line-height: 1.25;
+
+    header,
+    .preview {
+      display: none;
+    }
+
+    .state {
+      gap: 3px;
+      padding: 0;
+    }
+
+    .state strong,
+    .state b {
+      font-size: 12px;
+    }
+
+    .actions {
+      margin: 0;
+    }
+
+    .actions button {
+      padding: 5px 12px;
     }
   }
 }

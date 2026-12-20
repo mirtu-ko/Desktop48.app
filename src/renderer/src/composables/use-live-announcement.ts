@@ -17,22 +17,25 @@ export function useLiveAnnouncement(liveId: () => string) {
   function beginDetail() {
     const request = ++sequence
     return (text?: string) => {
-      if (!text || request <= applied)
+      if (text === undefined || request <= applied)
         return
       applied = request
       if (announcement.value?.text === text)
         return
-      announcement.value = { text }
+      announcement.value = text ? { text } : undefined
     }
   }
 
   function fromChat(next: LiveAnnouncement) {
     // 补拉的详情不带时间，保留上次推送的时间用于过滤重放。
-    if (lastPush?.time && next.time && (next.time < lastPush.time || (next.time === lastPush.time && next.text === lastPush.text)))
+    // 同一时间戳的撤销优先，避免重连重放把已清空的公告再挂出来。
+    if (lastPush?.time && next.time && (next.time < lastPush.time
+      || (next.time === lastPush.time && (!lastPush.text || next.text === lastPush.text)))) {
       return
+    }
     lastPush = next
     applied = ++sequence
-    announcement.value = next
+    announcement.value = next.text ? next : undefined
   }
 
   return { announcement, beginDetail, fromChat }

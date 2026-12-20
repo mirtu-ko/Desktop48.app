@@ -14,7 +14,7 @@ import { clearLiveGiftReview, getLiveGiftBalance, getLiveGiftQuantities, getLive
 
 const core = vi.hoisted(() => ({
   getToken: vi.fn(() => 'token'),
-  getAuthState: () => ({ loggedIn: true, userId: '77', savedAt: 1 }),
+  getAuthState: vi.fn(() => ({ loggedIn: true, userId: '77', savedAt: 1 })),
   postPocket: vi.fn(),
   isEnvelopeOk: (r: { status: number, success?: boolean }) => r.status === 200 && r.success !== false,
   throwAuthExpired: () => { throw new Error('登录已过期') },
@@ -58,12 +58,13 @@ let nextLiveId = 100
 beforeEach(() => {
   order.liveId = String(++nextLiveId)
   core.getToken.mockReturnValue('token')
+  core.getAuthState.mockReturnValue({ loggedIn: true, userId: '77', savedAt: 1 })
   core.reviews.clear()
   core.failBegin = false
   core.failClear = false
   Object.assign(responses, {
     [LIVE_ONE_URL]: { user: { userId: memberId, userName: '星月' }, crm: 'channel', roomId: 123 },
-    [TOKEN_CHECK_URL]: { userInfo: { userRole: 1, verification: true } },
+    [TOKEN_CHECK_URL]: { userInfo: { userId: '77', userRole: 1, verification: true } },
     [USER_MONEY_URL]: { moneyTotal: '50' },
     [LIVE_GIFT_LIST_URL]: [{ typeName: '人气', giftList: [gift] }],
     [LIVE_GIFT_STATE_URL]: { receiveGiftStatus: 1 },
@@ -106,7 +107,7 @@ describe('直播礼物', () => {
   })
 
   it.each([false, 0, '0'])('未实名（%s）可浏览，发言正常也不能送付费或背包礼物', async (verification) => {
-    responses[TOKEN_CHECK_URL] = { userInfo: { verification, commentStatus: 99 } }
+    responses[TOKEN_CHECK_URL] = { userInfo: { userId: 77, verification, commentStatus: 99 } }
     responses[LIVE_GIFT_LIST_URL] = [{ giftList: [gift, { ...gift, isPocketGift: 1, giftTotal: 5 }] }]
     const catalog = await getLiveGifts(order.liveId)
     expect(catalog.gifts).toHaveLength(2)
@@ -118,12 +119,12 @@ describe('直播礼物', () => {
 
   it('确认前复查实名，缺少状态时不误报未实名，恢复后可重新赠送', async () => {
     expect((await getLiveGifts(order.liveId)).verificationIssue).toBe('')
-    responses[TOKEN_CHECK_URL] = { userInfo: { commentStatus: 99 } }
+    responses[TOKEN_CHECK_URL] = { userInfo: { userId: '77', commentStatus: 99 } }
     await expect(sendLiveGift(order)).rejects.toThrow('无法确认实名状态')
-    responses[TOKEN_CHECK_URL] = { verification: false }
+    responses[TOKEN_CHECK_URL] = { userId: '77', verification: false }
     await expect(sendLiveGift(order)).rejects.toThrow('实名认证')
     expect(payments()).toHaveLength(0)
-    responses[TOKEN_CHECK_URL] = { user: { verification: '1', commentStatus: 44 } }
+    responses[TOKEN_CHECK_URL] = { user: { userId: '77', verification: '1', commentStatus: 44 } }
     responses[USER_MONEY_URL] = { moneyPay: '45', moneyFree: 5 }
     await expect(sendLiveGift(order)).resolves.toMatchObject({ status: 'sent' })
     expect(payments()).toHaveLength(1)
@@ -142,7 +143,7 @@ describe('直播礼物', () => {
       giftNum: 5,
       isPocketGift: 0,
       crm: 'channel',
-    }, 'token']])
+    }, 'token', undefined, expect.any(Function)]])
   })
 
   it('无 crm 时使用聊天室，背包库存不足不会改用余额', async () => {
@@ -159,12 +160,16 @@ describe('直播礼物', () => {
 
   it.each([
     [TOKEN_CHECK_URL, { userInfo: { userId: '88' } }, '账号'],
+    [TOKEN_CHECK_URL, { userInfo: { verification: true } }, '付款账号'],
     [USER_MONEY_URL, { moneyTotal: 49 }, '鸡腿不足'],
+    [USER_MONEY_URL, { moneyTotal: '49.999999999999999' }, '余额'],
+    [USER_MONEY_URL, { moneyPay: '49.99', moneyFree: '0.009999999999999' }, '余额'],
     [USER_MONEY_URL, {}, '余额'],
     [USER_MONEY_URL, { moneyPay: 80 }, '余额'],
     [USER_MONEY_URL, { moneyTotal: 0, moneyPay: 80, moneyFree: 0 }, '鸡腿不足'],
     [USER_MONEY_URL, new Error('查询失败'), '查询失败'],
     [LIVE_GIFT_STATE_URL, { receiveGiftStatus: 0, receiveGiftTips: '暂停收礼' }, '暂停收礼'],
+    [LIVE_GIFT_STATE_URL, { receiveGiftStatus: [1] }, '暂不能收礼'],
     [LIVE_ONE_URL, { review: true }, '直播已结束'],
     [LIVE_GIFT_LIST_URL, [{ giftList: [{ ...gift, money: 11 }] }], '已变化'],
     [LIVE_GIFT_LIST_URL, [{ giftList: [{ ...gift, adaptUser: 2 }] }], '卡用户'],
@@ -186,12 +191,115 @@ describe('直播礼物', () => {
     expect(payments()).toHaveLength(0)
   })
 
-  it.each([new Error('超时'), {}, { giftNum: 1 }])('无法确认回执时禁止重复提交 %j', async (receipt) => {
+  it.each([
+    new Error('超时'),
+    {},
+    { giftNum: 1 },
+    { money: 0 },
+    { giftNum: 5, giftId: 10 },
+    { giftNum: 5, acceptUserId: '22' },
+    { giftNum: 5, businessId: '999' },
+    { giftNum: 5, businessCode: 5 },
+    { giftNum: 5, isPocketGift: 1 },
+    { giftNum: 5, money: -1 },
+    { giftNum: 5, liveId: '999' },
+  ])('无法确认回执时保留待核对锁并禁止重复提交 %j', async (receipt) => {
     responses[LIVE_GIFT_SEND_URL] = receipt
     const result = await sendLiveGift(order)
     expect(result).toMatchObject({ status: 'uncertain', pendingReview: { giftName: '蛋糕', quantity: 5, pocket: false } })
     expect(core.reviews.get('77')).toEqual(result.status === 'uncertain' ? result.pendingReview : undefined)
     await expect(sendLiveGift(order)).rejects.toThrow('重复')
+    expect(payments()).toHaveLength(1)
+  })
+
+  it('完整一致的回执才确认成功，已知字段不符仍保持待核对', async () => {
+    responses[LIVE_GIFT_SEND_URL] = {
+      giftNum: 5,
+      giftId: '9',
+      acceptUserId: memberId,
+      businessId: order.liveId,
+      liveId: order.liveId,
+      businessCode: 0,
+      isPocketGift: 0,
+      money: '0',
+    }
+    await expect(sendLiveGift(order)).resolves.toEqual({ status: 'sent', balance: 0 })
+    expect(core.reviews.size).toBe(0)
+    expect(payments()).toHaveLength(1)
+  })
+
+  it.each([
+    { status: '408', success: false },
+    { status: 200, success: 'false', content: { giftNum: 5 } },
+    { status: 400, success: false, content: { giftNum: 5 } },
+    { status: 422, success: false, content: { giftNum: 5 } },
+  ] as const)('异常或非明确拒绝信封不误判成功或失败 %j', async (envelope) => {
+    const original = core.postPocket.getMockImplementation()!
+    core.postPocket.mockImplementation((url: string) => url === LIVE_GIFT_SEND_URL ? Promise.resolve(envelope) : original(url))
+    const result = await sendLiveGift(order)
+    expect(result).toMatchObject({ status: 'uncertain', pendingReview: { giftName: '蛋糕', quantity: 5 } })
+    expect(core.reviews.get('77')).toEqual(result.status === 'uncertain' ? result.pendingReview : undefined)
+    expect(payments()).toHaveLength(1)
+  })
+
+  it.each([400, 403, 404, 422])('明确的送礼拒绝（%s）撤销待核对记录并显示原因', async (status) => {
+    const original = core.postPocket.getMockImplementation()!
+    core.postPocket.mockImplementation((url: string) => url === LIVE_GIFT_SEND_URL
+      ? Promise.resolve({ status, success: false, message: '当前不可赠送' })
+      : original(url))
+    await expect(sendLiveGift(order)).rejects.toThrow('当前不可赠送')
+    expect(core.reviews.size).toBe(0)
+    expect(payments()).toHaveLength(1)
+  })
+
+  it('送礼响应登录失效时即使带 content 也清待核对记录并触发重新登录', async () => {
+    const original = core.postPocket.getMockImplementation()!
+    core.postPocket.mockImplementation((url: string) => url === LIVE_GIFT_SEND_URL
+      ? Promise.resolve({ status: 401003, success: false, content: { giftNum: 5 } })
+      : original(url))
+    await expect(sendLiveGift(order)).rejects.toThrow('登录已过期')
+    expect(core.reviews.size).toBe(0)
+    expect(payments()).toHaveLength(1)
+  })
+
+  it.each([null, {}, { quantitySelectList: 'broken' }, { quantitySelectList: [] }, { isCustomQuantity: [1] }])('数量规则不可用时不默认送 1 个 %j', async (content) => {
+    responses[LIVE_GIFT_QUANTITY_URL] = content
+    await expect(getLiveGiftQuantities('9')).rejects.toThrow('数量')
+    await expect(sendLiveGift({ ...order, quantity: 1 })).rejects.toThrow('数量')
+    expect(payments()).toHaveLength(0)
+  })
+
+  it('数字金额在解析阶段防止向上舍入，异常钱包信封禁止发送', async () => {
+    const original = core.postPocket.getMockImplementation()!
+    let raw = '{"status":200,"content":{"moneyTotal":49.999999999999999}}'
+    core.postPocket.mockImplementation(async (url: string, _body, _token, _options, reviver) =>
+      url === USER_MONEY_URL ? JSON.parse(raw, reviver) : original(url))
+    await expect(sendLiveGift(order)).rejects.toThrow('余额')
+    raw = '{"status":200,"success":"false","content":{"moneyTotal":51}}'
+    await expect(sendLiveGift(order)).rejects.toThrow('余额')
+    expect(payments()).toHaveLength(0)
+  })
+
+  it('小数余额可正常读取，不能向上取整放行', async () => {
+    responses[USER_MONEY_URL] = { moneyPay: 12.5, moneyFree: 3, moneyTotal: 15.5 }
+    await expect(getLiveGiftBalance(order.account)).resolves.toBe(15.5)
+    responses[USER_MONEY_URL] = { moneyPay: '46.99', moneyFree: '3' }
+    await expect(sendLiveGift(order)).rejects.toThrow('鸡腿不足')
+    responses[USER_MONEY_URL] = { moneyTotal: -1, moneyPay: 50, moneyFree: 50 }
+    await expect(sendLiveGift(order)).rejects.toThrow('余额')
+    expect(payments()).toHaveLength(0)
+  })
+
+  it('已确认成功但余额刷新失败时仍显示成功并清除待核对记录', async () => {
+    responses[LIVE_GIFT_SEND_URL] = { giftNum: 5 }
+    const original = core.postPocket.getMockImplementation()!
+    core.postPocket.mockImplementation(async (url: string) => {
+      if (url === USER_MONEY_URL && payments().length)
+        throw new Error('网络异常')
+      return original(url)
+    })
+    await expect(sendLiveGift(order)).resolves.toEqual({ status: 'sent', balance: undefined })
+    expect(core.reviews.size).toBe(0)
     expect(payments()).toHaveLength(1)
   })
 

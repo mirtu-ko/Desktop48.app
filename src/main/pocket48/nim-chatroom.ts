@@ -16,6 +16,7 @@ import { Buffer } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
 import { ANDROID_DEVICE } from '@common/android-device'
 import { POCKET_DANMAKU_MAX_LENGTH } from '@common/live-danmaku'
+import { toApiId } from '@common/pocket-ids'
 import { debug, isVerboseEnabled } from '../logger'
 import { pocketDeviceId } from './client-profile'
 import { decodeProperties, encodeProperties, makePacket, text } from './nim-common'
@@ -123,7 +124,7 @@ export interface ChatroomSendInput {
  */
 export function buildChatroomMessageBody(input: ChatroomSendInput): Buffer {
   const { uuid, roomId, liveId, text: content, sender } = input
-  const userId = /^\d+$/.test(sender.user.userId) ? Number(sender.user.userId) : sender.user.userId
+  const userId = toApiId(sender.user.userId)
   const extension: Record<string, unknown> = {
     messageType: 'BARRAGE_NORMAL',
     module: 'live',
@@ -357,13 +358,14 @@ export class NimChatroomClient {
     const msgType = Number(text(properties.get(2)) || -1)
     const isText = msgType === 0
     const attach = text(properties.get(3))
+    const bodyKey = isText ? 3 : 13
     const message: PocketRawChatMessage = {
       uuid,
       type: isText ? 'text' : 'custom',
       msgType,
       attach,
       custom: text(properties.get(4)),
-      text: isText ? attach : text(properties.get(13)),
+      text: properties.has(bodyKey) ? text(properties.get(bodyKey)) : undefined,
       fromNick: text(properties.get(7)),
       fromAvatar: text(properties.get(8)),
       from: text(properties.get(21)),
