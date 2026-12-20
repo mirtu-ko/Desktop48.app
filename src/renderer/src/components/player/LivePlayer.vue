@@ -428,8 +428,8 @@ function toggleDanmaku() {
 
 // 互动榜记忆显隐与展开状态，收到新内容时保留当前选择。
 const rankUsers = ref<PocketRankUser[]>([])
-const rankVisible = useLivePanelVisibility('rank', props.compact)
-const rankPanel = useLivePanelExpansion('rank')
+const rankVisible = useLivePanelVisibility(props.compact)
+const rankPanel = useLivePanelExpansion()
 
 /** 加载失败的榜单头像（按 userId 记账）：回退首字母占位 */
 const failedRankAvatars = reactive(new Set<string>())

@@ -1637,8 +1637,13 @@ const giftOpen = ref(false)
 const giftAccount = computed(() => pocketAccountKey(pocketAuthState.value))
 /** 面板贴在输入条上方：输入条在文档流里而非浮层，用实测高度换算成底边避让量 */
 const roomGiftLayerStyle = computed(() => ({ '--dm-compose-clearance': `${composerHeight.value}px` }))
-watch([giftAccount, currentChannelId, canSendGift, composerVisible], () => {
+watch([giftAccount, currentChannelId], () => {
   giftOpen.value = false
+}, { flush: 'sync' })
+// 权限收回或输入条隐藏时，发送中 / 结果页保留面板让用户看到结果；与直播侧 hasOrder 口径一致。
+watch([canSendGift, composerVisible], () => {
+  if ((!canSendGift.value || !composerVisible.value) && !giftPanel.value?.hasOrder)
+    giftOpen.value = false
 }, { flush: 'sync' })
 
 function toggleGiftPanel() {
@@ -2765,7 +2770,7 @@ watch([chatStatus, chatStatusText], () => {
 
               <!-- 房间送礼面板：复用直播礼物面板的交互，但按 room/info 的房主与 sendGift 权限独立加载 -->
               <div
-                v-if="giftOpen && canSendGift && currentChannelId"
+                v-if="giftOpen && currentChannelId && (canSendGift || giftPanel?.hasOrder)"
                 class="room-gift-layer"
                 :style="roomGiftLayerStyle"
               >
