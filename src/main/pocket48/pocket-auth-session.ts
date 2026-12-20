@@ -40,6 +40,7 @@ import {
   throwAuthExpired,
   TOKEN_INVALID_STATUSES,
 } from './pocket-auth-core'
+import { readVerification } from './pocket-consumption'
 import { speakPermission } from './pocket-fanpai-api'
 
 // ===== 登录 =====
@@ -502,8 +503,7 @@ export async function verifyLogin(): Promise<PocketVerifyResult> {
     return { ...empty, message: envelope.message || 'token 校验失败' }
   const info = pickUserInfo(envelope.content)
   const user = userRecord(envelope.content)
-  // 实名状态：服务端有时下发布尔、有时下发 1/"1"，都当已实名
-  const verified = user.verification === true || user.verification === 1 || user.verification === '1'
+  const verified = readVerification(user.verification) === true
   // 发言闸门结论：commentStatus 决定能不能发言，verification 只用来区分 44 分支的文案
   const speak = speakPermission(optionalCommentStatus(user.commentStatus), verified)
   // 诊断：服务端下发了哪些字段（排查「未实名却显示正常」看这行）

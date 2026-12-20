@@ -91,7 +91,7 @@ const createControls = new Function('dependencies', `
   const session = {
     fetchLiveDetail,
     applyLiveDetail: () => {},
-    refreshChatroomId: () => {},
+    refreshLiveRoom: () => {},
     stopStreamNow: () => {},
     restartLiveStream: async () => {
       rebuildMedia();

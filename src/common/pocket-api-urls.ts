@@ -13,7 +13,7 @@
 /** pocketapi 统一 origin：域名变更只需改这一处 */
 const ORIGIN = 'https://pocketapi.48.cn'
 
-// ===== 直播 / 回放（渲染层 Apis.* 调用；LIVE_ONE_URL 同时被主进程 getChatroomId 使用） =====
+// ===== 直播 / 回放（渲染层 Apis.* 调用；LIVE_ONE_URL 同时被主进程 getLiveRoom 使用） =====
 
 export const LIVE_LIST_URL = `${ORIGIN}/live/api/v1/live/getLiveList`
 /** 公演排期列表 */
@@ -26,6 +26,12 @@ export const LIVE_ONE_URL = `${ORIGIN}/live/api/v1/live/getLiveOne`
  * 必须带登录 token（实测无 token 服务端报 400「缺少请求参数」）；进行中也可查，下播即时可用
  */
 export const LIVE_RESULT_URL = `${ORIGIN}/live/api/v1/live/result`
+
+// 个人直播礼物
+export const LIVE_GIFT_LIST_URL = `${ORIGIN}/gift/api/v1/gift/list`
+export const LIVE_GIFT_STATE_URL = `${ORIGIN}/gift/api/v1/gift/get_receive_gift_state`
+export const LIVE_GIFT_QUANTITY_URL = `${ORIGIN}/gift/api/v1/gift/quantity_select`
+export const LIVE_GIFT_SEND_URL = `${ORIGIN}/gift/api/v1/gift/send`
 
 // ===== 成员数据同步（starInfo / teamInfo 等分节的全量拉取） =====
 

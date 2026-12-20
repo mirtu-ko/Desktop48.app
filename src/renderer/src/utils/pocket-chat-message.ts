@@ -10,6 +10,12 @@
  * （INFORM_PULL_STREAM）同样不进气泡层，由宿主执行关播 / 重建。
  */
 
+export interface LiveAnnouncement {
+  text: string
+  time?: number
+}
+
+/** 归一后的聊天室消息 */
 export interface PocketChatMessage {
   kind: 'barrage' | 'gift' | 'system' | 'rank'
   /** 云信消息 ID（聊天室帧属性 1）；发送回执认领自发回推时按它精确比对 */
@@ -35,6 +41,7 @@ export interface PocketChatMessage {
   liveEnd?: boolean
   /** 连麦/PK 换流信号（INFORM_PULL_STREAM）：宿主拉详情重建流，不进气泡层 */
   liveRestream?: boolean
+  announcement?: LiveAnnouncement
 }
 
 /**
@@ -280,7 +287,17 @@ function normalizePocketMessage(
   if (expected && sourceId && sourceId !== expected)
     return null
 
-  // 换流信号：我们只拿它当「拉详情换 token」的触发器，报文里的 pullStream 字段不采信
+  if (messageType === 'LIVE_ANNOUNCE') {
+    const text = str(extension.text) || str(msg.text)
+    if (!text)
+      return null
+    const time = Number(msg.time)
+    const announcement = { text, time: time > 0 && Number.isFinite(time) ? time : undefined }
+    return { kind: 'system', text: '', nick: '', userId: '', announcement }
+  }
+
+  // 连麦/PK 换流信号：官方直接换流地址；我们的推流地址主体不变、token 变，
+  // 故只当「拉详情换 token」的触发器，报文里的 pullStream 字段不采信
   if (messageType === 'INFORM_PULL_STREAM')
     return { kind: 'system', text: '', nick: '', userId: '', liveRestream: true }
 

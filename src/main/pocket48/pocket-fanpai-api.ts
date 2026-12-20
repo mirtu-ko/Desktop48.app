@@ -8,11 +8,12 @@
  * 对外入口统一是 `./pocket-auth`（barrel），消费方不要直接引用本文件。
  */
 import type { PocketFanpaiCost, PocketFanpaiQuestionInput, PocketFanpaiQuestionResult, PocketSpeakPermission } from '@preload/ipc-contract'
-import { FANPAI_COST_URL, FANPAI_QUESTION_URL, TOKEN_CHECK_URL, USER_MONEY_URL } from '@common/pocket-api-urls'
+import { FANPAI_COST_URL, FANPAI_QUESTION_URL, TOKEN_CHECK_URL } from '@common/pocket-api-urls'
 import { toApiId } from '@common/pocket-ids'
 import { isRecord } from '@common/type-guards'
 import { debug } from '../logger'
 import { getToken, isEnvelopeOk, postPocket, throwAuthExpired, TOKEN_INVALID_STATUSES } from './pocket-auth-core'
+import { getMoneyTotal, readVerification, REALNAME_REQUIRED } from './pocket-consumption'
 
 /** 回答形式：1 文字 / 2 语音 / 3 视频（与 Android answerType 一致） */
 const ANSWER_TYPES = new Set([1, 2, 3])
@@ -112,23 +113,6 @@ export async function getFanpaiCosts(memberId: string): Promise<PocketFanpaiCost
   return costs
 }
 
-/** 钱包余额（鸡腿）：接口失败按 0 处理并跳过余额校验，不因为查不到钱挡住提问 */
-async function getMoneyTotal(token: string): Promise<number | undefined> {
-  try {
-    const result = await postPocket<Record<string, unknown>>(USER_MONEY_URL, { token }, token)
-    if (!isEnvelopeOk(result) || !isRecord(result.content))
-      return undefined
-    const content = result.content
-    const pay = natural(content.moneyPay)
-    const free = natural(content.moneyFree)
-    return natural(content.moneyTotal) || pay + free
-  }
-  catch {
-    // 余额查不到就不校验，钱包接口失败不能挡住提问
-    return undefined
-  }
-}
-
 /**
  * 把服务端的 commentStatus / verification 换算成「能否发言」。
  * 分派表见 docs/android-fanpai-submit-rules.md §4.2。拿不到状态时放行，
@@ -142,10 +126,10 @@ export function speakPermission(commentStatus: number | undefined, verified: boo
   if (commentStatus === SPEAK_REALNAME_OR_MUTED) {
     return verified
       ? { allowed: false, reason: 'muted', message: '您已被禁言，暂时无法提问', commentStatus }
-      : { allowed: false, reason: 'realname', message: '该功能仅对实名用户开放，请在口袋48 App 内完成实名认证', commentStatus }
+      : { allowed: false, reason: 'realname', message: REALNAME_REQUIRED, commentStatus }
   }
   if (commentStatus === SPEAK_REALNAME)
-    return { allowed: false, reason: 'realname', message: '该功能仅对实名用户开放，请在口袋48 App 内完成实名认证', commentStatus }
+    return { allowed: false, reason: 'realname', message: REALNAME_REQUIRED, commentStatus }
   if (commentStatus === SPEAK_NEED_PROFILE)
     return { allowed: false, reason: 'profile', message: '请先在口袋48 App 内绑定手机并完成实名认证', commentStatus }
   // -1 及其它未知状态：Android 侧是静默拒绝 + 刷新资料，这里放行交给服务端判定
@@ -160,7 +144,7 @@ export function speakPermission(commentStatus: number | undefined, verified: boo
  */
 export function fanpaiPermission(commentStatus: number | undefined, verified: boolean): PocketSpeakPermission {
   if (!verified)
-    return { allowed: false, reason: 'realname', message: '该功能仅对实名用户开放，请实名认证后使用完整功能', commentStatus: commentStatus ?? -1 }
+    return { allowed: false, reason: 'realname', message: REALNAME_REQUIRED, commentStatus: commentStatus ?? -1 }
   return speakPermission(commentStatus, verified)
 }
 
@@ -192,7 +176,7 @@ export async function getSpeakPermission(options: { fresh?: boolean } = {}): Pro
     const content = isRecord(result.content) ? result.content : {}
     const user = isRecord(content.userInfo) ? content.userInfo : isRecord(content.user) ? content.user : content
     const commentStatus = optionalInt(user.commentStatus)
-    const verified = user.verification === true || optionalInt(user.verification) === 1
+    const verified = readVerification(user.verification) === true
     const value = fanpaiPermission(commentStatus, verified)
     speakCache = { token, at: Date.now(), value }
     debug('[pocket-auth] 发言闸门：', JSON.stringify({
@@ -267,7 +251,10 @@ export async function submitFanpaiQuestion(
     throw new Error(`低于设定鸡腿数（最低 ${minimum}）`)
 
   const token = requireToken()
-  const balance = await getMoneyTotal(token)
+  // 翻牌查不到余额时仍允许由提问接口判定。
+  const balance = await getMoneyTotal(token, { allowPartial: true }).catch(() => undefined)
+  if (getToken() !== token)
+    throw new Error('登录状态已变更，请重试')
   if (balance !== undefined && balance < cost)
     throw new Error('鸡腿不足请充值')
 

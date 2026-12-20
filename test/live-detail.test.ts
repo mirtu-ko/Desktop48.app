@@ -40,6 +40,7 @@ describe('loadLiveDetail（详情加载与归一）', () => {
   describe('user 源（个人直播 / 回放）', () => {
     it('归一单档地址、封面、头像与轮播图', async () => {
       liveMock.mockResolvedValue(userDetail({
+        announcement: '  晚上见  ',
         onlineNum: 1234,
         liveType: 2,
         carousels: { carousels: ['/c1.jpg', '/c2.jpg'], carouselTime: 3000 },
@@ -56,6 +57,7 @@ describe('loadLiveDetail（详情加载与归一）', () => {
       expect(view.userAvatar).toBe('https://source.48.cn/avatar/1.jpg')
       expect(view.onlineNum).toBe(1234)
       expect(view.carouselImages).toEqual(['https://source.48.cn/c1.jpg', 'https://source.48.cn/c2.jpg'])
+      expect(view.announcement).toBe('晚上见')
       expect(view.carouselTime).toBe(3000)
       expect(view.barrageUrl).toBe('/barrage.json')
       expect(view.review).toBe(true)

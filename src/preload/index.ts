@@ -73,6 +73,7 @@ const api = {
   // 线上返回 string；键值关联在此断言
   getConfig: <K extends ConfigKey>(key: K) => invokeIpc('getConfig', key) as Promise<AppConfig[K]>,
   setConfig: <K extends ConfigKey>(key: K, value: AppConfig[K]) => invokeIpc('setConfig', key, value),
+  danmakuRetainedCountChanged: (callback: (count: number) => void) => onIpc('danmakuRetainedCountChanged', callback),
 
   // ===== 文件系统与目录 =====
   // 对端：main/ipc/register-system-ipc.ts（相册下载在 main/pocket48/room-album-download.ts）
@@ -215,7 +216,10 @@ const api = {
   pocketSwitchToGuest: () => invokeIpc('pocketSwitchToGuest'),
   pocketRemoveAccount: (accountId: string) => invokeIpc('pocketRemoveAccount', accountId),
   pocketLogout: () => invokeIpc('pocketLogout'),
-  pocketGetChatroomId: (liveId: string) => invokeIpc('pocketGetChatroomId', liveId),
+  pocketGetLiveGifts: (liveId: string) => invokeIpc('pocketGetLiveGifts', liveId),
+  pocketGetLiveGiftQuantities: (giftId: string) => invokeIpc('pocketGetLiveGiftQuantities', giftId),
+  pocketSendLiveGift: order => invokeIpc('pocketSendLiveGift', order),
+  pocketGetLiveRoom: (liveId: string) => invokeIpc('pocketGetLiveRoom', liveId),
   pocketGetLiveResult: (liveId: string) => invokeIpc('pocketGetLiveResult', liveId),
   pocketVerifyLogin: () => invokeIpc('pocketVerifyLogin'),
   pocketCheckIn: () => invokeIpc('pocketCheckIn'),

@@ -8,6 +8,7 @@ import { findBarrageIndex, useDanmakuOverlay, useLiveDanmakuOverlay } from '../s
  */
 const PLAYBACK_DISPLAY_SECONDS = 6
 const LIVE_DISPLAY_SECONDS = 6
+const LIVE_RETAINED_ITEMS = 8
 const MAX_ITEMS = 30
 /** 直播侧独有的待投放积压上限（push 只排队，投放交给 tick） */
 const MAX_PENDING = 300
@@ -246,17 +247,40 @@ describe('useLiveDanmakuOverlay / tick', () => {
     expect(contents(items.value)).toEqual(['后到', '先到'])
   })
 
-  it('逾期按「投放时刻 + 展示时长」挤出，等于边界时仍保留', () => {
+  it('默认不驻留，直播弹幕超过展示时长后全部消失', () => {
     const { items, push, tick } = useLiveDanmakuOverlay()
-    push('a', 'u', 0)
+    push('消息', 'u', 0)
+    tick(0)
+    tick(LIVE_DISPLAY_SECONDS)
+    expect(contents(items.value)).toEqual(['消息'])
+    tick(LIVE_DISPLAY_SECONDS + 0.1)
+    expect(items.value).toHaveLength(0)
+  })
+
+  it('超出保留数量的气泡过期后移除，最新八条等新消息替换', () => {
+    let count = LIVE_RETAINED_ITEMS
+    const { items, push, tick } = useLiveDanmakuOverlay(() => count)
+    for (let index = 0; index <= LIVE_RETAINED_ITEMS; index++)
+      push(`c${index}`, 'u', 0)
 
     tick(0)
-    expect(items.value).toHaveLength(1)
-
     tick(LIVE_DISPLAY_SECONDS)
-    expect(items.value).toHaveLength(1)
+    expect(items.value).toHaveLength(LIVE_RETAINED_ITEMS + 1)
 
     tick(LIVE_DISPLAY_SECONDS + 0.1)
+    expect(contents(items.value)).toEqual(['c8', 'c7', 'c6', 'c5', 'c4', 'c3', 'c2', 'c1'])
+
+    push('新消息', 'u', 100)
+    tick(100)
+    expect(contents(items.value)).toEqual(['新消息', 'c8', 'c7', 'c6', 'c5', 'c4', 'c3', 'c2'])
+
+    count = 3
+    tick(101)
+    expect(contents(items.value)).toEqual(['新消息', 'c8', 'c7'])
+    count = 0
+    tick(102)
+    expect(contents(items.value)).toEqual(['新消息'])
+    tick(107)
     expect(items.value).toHaveLength(0)
   })
 

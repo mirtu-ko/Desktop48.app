@@ -155,8 +155,11 @@ export function registerPocketIPC(): void {
     pocketUnread.removeAccountUnread(removedAccountId)
   })
   // IM 凭据（accid + imToken）不设通道：渲染层零调用方，token 不出主进程（内部直取 getImCredentials）
-  handleTraced('pocketGetChatroomId', (_event: IpcMainInvokeEvent, liveId: string) =>
-    pocketAuth.getChatroomId(liveId))
+  handleTraced('pocketGetLiveGifts', (_event, liveId) => pocketAuth.getLiveGifts(liveId))
+  handleTraced('pocketGetLiveGiftQuantities', (_event, giftId) => pocketAuth.getLiveGiftQuantities(giftId))
+  handleTraced('pocketSendLiveGift', (_event, order) => pocketAuth.sendLiveGift(order))
+  handleTraced('pocketGetLiveRoom', (_event: IpcMainInvokeEvent, liveId: string) =>
+    pocketAuth.getLiveRoom(liveId))
   // 直播结束复盘（浮窗结束卡）：需登录 token，失败 reject 由调用方降级简版卡
   handleTraced('pocketGetLiveResult', (_event: IpcMainInvokeEvent, liveId: string) =>
     pocketAuth.getLiveResult(liveId))

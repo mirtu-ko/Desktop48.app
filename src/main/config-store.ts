@@ -85,8 +85,9 @@ class ConfigStore {
    */
   public setConfig<K extends ConfigKey>(key: K, value: AppConfig[K]) {
     const normalized = parseConfigValue(key, value)
-    this.config[key] = normalized
-    this.storage.write(this.config)
+    const next = { ...this.config, [key]: normalized }
+    this.storage.write(next)
+    this.config = next
   }
 }
 

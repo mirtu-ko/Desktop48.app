@@ -7,6 +7,7 @@ import type { AppConfig, ConfigKey, FloatTopmost } from '@common/app-config'
 import type { BilibiliLiveErrorInfo } from '@common/bilibili-rooms'
 import type { FeedbackInput, FeedbackMetaResponse } from '@common/feedback'
 import type { LiveDanmaku } from '@common/live-danmaku'
+import type { LiveGiftCatalog, LiveGiftOrder, LiveGiftQuantities, LiveGiftResult } from '@common/live-gift'
 import type { MemberFlag, MemberFlagKind } from '@common/member-flags'
 import type { MemberTeamPromotion } from '@common/member-team-promotion'
 import type { PocketAccountEntry, PocketAccountList } from '@common/pocket-accounts'
@@ -785,8 +786,11 @@ interface StaticIpcInvokeMap {
   /** 移除指定已保存账号；移除当前账号等同退出登录 */
   pocketRemoveAccount: InvokeSpec<[accountId: string], PocketAuthState>
   pocketLogout: InvokeSpec<[], void>
-  /** 取直播的聊天室 id（需登录，无 token 的详情接口拿不到）；未登录返回空串，过期 reject */
-  pocketGetChatroomId: InvokeSpec<[liveId: string], string>
+  /** 登录后补取聊天室和公告，未登录返回 null */
+  pocketGetLiveRoom: InvokeSpec<[liveId: string], { chatroomId: string, announcement?: string } | null>
+  pocketGetLiveGifts: InvokeSpec<[liveId: string], LiveGiftCatalog>
+  pocketGetLiveGiftQuantities: InvokeSpec<[giftId: string], LiveGiftQuantities>
+  pocketSendLiveGift: InvokeSpec<[order: LiveGiftOrder], LiveGiftResult>
   /** 拉直播结束复盘（live/result，需登录）：原样回传 content（字段多为字符串数字，宽松解析归渲染层 live-result.ts）；失败 reject，调用方降级简版结束卡 */
   pocketGetLiveResult: InvokeSpec<[liveId: string], Record<string, unknown>>
   /** 验证登录有效性：真实请求 token 校验与 IM 凭据两个需登录接口 */
@@ -922,6 +926,7 @@ type TaskEventMap = {
 }
 
 export type IpcEventMap = {
+  danmakuRetainedCountChanged: [count: number]
   ffmpegDownloadProgress: [progress: FfmpegDownloadProgress]
   /** 相册批量下载逐张进度，仅回推发起窗口 */
   roomAlbumDownloadProgress: [progress: RoomAlbumDownloadProgress]

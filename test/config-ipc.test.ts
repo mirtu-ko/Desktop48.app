@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { registerConfigIPC } from '../src/main/ipc/register-config-ipc'
+import { broadcastIpc } from '../src/main/ipc/send'
 import { handleTraced } from '../src/main/ipc/trace'
 
 const { storeMock } = vi.hoisted(() => ({
@@ -11,6 +12,10 @@ const { storeMock } = vi.hoisted(() => ({
 
 vi.mock('../src/main/ipc/trace', () => ({
   handleTraced: vi.fn(),
+}))
+
+vi.mock('../src/main/ipc/send', () => ({
+  broadcastIpc: vi.fn(),
 }))
 
 vi.mock('../src/main/config-store', () => ({
@@ -31,6 +36,7 @@ function handlerOf(channel: string): InvokeHandler {
 describe('registerConfigIPC 通道注册', () => {
   beforeEach(() => {
     vi.mocked(handleTraced).mockClear()
+    vi.mocked(broadcastIpc).mockClear()
     storeMock.setConfig.mockClear()
   })
 
@@ -53,6 +59,23 @@ describe('registerConfigIPC 通道注册', () => {
 
     await handlerOf('setConfig')({}, 'danmakuPlacement', 'left')
     expect(storeMock.setConfig).toHaveBeenCalledWith('danmakuPlacement', 'left')
+    expect(broadcastIpc).not.toHaveBeenCalled()
+  })
+
+  it('弹幕驻留条数仅在保存成功后同步到播放窗', async () => {
+    registerConfigIPC()
+    const save = (value: string) => handlerOf('setConfig')({}, 'danmakuRetainedCount', value)
+    await expect(save('31')).rejects.toThrow('Invalid config value')
+    storeMock.setConfig.mockImplementationOnce(() => {
+      throw new Error('写入失败')
+    })
+    await expect(save('1')).rejects.toThrow('写入失败')
+    expect(broadcastIpc).not.toHaveBeenCalled()
+
+    await save('4')
+    expect(broadcastIpc).toHaveBeenCalledWith('danmakuRetainedCountChanged', 4)
+    await save('0')
+    expect(broadcastIpc).toHaveBeenLastCalledWith('danmakuRetainedCountChanged', 0)
   })
 
   it('getConfig 透传到存储', async () => {
