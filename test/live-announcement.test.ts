@@ -3,12 +3,43 @@ import { ref } from 'vue'
 import { useLiveAnnouncement } from '../src/renderer/src/composables/use-live-announcement'
 import { normalizePocketChatMessage } from '../src/renderer/src/utils/pocket-chat-message'
 
-it('解析公告正文和时间，过滤空白与其他场次', () => {
+it('解析公告正文和时间，区分清空和字段缺失，过滤其他场次', () => {
   const custom = JSON.stringify({ messageType: 'LIVE_ANNOUNCE', sourceId: '1' })
   const raw = { type: 'text', custom, text: '  新公告 ', time: 123 }
   expect(normalizePocketChatMessage(raw, '1')?.announcement).toEqual({ text: '新公告', time: 123 })
   expect(normalizePocketChatMessage(raw, '2')).toBeNull()
-  expect(normalizePocketChatMessage({ ...raw, text: ' ' })).toBeNull()
+  expect(normalizePocketChatMessage({ ...raw, text: ' ' })?.announcement?.text).toBe('')
+  expect(normalizePocketChatMessage({ custom })).toBeNull()
+})
+
+it('数值和字符串场次 ID 都过滤，超长数字从原始报文无损解析', () => {
+  for (const field of ['sourceId', 'liveId']) {
+    const raw = { custom: JSON.stringify({ messageType: 'LIVE_ANNOUNCE', [field]: 2 }), text: '通知' }
+    expect(normalizePocketChatMessage(raw, '1')).toBeNull()
+    expect(normalizePocketChatMessage(raw, '2')?.announcement?.text).toBe('通知')
+  }
+  const raw = { custom: '{"messageType":"LIVE_ANNOUNCE","sourceId":1234567890123456789}', text: '通知' }
+  expect(normalizePocketChatMessage(raw, '1234567890123456789')?.announcement?.text).toBe('通知')
+  expect(normalizePocketChatMessage(raw, '1234567890123456790')).toBeNull()
+})
+
+it('明确清空会挡住旧回包和重放，缺少字段不清空', () => {
+  const notice = useLiveAnnouncement(() => '1')
+  notice.fromChat({ text: '第一条', time: 10 })
+  notice.beginDetail()(undefined)
+  expect(notice.announcement.value?.text).toBe('第一条')
+  const pending = notice.beginDetail()
+  notice.beginDetail()('')
+  pending('旧详情')
+  notice.fromChat({ text: '第一条', time: 10 })
+  expect(notice.announcement.value).toBeUndefined()
+  notice.fromChat({ text: '第二条', time: 11 })
+  const stale = notice.beginDetail()
+  notice.fromChat({ text: '', time: 12 })
+  stale('第二条')
+  notice.fromChat({ text: '第二条', time: 11 })
+  notice.fromChat({ text: '同一时间重放', time: 12 })
+  expect(notice.announcement.value).toBeUndefined()
 })
 
 it('推送淘汰在途详情，换场清空并拒收旧场次回包', () => {

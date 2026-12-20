@@ -10,6 +10,8 @@
  * （INFORM_PULL_STREAM）同样不进气泡层，由宿主执行关播 / 重建。
  */
 
+import { revivePocketId } from '@common/pocket-ids'
+
 export interface LiveAnnouncement {
   text: string
   time?: number
@@ -160,7 +162,7 @@ function parseJson(value: unknown): Record<string, unknown> | null {
   if (typeof value !== 'string' || !value.trim())
     return null
   try {
-    const parsed = JSON.parse(value)
+    const parsed = JSON.parse(value, revivePocketId)
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : null
@@ -283,14 +285,22 @@ function normalizePocketMessage(
     .toUpperCase()
   // 跨直播间串扰过滤：两侧都带 id 且不相等时丢弃（任一侧缺省视为同房间）
   const expected = liveId ? String(liveId) : ''
-  const sourceId = str(extension.sourceId) || str(extension.liveId)
-  if (expected && sourceId && sourceId !== expected)
-    return null
+  if (expected) {
+    for (const id of [extension.sourceId, extension.liveId]) {
+      if (typeof id === 'number' && !Number.isSafeInteger(id))
+        return null
+      const sourceId = strLoose(id)
+      if (sourceId && sourceId !== expected)
+        return null
+    }
+  }
 
   if (messageType === 'LIVE_ANNOUNCE') {
-    const text = str(extension.text) || str(msg.text)
-    if (!text)
+    // 明确的空正文是撤销公告，缺字段的报文不改变状态。
+    const body = typeof extension.text === 'string' ? extension.text : msg.text
+    if (typeof body !== 'string')
       return null
+    const text = body.trim()
     const time = Number(msg.time)
     const announcement = { text, time: time > 0 && Number.isFinite(time) ? time : undefined }
     return { kind: 'system', text: '', nick: '', userId: '', announcement }

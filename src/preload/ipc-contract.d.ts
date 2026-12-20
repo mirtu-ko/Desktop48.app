@@ -590,8 +590,8 @@ export interface PocketRawChatMessage {
   attach: string
   /** 业务扩展 JSON 字符串（messageType / user / giftInfo 等） */
   custom: string
-  /** 归一正文：文本取 attach，自定义取扩展文本属性 */
-  text: string
+  /** 缺失和空串含义不同：公告仅在明确空正文时撤销 */
+  text?: string
   fromNick: string
   fromAvatar: string
   from: string
