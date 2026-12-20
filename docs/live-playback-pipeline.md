@@ -97,7 +97,7 @@ mpegts 解析 FLV → MSE → <video> oncanplay → 解除 loading
   - **归一与同分**：比对前两边都做大写化 + 去空白标点（全角转半角）；同分按 `GROUP_ROOMS` 顺序取靠前，能走到同分的只有「联合公演点名两个团体」与「无团体名但两间房都被同一公演名佐证」，都是同一场，取哪间都不算接错场。
   - **重试**：`BILIBILI_ROOM_RETRY_DELAYS_MS = [0, 8s, 16s, 32s, 48s]`，覆盖「开播瞬间官方标题还没改」，命中即停；首轮读主进程缓存，重试带 `force` 绕过缓存。5 次用尽置 `exhausted`，胶囊状态栏给「暂无弹幕」空态（`live-danmaku-hint`），不弹窗。
   - **主进程缓存**（`main/bilibili/room-info.ts`）：按房间缓存，成功 5 分钟、失败 30 秒，并发请求同房间合并；接口失败以空标题占位下发，渲染层据此排除该房间。
-- **口袋消息路由与发送**：`LIVEUPDATE` 驱动在线人数与互动榜；`CLOSELIVE` 进下播结束态；`INFORM_PULL_STREAM` 触发 `handleLiveRestream` 拉详情换流（地址未变跳过，已下播/下架走对应分流）；其余 13 类连麦/PK 指令静默丢弃。发送弹幕仅个人直播可用，复用当前聊天室会话（`sourceId` 必传 `liveId`），发送成功后本地先上屏并在 10s 窗口按 ID 或 `userId+正文` 认领服务端回推。
+- **口袋消息路由与发送**：`LIVEUPDATE` 驱动在线人数与互动榜；`CLOSELIVE` 进下播结束态；`INFORM_PULL_STREAM` 触发 `handleLiveRestream` 拉详情换流（地址未变跳过，已下播/下架走对应分流）；其余 13 类连麦/PK 指令静默丢弃。发送弹幕仅个人直播可用，复用当前聊天室会话（`sourceId` 必传 `liveId`），发送成功后本地先上屏并在 10s 窗口按 ID 或 `userId+正文` 认领服务端回推。发送前按房主 userId 解析成员大房间并读取 `room/info` 的 `userFunction.sendText`（与房间页禁言同判据）：`sendText === false`（且非关闭房间退到的直播频道）即禁言，发送入口置灰并在展开 / 发送时拦截提示；权限未知或接口失败按可发言放行，由服务端兜底。
 
 ## 6. 录播（回放）链路与调试
 
