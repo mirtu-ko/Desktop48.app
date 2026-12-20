@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer'
+import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   checkIn,
@@ -40,7 +41,7 @@ interface Env {
   replies: Record<string, { status?: number, body?: unknown, networkError?: boolean }>
 }
 
-const ACCOUNTS_PATH = '/tmp/pocket-auth-verify-test/pocket48-accounts.json'
+const ACCOUNTS_PATH = join('/tmp/pocket-auth-verify-test', 'pocket48-accounts.json')
 
 const env = vi.hoisted(() => ({
   requests: [] as Array<{ url: string, body: Record<string, unknown>, headers: Record<string, string> }>,
