@@ -10,7 +10,8 @@ import { computed } from 'vue'
 
 /**
  * 成员页的分区派生：按 tab 过滤 → 按关键词过滤 → 分组 → 分区内排序 → 计数。
- * 规则全来自 utils/member-list.ts 与 utils/member-sort.ts，这里只串成响应式链路。
+ * 搜索时忽略当前分团 tab，按全库口径搜（跨团结果在分区标题带团体名），
+ * 清空搜索后回到原 tab 范围。规则全来自 utils/member-list.ts，这里只串成响应式链路。
  */
 
 export interface UseMemberSectionsOptions {
@@ -33,7 +34,8 @@ export function useMemberSections(options: UseMemberSectionsOptions) {
 
   const sections = computed<MemberSection[]>(() => {
     const kw = normalizedKeyword.value
-    const library = isLibrary.value
+    // 搜索态忽略分团 tab，走成员库口径（全部分团 + 暂休 / 退团分区），跨团结果才找得到
+    const library = isLibrary.value || !!kw
     const tabKey = activeKey.value
     const scope = members.value.filter(member =>
       (library || String(member.groupId) === tabKey)
@@ -41,10 +43,10 @@ export function useMemberSections(options: UseMemberSectionsOptions) {
     )
     const active = buildSections(
       scope.filter(member => member.status === Constants.MemberStatus.Active),
-      isLibrary.value,
+      library,
       sortKey.value,
     )
-    if (!isLibrary.value)
+    if (!library)
       return active
 
     // 暂休 / 退团：没有队伍色，各自成一块中性灰分区，排在在团队伍之后
