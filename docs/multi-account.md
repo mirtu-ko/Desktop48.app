@@ -38,7 +38,7 @@ interface AccountsFile {
 ### 2.2 账号规则
 
 - **登录去重**：新登录按 userId 查找已有条目并更新（token/资料/lastUsedAt），否则新建并激活；登录即激活该账号。
-- **大/小号切换**：目标 userId 已是另一账号条目时合并（删除当前条目，激活目标条目），避免同一 userId 出现两张卡。
+- **大/小号切换**：目标 userId 已是另一账号条目时激活目标条目并保留当前条目，避免同一 userId 出现两张卡。
 - **退出登录**：删除当前激活条目，`activeId=null`，广播未登录状态。
 - **token 失效**：仅清空当前条目的 token、标记 `expired=true`、保留资料并取消激活；重新登录清除 `expired`。
 - **切换账号**：只解密目标账号 token 并激活，更新 `lastUsedAt`；失效条目拒绝切换。
@@ -54,8 +54,8 @@ interface AccountsFile {
 
 ### 3.2 认证核心与请求层
 
-- `pocket-auth-core.ts` 以 `AccountVault` 作为唯一凭证状态源；动态 postKey/imKey 随当前激活账号恢复与清理。
-- 每次激活账号（登录保存、切换）都会清空内存中的动态 postKey/imKey 并从目标条目恢复，登录前的候选 token 请求不写回当前账号的响应头密钥。
+- `pocket-auth-core.ts` 以 `AccountVault` 作为唯一凭证状态源；动态 `postKey` 随当前激活账号恢复与清理，`imKey` 仅存内存、切号时清空。
+- 每次激活账号（登录保存、切换）都会清空内存中的动态 postKey/imKey 并从目标条目恢复 `postKey`，登录前的候选 token 请求不写回当前账号的响应头密钥。
 - `postPocket` 捕获请求发起时的会话代际与 token：仅当请求属于当前激活会话（或游客态）且会话未变化时更新响应头里的 postKey/imKey；携带 token 的请求（含候选登录 token）在会话变化后旧回包直接以「登录状态已变更，请重试」失败；无 token 的公开请求不受账号切换影响。
 - `saveAuth` 写入并激活账号（同 userId 去重、expectedToken 校验）；`listAccounts/switchAccount/switchToGuest/removeAccount` 供 IPC 调用。
 - `verifyLogin` 校验代际与 token，旧会话的资料回写与失效处理不得影响新账号。
@@ -71,7 +71,7 @@ interface AccountsFile {
 ### 3.4 IPC 与事件
 
 - 新增 invoke：`pocketListAccounts`、`pocketSwitchAccount(accountId)`、`pocketSwitchToGuest`、`pocketRemoveAccount(accountId)`；`pocketLogout` 只移除当前激活账号。
-- `afterActiveAccountChanged(prev, next)` 统一处理激活态变化：重置弹幕/聊天室长连接、切换未读账号、广播 `pocketAuthChanged`；登录、大/小号切换、账号切换、进游客、退出、失效均走该路径。
+- `afterActiveAccountChanged(prev, next)` 统一处理激活态变化：重置弹幕/聊天室长连接、切换未读账号、广播 `pocketAuthChanged`；登录、大/小号切换、账号切换、进游客、退出均走该路径（`verifyLogin` 成功也会触发）。token 失效走独立分支，重置连接并广播 `pocketAuthExpired` 与 `pocketAccountsChanged`。
 - 账号列表变化广播 `pocketAccountsChanged`（`PocketAccountEntry[]`）；失效仍广播 `pocketAuthExpired`。
 - 带账号参数的接口（关注等）继续用 `pocketAccountKey` 校验，切换后旧界面回包被拒绝。
 

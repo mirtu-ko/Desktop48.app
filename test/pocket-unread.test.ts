@@ -310,6 +310,32 @@ describe('pocket-unread（房间未读检测）', () => {
     expect(mod.getState().rooms['1']).toMatchObject({ count: 1, latestTime: 1_000_000 })
   })
 
+  it('markRead 对齐后失效触发锚：同预览键再来新消息仍能重探计数', async () => {
+    const { mod, auth } = await freshModule()
+    stubOnline(auth, lastOf('seed'))
+    auth.getRoomMessages.mockResolvedValue(pageOf('m1'))
+    await runTick(auth, mod)
+    await vi.waitFor(() => expect(mod.getState().total).toBe(0))
+
+    auth.getRoomLastMessages.mockResolvedValue(lastOf('same'))
+    auth.getRoomMessages.mockResolvedValue(pageOf('m2', 'm1'))
+    await runTick(auth, mod)
+    await vi.waitFor(() => expect(mod.getState().total).toBe(1))
+
+    // 读完后水位推到 m2，同时删除 seenKeys.c1
+    auth.getRoomMessages.mockResolvedValue(pageOf('m2', 'm1'))
+    await mod.markRead(1)
+    const persisted = JSON.parse(fs.readFileSync(unreadFile(), 'utf8'))
+    expect(persisted.seenKeys.c1).toBeUndefined()
+    expect(persisted.readMarks.c1).toEqual({ msgTime: 1_000_000, msgIdServer: 'm2' })
+
+    // 预览键仍是 same，同文新消息 m3 仍应触发探测并计数
+    auth.getRoomLastMessages.mockResolvedValue(lastOf('same'))
+    auth.getRoomMessages.mockResolvedValue(pageOf('m3', 'm2', 'm1'))
+    await runTick(auth, mod)
+    await vi.waitFor(() => expect(mod.getState().total).toBe(1))
+  })
+
   it('markRead 按频道拆分：读大房间保留小房间未读；getSmallChannel 暴露小房间频道', async () => {
     const { mod, auth } = await freshModule()
     auth.getToken.mockReturnValue('tok')

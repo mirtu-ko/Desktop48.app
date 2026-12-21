@@ -1619,6 +1619,8 @@ async function alignReadMark(channel: StoredChannel): Promise<void> {
     const newest = countableMessages(messages)[0]
     if (newest)
       data.readMarks[channel.channelId] = { msgTime: newest.msgTime, msgIdServer: newest.msgIdServer }
+    // 失效触发锚：预览接口 msgTime 恒 0 时同文新消息会得到相同 msgKey，下一轮允许重探一次
+    delete data.seenKeys[channel.channelId]
     // 请求成功即解除挂起：频道确实没有房主发言时不必下一轮强行再拉一页
     alignPending.delete(channel.channelId)
     lastProbeAt.set(channel.channelId, Date.now())

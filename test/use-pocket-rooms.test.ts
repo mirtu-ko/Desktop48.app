@@ -77,6 +77,15 @@ vi.mock('@renderer/stores/pocket-auth', async () => {
 
 vi.mock('@renderer/utils/debug', () => ({ debugLog: vi.fn() }))
 
+const visibilityMock = vi.hoisted(() => ({ current: null as { value: 'visible' | 'hidden' } | null }))
+vi.mock('@vueuse/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@vueuse/core')>()
+  const { shallowRef } = await import('vue')
+  const visibility = shallowRef<'visible' | 'hidden'>('visible')
+  visibilityMock.current = visibility
+  return { ...actual, useDocumentVisibility: () => visibility }
+})
+
 interface LiveItem {
   liveId: string
   title: string
@@ -525,6 +534,8 @@ beforeEach(() => {
   vi.useFakeTimers()
   storage.clear()
   vi.stubGlobal('localStorage', storageStub)
+  if (visibilityMock.current)
+    visibilityMock.current.value = 'visible'
 })
 
 afterEach(async () => {
@@ -3206,6 +3217,44 @@ describe('use-pocket-rooms / 关闭房间的判定与轮询', () => {
 
     emitRoomBatch({ kind: 'status', status: 'disconnected' })
     await vi.advanceTimersByTimeAsync(5_000)
+    expect(calls.messageFetched.length).toBe(before + 1)
+  })
+
+  it('qChat 重连恢复 connected：立即补拉一次，不等 30s', async () => {
+    const { api, calls, emitRoomBatch } = await setup({
+      pocketIds: [10001],
+      roomPermissions: { 'ch-10001': openPermission },
+    })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(50)
+    expect(api.qchatStatus.value).toBe('connected')
+    const before = calls.messageFetched.length
+
+    emitRoomBatch({ kind: 'status', status: 'disconnected' })
+    emitRoomBatch({ kind: 'status', status: 'connected' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.messageFetched.length).toBe(before + 1)
+  })
+
+  it('窗口隐藏暂停轮询，恢复可见立即补拉一次', async () => {
+    const { api, calls } = await setup({
+      pocketIds: [10001],
+      roomPermissions: { 'ch-10001': openPermission },
+    })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(50)
+    const before = calls.messageFetched.length
+
+    visibilityMock.current!.value = 'hidden'
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(calls.messageFetched.length).toBe(before)
+
+    visibilityMock.current!.value = 'visible'
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(0)
     expect(calls.messageFetched.length).toBe(before + 1)
   })
 

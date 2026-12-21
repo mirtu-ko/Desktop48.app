@@ -24,7 +24,7 @@
 | 会话列表   | `message/api/v1/user/message/list`   | `{ lastTime, limit: 20 }`     | `content.data[]` 会话数组 + `content.lastTime` 游标          |
 | 聊天记录   | `message/api/v1/user/message/info`   | `{ lastTime, limit: 10, targetUserId }` | `content.data[]` 消息数组 + `content.lastTime` 游标 |
 
-- **分页口径**：两个 `limit` 与 Android 一致（会话 20、记录 10，取自 7.1.44 APK 的 `MessageBoxFragModel` / `MsgDetailViewModel`）。`lastTime` 是服务端时间戳游标，首次传 `0`，之后传上一页响应里的 `content.lastTime`。
+- **分页口径**：两个 `limit` 与 Android 一致（会话 20、记录 10，取自 7.1.44 APK 的 `MessageBoxFragModel` / `MsgDetailViewModel`）。`lastTime` 是服务端时间戳游标，首次传 `0`，之后传上一页响应里的 `content.lastTime`；条数不足 `limit` 时主进程将游标归 0（视为到底）。
 - **`targetUserId`**：会话对象里的**对端 userId**（私信按人聚合，不按 `conversationId` 拉取），经 `toApiId()` 转成服务端可接受的数字形态；非法值在进入请求前就被拒绝（`/^[1-9]\d*$/`）。
 - **响应校验**：`fetchPage` 统一做四件事——`lastTime` 非负整数校验、`content.data` 必须是数组或 `null`（否则 `TypeError('消息列表数据格式异常')`）、信封 `success` 判定（失败取 `message`）、`TOKEN_INVALID_STATUSES` → `throwAuthExpired()`（清凭证并要求重登）。
 - **在途换号护栏**：`postPocket` 在发请求前比对 `getToken() === token`（发前一刻换号直接抛错），`fetchPage` 在回包后再比对一次，不一致即抛 `登录状态已变更，请重试`，避免旧账号的响应污染新账号的列表。
@@ -41,10 +41,10 @@
 | `avatar`     | `club.clubAvatar` → `user.avatar`（渲染层经 `Tools.sourceUrl()` 补全）  |
 | `preview`    | 见下「预览嗅探」                                                       |
 | `timestamp`  | `newestMessagetime`                                                    |
-| `unreadCount`| `noreadNum`（服务端未读数，仅展示，不参与 Dock 角标）                   |
+| `unreadCount`| `noreadNum`（服务端未读数，用于会话行与「消息」页签红点，不参与 Dock 角标） |
 
 - **预览嗅探**：`newestMessage` 可能是纯文本，也可能是序列化后的媒体 JSON。先用 `mediaRecord()` 尝试解析，能被 `messageAudio` / `messageVideo` 识别就替换成 `[语音消息]` / `[视频消息]`，否则保留原文（原文是 JSON 时也照原样展示，不做二次加工）。
-- **未读口径**：这里是**单一会话的 `noreadNum`**，与房间未读体系（`pocket-unread.ts` 的 `readMarks` / Dock 角标 / 两步计数）完全隔离——消息盒子不写未读状态、不触发徽标、也不参与 `markRead`。
+- **未读口径**：这里是**单一会话的 `noreadNum`**，由「消息」页签红点 `hasUnreadPocketMessages` 汇总展示（房间页激活时轻量探测），打开会话加载后本地清零该会话未读；与房间未读体系（`pocket-unread.ts` 的 `readMarks` / Dock 角标 / 两步计数）完全隔离——消息盒子不写房间未读状态、不参与 `markRead`。
 - **刷新时机**：`onMounted`（先 `refreshPocketAuthState()` 再放行）、`KeepAlive` 的 `onActivated`、账号 key 变化、手动刷新按钮；`onDeactivated` 只作废在途请求（`cancelPending()`）不重拉。**没有定时轮询**——服务端没有可靠的增量通道，靠切页与手动刷新兜底。
 
 ## 4. 聊天记录（`getConversationMessages`）
@@ -118,7 +118,7 @@ const typedVideo = type === 'VIDEO' || (flipAnswer && answerType === FLIP_ANSWER
 
 消息盒子的全部状态都挂在「当前口袋账号」上，切号必须整体重建：
 
-- **账号 key**：`pocketAccountKey(state)`（`src/common/pocket-accounts.ts`）= `` `${loggedIn}|${userId|mobileMasked|nickname}|${savedAt}` ``——登录态、身份、凭证保存时刻任一变化即视为换号。
+- **账号 key**：`pocketAccountKey(state)`（`src/common/pocket-accounts.ts`）：有 `accountId` 时为 `` `${accountId}|${loggedIn}|${identity}|${savedAt}` ``，否则为 `` `${loggedIn}|${identity}|${savedAt}` ``，其中 `identity = userId || mobileMasked|nickname`。登录态、身份、凭证保存时刻任一变化即视为换号。
 - **页面重建**：`watch(() => pocketAccountKey(pocketAuthState.value), …, { flush: 'sync' })` → `reset()`（清空两套分页器与选中会话）+ 两个滚动容器归零 + 重新拉首屏。`flush: 'sync'` 保证同一 tick 内不会再拿旧账号的响应渲染新账号的界面。
 - **分页器作废**：`useMessagePages` 内部持有 `revision`，`reset()` / `cancelPending()` / 切换会话都自增；回包时 `request !== revision` 直接丢弃（既不写数据也不写错误）。同时保证同一时刻只有一个在途请求（`loading` 早退），`retry()` 复用 `requestedCursor` 重放上一次的游标。
 - **游标去重**：`seenCursors` 记录已请求过的 `lastTime`，`cursor` 只在「本页非空且新游标没见过」时推进，否则置 0 判定到底——防止服务端重复返回同一游标导致无限「加载更多」。条目按 `id` 去重（`id` 为空的消息不参与去重，保留）。
@@ -128,7 +128,7 @@ const typedVideo = type === 'VIDEO' || (flipAnswer && answerType === FLIP_ANSWER
 
 - **门禁**：`ready` 之前只展示「正在读取账号…」；未登录展示登录引导 `components/ui/LoginGate.vue`（跳设置页），不发任何请求。
 - **双栏布局**：左栏宽 `clamp(240px, 30vw, 300px)`，与房间页左栏同宽、`.side-head` 同结构同内边距，切页时分栏线与左上角图标不跳动。
-- **错误分态**：`loading` → 骨架态；`error` → 错误文案 + 重试（记录消息重试带上「是否已有内容」以决定是否走锚定分支）；空列表 → 占位文案；有游标 → 「加载更多会话 / 加载更早消息」按钮。三态互斥，避免「空列表」与「加载中」同时出现。
+- **错误分态**：`loading` → 加载提示态；`error` → 错误文案 + 重试（记录消息重试带上「是否已有内容」以决定是否走锚定分支）；空列表 → 占位文案；有游标 → 「加载更多会话 / 加载更早消息」按钮。三态互斥，避免「空列表」与「加载中」同时出现。
 - **俱乐部会话**：`targetUserId` 为空（只有 `club`）的会话照常出现在左栏，但右侧只显示「当前无法读取此会话的聊天记录」——私信接口只接受对端 `userId`。
 - **时间显示**：会话侧当日 `HH:mm`、跨日 `MM-DD`；气泡侧走 `formatRelativeDate`（相对时间）。
 - **未读徽标**：`unreadCount > 99` 显示 `99+`，`aria-label` 报精确条数。
@@ -141,7 +141,7 @@ const typedVideo = type === 'VIDEO' || (flipAnswer && answerType === FLIP_ANSWER
 | 发翻牌提问                             | **已实现**，见 [android-fanpai-submit-rules.md](./android-fanpai-submit-rules.md)；私信发送仍未做 |
 | 小号绑定 / 解绑（`bigsmall/add`、`bigsmall/remove`） | 未实现，只支持在已绑定账号间切换（见 [§7](#7-账号上下文与切号隔离)） |
 | 通知 / 评论页签                         | 未实现，只做私信会话列表                                          |
-| 未读接入 Dock 角标 / 托盘              | 不做，`noreadNum` 仅在会话行展示                                  |
+| 未读接入 Dock 角标 / 托盘              | 不做，`noreadNum` 仅用于会话行与「消息」页签红点                   |
 | 定时轮询 / 实时推送                     | 不做，依赖进页、切页、切号与手动刷新                              |
 
 ## 10. 验证与回归点

@@ -31,11 +31,12 @@ import { debugLog } from '@renderer/utils/debug'
 import { pocketAvatarUrl } from '@renderer/utils/pocket-avatar'
 import { isPlaceholderText, liveShareTitle, normalizePocketRoomMessage, normalizePocketRoomPreview, normalizePocketRoomQChatMessage } from '@renderer/utils/pocket-room-message'
 import { parseRoomListSnapshot, ROOM_LIST_SNAPSHOT_KEY, serializeRoomListSnapshot } from '@renderer/utils/room-list-snapshot'
+import { advanceRoomHistoryState, mergeRoomMessageStream, resetHistoryStateAfterTrim, resolveMessageQueryCursor } from '@renderer/utils/room-message-stream'
 import { isRoomServerIconCacheFresh, parseRoomServerIconCache, ROOM_SERVER_ICON_CACHE_KEY, serializeRoomServerIconCache } from '@renderer/utils/room-server-icon-cache'
 
 import { isRoomClosed } from '@renderer/utils/room-status'
 import { isSmallRoomUnlocked, markSmallRoomUnlocked } from '@renderer/utils/small-room-unlock'
-import { useIntervalFn } from '@vueuse/core'
+import { useDocumentVisibility, useIntervalFn } from '@vueuse/core'
 import { computed, getCurrentInstance, onActivated, onDeactivated, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
 /** 左侧房间条目 */
@@ -83,16 +84,6 @@ const MESSAGE_POLL_QCHAT_MS = 30_000
  */
 const SEND_COOLDOWN_MS = 1500
 
-/** 上翻连续零新增多少次才认定到头：单次零新增可能是边界/重发同页的假信号 */
-const HISTORY_MISS_LIMIT = 2
-
-/**
- * 消息流保留上限（条）。轮询每 5 s 追加，不封顶时挂机一下午会积上千条，而分隔线 /
- * 紧凑聚合 / 图片索引这些 computed 都是 O(n) 全量重算。只裁新增方向的头部，不碰上翻
- * （prepend）——那是用户主动往下挖，裁了会把他挖的丢掉。
- */
-const MESSAGE_WINDOW_SIZE = 800
-
 /** 右侧消息范围：member = 只看房主发言（homeowner 接口），all = 全部用户发言（all 接口） */
 export type PocketRoomMessageScope = 'member' | 'all'
 
@@ -131,6 +122,8 @@ export function usePocketRooms() {
   const inComponent = !!getCurrentInstance()
   /** 页面是否处于 keep-alive 激活态：共享直播轮询只在可见房间页运行 */
   const pageActive = ref(false)
+  /** 窗口可见性：隐藏/最小化时暂停消息轮询，恢复可见立即补拉 */
+  const documentVisibility = useDocumentVisibility()
   /** 当前页持有的共享直播轮询释放函数 */
   let releaseLiveStatusPolling: (() => void) | null = null
   /** 首灌（关注 + 直播）中 */
@@ -1085,57 +1078,51 @@ export function usePocketRooms() {
   }
 
   /**
-   * 裁剪消息窗口（只在贴底跟播时生效）。去重键必须同步撤除：否则上翻拉回的整页
-   * 都被当成「已见过」，零新增会被 HISTORY_MISS_LIMIT 误判成到头。
-   */
-  function trimMessageWindow(list: PocketRoomMessageView[]): PocketRoomMessageView[] {
-    if (!messageTrimAllowed.value || list.length <= MESSAGE_WINDOW_SIZE)
-      return list
-    const kept = list.slice(list.length - MESSAGE_WINDOW_SIZE)
-    for (let index = 0; index < list.length - MESSAGE_WINDOW_SIZE; index += 1)
-      messageKeys.delete(list[index]!.id)
-    // 游标一并归零：裁头后 historyCursor 仍指向首屏之前，下次「加载更早」会拉回比首屏还老的
-    // 一页，被裁那段永远接不上。归零后 fetchRoomPage 改用 earliestHeldMsgTime() 锚定；
-    // 「已到头」也清掉——被裁那段相对当前窗口就是更早的历史。
-    historyCursor = 0
-    historyMissStreak = 0
-    historyExhausted.value = false
-    return kept
-  }
-
-  /**
-   * 并入归一后的消息：replace = 首屏（接口倒序，翻成升序）；prepend = 翻更早历史；
-   * append = 轮询增量（只收没见过的）。返回新并入条数（0 = 全是重复），供上翻判到头。
+   * 并入归一后的消息（规则集中在 utils/room-message-stream.ts）：replace = 首屏升序；
+   * prepend = 翻更早历史；append = 轮询增量并按贴底状态裁剪窗口。返回新并入条数。
    */
   function mergeMessages(incoming: PocketRoomMessageView[], mode: 'replace' | 'prepend' | 'append'): number {
-    const fresh = incoming.filter(item => !messageKeys.has(item.id) && !deletedMessageIds.has(item.id))
-    for (const item of fresh)
+    const merged = mergeRoomMessageStream({
+      current: messages.value,
+      incoming,
+      mode,
+      seenIds: messageKeys,
+      deletedIds: deletedMessageIds,
+      trimAllowed: messageTrimAllowed.value,
+    })
+    for (const item of merged.fresh)
       messageKeys.add(item.id)
+    if (merged.trimmed) {
+      for (const id of merged.trimmedIds)
+        messageKeys.delete(id)
+      const reset = resetHistoryStateAfterTrim({
+        cursor: historyCursor,
+        missStreak: historyMissStreak,
+        exhausted: historyExhausted.value,
+      })
+      historyCursor = reset.cursor
+      historyMissStreak = reset.missStreak
+      historyExhausted.value = reset.exhausted
+    }
     if (mode === 'replace') {
-      // 以本页为准，空页也要落成空列表：提前 return 会让上一档的消息留在新档位下
-      messages.value = fresh.slice().sort((a, b) => a.msgTime - b.msgTime)
+      messages.value = merged.messages
       chatEpoch.value++
-      return fresh.length
+      return merged.fresh.length
     }
-    if (!fresh.length)
+    if (!merged.fresh.length)
       return 0
-    if (mode === 'prepend') {
-      messages.value = [...fresh.sort((a, b) => a.msgTime - b.msgTime), ...messages.value]
-    }
-    else {
-      messages.value = trimMessageWindow([...messages.value, ...fresh.sort((a, b) => a.msgTime - b.msgTime)])
-      // 选中房间的左列预览同步到最新一条（批量预览接口有延迟，本地即时补）；
-      // 小房间视图的新消息不写大房间预览
-      if (viewMode.value === 'room') {
-        const selected = rooms.value.find(room => room.userId === selectedUserId.value)
-        const newest = fresh.reduce((a, b) => (a.msgTime >= b.msgTime ? a : b))
-        if (selected && newest.msgTime >= selected.previewTime) {
-          selected.preview = newest.text
-          selected.previewTime = newest.msgTime
-        }
+    messages.value = merged.messages
+    // 选中房间的左列预览同步到最新一条（批量预览接口有延迟，本地即时补）；
+    // 小房间视图的新消息不写大房间预览
+    if (mode === 'append' && viewMode.value === 'room') {
+      const selected = rooms.value.find(room => room.userId === selectedUserId.value)
+      const newest = merged.fresh.reduce((a, b) => (a.msgTime >= b.msgTime ? a : b))
+      if (selected && newest.msgTime >= selected.previewTime) {
+        selected.preview = newest.text
+        selected.previewTime = newest.msgTime
       }
     }
-    return fresh.length
+    return merged.fresh.length
   }
 
   // ===== 房间发言：连接同步 / 发送 / 删除（QChat）=====
@@ -1373,8 +1360,16 @@ export function usePocketRooms() {
    */
   function onRoomBatch(batch: PocketRoomBatch): void {
     if (batch.kind === 'status') {
+      const previous = qchatStatus.value
       qchatStatus.value = batch.status
       qchatHint.value = batch.message || ''
+      // 重连成功后立即补拉断线期间的消息，不等下一个 30s 轮询节拍
+      if (batch.status === 'connected'
+        && (previous === 'reconnecting' || previous === 'disconnected')
+        && messagePollAllowed()
+        && qchatCoversActiveChannel()) {
+        void pollRoomMessages(true)
+      }
       return
     }
     // KeepAlive 切去其他页面时不再往后台消息数组追加推送（切回 onActivated 会立即 poll 补齐）
@@ -1411,7 +1406,7 @@ export function usePocketRooms() {
     const requestId = selectRequestId
     const scope = messageScope.value
     // 上翻游标兜底：游标为 0（首屏回过 0 / 上次上翻无进展）时，用最早持有消息的 msgTime 作探测
-    const cursor = mode === 'prepend' && nextTime <= 0 ? earliestHeldMsgTime() : nextTime
+    const cursor = resolveMessageQueryCursor(mode, nextTime, earliestHeldMsgTime())
     const result = await window.mainAPI.pocketGetRoomMessages(channel.channelId, channel.serverId, cursor, scope)
     // 回包期间已切房 / 换了拉取口径：旧回包不得并入当前列表
     if (requestId !== selectRequestId)
@@ -1425,19 +1420,17 @@ export function usePocketRooms() {
     // 轮询（append）只管追加新消息：回包游标属「最新一页」，不能拿去写上翻游标
     if (mode === 'append')
       return
-    if (mode === 'replace') {
-      historyCursor = result.nextTime
-      return
-    }
-    // 上翻到头只认「无进展」：游标推进或有新增都算进展。游标没前进或归零（协议终点；
-    // 懒服务端也可能提前归零）→ 下次用最早持有消息兜底探测；连续 HISTORY_MISS_LIMIT 次
-    // 无进展才到头，条数不满 limit 不代表到头。
-    const cursorAdvanced = result.nextTime > 0 && result.nextTime < cursor
-    historyCursor = cursorAdvanced ? result.nextTime : 0
-    if (freshCount > 0 || cursorAdvanced)
-      historyMissStreak = 0
-    else if (++historyMissStreak >= HISTORY_MISS_LIMIT)
-      historyExhausted.value = true
+    // 历史状态推进集中在纯函数：replace 写游标；prepend 以「有进展」判失速，连续无进展才到头
+    const nextHistory = advanceRoomHistoryState({
+      mode,
+      state: { cursor: historyCursor, missStreak: historyMissStreak, exhausted: historyExhausted.value },
+      requestedCursor: cursor,
+      responseNextTime: result.nextTime,
+      freshCount,
+    })
+    historyCursor = nextHistory.cursor
+    historyMissStreak = nextHistory.missStreak
+    historyExhausted.value = nextHistory.exhausted
   }
 
   /**
@@ -1513,6 +1506,26 @@ export function usePocketRooms() {
     MESSAGE_POLL_MS,
     { immediate: false },
   )
+
+  /** 消息轮询是否允许运行：窗口可见；组件内还要求 KeepAlive 激活 */
+  function messagePollAllowed(): boolean {
+    return documentVisibility.value === 'visible' && (!inComponent || pageActive.value)
+  }
+
+  /** 按当前可见性 / 房间状态启停轮询定时器 */
+  function syncMessagePoll(): void {
+    if (messagePollAllowed() && activeChannel && chatStatus.value === 'ready')
+      resumeMessagePoll()
+    else
+      pauseMessagePoll()
+  }
+
+  // 窗口隐藏暂停轮询；恢复可见立即补拉一次，再恢复定时器
+  watch(documentVisibility, (visibility) => {
+    if (visibility === 'visible' && messagePollAllowed() && activeChannel)
+      void pollRoomMessages(true)
+    syncMessagePoll()
+  })
 
   /**
    * 取当前 server 的频道与资料（页签显示真实频道名/图标，右侧频道资料卡显示 server 资料）。
@@ -1748,7 +1761,7 @@ export function usePocketRooms() {
       return
     chatStatus.value = 'ready'
     chatStatusText.value = ''
-    resumeMessagePoll()
+    syncMessagePoll()
   }
 
   /**
@@ -1829,7 +1842,7 @@ export function usePocketRooms() {
       return
     chatStatus.value = 'ready'
     chatStatusText.value = ''
-    resumeMessagePoll()
+    syncMessagePoll()
     // 进房即订阅；退旧房在 sync 内部后置，见 reconcileQChatChannel
     void syncQChatChannel()
   }
@@ -2187,10 +2200,10 @@ export function usePocketRooms() {
       // 成员集合输入未变且在复用窗口内则沿用当前列表，否则整表重拉（清陈旧 pocketFollowError）
       if (listNeedsReload())
         void load()
-      // 后台期间 QChat 推送会被 onRoomBatch 拦截，切回时绕过 30s 节流立即补拉
-      if (activeChannel)
+      // 后台期间 QChat 推送会被 onRoomBatch 拦截，切回且窗口可见时绕过 30s 节流立即补拉
+      if (activeChannel && documentVisibility.value === 'visible')
         void pollRoomMessages(true)
-      resumeMessagePoll()
+      syncMessagePoll()
     })
     onDeactivated(() => {
       pageActive.value = false

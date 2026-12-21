@@ -23,8 +23,8 @@ pa   = Base64(raw)
 - `klbrsk` → `postKey`，**只**用于 `pa` 的 MD5
 - `klbrmk` → `imKey`，只用于聊天室消息的 `md5`（见 `nim-chatroom.ts`）
 
-两者不可混用。桌面端在每次响应后更新 `postKey`，写入
-`userData/pocket48-auth.json` 的 `postKey` / `postKeyVersion` 字段；启动时恢复。
+两者不可混用。桌面端在当前激活会话的响应带 `klbrsk` 时更新 `postKey`，写入
+`userData/pocket48-accounts.json` 中当前激活账号的 `postKey` / `postKeyVersion` 字段；启动或切号时恢复。
 
 尚未拿到动态值时回退 2021 年快照（`PA_SNAPSHOT_POST_KEY` / `PA_SNAPSHOT_VERSION`），
 与旧版静态 `pa` 行为一致。
