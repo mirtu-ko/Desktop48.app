@@ -117,6 +117,8 @@ export const TEAM_STAR_SERVER_MAP_URL = `${ORIGIN}/im/api/v1/team/star/server/ma
  */
 export const TEAM_TAB_LIST_URL = `${ORIGIN}/im/api/v1/im/team/tab/list`
 export const TEAM_SERVER_LIST_URL = `${ORIGIN}/im/api/v1/im/team/server/list`
+export const ROOM_VOICE_URL = `${ORIGIN}/im/api/v1/team/voice/operate`
+
 /**
  * 答案校验端点：小房间暗号唯一的真实校验入口，见 checkRoomAnswer 的实测记录。
  * 来源：塞纳河48 客户端 jadx 反编译——Retrofit 接口 `ApiIM#questionAnswer`

@@ -5,6 +5,7 @@ import {
   ROOM_INFO_URL,
   ROOM_LAST_MESSAGE_URL,
   ROOM_MESSAGE_URLS,
+  ROOM_VOICE_URL,
   SEINE_SERVER_DETAIL_URL,
   SERVER_JUMP_URL,
   TEAM_SERVER_LIST_URL,
@@ -24,6 +25,22 @@ import { isRecord } from '@common/type-guards'
 import { debug, log } from '../logger'
 import { seineClientHeaders } from './client-profile'
 import { getToken, onSessionReset, postPocket, throwAuthExpired, TOKEN_INVALID_STATUSES } from './pocket-auth-core'
+
+/** Android ChannelAudioViewModel 获取听众流。固定操作码，不开放上麦等操作。 */
+export async function getRoomVoiceUrl(channelId: string): Promise<string | null> {
+  const token = getToken()
+  if (!token)
+    throw new Error('请先登录口袋48')
+  if (typeof channelId !== 'string' || !/^\d+$/.test(channelId))
+    throw new Error('房间频道无效')
+  const result = await postPocket<{ streamUrl?: string }>(ROOM_VOICE_URL, { channelId, operateCode: 2 }, token)
+  if (result.status !== undefined && TOKEN_INVALID_STATUSES.has(result.status))
+    throwAuthExpired()
+  if (!result.success)
+    throw new Error(result.message || '获取房间语音失败')
+  const url = result.content?.streamUrl
+  return typeof url === 'string' && url.trim() ? url.trim() : null
+}
 
 /** 频道与 server 详情缓存：渲染层取频道名/图标/资料卡与主进程枚举小房间共用一次 server/detail；5 分钟减少重复请求，失效 / 新频道由 force 纠正 */
 const SERVER_CHANNEL_TTL = 5 * 60 * 1000

@@ -5,6 +5,7 @@ import type { PocketRoomReplyTarget } from '@preload/ipc-contract'
 import type { IpcMainInvokeEvent } from 'electron'
 import { BrowserWindow } from 'electron'
 import { pocketAccountKey } from '../../common/pocket-accounts'
+import { isAllowedStreamUrl } from '../net/allowed-hosts'
 import * as pocketAuth from '../pocket48/pocket-auth'
 import {
   handlePocketDanmakuSend,
@@ -19,6 +20,7 @@ import {
   sendRoomMessage,
 } from '../pocket48/pocket-room-qchat'
 import * as pocketUnread from '../pocket48/pocket-unread'
+import { handleCreateLiveStream } from '../stream'
 import { openSiguaLoginWindow } from '../window/sigua-login-window'
 import { broadcastIpc } from './send'
 import { handleTraced } from './trace'
@@ -201,6 +203,18 @@ export function registerPocketIPC(): void {
   })
   // 成员房间（口袋「房间」频道留言流，非直播间弹幕）：解析频道，并用实时结果校正未读缓存
   // （成员换房后旧频道的未读不会一直挂着）
+  handleTraced('pocketHasRoomVoice', async (_event, channelId) => {
+    const url = await pocketAuth.getRoomVoiceUrl(channelId)
+    return !!url && isAllowedStreamUrl(url)
+  })
+  handleTraced('pocketStartRoomVoice', async (_event, channelId) => {
+    const url = await pocketAuth.getRoomVoiceUrl(channelId)
+    if (!url)
+      throw new Error('当前房间没有可收听的语音')
+    if (!isAllowedStreamUrl(url))
+      throw new Error('暂不支持该房间的语音流地址')
+    return handleCreateLiveStream(url, `voice-${crypto.randomUUID()}`, 'voice')
+  })
   handleTraced('pocketGetRoomChannel', async (_event: IpcMainInvokeEvent, userId: number) => {
     const channel = await pocketAuth.getRoomChannel(userId)
     pocketUnread.reconcileRoomChannel(userId, channel)
