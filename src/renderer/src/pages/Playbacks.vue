@@ -17,6 +17,7 @@ import useFloatPlayersStore from '@renderer/stores/float-players'
 import { useMemberTreeStore } from '@renderer/stores/member-tree'
 import Constants from '@renderer/utils/constants'
 import { memberOptionMatches } from '@renderer/utils/member-list'
+import { isPlaybackDateDisabled, loadPlaybackPage } from '@renderer/utils/playback-date'
 import { ElMessage } from 'element-plus'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -73,6 +74,8 @@ const activeQuickUserId = computed(() => {
   return path.length === 3 ? String(path[2]) : null
 })
 
+const playbackDate = ref<Date | null>(null)
+
 const playbackScrollRef = ref<any>(null)
 
 // 分页状态与触底加载：见 composables/use-paged-live-list.ts（直播/回放共用）
@@ -80,6 +83,7 @@ const {
   list: playbackList,
   loading,
   noMore,
+  loadFailed,
   onInfiniteScroll,
   refresh,
   refreshFromTop,
@@ -87,30 +91,18 @@ const {
   scrollbarRef: playbackScrollRef,
   // 只发送被选中层级的对应参数，未选中层级保持 '0'
   loadPage: (next) => {
-    const params: {
-      userId: string
-      teamId: string
-      groupId: string
-      next: string
-    } = {
-      userId: '0',
-      teamId: '0',
-      groupId: '0',
-      next,
-    }
+    const params = { userId: '0', teamId: '0', groupId: '0' }
     // 快速筛选的旁路优先：它生效时级联一定已被清空（见 selectQuickMember）
-    if (quickMemberId.value) {
-      params.userId = quickMemberId.value
-      return Apis.playbackList(params)
-    }
     const [groupId, teamId, userId] = selectedFilter.value || []
-    if (userId != null)
-      params.userId = String(userId)
+    if (quickMemberId.value || userId != null)
+      params.userId = quickMemberId.value ?? String(userId)
     else if (teamId != null)
       params.teamId = String(teamId)
     else if (groupId != null)
       params.groupId = String(groupId)
-    return Apis.playbackList(params)
+
+    return loadPlaybackPage(playbackDate.value, next, cursor =>
+      Apis.playbackList({ ...params, next: cursor }))
   },
   // 封面/日期/成员信息补全：与直播页共用 enrichLiveItem；
   // 成员查询失败直接抛出，由 stopOnError 接管整批停止
@@ -121,8 +113,20 @@ const {
 // 首屏/筛选刷新后列表为空时显示骨架屏；已有列表时刷新只反馈到右上角 dock
 const showSkeleton = computed(() => loading.value && playbackList.value.length === 0)
 
-// 空态文案区分「真的没有回放」与「筛的这个人没有回放」
-const emptyText = computed(() => (activeQuickUserId.value ? '该成员暂无回放' : '暂无回放'))
+// 日期边界页过滤后可能不足一屏，主动触发一次触底检查，否则无法滚动到下一页。
+watch(loading, (pending) => {
+  const wrap = playbackScrollRef.value?.wrapRef
+  if (!pending && playbackDate.value && wrap?.clientHeight && wrap.scrollHeight <= wrap.clientHeight)
+    void onInfiniteScroll()
+}, { flush: 'post' })
+
+const emptyText = computed(() => {
+  if (loadFailed.value)
+    return '回放加载失败，请刷新重试'
+  if (playbackDate.value)
+    return '所选日期暂无回放'
+  return activeQuickUserId.value ? '该成员暂无回放' : '暂无回放'
+})
 
 /**
  * 成员级联的检索：命中判定抽到 utils/member-list.ts —— 与成员页同一套口径（先过勘误表，
@@ -283,7 +287,7 @@ onUnmounted(() => {
   EventBus.off('lives-refresh', onLivesRefresh)
 })
 
-watch(selectedFilter, () => {
+watch([selectedFilter, playbackDate], () => {
   refreshFromTop()
 })
 </script>
@@ -309,9 +313,19 @@ watch(selectedFilter, () => {
           :floating="false"
           :loading="loading" title="刷新" @refresh="refreshFromTop"
         >
+          <el-date-picker
+            v-model="playbackDate"
+            type="date"
+            placeholder="开播日期"
+            aria-label="按开播日期筛选回放"
+            style="width: 150px"
+            clearable
+            :editable="false"
+            :disabled-date="isPlaybackDateDisabled"
+          />
           <el-cascader
             v-model="selectedFilter"
-            style="width: 240px" transfer
+            style="width: clamp(130px, 24vw, 240px)" transfer
             clearable placeholder="请选择团体/队伍/成员"
             filterable :filter-method="filterMethod" :options="memberOption" :props="{
               label: 'label',
@@ -357,7 +371,7 @@ watch(selectedFilter, () => {
         </div>
       </div>
       <div v-if="noMore && playbackList.length > 0" class="list-end">
-        没有更多回放了
+        {{ loadFailed ? '回放加载失败，请刷新重试' : '没有更多回放了' }}
       </div>
     </el-scrollbar>
 
@@ -416,12 +430,13 @@ watch(selectedFilter, () => {
 
 /* 筛选器高度跟随同排浮层连续收（32 → 28）：它比 tab 栏矮，撑不动整行，
  * 但台阶化会让这一行的基线在断点处跳一格；--el-component-size 是 EP 输入框高度的上游变量 */
+.page-toolbar :deep(.el-date-editor),
 .page-toolbar :deep(.el-cascader) {
   --el-component-size: #{fluid(28px, 32px)};
 }
 
 /* 筛选控件：圆角化、弱化生硬边框，与胶囊标签呼应 */
-:deep(.el-select__wrapper),
+:deep(.el-date-editor .el-input__wrapper),
 :deep(.el-cascader .el-input__wrapper) {
   border-radius: var(--radius-lg);
   background-color: color-mix(in srgb, var(--el-bg-color) 72%, transparent);
