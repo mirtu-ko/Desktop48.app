@@ -114,6 +114,8 @@ interface StoredChannel {
   failCount?: number
   /** 空占位来源：star-map = 关注成员映射里没有（短 TTL 重试）；缺省 = jump 结果（按 EMPTY_CHANNEL_TTL 重试） */
   negativeSource?: 'star-map'
+  /** room/info 频道名（server/detail 未取到时的兜底） */
+  channelName?: string
   /** room/info 频道形态：0 主房间 / 1 小房间/额外频道 */
   channelPocketType?: number
   /** room/info 访问策略：0 默认开放 / 1 口令 / 2 最近赠送过礼物 */
@@ -124,6 +126,10 @@ interface StoredChannel {
   closed?: boolean
   /** room/info serverType：1 成员 server / 2 官方 server */
   serverType?: number
+  /** room/info 频道背景 / 当前用户聊天背景 / 气泡皮肤 */
+  bgImg?: string
+  userChatConfigBgImg?: string
+  bubbleId?: string
 }
 
 /** 单个频道的未读（channelId 为键）：由消息列表数出，markRead 时归零 */
@@ -165,11 +171,16 @@ interface StoredUnread {
     resolvedAt: number
     /** 负缓存到期时刻（明确的「频道不存在」/ 元数据非聊天频道用更长 TTL）；缺省按 EMPTY_CHANNEL_TTL */
     expiresAt?: number
+    channelName?: string
+    ownerName?: string
     functionType?: string
     channelPocketType?: number
     pocketAccessMode?: number
     hasMsgBoard?: boolean | null
     serverType?: number
+    bgImg?: string
+    userChatConfigBgImg?: string
+    bubbleId?: string
   }>
   /** 各 server 上次主动发现小房间的时刻（serverId 为键，持久化后重启不重复全量枚举） */
   smallDiscoverAt: Record<string, number>
@@ -718,11 +729,16 @@ async function healChannelOwners(
       data.roomOwners[channelId] = {
         ownerId: info.ownerId,
         resolvedAt: Date.now(),
+        ...(info.channelName ? { channelName: info.channelName } : {}),
+        ...(info.ownerName ? { ownerName: info.ownerName } : {}),
         ...(info.functionType ? { functionType: info.functionType } : {}),
         ...(info.channelPocketType !== undefined ? { channelPocketType: info.channelPocketType } : {}),
         ...(info.pocketAccessMode !== undefined ? { pocketAccessMode: info.pocketAccessMode } : {}),
         ...(info.hasMsgBoard !== undefined ? { hasMsgBoard: info.hasMsgBoard } : {}),
         ...(info.serverType !== undefined ? { serverType: info.serverType } : {}),
+        ...(info.bgImg ? { bgImg: info.bgImg } : {}),
+        ...(info.userChatConfigBgImg ? { userChatConfigBgImg: info.userChatConfigBgImg } : {}),
+        ...(info.bubbleId ? { bubbleId: info.bubbleId } : {}),
       }
       dirty = true
       const ownerKey = String(info.ownerId)
@@ -730,10 +746,32 @@ async function healChannelOwners(
         // 这里必须也允许补空占位：owner 解析失败时 channels 里已存在 channelId=''，
         // 若只补「不存在」的 key，自愈会被旧占位永久挡住
         if (!data.channels[ownerKey] || !data.channels[ownerKey].channelId) {
-          // serverId 优先用 room/info 的，缺了从回包条目里拿（两者都有就无需再跳转解析）
-          const fromResponse = lastMessages.find(item => item.channelId === channelId)?.serverId || ''
-          debug('[pocket-unread] 频道归属补全', ownerKey, '->', info.serverId || fromResponse, channelId)
-          data.channels[ownerKey] = { serverId: info.serverId || fromResponse, channelId, resolvedAt: Date.now() }
+          // room/info 的频道元数据也要约束大房间归属：小房间 / 非聊天频道 / 官方副频道不能顶替大房间
+          if (!isLikelyBigRoomChannel(info)) {
+            debug(
+              '[pocket-unread] 频道不是主房间，跳过归属补全',
+              ownerKey,
+              channelId,
+              `pocketType=${info.channelPocketType ?? '-'}`,
+              `functionType=${info.functionType ?? '-'}`,
+              `serverType=${info.serverType ?? '-'}`,
+            )
+          }
+          else {
+            // serverId 优先用 room/info 的，缺了从回包条目里拿（两者都有就无需再跳转解析）
+            const fromResponse = lastMessages.find(item => item.channelId === channelId)?.serverId || ''
+            debug('[pocket-unread] 频道归属补全', ownerKey, '->', info.serverId || fromResponse, channelId)
+            data.channels[ownerKey] = {
+              serverId: info.serverId || fromResponse,
+              channelId,
+              resolvedAt: Date.now(),
+              ...(info.channelName ? { channelName: info.channelName } : {}),
+              ...(info.channelPocketType !== undefined ? { channelPocketType: info.channelPocketType } : {}),
+              ...(info.pocketAccessMode !== undefined ? { pocketAccessMode: info.pocketAccessMode } : {}),
+              ...(info.hasMsgBoard !== undefined ? { hasMsgBoard: info.hasMsgBoard } : {}),
+              ...(info.serverType !== undefined ? { serverType: info.serverType } : {}),
+            }
+          }
         }
         else {
           debug('[pocket-unread] 归属反查命中已登记成员，忽略', channelId, '->', ownerKey)
@@ -955,12 +993,16 @@ async function discoverSmallChannels(
       }
       interface AccessibleSmallRoom {
         channelId: string
+        channelName?: string
         gate?: ChannelAccessGateKind
         channelPocketType?: number
         pocketAccessMode?: number
         hasMsgBoard?: boolean | null
         closed?: boolean
         serverType?: number
+        bgImg?: string
+        userChatConfigBgImg?: string
+        bubbleId?: string
       }
       const found = new Map<string, AccessibleSmallRoom>()
       const normalCandidates = new Set<string>()
@@ -972,7 +1014,20 @@ async function discoverSmallChannels(
       const markAccessible = (
         ownerKey: string,
         candidate: PocketServerChannel,
-        info: { channelId: string, serverId?: string, ownerId: number, functionType?: string, channelPocketType?: number, pocketAccessMode?: number, hasMsgBoard?: boolean | null, serverType?: number },
+        info: {
+          channelId: string
+          serverId?: string
+          ownerId: number
+          channelName?: string
+          functionType?: string
+          channelPocketType?: number
+          pocketAccessMode?: number
+          hasMsgBoard?: boolean | null
+          serverType?: number
+          bgImg?: string
+          userChatConfigBgImg?: string
+          bubbleId?: string
+        },
       ) => {
         const functionType = info.functionType ?? candidate.channelCustom?.channelFunctionType
         const channelPocketType = info.channelPocketType ?? readChannelNumber(candidate.channelCustom?.channelPocketType)
@@ -990,12 +1045,17 @@ async function discoverSmallChannels(
         if (channelPocketType !== undefined && channelPocketType !== 1)
           return
         accessibleCandidates.add(candidate.channelId)
+        const channelName = info.channelName || candidate.channelName || undefined
         const entry: AccessibleSmallRoom = {
           channelId: candidate.channelId,
+          ...(channelName ? { channelName } : {}),
           channelPocketType,
           pocketAccessMode: info.pocketAccessMode,
           hasMsgBoard: info.hasMsgBoard,
           serverType: info.serverType,
+          bgImg: info.bgImg,
+          userChatConfigBgImg: info.userChatConfigBgImg,
+          bubbleId: info.bubbleId,
           // 官方频道的 hasMsgBoard=0 是「禁言/只读公告」，不能按成员小房间判成已关闭
           closed: officialOwner
             ? false
@@ -1054,11 +1114,15 @@ async function discoverSmallChannels(
             channelId: candidate.channelId,
             serverId,
             ownerId: cachedOwner.ownerId,
+            channelName: cachedOwner.channelName,
             functionType: cachedOwner.functionType,
             channelPocketType: cachedOwner.channelPocketType,
             pocketAccessMode: cachedOwner.pocketAccessMode,
             hasMsgBoard: cachedOwner.hasMsgBoard,
             serverType: cachedOwner.serverType,
+            bgImg: cachedOwner.bgImg,
+            userChatConfigBgImg: cachedOwner.userChatConfigBgImg,
+            bubbleId: cachedOwner.bubbleId,
           })
           continue
         }
@@ -1076,7 +1140,11 @@ async function discoverSmallChannels(
           const message = error instanceof Error ? error.message : String(error)
           const gate = readRoomGate(error)
           if (gate && isSmallRoomGate(gate)) {
-            found.set(ownerKey, { channelId: candidate.channelId, gate: gate.kind })
+            found.set(ownerKey, {
+              channelId: candidate.channelId,
+              ...(candidate.channelName ? { channelName: candidate.channelName } : {}),
+              gate: gate.kind,
+            })
             debug('[pocket-unread] 候选命中小房间：room/info 要求门禁', candidate.channelId, candidate.channelName || '无名字', gate.kind, gate.status)
             if (found.size >= targetSet.size)
               break
@@ -1105,6 +1173,8 @@ async function discoverSmallChannels(
       for (const [ownerKey, item] of found) {
         const existing = data.smallChannels[ownerKey]
         const meta: Partial<StoredChannel> = {}
+        if (item.channelName)
+          meta.channelName = item.channelName
         if (item.channelPocketType !== undefined)
           meta.channelPocketType = item.channelPocketType
         if (item.pocketAccessMode !== undefined)
@@ -1115,6 +1185,12 @@ async function discoverSmallChannels(
           meta.serverType = item.serverType
         if (item.closed !== undefined)
           meta.closed = item.closed
+        if (item.bgImg)
+          meta.bgImg = item.bgImg
+        if (item.userChatConfigBgImg)
+          meta.userChatConfigBgImg = item.userChatConfigBgImg
+        if (item.bubbleId)
+          meta.bubbleId = item.bubbleId
         if (existing?.channelId === item.channelId) {
           let changed = false
           // 门禁种类可能变（成员在「暗号 / 赠送鸡腿」之间改了权限，或变为已解锁/已关闭）
@@ -1269,6 +1345,19 @@ function isSmallRoomGate(gate: ChannelAccessGate): boolean {
   return gate.kind === 'question' || gate.kind === 'chicken-leg'
 }
 
+/**
+ * room/info 元数据是否像「大房间主频道」：小房间（pocketType=1）、明确非聊天频道、
+ * 以及官方 server 的非主频道都不能顶替大房间归属；字段缺失时保持兼容、按可归属处理。
+ */
+function isLikelyBigRoomChannel(info: { functionType?: string, channelPocketType?: number, serverType?: number }): boolean {
+  if (info.functionType !== undefined && info.functionType !== 'CHAT_CHANNEL')
+    return false
+  if (info.channelPocketType === 1)
+    return false
+  if (info.serverType === 2 && info.channelPocketType !== 0)
+    return false
+  return true
+}
 
 /**
  * 已确认的非聊天频道功能类型（口袋48 7.1.44 GroupChannel 常量：
@@ -2086,9 +2175,13 @@ export function getSmallChannel(userId: number): PocketRoomChannel | null {
   return {
     serverId: channel.serverId,
     channelId: channel.channelId,
+    ...(channel.channelName ? { channelName: channel.channelName } : {}),
     ...(channel.channelPocketType !== undefined ? { channelPocketType: channel.channelPocketType } : {}),
     ...(channel.pocketAccessMode !== undefined ? { pocketAccessMode: channel.pocketAccessMode } : {}),
     ...(channel.closed !== undefined ? { closed: channel.closed } : {}),
+    ...(channel.bgImg ? { bgImg: channel.bgImg } : {}),
+    ...(channel.userChatConfigBgImg ? { userChatConfigBgImg: channel.userChatConfigBgImg } : {}),
+    ...(channel.bubbleId ? { bubbleId: channel.bubbleId } : {}),
   }
 }
 

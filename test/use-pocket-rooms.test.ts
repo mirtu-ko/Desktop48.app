@@ -2064,6 +2064,32 @@ describe('use-pocket-rooms / 选中连房与消息流', () => {
     expect(api.canSpeak.value).toBe(false)
   })
 
+  it('频道名回退：server/detail 未取到时用 room/info channelName（大小房间通用）', async () => {
+    const { api } = await setup({
+      pocketIds: [10001],
+      smallChannels: {
+        10001: { serverId: 'srv-10001', channelId: 'ch-10001-small', channelName: '小房间缓存名' },
+      },
+      roomPermissions: {
+        'ch-10001': {
+          sendText: true,
+          cdTime: 10,
+          roomRole: '0',
+          followFlag: false,
+          hasMsgBoard: true,
+          channelId: 'ch-10001',
+          channelName: '大房间 room/info 名',
+        },
+      },
+    })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(50)
+
+    expect(api.roomChannelName.value).toBe('大房间 room/info 名')
+    expect(api.smallChannelName.value).toBe('小房间缓存名')
+  })
+
   it('小房间未解锁时展示最新消息预览（来自未读镜像）', async () => {
     const { api, setPreviews } = await setup({
       pocketIds: [10001],

@@ -620,7 +620,7 @@ describe('pocket-unread（房间未读检测）', () => {
     expect(auth.getServerChannels).toHaveBeenCalledTimes(1)
 
     // 不等到 5 分钟缩短间隔：用户选中成员触发的刷新立即重试并拿到小房间
-    await expect(mod.refreshSmallChannel(1, false)).resolves.toEqual({ serverId: 's1', channelId: 'cX' })
+    await expect(mod.refreshSmallChannel(1, false)).resolves.toEqual({ serverId: 's1', channelId: 'cX', channelName: '小房间' })
     expect(auth.getServerChannels).toHaveBeenCalledTimes(2)
   })
 
@@ -722,7 +722,7 @@ describe('pocket-unread（房间未读检测）', () => {
       functionType: 'CHAT_CHANNEL',
     })
     await runTick(auth, mod)
-    expect(mod.getSmallChannel(1)).toEqual({ channelId: 'c2', serverId: 's1' })
+    expect(mod.getSmallChannel(1)).toEqual({ channelId: 'c2', serverId: 's1', channelName: '已解锁' })
   })
 
   it('已解锁的小房间正常回包：只认同房主的额外聊天频道，多个候选时优先门禁', async () => {
@@ -740,7 +740,7 @@ describe('pocket-unread（房间未读检测）', () => {
       ownerId: channelId === 'c3' ? 2 : 1,
     }))
     await runTick(auth, mod)
-    expect(mod.getSmallChannel(1)).toEqual({ channelId: 'c2', serverId: 's1' })
+    expect(mod.getSmallChannel(1)).toEqual({ channelId: 'c2', serverId: 's1', channelName: '已解锁' })
 
     auth.getRoomChannelOwner.mockImplementation(async (channelId: string) => {
       if (channelId === 'c3')
@@ -768,7 +768,7 @@ describe('pocket-unread（房间未读检测）', () => {
       functionType: 'CHAT_CHANNEL',
     })
 
-    await expect(mod.refreshSmallChannel(1, true)).resolves.toEqual({ serverId: 's1', channelId: 'cX' })
+    await expect(mod.refreshSmallChannel(1, true)).resolves.toEqual({ serverId: 's1', channelId: 'cX', channelName: '已解锁小房间' })
     const persisted = JSON.parse(fs.readFileSync(unreadFile(), 'utf8')) as {
       smallChannels: Record<string, { channelId: string, gate?: string }>
     }
@@ -845,6 +845,7 @@ describe('pocket-unread（房间未读检测）', () => {
     await expect(mod.refreshSmallChannel(63, false)).resolves.toEqual({
       serverId: 's1213763',
       channelId: 'c1590786',
+      channelName: '都进来看公告🔥',
       channelPocketType: 1,
       pocketAccessMode: 0,
       closed: false,
@@ -876,6 +877,7 @@ describe('pocket-unread（房间未读检测）', () => {
     await expect(mod.refreshSmallChannel(1, true)).resolves.toEqual({
       serverId: 's1',
       channelId: 'cX',
+      channelName: '已关闭小房间',
       channelPocketType: 1,
       pocketAccessMode: 2,
       closed: true,
@@ -929,7 +931,7 @@ describe('pocket-unread（房间未读检测）', () => {
     ])
     auth.getRoomChannelOwner.mockRejectedValue(gateError('{"questionId":"9","question":"暗号"}'))
 
-    await expect(mod.refreshSmallChannel(99, true)).resolves.toEqual({ serverId: 's9', channelId: 'cX' })
+    await expect(mod.refreshSmallChannel(99, true)).resolves.toEqual({ serverId: 's9', channelId: 'cX', channelName: '小房间' })
     expect(auth.getRoomChannel).toHaveBeenCalledWith(99)
     const persisted = JSON.parse(fs.readFileSync(unreadFile(), 'utf8')) as {
       channels: Record<string, unknown>
@@ -1577,6 +1579,39 @@ describe('pocket-unread（房间未读检测）', () => {
     mod.stopPocketUnread()
     expect(mod.getState().rooms['2']).toMatchObject({ count: 2 })
   })
+
+  it('heal 不会把小房间/非聊天频道补成大房间归属', async () => {
+    const { mod, auth } = await freshModule()
+    auth.getToken.mockReturnValue('tok')
+    auth.getFollowedIds.mockResolvedValue([1, 2])
+    auth.getRoomChannel.mockImplementation(async (userId: number) =>
+      userId === 1 ? { serverId: 's1', channelId: 'c1' } : { serverId: 's1', channelId: '' })
+    auth.getRoomLastMessages.mockResolvedValue(lastOf('k1', 'c2'))
+    auth.getRoomChannelOwner.mockResolvedValue({
+      channelId: 'c2',
+      serverId: 's1',
+      ownerId: 2,
+      channelName: '小房间',
+      functionType: 'CHAT_CHANNEL',
+      channelPocketType: 1,
+      serverType: 1,
+    })
+
+    await runTick(auth, mod)
+    await settle()
+    mod.stopPocketUnread()
+
+    const persisted = JSON.parse(fs.readFileSync(unreadFile(), 'utf8')) as {
+      channels: Record<string, { channelId: string }>
+      roomOwners: Record<string, { ownerId: number, channelPocketType?: number, channelName?: string }>
+    }
+    expect(persisted.channels['2']?.channelId).toBe('')
+    expect(persisted.roomOwners.c2).toMatchObject({
+      ownerId: 2,
+      channelPocketType: 1,
+      channelName: '小房间',
+    })
+  })
 })
 
 /** 预览回包：当前频道 + 一个未归属的旧频道（关房前的留言频道） */
@@ -1971,7 +2006,7 @@ describe('pocket-unread / 小房间候选过滤', () => {
     ])
     auth.getRoomChannelOwner.mockRejectedValue(gateError('{"questionId":"596","question":"暗号"}'))
 
-    await expect(mod.refreshSmallChannel(1, true)).resolves.toEqual({ serverId: 's1', channelId: 'cX' })
+    await expect(mod.refreshSmallChannel(1, true)).resolves.toEqual({ serverId: 's1', channelId: 'cX', channelName: '小房间' })
     expect(auth.getRoomChannelOwner).toHaveBeenCalledTimes(1)
     expect(auth.getRoomChannelOwner).toHaveBeenCalledWith('cX')
   })
@@ -1988,7 +2023,7 @@ describe('pocket-unread / 小房间候选过滤', () => {
     ])
     auth.getRoomChannelOwner.mockRejectedValue(gateError('{"questionId":"596","question":"暗号"}'))
 
-    await expect(mod.refreshSmallChannel(1, true)).resolves.toEqual({ serverId: 's1', channelId: 'cX' })
+    await expect(mod.refreshSmallChannel(1, true)).resolves.toEqual({ serverId: 's1', channelId: 'cX', channelName: '小房间' })
     expect(auth.getRoomChannelOwner).toHaveBeenCalledWith('cX')
   })
 
@@ -2004,7 +2039,7 @@ describe('pocket-unread / 小房间候选过滤', () => {
     ])
     auth.getRoomChannelOwner.mockRejectedValue(gateError('{"questionId":"596","question":"暗号"}'))
 
-    await expect(mod.refreshSmallChannel(1, true)).resolves.toEqual({ serverId: 's1', channelId: 'cUnknown' })
+    await expect(mod.refreshSmallChannel(1, true)).resolves.toEqual({ serverId: 's1', channelId: 'cUnknown', channelName: '新类型频道' })
     expect(auth.getRoomChannelOwner).toHaveBeenCalledWith('cUnknown')
   })
 
@@ -2030,11 +2065,11 @@ describe('pocket-unread / 小房间候选过滤', () => {
       return { channelId, serverId: 's1', ownerId: 3 }
     })
 
-    await expect(mod.refreshSmallChannel(1, true)).resolves.toEqual({ serverId: 's1', channelId: 'cX' })
+    await expect(mod.refreshSmallChannel(1, true)).resolves.toEqual({ serverId: 's1', channelId: 'cX', channelName: '小房间1' })
     expect(auth.getRoomChannelOwner).toHaveBeenCalledTimes(1)
     expect(auth.getRoomChannelOwner).toHaveBeenCalledWith('cX')
 
-    await expect(mod.refreshSmallChannel(2, true)).resolves.toEqual({ serverId: 's1', channelId: 'cY' })
+    await expect(mod.refreshSmallChannel(2, true)).resolves.toEqual({ serverId: 's1', channelId: 'cY', channelName: '小房间2' })
     expect(auth.getRoomChannelOwner).toHaveBeenCalledTimes(2)
     expect(auth.getRoomChannelOwner).toHaveBeenLastCalledWith('cY')
   })
