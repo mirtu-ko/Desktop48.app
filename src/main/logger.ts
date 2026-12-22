@@ -15,4 +15,4 @@ process.on('unhandledRejection', (reason) => {
   error('[logger] unhandledRejection:', reason)
 })
 
-export { debug, error, isVerboseEnabled, log, warn } from '@common/log'
+export { debug, error, isVerboseEnabled, log, perfLog, warn } from '@common/log'

@@ -4,6 +4,7 @@
  */
 export function debug(..._args: unknown[]): void {}
 export function log(..._args: unknown[]): void {}
+export function perfLog(..._args: unknown[]): void {}
 export function error(..._args: unknown[]): void {}
 export function warn(..._args: unknown[]): void {}
 export function isVerboseEnabled(): boolean {

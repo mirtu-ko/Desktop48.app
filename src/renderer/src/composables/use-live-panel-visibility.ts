@@ -1,7 +1,8 @@
 import { readStoredRaw, writeStoredRaw } from '@renderer/utils/storage'
 import { nextTick, ref, watch } from 'vue'
 
-type LivePanel = 'announcement' | 'rank'
+/** 互动榜面板的显隐 / 展开偏好。公告入口已迁到浮窗标题栏，不再走这里。 */
+const RANK_PANEL_KEY = 'desktop48:live:rank'
 
 function usePanelPreference(key: string, fallback: boolean) {
   const saved = readStoredRaw(key)
@@ -11,12 +12,12 @@ function usePanelPreference(key: string, fallback: boolean) {
 }
 
 /** 工具栏只控制显隐，重新显示时沿用上次的展开状态。 */
-export function useLivePanelVisibility(panel: LivePanel, compact: boolean) {
-  return usePanelPreference(`desktop48:live:${panel}-visible`, !compact)
+export function useLivePanelVisibility(compact: boolean) {
+  return usePanelPreference(`${RANK_PANEL_KEY}-visible`, !compact)
 }
 
-export function useLivePanelExpansion(panel: LivePanel) {
-  const expanded = usePanelPreference(`desktop48:live:${panel}-expanded`, false)
+export function useLivePanelExpansion() {
+  const expanded = usePanelPreference(`${RANK_PANEL_KEY}-expanded`, false)
   const toggleEl = ref<HTMLButtonElement | null>(null)
 
   async function toggle() {

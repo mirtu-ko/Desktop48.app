@@ -9,7 +9,7 @@ import { pocketAuthState, refreshPocketAuthState } from '../src/renderer/src/sto
 // Node 环境没有可挂载 DOM，mock 只为断言有没有提示
 const { warningMock } = vi.hoisted(() => ({ warningMock: vi.fn() }))
 vi.mock('element-plus', () => ({ ElMessage: { warning: warningMock } }))
-vi.mock('@renderer/utils/debug', () => ({ debugLog: vi.fn() }))
+vi.mock('@renderer/utils/debug', () => ({ debugLog: vi.fn(), perfLog: vi.fn() }))
 
 /**
  * 口袋聊天室 service 打桩：真实实现要经 IPC 建 TCP 会话，用例只关心

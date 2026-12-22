@@ -15,7 +15,7 @@
 | 主进程窗口 | `main/window/float-window.ts` / `common/float-window.ts`             | 独立播放窗去重、载荷回取、自适应尺寸定形与生命周期         |
 | 主进程弹幕 | `main/bilibili/danmaku-session.ts` / `main/pocket48/pocket-danmaku`  | 双源长连接会话管理、订阅者生命周期与批量下发               |
 
-主进程边界：`main/stream.ts` 只导出纯业务函数，由 `main/ipc/register-stream-ipc.ts` 经 `handleTraced` 统一接线；任何交给 FFmpeg 的地址都必须先过 `main/net/allowed-hosts.ts` 的 `isAllowedStreamUrl` 白名单。
+主进程边界：`main/stream.ts` 只导出纯业务函数，由 `main/ipc/register-stream-ipc.ts` 经 `handleTraced` 统一接线；任何交给 FFmpeg 的地址都必须先过 `main/net/allowed-hosts.ts` 白名单（48 源走 `isAllowedStreamUrl`，B 站源走 `isAllowedBilibiliMediaUrl`）。
 
 ## 2. 直播播放主链路与转流保障
 
@@ -36,6 +36,7 @@ mpegts 解析 FLV → MSE → <video> oncanplay → 解除 loading
 ```
 
 - **48 源音频必须重编码**：48 官方 RTMP（Zego 推流）的 AAC 音轨缺少 AudioSpecificConfig，`-c:a copy` 会让 FFmpeg 写出只有 `af 00` 的空 AAC 序列头，mpegts.js 报 `Flv: Invalid AAC packet, missing AACPacketType or/and Data!` 且不派发音轨元数据（无声）。故 48 源转流用 `-c:v copy -c:a aac -b:a 64k` 由编码器补齐合法 ASC；B 站 HTTP-FLV 的 ASC 完整，保持 `-c:a copy` 不浪费转码开销。录制任务（仅 48 源）同理在通用 `-c copy` 后覆盖 `-c:a aac -b:a 64k`，否则录出的 FLV 同样没有音轨配置。
+- **B 站源分支**：公演可配置 B 站优先，关注直播直接以 `source='bilibili'` 建流；主进程 `handleCreateBilibiliLiveStream` 解析 B 站 playurl 并登记 HTTP-FLV 会话（`kind: 'bilibili'`），FFmpeg 加 UA/Referer 拉流，失败按候选 CDN 轮换。
 - **延迟启动与首帧发头**：`handleCreateLiveStream` 不启动 FFmpeg，播放器真正发起 HTTP GET 时才 spawn（避免建窗即关留孤儿进程；同地址复用会话）。`http-server.ts` 延迟到收到 `ffmpeg.stdout` 首块流数据时再发 `200 video/x-flv` 头：未出首帧即退出/超时返回 `502`/`504`（读错误返回 `500`），已发 200 后异常退出一律空 `res.end('')`，不向二进制流追加纯文本污染 FLV。
 - **Linux FFmpeg 回落**：`resolveFfmpegEnvironment` 按「显式目录 → 系统 `ffmpeg`（`findSystemFfmpeg`）」优先级查找。`ffmpeg-static` 的 Linux 静态链接产物无动态加载器，解析域名会 `EAI_SYSTEM`/SIGSEGV（`-version` 冒烟测不出来），故 deb 包声明 `depends: ffmpeg` 兜底。
 - **本地服务端口与绑定策略**：只绑 `127.0.0.1`（不触发 macOS 应用防火墙/本地网络授权弹窗）。候选端口 `39300-39303`（IANA 未分配段，避开 8080 这类被容器/内网穿透占坑的注册端口与 macOS AirPlay 的 5000/7000）→ 最后退 `0`（系统分配临时端口）。`EADDRINUSE`/`EACCES`/`EADDRNOTAVAIL` 换下一个候选；`EPERM`（macOS 沙盒缺 `network.server`）/`EMFILE`/`ENFILE`/`EINVAL` 立即终止，换端口无用。端口对渲染层透明：`handleCreateLiveStream` 开头 `await getLocalStreamReady()` 拿到实际端口再拼 URL，绑定失败时错误原文直达渲染层（并附 win32 保留端口段的排查提示）；首轮失败不判死，下次开播惰性重试，无需冷却与定时器。
@@ -47,13 +48,13 @@ mpegts 解析 FLV → MSE → <video> oncanplay → 解除 loading
 | 关注点   | 关键实现与约束                                                                                                                 |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | 窗口与载荷 | `frame:false` + `alwaysOnTop` + `backgroundThrottling:false`（防失焦节流弹幕/轮询）；hash 只带 `kind`+`liveId`，全量载荷由主进程持有以支持 reload 自愈 |
-| 尺寸定形 | `computeInitialWindowSize` 按所在显示器 `workArea` 连续插值计算初始尺寸；公演（`source === 'open'`）建窗即按 16:9 横屏初始化，个人直播/回放与电台（`liveType === 2`，永不上报 aspect）默认 9:16 兜底；首次 `@aspect` 无条件定形，落定后才尊重用户缩放（`decideAutoFit`） |
+| 尺寸定形 | `computeInitialWindowSize` 按所在显示器 `workArea` 连续插值计算初始尺寸；公演（`source === 'open'`）与 B 站直播（`source === 'bilibili'`）建窗即按 16:9 横屏初始化，个人直播/回放默认 9:16 兜底，电台（`liveType === 2`，无视频轨、永不上报 aspect）按 7:10 并缩放到 80%；首次 `@aspect` 无条件定形，落定后才尊重用户缩放（`decideAutoFit`） |
 | 平台与控制 | 窗口控制一律按 `BrowserWindow.fromWebContents(event.sender)` 定位；Linux 下 `closeAllFloatWindows()` 走 `destroy()` 不触发 `unload`，须在主窗口 `closed` 调 `cleanupStreamSessions()` |
-| 详情归一化 | `fetchLiveDetail` 将公演多档 `playStreams` 与个人单档归一为 `LiveDetail`；在线人数首帧来自详情，实时刷新走口袋云信 `LIVEUPDATE`（公演/未登录保持首帧） |
+| 详情归一化 | `fetchLiveDetail` 将公演多档 `playStreams` 与个人单档归一为 `LiveDetail`；在线人数首帧来自详情，个人直播登录用户走口袋云信 `LIVEUPDATE`，未登录游客每 90s 轮询详情补拉 |
 
 ## 4. 播放器编排、故障恢复与结束态
 
-`LivePlayer.vue` 组合 8 个核心 composable（`session` / `retry` / `player` 环状引用靠函数声明提升解耦）：
+`LivePlayer.vue` 组合多个核心 composable（下表列主要 8 项，`session` / `retry` / `player` 环状引用靠函数声明提升解耦）：
 
 | composable           | 负责                                                       | 不负责                             |
 | -------------------- | ---------------------------------------------------------- | ---------------------------------- |
@@ -62,7 +63,7 @@ mpegts 解析 FLV → MSE → <video> oncanplay → 解除 loading
 | `use-stream-retry`   | 重试节奏（默认 2s × 3，决策走纯函数 `nextRetryAttempt`）   | 具体恢复逻辑（由 `attempt` 注入）  |
 | `use-video-rotation` | 旋转 / 容器全屏 / 播放暂停 / 音量                          | 地址、重试                         |
 | `use-sleep-blocker`  | 播放期间阻止系统休眠                                       | 播放行为                           |
-| `use-media-download` | 录制发起（原始 RTMP 直存，不经本地转封装）                 | 页面播放链路                       |
+| `use-media-download` | 录制发起（仅 48 源原始 RTMP 直存，不经本地转封装；B 站源禁用） | 页面播放链路                       |
 | `use-live-danmaku`   | 双源弹幕订阅、投放节拍与自发回推认领                       | 播放行为、气泡层渲染               |
 | `use-danmaku-layer`  | 弹幕层锚定（画面内 / 左侧黑边）、字号与宽度上限计算        | 弹幕内容与生命周期                 |
 
@@ -75,7 +76,7 @@ mpegts 解析 FLV → MSE → <video> oncanplay → 解除 loading
   - **播放期冻结守卫**（`use-live-player.ts`）：`stream-idle-guard` 只认「零字节」，数据以低于码率的速率细水长流时画面冻在最后一帧且无人报错。渲染层 canplay 后每 1s 采样播放位置（`readPlaybackProgress`），从位置最后一次前进的那一拍起连续 6s 不推进（`isPlaybackStarving`，判据是 `currentTime` 而非 `readyState`/前向缓冲——追帧与 seek 会让缓冲假性见底但位置仍在动）即按网络错误上抛进 `retry.schedule()`；6s 在正常抖动区间之上、10s 零字节守卫之下，先接管「变慢」类故障。起播超时仍归 15s stall 看门狗（守卫只在 canplay 后武装，慢起播不抢重试预算）；上报后守卫即自停，重建/销毁随实例自动注销。
   - 所有失败出口收敛至 `loadFailureKind`（`stream | detail | offline`）与 `markLoadFailed()`，离线直接短路详情与列表请求，`online` 事件自动触发 `retryAfterStall()`；`request()` 对随机 `{status:1017}` 与网络异常默认重试 3 次，业务结论不重试。
 - **下播结束态 vs 下架删除**：
-  - `enterLiveEnded`（下播结束卡，不关窗）的入口：`CLOSELIVE` 推送、详情/换流（`handleLiveRestream`）判 `review=true` / VOD 地址 /「回放生成中」、重试耗尽后列表复核已无本场（仅 user 源）。进入后停流停计时停弹幕、广播 `live-unavailable` 刷新列表，并拉 `POST live/api/v1/live/result` 展示复盘（必须带登录 token，`liveTime`/`totalMoney`/`liveId` 按字符串宽松解析；拉不到降级简版卡）。
+  - `enterLiveEnded`（下播结束卡，不关窗）的入口：`CLOSELIVE` 推送、详情/换流（`handleLiveRestream`）判 `review=true` / VOD 地址 /「回放生成中」、重试耗尽后复核已无本场（user 源查进行中列表，open 源查公演列表）。进入后停流停计时停弹幕、广播 `live-unavailable` 刷新列表，并拉 `POST live/api/v1/live/result` 展示复盘（必须带登录 token，`liveTime`/`totalMoney`/`liveId` 按字符串宽松解析；拉不到降级简版卡）。
   - `closeUnavailableLive`（详情或换流明确报 `10049 已被删除`）为错误态，停流并立即关窗。
 - **交互与空态细节**：
   - 快捷键共用 `useMediaShortcuts`，直播不接 `←/→`，电台模式仅禁用旋转快捷键、保留 `↑/↓` 调音量。
@@ -90,9 +91,10 @@ mpegts 解析 FLV → MSE → <video> oncanplay → 解除 loading
 | --------------------------- | -------------- | ------------------------------------- | ---------------------------------- |
 | 公演（`source='open'`）     | B 站只读弹幕   | `bilibiliHint`（payload 携带线索，房间号在播放窗解析） | `main/bilibili/danmaku-session.ts` |
 | 个人直播（`source='user'`） | 口袋48互动消息 | `chatroomId`（`use-live-session` 补拉） | `main/pocket48/pocket-danmaku.ts`  |
+| B 站关注直播（`source='bilibili'`） | B 站只读弹幕 | `bilibiliRoomId`（payload 直接携带，跳过标题匹配） | `main/bilibili/danmaku-session.ts` |
 
 - **主进程会话治理**：两处会话表的 `subscribers` 均为 `Map<WebContents, () => void>`，显式退订或会话销毁时同步摘除 `destroyed` 监听防止累积；`handleDanmakuStart` 与 `handlePocketDanmakuStart` 在异步握手/取凭据后均复核并发入册的会话，防止重复建连与旧连接泄漏；登录态变更时 `resetPocketDanmakuSessions()` 断开全部口袋会话。
-- **公演 → B 站房间号**（`utils/bilibili-room.ts` + `composables/use-bilibili-room.ts`）：payload 只带线索（`bilibiliHint`：`teamList[0].groupId`、`teamName`、标题与副标题原文），房间号由播放窗裁决，原因是不下结论才能重试。
+- **公演 → B 站房间号**（`utils/bilibili-room.ts` + `composables/use-bilibili-room.ts`）：payload 只带线索（`bilibiliHint`：`teamList[0].groupId`、`teamNames`、标题与副标题原文），房间号由播放窗裁决，原因是不下结论才能重试。
   - **准入**：`pickBilibiliRoom` 用五间官方房间的**实时** `title` + `liveStatus` 佐证。只认开播中（1）与轮播（2）。先取公演名（书名号段、副标题首词 2 字起、其余 ≥4 字长词）命中房间标题的房间；都没有命中时退回线索点名的团体/队伍房间（`groupId` 或文本里的团体名/队伍名，各团官方直播间绝大多数时候就在播本团），但该房间标题若在播另一场有名字的公演（带书名号）仍判无。房间没开播也判无，宁可不接弹幕，也不给一层空弹幕层。
   - **归一与同分**：比对前两边都做大写化 + 去空白标点（全角转半角）；同分按 `GROUP_ROOMS` 顺序取靠前，能走到同分的只有「联合公演点名两个团体」与「无团体名但两间房都被同一公演名佐证」，都是同一场，取哪间都不算接错场。
   - **重试**：`BILIBILI_ROOM_RETRY_DELAYS_MS = [0, 8s, 16s, 32s, 48s]`，覆盖「开播瞬间官方标题还没改」，命中即停；首轮读主进程缓存，重试带 `force` 绕过缓存。5 次用尽置 `exhausted`，胶囊状态栏给「暂无弹幕」空态（`live-danmaku-hint`），不弹窗。
@@ -102,4 +104,4 @@ mpegts 解析 FLV → MSE → <video> oncanplay → 解除 loading
 ## 6. 录播（回放）链路与调试
 
 - **回放链路**：`openPlayback(payload)` → `PlaybackPlayer.vue`，直连 VOD 地址不经 FFmpeg。`usePlaybackEngine` 通过 `isHlsSourceUrl`（按 `URL.pathname` 识别，兼容带防盗链 query/hash 的 `.m3u8`）选择 `hls.js` 或原生 `<video>`；`usePlaybackDanmaku` 维护递增请求序号 `loadSeq`，在 `loadBarrages` 与 `resetBarrageSource` 拦截切源/重置后的过期回包。
-- **调试日志**：scope 定义见 `utils/debug.ts`（播放相关：`live` / `show` / `playback` / `net` / `list`）。渲染层由 `import.meta.env.DEV` 门控，主进程由 `is.dev || DESKTOP48_VERBOSE=1` 门控，IPC 由 `handleTraced` 自动记录耗时与错误。
+- **调试日志**：scope 定义见 `utils/debug.ts`（播放相关：`live` / `show` / `playback` / `net` / `list`）。渲染层由 `import.meta.env.DEV` 门控，主进程仅由 `isDev` 门控，IPC 由 `handleTraced` 自动记录耗时与错误。

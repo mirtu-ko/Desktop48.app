@@ -1,4 +1,4 @@
-import type { FloatPlayerKind, FloatPlayerPayload, PocketRoomBatch, PocketRoomPermission, PocketRoomQChatMessage, PocketServerDetail } from '@preload/ipc-contract'
+import type { FloatPlayerKind, FloatPlayerPayload, PocketRoomBatch, PocketRoomChannel, PocketRoomGate, PocketRoomPermission, PocketRoomQChatMessage, PocketServerDetail } from '@preload/ipc-contract'
 import type { PocketRoomMessageView } from '../src/renderer/src/utils/pocket-room-message'
 import type { RoomSnapshotRow } from '../src/renderer/src/utils/room-list-snapshot'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -75,7 +75,16 @@ vi.mock('@renderer/stores/pocket-auth', async () => {
   }
 })
 
-vi.mock('@renderer/utils/debug', () => ({ debugLog: vi.fn() }))
+vi.mock('@renderer/utils/debug', () => ({ debugLog: vi.fn(), perfLog: vi.fn() }))
+
+const visibilityMock = vi.hoisted(() => ({ current: null as { value: 'visible' | 'hidden' } | null }))
+vi.mock('@vueuse/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@vueuse/core')>()
+  const { shallowRef } = await import('vue')
+  const visibility = shallowRef<'visible' | 'hidden'>('visible')
+  visibilityMock.current = visibility
+  return { ...actual, useDocumentVisibility: () => visibility }
+})
 
 interface LiveItem {
   liveId: string
@@ -201,11 +210,13 @@ interface SetupOptions {
   /** true = 拉取服务器图标失败 */
   serverIconsFail?: boolean
   /** userId → 已发现的小房间频道；未设置 = 未发现（页签只有大房间） */
-  smallChannels?: Record<number, { serverId: string, channelId: string }>
+  smallChannels?: Record<number, PocketRoomChannel>
   /** userId → 重新发现时返回的频道（房主换上新频道）；未设置 = 与 smallChannels 相同 */
-  refreshSmallChannels?: Record<number, { serverId: string, channelId: string } | null>
+  refreshSmallChannels?: Record<number, PocketRoomChannel | null>
   /** channelId → 暗号问题；未设置 = 无门禁，切进去直接拉消息 */
   roomQuestions?: Record<string, { questionId: string, question: string }>
+  /** channelId → 门禁定性；未设置时按 roomQuestions 推导（有题面 = question，否则无门禁） */
+  roomGates?: Record<string, PocketRoomGate | null>
   /** channelId → 正确暗号；不设置则该频道的提交一律判错 */
   roomAnswers?: Record<string, string>
   /** channelId → room/info 报错文案（关闭中的旧频道 / 已删除频道） */
@@ -235,6 +246,8 @@ async function setup(options: SetupOptions = {}) {
     smallChannelInvalidated: [] as number[],
     /** 小房间重新发现请求（force = 旧频道刚失效，绕过主进程的发现间隔） */
     smallChannelRefreshed: [] as Array<{ userId: number, force: boolean }>,
+    roomQuestionsFetched: [] as string[],
+    roomGatesFetched: [] as string[],
     openFloatWindow: [] as Array<[FloatPlayerKind, FloatPlayerPayload]>,
     /** QChat 进房订阅（切房先订新房再退旧房，顺序即断言） */
     qchatEntered: [] as Array<{ serverId: string, channelId: string }>,
@@ -351,7 +364,18 @@ async function setup(options: SetupOptions = {}) {
         return options.smallChannels?.[userId] ?? null
       }),
       // 默认无门禁（room/info 未被拦）；给了问题即视为被暗号拦下
-      pocketGetRoomQuestion: vi.fn(async (channelId: string) => options.roomQuestions?.[channelId] ?? null),
+      pocketGetRoomQuestion: vi.fn(async (channelId: string) => {
+        calls.roomQuestionsFetched.push(channelId)
+        return options.roomQuestions?.[channelId] ?? null
+      }),
+      pocketGetRoomGate: vi.fn(async (channelId: string) => {
+        calls.roomGatesFetched.push(channelId)
+        if (options.roomGates && channelId in options.roomGates)
+          return options.roomGates[channelId]
+        if (options.roomQuestions?.[channelId])
+          return { kind: 'question' as const, status: 2001, message: '' }
+        return null
+      }),
       pocketCheckRoomAnswer: vi.fn(async (channelId: string, _questionId: string, answer: string) => {
         calls.answerChecks.push({ channelId, answer })
         return options.roomAnswers?.[channelId] === answer
@@ -467,10 +491,10 @@ async function setup(options: SetupOptions = {}) {
       closedChannels.value = channels
     },
     /** 模拟主进程检测轮的预览广播（pocketUnreadBatch.previews 镜像） */
-    setPreviews: (items: Array<{ channelId: string, msgContent: string, msgTime?: number }>) => {
+    setPreviews: (items: Array<{ channelId: string, msgContent: string, msgTime?: number, starName?: string }>) => {
       roomPreviews.value = new Map(items.map(item => [item.channelId, {
         channelId: item.channelId,
-        starName: '',
+        starName: item.starName ?? '',
         msgContent: item.msgContent,
         msgTime: item.msgTime ?? 0,
         unreadCount: null,
@@ -525,6 +549,8 @@ beforeEach(() => {
   vi.useFakeTimers()
   storage.clear()
   vi.stubGlobal('localStorage', storageStub)
+  if (visibilityMock.current)
+    visibilityMock.current.value = 'visible'
 })
 
 afterEach(async () => {
@@ -1975,6 +2001,117 @@ describe('use-pocket-rooms / 选中连房与消息流', () => {
     } satisfies SetupOptions
   }
 
+  it('关闭小房间不污染大房间关闭态：按频道分别判定，切视图互不串台', async () => {
+    const { api, calls } = await setup({
+      pocketIds: [10001],
+      smallChannels: {
+        10001: { serverId: 'srv-10001', channelId: 'ch-10001-small', closed: true },
+      },
+      roomPermissions: {
+        'ch-10001': { sendText: true, cdTime: 10, roomRole: '0', followFlag: true, hasMsgBoard: true },
+        'ch-10001-small': { sendText: false, cdTime: 30, roomRole: '0', followFlag: true, hasMsgBoard: false },
+      },
+      roomPages: {
+        'ch-10001': { 0: { nextTime: 0, messages: [roomMsg('a', 100, '大房间留言')] } },
+      },
+    })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(50)
+    expect(api.smallRoomClosed.value).toBe(true)
+    expect(api.roomClosed.value).toBe(false)
+    expect(api.isRoomClosedOf(10001)).toBe(false)
+    expect(calls.roomGatesFetched).not.toContain('ch-10001-small')
+
+    await api.setViewMode('small')
+    await vi.advanceTimersByTimeAsync(50)
+    expect(api.roomClosed.value).toBe(true)
+    expect(api.isRoomClosedOf(10001)).toBe(false)
+
+    await api.setViewMode('room')
+    await vi.advanceTimersByTimeAsync(50)
+    expect(api.roomClosed.value).toBe(false)
+  })
+
+  it('官方账号副频道 hasMsgBoard=0 是禁言不是关闭：不标关闭、权限正常生效', async () => {
+    const { api } = await setup({
+      pocketIds: [63],
+      officials: { 63: { name: '袋王', avatar: '' } },
+      smallChannels: {
+        63: {
+          serverId: 'srv-63',
+          channelId: 'ch-63-announce',
+          channelPocketType: 1,
+          pocketAccessMode: 0,
+        },
+      },
+      roomPermissions: {
+        'ch-63': { sendText: false, cdTime: 10, roomRole: '0', followFlag: false, hasMsgBoard: false },
+        'ch-63-announce': { sendText: false, cdTime: 30, roomRole: '0', followFlag: false, hasMsgBoard: false },
+      },
+    })
+    await api.load()
+    await api.selectRoom(63)
+    await vi.advanceTimersByTimeAsync(50)
+    expect(api.isOfficialAccount(63)).toBe(true)
+    expect(api.roomClosed.value).toBe(false)
+    expect(api.smallRoomClosed.value).toBe(false)
+
+    await api.setViewMode('small')
+    await vi.advanceTimersByTimeAsync(50)
+    expect(api.roomClosed.value).toBe(false)
+    expect(api.smallRoomClosed.value).toBe(false)
+    expect(api.canSpeak.value).toBe(false)
+  })
+
+  it('小房间未解锁时展示最新消息预览（来自未读镜像）', async () => {
+    const { api, setPreviews } = await setup({
+      pocketIds: [10001],
+      smallChannels: { 10001: { serverId: 'srv-10001', channelId: 'ch-10001-small' } },
+      roomGates: {
+        'ch-10001-small': { kind: 'chicken-leg', status: 2002, message: '最近30天内赠送过鸡腿礼物可访问频道' },
+      },
+    })
+    setPreviews([{
+      channelId: 'ch-10001-small',
+      starName: '粉丝甲',
+      msgContent: JSON.stringify({ messageType: 'TEXT', text: '小房间最新一条' }),
+    }])
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(api.smallRoomPreview.value).toEqual({
+      text: '小房间最新一条',
+      starName: '粉丝甲',
+      msgTime: 0,
+    })
+  })
+
+  it('鸡腿门禁只取门禁定性，不拉暗号问题（省掉必失败的 room/info）', async () => {
+    const { api, calls } = await setup({
+      pocketIds: [10001],
+      smallChannels: { 10001: { serverId: 'srv-10001', channelId: 'ch-10001-small' } },
+      roomGates: {
+        'ch-10001-small': { kind: 'chicken-leg', status: 2002, message: '最近30天内赠送过鸡腿礼物可访问频道' },
+      },
+      roomPages: {
+        'ch-10001': { 0: { nextTime: 0, messages: [roomMsg('a', 100, '大房间留言')] } },
+      },
+    })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.smallGateNotice.value).toMatchObject({ kind: 'chicken-leg' })
+    expect(api.smallQuestion.value).toBeNull()
+    expect(calls.roomGatesFetched).toContain('ch-10001-small')
+    expect(calls.roomQuestionsFetched).not.toContain('ch-10001-small')
+
+    await api.setViewMode('small')
+    expect(api.smallLocked.value).toBe(true)
+    expect(calls.roomQuestionsFetched).not.toContain('ch-10001-small')
+  })
+
   it('解锁一次后同会话内免校验：判错不放行、切走成员再回来不重锁', async () => {
     const { api, calls, digest } = await setup(smallRoomAnswerFixture())
     await api.load()
@@ -3206,6 +3343,44 @@ describe('use-pocket-rooms / 关闭房间的判定与轮询', () => {
 
     emitRoomBatch({ kind: 'status', status: 'disconnected' })
     await vi.advanceTimersByTimeAsync(5_000)
+    expect(calls.messageFetched.length).toBe(before + 1)
+  })
+
+  it('qChat 重连恢复 connected：立即补拉一次，不等 30s', async () => {
+    const { api, calls, emitRoomBatch } = await setup({
+      pocketIds: [10001],
+      roomPermissions: { 'ch-10001': openPermission },
+    })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(50)
+    expect(api.qchatStatus.value).toBe('connected')
+    const before = calls.messageFetched.length
+
+    emitRoomBatch({ kind: 'status', status: 'disconnected' })
+    emitRoomBatch({ kind: 'status', status: 'connected' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.messageFetched.length).toBe(before + 1)
+  })
+
+  it('窗口隐藏暂停轮询，恢复可见立即补拉一次', async () => {
+    const { api, calls } = await setup({
+      pocketIds: [10001],
+      roomPermissions: { 'ch-10001': openPermission },
+    })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(50)
+    const before = calls.messageFetched.length
+
+    visibilityMock.current!.value = 'hidden'
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(calls.messageFetched.length).toBe(before)
+
+    visibilityMock.current!.value = 'visible'
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(0)
     expect(calls.messageFetched.length).toBe(before + 1)
   })
 

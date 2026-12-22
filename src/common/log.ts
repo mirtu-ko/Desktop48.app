@@ -47,3 +47,13 @@ export function debug(...args: unknown[]): void {
   if (verboseEnabled)
     console.log('[DBG]', ...args)
 }
+
+/**
+ * 性能采样：单行 JSON + 时间戳，与业务 [DBG] 分开，方便直接粘贴分析。
+ * 仅 verbose（开发模式）输出，生产构建为 no-op；调用方自行控制采样频率。
+ */
+export function perfLog(scope: string, data: Record<string, unknown>): void {
+  if (!verboseEnabled)
+    return
+  console.log(`[PERF][${scope}]`, JSON.stringify({ t: Date.now(), ...data }))
+}

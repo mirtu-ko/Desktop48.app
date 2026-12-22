@@ -23,7 +23,7 @@ import { mergeFollowedIds, OFFICIAL_POCKET_USER_ID, ROOM_MESSAGE_LIMIT } from '@
 import { app } from 'electron'
 import { Database } from '../database'
 import { broadcastIpc } from '../ipc/send'
-import { debug, log } from '../logger'
+import { debug, log, perfLog } from '../logger'
 import { SafeJSONFileSync } from '../safe-json-file-sync'
 import { setTrayUnread } from '../tray'
 import {
@@ -36,6 +36,7 @@ import {
   getServerChannels,
   getStarServerMap,
   getToken,
+  readChannelNumber,
 } from './pocket-auth'
 
 /** 轮询间隔：低频检测（每轮一次批量预览），又不至于让角标迟滞超过一分钟 */
@@ -44,6 +45,11 @@ const POLL_MS = 60_000
 const RESOLVE_CONCURRENCY = 4
 /** 无房间占位 / 归属反查失败的默认重试间隔：占位成员日后可能开通房间，过期后重试一次 */
 const EMPTY_CHANNEL_TTL = 30 * 60 * 1000
+/**
+ * 明确的负缓存 TTL（频道不存在 / 元数据已判定非聊天频道）：这类频道不会很快变回成员房间，
+ * 30 分钟重查一次纯属浪费；拉长到 6 小时，仍保留日后变更的纠正机会。
+ */
+const NEGATIVE_CHANNEL_TTL = 6 * 60 * 60 * 1000
 /**
  * 关注成员映射里没有该成员时写的空占位只按短 TTL 重试：
  * 映射本身缓存 5 分钟，映射可能漏掉刚关注 / 刚开房的成员，不能把占位锁 30 分钟。
@@ -66,6 +72,14 @@ const BOOT_PROBE_CONCURRENCY = 6
 const SMALL_PROBE_EVERY_ROUNDS = 5
 /** 每个 server 两次「拉频道列表 + 试门禁」的最小间隔；换房由 invalidateSmallChannel 立即纠正 */
 const SMALL_DISCOVER_TTL = 30 * 60 * 1000
+/** 小房间候选探测遇到瞬态错误（500 / 网络）时的缩短重试间隔，不占用整轮 30 分钟间隔 */
+const SMALL_DISCOVER_RETRY_MS = 5 * 60 * 1000
+/** 各 server 发现时间戳错开窗口：避免 30 分钟到期后所有 server 在同一轮集中重新枚举 */
+const SMALL_DISCOVER_JITTER_MS = 10 * 60 * 1000
+/** 每轮主动发现最多枚举的 server 数：启动/到期集中时平滑到后续轮次，避免单轮 30+ 请求 */
+const MAX_DISCOVER_SERVERS_PER_ROUND = 8
+/** 小房间消息探测遇到瞬态错误时的短冷却，避免每轮重打并刷堆栈 */
+const SMALL_CHANNEL_ERROR_COOLDOWN_MS = 2 * 60 * 1000
 /** 小房间主动发现的并发上限：按成员 server 分组，一次最多查 3 个 server */
 const SMALL_DISCOVER_CONCURRENCY = 3
 /** 频道连续探测失败达这个次数即作废重解析：成员换房 / 关房后旧频道会一直失败 */
@@ -100,6 +114,16 @@ interface StoredChannel {
   failCount?: number
   /** 空占位来源：star-map = 关注成员映射里没有（短 TTL 重试）；缺省 = jump 结果（按 EMPTY_CHANNEL_TTL 重试） */
   negativeSource?: 'star-map'
+  /** room/info 频道形态：0 主房间 / 1 小房间/额外频道 */
+  channelPocketType?: number
+  /** room/info 访问策略：0 默认开放 / 1 口令 / 2 最近赠送过礼物 */
+  pocketAccessMode?: number
+  /** room/info hasMsgBoard：false = 已关闭/无留言板 */
+  hasMsgBoard?: boolean | null
+  /** 小房间是否已关闭（hasMsgBoard=false） */
+  closed?: boolean
+  /** room/info serverType：1 成员 server / 2 官方 server */
+  serverType?: number
 }
 
 /** 单个频道的未读（channelId 为键）：由消息列表数出，markRead 时归零 */
@@ -136,7 +160,19 @@ interface StoredUnread {
    */
   smallChannels: Record<string, StoredChannel & { gate?: ChannelAccessGateKind }>
   /** 未归属频道的房主反查缓存（channelId 为键）：0 = 非成员房间（按 TTL 重试），> 0 终身复用 */
-  roomOwners: Record<string, { ownerId: number, resolvedAt: number }>
+  roomOwners: Record<string, {
+    ownerId: number
+    resolvedAt: number
+    /** 负缓存到期时刻（明确的「频道不存在」/ 元数据非聊天频道用更长 TTL）；缺省按 EMPTY_CHANNEL_TTL */
+    expiresAt?: number
+    functionType?: string
+    channelPocketType?: number
+    pocketAccessMode?: number
+    hasMsgBoard?: boolean | null
+    serverType?: number
+  }>
+  /** 各 server 上次主动发现小房间的时刻（serverId 为键，持久化后重启不重复全量枚举） */
+  smallDiscoverAt: Record<string, number>
   /** 未读快照（只有 count>0 的条目），重启不丢 */
   unread: Record<string, UnreadRoomState>
 }
@@ -160,8 +196,18 @@ const accessDeniedUntil = new Map<string, number>()
 const alignPending = new Set<string>()
 /** 频道 markRead 世代号：递增后使在途的 probeChannels 回包作废，防止已读角标复活 */
 const markEpoch = new Map<string, number>()
-/** 各 server 上次主动发现小房间的时刻（仅本进程内）：按 server 节流，渲染层与检测轮共用同一份 */
-const smallDiscoverAt = new Map<string, number>()
+/** 各 server 上次主动发现小房间的时刻（持久化于 StoredUnread.smallDiscoverAt） */
+function discoverJitterMs(serverId: string): number {
+  let hash = 0
+  for (let i = 0; i < serverId.length; i += 1)
+    hash = (hash * 31 + serverId.charCodeAt(i)) >>> 0
+  return (hash % 10) * (SMALL_DISCOVER_JITTER_MS / 10)
+}
+/**
+ * 本轮主动发现遇到过瞬态失败（500 / 网络）的 server（仅本进程内）：后台轮询仍等 5 分钟缩短间隔，
+ * 但用户点进该成员房间时允许 refreshSmallChannel 立即重试，避免小房间入口被失败结果挡在门外。
+ */
+const uncertainDiscoverServers = new Set<string>()
 /** 已判定「房间关闭中」的旧留言频道（→ serverId + 复核时刻）：只存内存，随快照广播 */
 const closedChannels = new Map<string, { serverId: string, rank: number, resolvedAt: number }>()
 
@@ -187,6 +233,7 @@ function emptyStored(): StoredUnread {
     channels: {},
     smallChannels: {},
     roomOwners: {},
+    smallDiscoverAt: {},
     unread: {},
   }
 }
@@ -227,7 +274,7 @@ function resetRuntimeState(accountId: string | null): void {
   lastProbeAt.clear()
   accessDeniedUntil.clear()
   markEpoch.clear()
-  smallDiscoverAt.clear()
+  uncertainDiscoverServers.clear()
   closedChannels.clear()
 }
 
@@ -277,6 +324,7 @@ function store(): StoredUnread {
       channels: loaded?.channels ?? {},
       smallChannels: loaded?.smallChannels ?? {},
       roomOwners: loaded?.roomOwners ?? {},
+      smallDiscoverAt: loaded?.smallDiscoverAt ?? {},
       unread: loaded?.unread ?? {},
     }
   }
@@ -316,6 +364,7 @@ export function setActiveAccount(accountId: string | null, force = false, clearU
           seenKeys: {},
           unreadChannels: {},
           readMarks: {},
+          smallDiscoverAt: {},
         })
       }
     }
@@ -456,10 +505,16 @@ async function resolveMissingChannels(missing: number[]): Promise<{ attempted: n
           continue
         }
         const key = String(userId)
-        if (!data.channels[key]?.channelId) {
-          debug('[pocket-unread] 成员不在 server 映射中，按短 TTL 无房间占位', userId)
+        const existing = data.channels[key]
+        if (!existing?.channelId) {
+          // 已有同源空占位只静默续期（内存 resolvedAt 推进，仍按短 TTL 重试），不置 touched：
+          // 否则每 5 分钟会为同一批无房间成员重复打日志并落盘一次
+          const alreadyMiss = existing?.negativeSource === 'star-map'
+          if (!alreadyMiss)
+            debug('[pocket-unread] 成员不在 server 映射中，按短 TTL 无房间占位', userId)
           data.channels[key] = { serverId: '', channelId: '', resolvedAt: Date.now(), negativeSource: 'star-map' }
-          touched = true
+          if (!alreadyMiss)
+            touched = true
         }
       }
       candidates = resolvable
@@ -588,8 +643,8 @@ async function healChannelOwners(
     const cached = data.roomOwners[channelId]
     if (!cached)
       return true
-    // 正向归属终身复用；负缓存（非房间频道）按 TTL 重试
-    return cached.ownerId === 0 && now - cached.resolvedAt > EMPTY_CHANNEL_TTL
+    // 正向归属终身复用；负缓存（非房间频道）按 TTL 重试（明确的负缓存有更长的 expiresAt）
+    return cached.ownerId === 0 && now > (cached.expiresAt ?? cached.resolvedAt + EMPTY_CHANNEL_TTL)
   })
   // 已关闭频道到期也要复核：房间重开后旧频道从 lastMsgList 消失就不再进 unknown，
   // 干等它出现便永远轮不到，渲染层的「已关闭」标记会永久残留。
@@ -640,7 +695,7 @@ async function healChannelOwners(
     if (!nonRoomChannels.has(channelId))
       return true
     // 系统频道 / 明确非聊天频道不是成员小房间：记负缓存，避免下轮再为它拉元数据并反查
-    data.roomOwners[channelId] = { ownerId: 0, resolvedAt: now }
+    data.roomOwners[channelId] = { ownerId: 0, resolvedAt: now, expiresAt: now + NEGATIVE_CHANNEL_TTL }
     if (closedChannels.delete(channelId))
       closedChanged = true
     dirty = true
@@ -660,7 +715,15 @@ async function healChannelOwners(
       // 复核时房间已重开：关闭集合里的旧记录作废，渲染层标记随快照消失
       if (closedChannels.delete(channelId))
         closedChanged = true
-      data.roomOwners[channelId] = { ownerId: info.ownerId, resolvedAt: Date.now() }
+      data.roomOwners[channelId] = {
+        ownerId: info.ownerId,
+        resolvedAt: Date.now(),
+        ...(info.functionType ? { functionType: info.functionType } : {}),
+        ...(info.channelPocketType !== undefined ? { channelPocketType: info.channelPocketType } : {}),
+        ...(info.pocketAccessMode !== undefined ? { pocketAccessMode: info.pocketAccessMode } : {}),
+        ...(info.hasMsgBoard !== undefined ? { hasMsgBoard: info.hasMsgBoard } : {}),
+        ...(info.serverType !== undefined ? { serverType: info.serverType } : {}),
+      }
       dirty = true
       const ownerKey = String(info.ownerId)
       if (info.ownerId && followedIds.includes(info.ownerId)) {
@@ -727,7 +790,7 @@ async function healChannelOwners(
         // 旧频道被删（房间重开换新频道）也走这里，标记一并作废。
         if (closedChannels.delete(channelId))
           closedChanged = true
-        data.roomOwners[channelId] = { ownerId: 0, resolvedAt: Date.now() }
+        data.roomOwners[channelId] = { ownerId: 0, resolvedAt: Date.now(), expiresAt: Date.now() + NEGATIVE_CHANNEL_TTL }
         dirty = true
         debug('[pocket-unread] 非成员房间，记负缓存', channelId, message.slice(0, 60))
       }
@@ -745,12 +808,30 @@ async function healChannelOwners(
  * `questionId` 或赠送鸡腿门槛拦下的即小房间（公告等普通频道正常回包，一律不算）。lastMsgList 只在有新消息时
  * 回条，没人说话的新建小房间只能靠这个入口看见。归属按「server → 唯一关注成员」确定，多个成员时不猜。
  */
-async function discoverSmallChannels(targets?: number[], force = false): Promise<boolean> {
+async function discoverSmallChannels(
+  targets?: number[],
+  force = false,
+  lastMessages?: PocketRoomLastMessage[],
+  extraChannels?: Map<number, PocketRoomChannel>,
+): Promise<boolean> {
   const data = store()
   const revision = accountRevision
   const now = Date.now()
+  // 官方账号（袋王 / 各团官方号）的 serverType=2 是官方 server，其 channelPocketType=1 的
+  // 公告/副频道在官方 App 里同样作为第二个频道展示；且官方频道 hasMsgBoard=0 表示禁言，不是关闭。
+  const officialIds = new Set(
+    (Database.instance().getAllMembers().officials ?? []).map(item => String(item.userId)),
+  )
+  // 临时房间 / 未进入关注名单的成员：用本轮临时解析的大房间频道参与枚举，不写入 data.channels
+  const channels: Record<string, { serverId: string, channelId: string }> = { ...data.channels }
+  if (extraChannels) {
+    for (const [userId, channel] of extraChannels) {
+      if (!channels[String(userId)] && channel.serverId && channel.channelId)
+        channels[String(userId)] = { serverId: channel.serverId, channelId: channel.channelId }
+    }
+  }
   const ownersByServer = new Map<string, string[]>()
-  for (const [userId, channel] of Object.entries(data.channels)) {
+  for (const [userId, channel] of Object.entries(channels)) {
     if (!channel.serverId || !channel.channelId)
       continue
     const owners = ownersByServer.get(channel.serverId) ?? []
@@ -761,7 +842,7 @@ async function discoverSmallChannels(targets?: number[], force = false): Promise
   const skipped: string[] = []
   // 指定成员却连大房间记录都没有（不在未读轮询的关注名单里）：永远不会进入下面的枚举
   if (targets) {
-    const unresolved = targets.filter(id => !data.channels[String(id)])
+    const unresolved = targets.filter(id => !channels[String(id)])
     if (unresolved.length)
       debug('[pocket-unread] 小房间发现跳过：这些成员没有大房间记录（不在轮询关注名单 / 解析失败）', unresolved.join(','))
   }
@@ -772,7 +853,7 @@ async function discoverSmallChannels(targets?: number[], force = false): Promise
     mainChannels: Set<string>
   }
   const byServer = new Map<string, DiscoverEntry>()
-  for (const [userId, channel] of Object.entries(data.channels)) {
+  for (const [userId, channel] of Object.entries(channels)) {
     if (!channel.serverId || !channel.channelId) {
       if (!targets || targets.includes(Number(userId)))
         skipped.push(`${userId}(大房间未解析)`)
@@ -785,7 +866,7 @@ async function discoverSmallChannels(targets?: number[], force = false): Promise
     if (!entry) {
       const mainChannels = new Set<string>()
       for (const ownerId of owners) {
-        const main = data.channels[ownerId]?.channelId
+        const main = channels[ownerId]?.channelId
         if (main)
           mainChannels.add(main)
       }
@@ -795,25 +876,65 @@ async function discoverSmallChannels(targets?: number[], force = false): Promise
     if (!entry.targetOwners.includes(userId))
       entry.targetOwners.push(userId)
   }
-  const entries: DiscoverEntry[] = []
+  const eligible: DiscoverEntry[] = []
   for (const entry of byServer.values()) {
-    const checkedAt = smallDiscoverAt.get(entry.serverId)
-    if (!force && checkedAt !== undefined && now - checkedAt <= SMALL_DISCOVER_TTL) {
+    const checkedAt = data.smallDiscoverAt[entry.serverId]
+    // 用户点选成员（targets）触发的发现：若上次是瞬态失败，绕过 5 分钟间隔立即重试
+    const userRetry = !!targets && uncertainDiscoverServers.has(entry.serverId)
+    // 官方账号的副频道以前被误排除，可能留下「刚枚举过但没记录」的 30 分钟缓存：
+    // 点选官方账号且尚无小房间记录时绕过一次间隔，让公告等副频道能立即出现
+    const officialUnresolved = !!targets && entry.targetOwners.some(owner =>
+      targets.includes(Number(owner)) && officialIds.has(owner) && !data.smallChannels[owner],
+    )
+    if (!force && !userRetry && !officialUnresolved && checkedAt !== undefined && now - checkedAt <= SMALL_DISCOVER_TTL) {
       skipped.push(`${entry.targetOwners.join('+')}(server ${entry.serverId} 距上次枚举 ${Math.round((now - checkedAt) / 1000)}s，未到 ${SMALL_DISCOVER_TTL / 1000}s)`)
       continue
     }
-    entries.push(entry)
+    eligible.push(entry)
   }
+  const entries = eligible.slice(0, MAX_DISCOVER_SERVERS_PER_ROUND)
+  if (eligible.length > entries.length)
+    debug('[pocket-unread] 小房间枚举本轮达上限，其余顺延下一轮', eligible.length, '->', entries.length)
   let dirty = false
   let hits = 0
+  let timestampsChanged = false
+  const setDiscoverAt = (serverId: string, at: number) => {
+    if (data.smallDiscoverAt[serverId] !== at) {
+      data.smallDiscoverAt[serverId] = at
+      timestampsChanged = true
+    }
+  }
+  const clearDiscoverAt = (serverId: string) => {
+    if (serverId in data.smallDiscoverAt) {
+      delete data.smallDiscoverAt[serverId]
+      timestampsChanged = true
+    }
+  }
+  const freshDiscoverAt = (serverId: string) => Date.now() - discoverJitterMs(serverId)
   await mapWithConcurrency(entries, SMALL_DISCOVER_CONCURRENCY, async (entry) => {
     if (revision !== accountRevision)
       return
     const { serverId, owners, targetOwners, mainChannels } = entry
     const displayOwner = targetOwners.join('+')
-    smallDiscoverAt.set(serverId, Date.now())
+    setDiscoverAt(serverId, freshDiscoverAt(serverId))
     try {
-      const list = await getServerChannels(serverId, force)
+      let list = await getServerChannels(serverId, force)
+      if (!list.length) {
+        // server/detail 对未加入 / 受限 server 可能回空频道列表，退回复用预览回包里同 server 的频道：
+        // 至少能把「有新消息的门禁频道」探测出来，不至于整个 server 永远无法发现小房间
+        const fallback: PocketServerChannel[] = []
+        const seenFallback = new Set<string>()
+        for (const item of lastMessages ?? latestPreviews) {
+          if (item.serverId !== serverId || !item.channelId || mainChannels.has(item.channelId) || seenFallback.has(item.channelId))
+            continue
+          seenFallback.add(item.channelId)
+          fallback.push({ channelId: item.channelId, channelName: item.starName })
+        }
+        if (fallback.length) {
+          list = fallback
+          debug('[pocket-unread] 频道列表为空，改用预览回包兜底候选', displayOwner, serverId, list.length, '个')
+        }
+      }
       debug(
         '[pocket-unread] 枚举小房间：成员',
         displayOwner,
@@ -832,9 +953,60 @@ async function discoverSmallChannels(targets?: number[], force = false): Promise
         log('[pocket-unread] 小房间枚举拿到空频道列表（server 可能不属于当前账号）', displayOwner, serverId)
         return
       }
-      const found = new Map<string, { channelId: string, gate: ChannelAccessGateKind }>()
+      interface AccessibleSmallRoom {
+        channelId: string
+        gate?: ChannelAccessGateKind
+        channelPocketType?: number
+        pocketAccessMode?: number
+        hasMsgBoard?: boolean | null
+        closed?: boolean
+        serverType?: number
+      }
+      const found = new Map<string, AccessibleSmallRoom>()
+      const normalCandidates = new Set<string>()
+      const accessibleCandidates = new Set<string>()
+      const accessible = new Map<string, AccessibleSmallRoom | null>()
       const targetSet = new Set(targetOwners)
       let unprobedShared = false
+      let uncertain = false
+      const markAccessible = (
+        ownerKey: string,
+        candidate: PocketServerChannel,
+        info: { channelId: string, serverId?: string, ownerId: number, functionType?: string, channelPocketType?: number, pocketAccessMode?: number, hasMsgBoard?: boolean | null, serverType?: number },
+      ) => {
+        const functionType = info.functionType ?? candidate.channelCustom?.channelFunctionType
+        const channelPocketType = info.channelPocketType ?? readChannelNumber(candidate.channelCustom?.channelPocketType)
+        const officialOwner = officialIds.has(ownerKey)
+        // 只认聊天频道 + 房主匹配；官方 server（serverType=2）的额外频道只对官方账号本人放行
+        // （如袋王公告频道），避免把非成员账号的官方 server 频道误认成成员小房间
+        if (functionType !== 'CHAT_CHANNEL'
+          || info.channelId !== candidate.channelId
+          || String(info.ownerId) !== ownerKey
+          || (info.serverId && info.serverId !== serverId)
+          || (info.serverType === 2 && !officialOwner)) {
+          return
+        }
+        // channelPocketType 明确时只有 1 才是小房间；缺失时退回 functionType + 唯一性判断
+        if (channelPocketType !== undefined && channelPocketType !== 1)
+          return
+        accessibleCandidates.add(candidate.channelId)
+        const entry: AccessibleSmallRoom = {
+          channelId: candidate.channelId,
+          channelPocketType,
+          pocketAccessMode: info.pocketAccessMode,
+          hasMsgBoard: info.hasMsgBoard,
+          serverType: info.serverType,
+          // 官方频道的 hasMsgBoard=0 是「禁言/只读公告」，不能按成员小房间判成已关闭
+          closed: officialOwner
+            ? false
+            : info.hasMsgBoard === false ? true : info.hasMsgBoard === true ? false : undefined,
+        }
+        const previous = accessible.get(ownerKey)
+        if (previous === undefined)
+          accessible.set(ownerKey, entry)
+        else if (previous === null || previous.channelId !== candidate.channelId)
+          accessible.set(ownerKey, null)
+      }
       for (const candidate of list) {
         if (revision !== accountRevision)
           return
@@ -865,9 +1037,37 @@ async function discoverSmallChannels(targets?: number[], force = false): Promise
         const ownerKey = candidateOwner || owners[0]
         if (!ownerKey || !targetSet.has(ownerKey) || found.has(ownerKey))
           continue
+        // 同一轮 heal 刚探过的结果直接复用，避免重复打 room/info：
+        // 关闭历史频道 / 负缓存（非成员或频道不存在）跳过，刚正常回包过的补进 normalCandidates
+        const cachedOwner = data.roomOwners[candidate.channelId]
+        if (closedChannels.has(candidate.channelId)) {
+          debug('[pocket-unread] 候选已登记为关闭历史频道，跳过 room/info 探测', candidate.channelId)
+          continue
+        }
+        if (cachedOwner && cachedOwner.ownerId === 0 && now <= (cachedOwner.expiresAt ?? cachedOwner.resolvedAt + EMPTY_CHANNEL_TTL)) {
+          debug('[pocket-unread] 候选命中负缓存，跳过 room/info 探测', candidate.channelId)
+          continue
+        }
+        if (cachedOwner && cachedOwner.ownerId > 0 && now - cachedOwner.resolvedAt < 5_000) {
+          normalCandidates.add(candidate.channelId)
+          markAccessible(ownerKey, candidate, {
+            channelId: candidate.channelId,
+            serverId,
+            ownerId: cachedOwner.ownerId,
+            functionType: cachedOwner.functionType,
+            channelPocketType: cachedOwner.channelPocketType,
+            pocketAccessMode: cachedOwner.pocketAccessMode,
+            hasMsgBoard: cachedOwner.hasMsgBoard,
+            serverType: cachedOwner.serverType,
+          })
+          continue
+        }
         try {
           const info = await getRoomChannelOwner(candidate.channelId)
-          // 正常回包（公告/互动等普通频道）：不是小房间
+          // 正常回包：公告/互动等普通频道不是小房间；已解锁的小房间也会正常返回，
+          // 需按 functionType + 房主匹配且唯一进一步识别（部分 server/detail 只给 ID/名称）
+          normalCandidates.add(candidate.channelId)
+          markAccessible(ownerKey, candidate, info)
           debug('[pocket-unread] 候选非小房间：room/info 正常回包', candidate.channelId, candidate.channelName || '无名字', 'owner', info.ownerId)
         }
         catch (error) {
@@ -882,30 +1082,85 @@ async function discoverSmallChannels(targets?: number[], force = false): Promise
               break
             continue
           }
+          // 瞬态服务端错误（500 / 网络）不能当成「这个频道不是小房间」：标记本轮不确定，
+          // 结束时不占用 30 分钟发现间隔，缩短重试避免漏掉新小房间
+          const definitive = (gate !== null && gate.kind !== 'unknown')
+            || message.includes('频道不存在')
+            || message.includes('关闭')
+          if (!definitive) {
+            uncertain = true
+            log('[pocket-unread] 候选探测瞬态失败（缩短重试）', candidate.channelId, candidate.channelName || '无名字', message.slice(0, 80))
+            continue
+          }
           // 频道不存在等：列表里可能残留已删频道，继续看下一个候选
           debug('[pocket-unread] 候选不可用（跳过）', candidate.channelId, candidate.channelName || '无名字', message.slice(0, 80))
         }
       }
       if (revision !== accountRevision)
         return
+      for (const [ownerKey, item] of accessible) {
+        if (item && !found.has(ownerKey))
+          found.set(ownerKey, item)
+      }
       for (const [ownerKey, item] of found) {
         const existing = data.smallChannels[ownerKey]
+        const meta: Partial<StoredChannel> = {}
+        if (item.channelPocketType !== undefined)
+          meta.channelPocketType = item.channelPocketType
+        if (item.pocketAccessMode !== undefined)
+          meta.pocketAccessMode = item.pocketAccessMode
+        if (item.hasMsgBoard !== undefined)
+          meta.hasMsgBoard = item.hasMsgBoard
+        if (item.serverType !== undefined)
+          meta.serverType = item.serverType
+        if (item.closed !== undefined)
+          meta.closed = item.closed
         if (existing?.channelId === item.channelId) {
-          // 门禁种类可能变（成员在「暗号 / 赠送鸡腿」之间改了权限）：种类变了同样要落盘广播
+          let changed = false
+          // 门禁种类可能变（成员在「暗号 / 赠送鸡腿」之间改了权限，或变为已解锁/已关闭）
           if (existing.gate !== item.gate) {
             existing.gate = item.gate
-            dirty = true
+            changed = true
             debug('[pocket-unread] 小房间门禁变化', ownerKey, item.channelId, item.gate)
           }
-          else {
-            debug('[pocket-unread] 小房间无变化', ownerKey, item.channelId)
+          if (item.closed !== undefined && existing.closed !== item.closed) {
+            existing.closed = item.closed
+            changed = true
+            if (item.closed) {
+              delete data.unreadChannels[item.channelId]
+              data.unread = aggregate()
+            }
+            debug('[pocket-unread] 小房间关闭状态变化', ownerKey, item.channelId, item.closed)
           }
+          else if (item.closed === undefined && item.gate !== undefined && existing.closed !== undefined) {
+            delete existing.closed
+            changed = true
+            debug('[pocket-unread] 小房间门禁重新生效，清除旧关闭状态', ownerKey, item.channelId, item.gate)
+          }
+          for (const [key, value] of Object.entries(meta) as Array<[keyof StoredChannel, StoredChannel[keyof StoredChannel]]>) {
+            if (key === 'closed')
+              continue
+            if (existing[key] !== value) {
+              ;(existing as unknown as Record<string, unknown>)[key] = value
+              changed = true
+            }
+          }
+          if (changed)
+            dirty = true
+          else
+            debug('[pocket-unread] 小房间无变化', ownerKey, item.channelId)
           continue
         }
         const previous = existing?.channelId
         if (previous)
           clearChannelRuntimeState(previous)
-        data.smallChannels[ownerKey] = { serverId, channelId: item.channelId, resolvedAt: Date.now(), gate: item.gate }
+        data.smallChannels[ownerKey] = {
+          serverId,
+          channelId: item.channelId,
+          resolvedAt: Date.now(),
+          gate: item.gate,
+          ...meta,
+        }
         dirty = true
         hits++
         debug('[pocket-unread] 小房间主动发现', ownerKey, ':', previous || '-', '->', item.channelId)
@@ -917,19 +1172,37 @@ async function discoverSmallChannels(targets?: number[], force = false): Promise
         if (found.has(ownerKey))
           continue
         const stale = data.smallChannels[ownerKey]?.channelId
-        if (stale && !list.some(item => item.channelId === stale)) {
+        if (!stale)
+          continue
+        if (!list.some(item => item.channelId === stale)) {
           invalidateSmallChannel(Number(ownerKey))
           invalidated = true
           dirty = true
           debug('[pocket-unread] 小房间已不存在（列表中已无该频道），作废旧记录', ownerKey, stale)
         }
+        else if (normalCandidates.has(stale) && !accessibleCandidates.has(stale)) {
+          // 频道还在列表里但 room/info 正常回包且不是可归属的聊天频道 = 不再是小房间，旧归属一并作废
+          invalidateSmallChannel(Number(ownerKey))
+          invalidated = true
+          dirty = true
+          debug('[pocket-unread] 小房间已不是可归属聊天频道，作废旧记录', ownerKey, stale)
+        }
       }
       // 作废会放开该 server 的发现间隔（为了尽快重找），这里重新占用：
       // 已经枚举过一遍且确认没有，不必下一轮再打一次。
       if (invalidated)
-        smallDiscoverAt.set(serverId, Date.now())
-      if (!found.size && !invalidated)
-        debug('[pocket-unread] 该 server 未发现小房间（列表里没有要求暗号 / 赠送鸡腿的频道）', displayOwner, serverId)
+        setDiscoverAt(serverId, freshDiscoverAt(serverId))
+      if (uncertain) {
+        // 瞬态失败不按整轮 TTL 锁死：把上次枚举时刻往前拨，5 分钟后重试
+        setDiscoverAt(serverId, Date.now() - SMALL_DISCOVER_TTL + SMALL_DISCOVER_RETRY_MS)
+        uncertainDiscoverServers.add(serverId)
+        debug('[pocket-unread] 候选探测存在瞬态失败，缩短该 server 的重试间隔', displayOwner, serverId)
+      }
+      else {
+        uncertainDiscoverServers.delete(serverId)
+        if (!found.size && !invalidated)
+          debug('[pocket-unread] 该 server 未发现小房间（列表里没有要求暗号 / 赠送鸡腿的频道）', displayOwner, serverId)
+      }
     }
     catch (error) {
       if (revision !== accountRevision)
@@ -938,7 +1211,8 @@ async function discoverSmallChannels(targets?: number[], force = false): Promise
         throw error
       log('[pocket-unread] 小房间主动发现失败（下轮重试）', displayOwner, serverId, error)
       // 失败不占用间隔：下一轮重试同一 server
-      smallDiscoverAt.delete(serverId)
+      clearDiscoverAt(serverId)
+      uncertainDiscoverServers.delete(serverId)
     }
   })
   debug(
@@ -951,7 +1225,7 @@ async function discoverSmallChannels(targets?: number[], force = false): Promise
     '个',
     skipped.length ? `（${skipped.join('；')}）` : '',
   )
-  return dirty
+  return dirty || timestampsChanged
 }
 
 /** 计数口径同渲染层成员视图：homeowner 接口混入的官方系统账号发言不计入，否则角标会多出看不见的未读 */
@@ -995,6 +1269,7 @@ function isSmallRoomGate(gate: ChannelAccessGate): boolean {
   return gate.kind === 'question' || gate.kind === 'chicken-leg'
 }
 
+
 /**
  * 已确认的非聊天频道功能类型（口袋48 7.1.44 GroupChannel 常量：
  * CHAT_CHANNEL / H5_INFO / ANSWER_INFO / USER_LIVE，后三个不是聊天频道）。
@@ -1033,6 +1308,16 @@ function dropSmallChannelByChannelId(channelId: string): boolean {
     return false
   invalidateSmallChannel(Number(hit[0]))
   return true
+}
+
+/** 该频道是否为已登记的小房间（小房间不在 data.channels 里，失败计数逻辑另走一套） */
+function isSmallChannelId(channelId: string): boolean {
+  return Object.values(store().smallChannels).some(channel => channel.channelId === channelId)
+}
+
+/** 该小房间是否已关闭（hasMsgBoard=false）：关闭期间不再探测消息未读，等发现轮复核重开 */
+function isClosedSmallChannelId(channelId: string): boolean {
+  return Object.values(store().smallChannels).some(channel => channel.channelId === channelId && channel.closed === true)
 }
 
 /**
@@ -1141,6 +1426,8 @@ async function probeChannels(candidates: ProbeCandidate[], concurrency = PROBE_C
   await mapWithConcurrency(candidates, concurrency, async ({ channelId, serverId, previewKey }) => {
     if (revision !== accountRevision)
       return
+    if (isClosedSmallChannelId(channelId))
+      return
     const epoch = markEpoch.get(channelId) ?? 0
     lastProbeAt.set(channelId, Date.now())
     try {
@@ -1187,13 +1474,19 @@ async function probeChannels(candidates: ProbeCandidate[], concurrency = PROBE_C
       // 本账号进不去，作废重解析也换不来能读的频道。不吃失败额度，改进入冷却期
       if (isPermissionDenied(error)) {
         accessDeniedUntil.set(channelId, Date.now() + ACCESS_DENIED_COOLDOWN_MS)
-        debug('[pocket-unread] 暂无权限访问频道，进入冷却', channelId, error)
+        debug('[pocket-unread] 暂无权限访问频道，进入冷却', channelId, error instanceof Error ? error.message : String(error))
+        return
+      }
+      // 小房间（门禁频道）走短冷却重试，不参与大房间失败计数，也只打单行日志避免刷堆栈
+      if (isSmallChannelId(channelId)) {
+        accessDeniedUntil.set(channelId, Date.now() + SMALL_CHANNEL_ERROR_COOLDOWN_MS)
+        log('[pocket-unread] 拉取小房间消息失败，短冷却重试', channelId, error instanceof Error ? error.message : String(error))
         return
       }
       // 大房间：成员换房 / 关房后旧频道会一直失败，连续失败达上限即作废重解析
       if (noteChannelFailure(channelId))
         dirty = true
-      log('[pocket-unread] 拉取房间消息失败（下一轮重试）', channelId, error)
+      log('[pocket-unread] 拉取房间消息失败（下一轮重试）', channelId, error instanceof Error ? error.message : String(error))
     }
   })
   return dirty
@@ -1257,16 +1550,18 @@ export function clearAccountUnread(): void {
     || Object.keys(data.seenKeys).length > 0
     || Object.keys(data.unreadChannels).length > 0
     || Object.keys(data.readMarks).length > 0
+    || Object.keys(data.smallDiscoverAt).length > 0
   data.unread = {}
   data.seenKeys = {}
   data.unreadChannels = {}
   data.readMarks = {}
+  data.smallDiscoverAt = {}
+  uncertainDiscoverServers.clear()
   latestPreviews = []
   alignPending.clear()
   lastProbeAt.clear()
   accessDeniedUntil.clear()
   markEpoch.clear()
-  smallDiscoverAt.clear()
   // 轮次计数归零：新账号的首轮同样享受首轮名额与并发（lastProbeAt 刚清空，轮转也没依据了）
   probeRound = 0
   if (hadAccountState)
@@ -1284,6 +1579,23 @@ async function tick(): Promise<void> {
   ticking = true
   const revision = accountRevision
   try {
+    const startedAt = performance.now()
+    let phaseAt = startedAt
+    let resolveMs = 0
+    let previewMs = 0
+    let probeMs = 0
+    let maintainMs = 0
+    let staleMs = 0
+    let recheckMs = 0
+    let healMs = 0
+    let discoverMs = 0
+    let persistMs = 0
+    const lap = () => {
+      const now = performance.now()
+      const elapsed = Math.round(now - phaseAt)
+      phaseAt = now
+      return elapsed
+    }
     const data = store()
 
     // 未登录：未读与水位/触发锚都是账号相关状态，一并清空（与登出同一条路径）
@@ -1320,6 +1632,7 @@ async function tick(): Promise<void> {
     const { dirty: channelDirty, unreadChanged: unfollowChanged } = await ensureChannels(followedIds)
     if (revision !== accountRevision)
       return
+    resolveMs = lap()
     let dirty = channelDirty
 
     // serverId 去重（同一 team server 下多个成员频道）；channelId → userId 反查
@@ -1362,6 +1675,7 @@ async function tick(): Promise<void> {
     const lastMessages = await getRoomLastMessages([...serverIds])
     if (revision !== accountRevision)
       return
+    previewMs = lap()
     debug('[pocket-unread] lastMsgList 回包', lastMessages.length, '条')
     const pending = new Map<string, ProbeCandidate>()
     for (const item of lastMessages) {
@@ -1446,6 +1760,7 @@ async function tick(): Promise<void> {
       dirty = true
     if (revision !== accountRevision)
       return
+    probeMs = lap()
 
     // 校对归属：旧频道只要还能读历史消息，探测就不会失败、失败自愈永远等不到。必须排在 probe
     // 之后——probe 会把旧频道重新写成「有未读」，校验晚一步才清得干净。
@@ -1474,6 +1789,7 @@ async function tick(): Promise<void> {
     }))
     if (revision !== accountRevision)
       return
+    staleMs = lap()
 
     // 有效频道定期复核：成员换房后旧频道若没有未读，补探永远轮不到它。每轮只复核最久未复核的
     // 几个，失败保留缓存并把 resolvedAt 顺延，不形成重试风暴。
@@ -1499,6 +1815,7 @@ async function tick(): Promise<void> {
     }))
     if (revision !== accountRevision)
       return
+    recheckMs = lap()
 
     // 归属补全先于聚合：heal 处理 lastMsgList 里的未登记频道，discover 枚举频道列表补上
     // 「还没人说话、不在 lastMsgList 里」的新建小房间。两者都可能改变成员→频道归属
@@ -1509,10 +1826,13 @@ async function tick(): Promise<void> {
       dirty = true
     // 关闭频道集合与未读计数无关，需单独触发快照广播
     const closedChanged = healed.closedChanged
-    if (await discoverSmallChannels())
+    healMs = lap()
+    if (await discoverSmallChannels(undefined, false, lastMessages))
       dirty = true
     if (revision !== accountRevision)
       return
+    discoverMs = lap()
+    maintainMs = staleMs + recheckMs + healMs + discoverMs
 
     // 首轮收尾：本轮才被发现 / 自愈出来的频道还没探过（小房间通常没有预览条目，触发锚永远等不到），
     // 而下一轮探测要等满 POLL_MS。趁首轮名额宽裕一并锚定，否则「首次打开要等第二轮才数到小房间」。
@@ -1528,10 +1848,12 @@ async function tick(): Promise<void> {
         tail.push({ channelId: channel.channelId, serverId: channel.serverId, previewKey: '', previewTime: 0 })
       }
       debug('[pocket-unread] 首轮收尾探测新发现的频道', tail.length, '个')
+      const tailStartedAt = performance.now()
       if (tail.length && await probeChannels(tail.slice(0, BOOT_MAX_MESSAGE_PROBES), BOOT_PROBE_CONCURRENCY))
         dirty = true
       if (revision !== accountRevision)
         return
+      probeMs += Math.round(performance.now() - tailStartedAt)
     }
 
     // 按成员聚合（大房间 + 小房间都记在成员头上）并与旧快照比对
@@ -1544,12 +1866,14 @@ async function tick(): Promise<void> {
 
     // 未读累加也必须落盘：dirty 只覆盖频道解析/触发锚，不含计数路径，漏了会「重启丢未读」；
     // 取关清理同属结构变化，一并落盘并广播
+    const persistStartedAt = performance.now()
     if (dirty || unreadChanged || unfollowChanged)
       persist()
     const previewChanged = previewSignature(lastMessages) !== previewSignature(latestPreviews)
     latestPreviews = lastMessages
     if (unreadChanged || unfollowChanged || closedChanged || previewChanged)
       publish()
+    persistMs = Math.round(performance.now() - persistStartedAt)
     debug(
       '[pocket-unread] 本轮结束 dirty:',
       dirty,
@@ -1560,6 +1884,23 @@ async function tick(): Promise<void> {
       '当前未读总数:',
       snapshot().total,
     )
+    perfLog('room-unread', {
+      totalMs: Math.round(performance.now() - startedAt),
+      resolveMs,
+      previewMs,
+      probeMs,
+      maintainMs,
+      staleMs,
+      recheckMs,
+      healMs,
+      discoverMs,
+      persistMs,
+      servers: serverIds.size,
+      previews: lastMessages.length,
+      probes: probes.length,
+      pending: pending.size,
+      unread: snapshot().total,
+    })
   }
   catch (error) {
     // token 失效 / 网络异常：registry 冻结等下一轮，未读不丢
@@ -1619,6 +1960,8 @@ async function alignReadMark(channel: StoredChannel): Promise<void> {
     const newest = countableMessages(messages)[0]
     if (newest)
       data.readMarks[channel.channelId] = { msgTime: newest.msgTime, msgIdServer: newest.msgIdServer }
+    // 失效触发锚：预览接口 msgTime 恒 0 时同文新消息会得到相同 msgKey，下一轮允许重探一次
+    delete data.seenKeys[channel.channelId]
     // 请求成功即解除挂起：频道确实没有房主发言时不必下一轮强行再拉一页
     alignPending.delete(channel.channelId)
     lastProbeAt.set(channel.channelId, Date.now())
@@ -1736,19 +2079,42 @@ export async function markAllRead(): Promise<PocketMarkAllReadResult> {
 }
 
 /** 成员当前的小房间频道；null = 尚未发现（由 discoverSmallChannels 枚举成员 server 发现） */
-export function getSmallChannel(userId: number): { serverId: string, channelId: string } | null {
+export function getSmallChannel(userId: number): PocketRoomChannel | null {
   const channel = store().smallChannels[String(userId)]
-  return channel?.channelId ? { serverId: channel.serverId, channelId: channel.channelId } : null
+  if (!channel?.channelId)
+    return null
+  return {
+    serverId: channel.serverId,
+    channelId: channel.channelId,
+    ...(channel.channelPocketType !== undefined ? { channelPocketType: channel.channelPocketType } : {}),
+    ...(channel.pocketAccessMode !== undefined ? { pocketAccessMode: channel.pocketAccessMode } : {}),
+    ...(channel.closed !== undefined ? { closed: channel.closed } : {}),
+  }
 }
 
 /**
  * 重新发现成员的小房间（选中成员 / 打开旧频道失败时调用）：force=false 走 server 级间隔；
  * force=true 用于频道刚失效——立刻枚举，不等检测轮。
  */
-export async function refreshSmallChannel(userId: number, force = false): Promise<{ serverId: string, channelId: string } | null> {
+export async function refreshSmallChannel(userId: number, force = false): Promise<PocketRoomChannel | null> {
   if (!getToken())
     return null
-  await discoverSmallChannels([userId], force)
+  // 临时房间 / 未关注成员没有大房间缓存：临时解析一次参与本轮枚举，不写入关注频道缓存
+  let extraChannels: Map<number, PocketRoomChannel> | undefined
+  if (!store().channels[String(userId)]) {
+    try {
+      const channel = await getRoomChannel(userId)
+      if (channel.serverId && channel.channelId)
+        extraChannels = new Map([[userId, channel]])
+    }
+    catch (error) {
+      if (error instanceof Error && error.message.includes('登录已过期'))
+        throw error
+      debug('[pocket-unread] 临时成员大房间解析失败，跳过小房间发现', userId, error)
+    }
+  }
+  if (await discoverSmallChannels([userId], force, undefined, extraChannels))
+    persist()
   return getSmallChannel(userId)
 }
 
@@ -1774,7 +2140,7 @@ export function invalidateSmallChannel(userId: number): void {
   delete data.smallChannels[key]
   clearChannelRuntimeState(channel.channelId)
   // 不占发现间隔：下一轮检测立即重枚举，房主刚换的新频道不用再等满 TTL
-  smallDiscoverAt.delete(channel.serverId)
+  delete data.smallDiscoverAt[channel.serverId]
   data.unread = aggregate()
   persist()
   publish()

@@ -1,6 +1,6 @@
 # 发翻牌提问：Android 提交链路与校验规则
 
-桌面端「发翻牌」的字段、端点与校验顺序全部对齐口袋48 Android 7.1.44
+桌面端「发翻牌」的字段、端点与校验顺序以口袋48 Android 7.1.44 为准（桌面端差异见 §5、§6）
 （apktool 产物 `~/DevProjects/48/work/pocket-smali`）。本文记录**成员侧粉丝提问**
 这条链路——记录浏览、成员回答、撤回不在范围内（另见
 [message-box-pipeline.md](./message-box-pipeline.md) 与 [room-message-pipeline.md](./room-message-pipeline.md)）。
@@ -212,9 +212,7 @@ finish();
 | IPC | `pocketGetFanpaiCosts` / `pocketSubmitFanpaiQuestion` / `pocketGetSpeakPermission` |
 | 渲染层 | `src/renderer/src/components/rooms/FanpaiComposer.vue`（消息页标题栏「发翻牌」） |
 
-规则 1–7 在主进程 `submitFanpaiQuestion` 内按顺序复现（第 7 条用 `user/money` 的
-`moneyTotal` 判定）；规则 8–9 需要 `ReceiveGiftStatus`，桌面端当前没有该接口，
-提交失败时把服务端 `message` 原样透出；规则 10 由主进程的短时去重表兜住。
+规则 3–7、11 在主进程 `submitFanpaiQuestion` 内复现（规则 1/2 不适用：桌面端输入不是 Android 的 `CreateQuestion` 表单，也未做「问答相关规则」同意弹窗；第 7 条用 `user/money` 的 `moneyTotal` 判定，查询失败时放行交给服务端）。规则 8–9 需要 `ReceiveGiftStatus`，桌面端当前没有该接口，提交失败时把服务端 `message` 原样透出；规则 10 由主进程的短时去重表兜住。
 
 ### 6.1 发言闸门
 
@@ -225,10 +223,9 @@ finish();
 两个纯函数分工，对应 §4 的两道关卡：
 
 - `speakPermission(commentStatus, verified)`：提交闸门（评论/弹幕同款），只看 `commentStatus`，
-  `verification` 仅在 44 分支用来区分「未实名」与「真禁言」。
+  `verification` 仅在 44 分支用来区分「未实名」与「真禁言」；`commentStatus` 为 `-1` 或未知值时桌面端直接放行（`reason: 'unknown'`），与 Android 的静默拒绝不同。
 - `fanpaiPermission(commentStatus, verified)`：翻牌完整闸门 = **入口实名** + 提交闸门。
-  `verification` 为假直接返回 `realname`（文案与 Android 路由拦截一致：
-  「该功能仅对实名用户开放，请实名认证后使用完整功能」），不再看 `commentStatus`。
+  `verification` 为假直接返回 `realname`（桌面端文案为「该功能仅对实名用户开放，请在口袋48 App 内完成实名认证」），不再看 `commentStatus`。
 
 `getSpeakPermission()` 与 `submitFanpaiQuestion()` 用的都是 `fanpaiPermission`，
 设置页「发言状态」那一行用的是 `speakPermission`——所以会出现「发言正常、翻牌被实名拦」，

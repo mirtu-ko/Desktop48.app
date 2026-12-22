@@ -43,6 +43,7 @@ import { useRoomPinsStore } from '@renderer/stores/room-pins'
 import { copyText } from '@renderer/utils/clipboard'
 import { confirmDanger } from '@renderer/utils/confirm'
 import { debugLog } from '@renderer/utils/debug'
+import { startPerfSampler } from '@renderer/utils/perf-sampler'
 import { pocketAvatarUrl } from '@renderer/utils/pocket-avatar'
 import { isPlaceholderText, liveShareTitle, pocketRoomCopyTargets, resolvePocketRoomQuoteTone } from '@renderer/utils/pocket-room-message'
 import { arrivalIdsAfter } from '@renderer/utils/room-arrivals'
@@ -53,7 +54,7 @@ import { unreadBadgeText, unreadShownText } from '@renderer/utils/room-unread'
 import { trackEvent } from '@renderer/utils/umami'
 import { useDebounceFn, useDocumentVisibility, useEventListener, useIntersectionObserver, useResizeObserver } from '@vueuse/core'
 import { ElMessage } from 'element-plus'
-import { computed, h, nextTick, onActivated, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, h, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 /** 登录引导卡片的功能提要（与消息页共用 LoginGate，只换文案与主题色） */
@@ -91,6 +92,8 @@ const {
   smallQuestion,
   smallQuestionLoading,
   smallGateNotice,
+  smallRoomClosed,
+  smallRoomPreview,
   chatStatus,
   chatStatusText,
   roomClosed,
@@ -137,6 +140,31 @@ const route = useRoute()
 const docVisibility = useDocumentVisibility()
 /** 房间页可见性：合并 KeepAlive 激活态与窗口可见性，不可见时暂停左列动效与未读补标 */
 const pageVisible = computed(() => pageActive.value && docVisibility.value === 'visible')
+
+// 房间页性能采样（仅开发模式）：FPS / long task / DOM / heap + 当前消息与房间规模
+let roomPerfSampler: ReturnType<typeof startPerfSampler> | null = null
+watch(pageVisible, (visible) => {
+  if (visible && !roomPerfSampler) {
+    roomPerfSampler = startPerfSampler('room-page', {
+      extra: () => ({
+        rooms: rooms.value.length,
+        messages: messages.value.length,
+        selected: selectedUserId.value ?? 0,
+        status: chatStatus.value,
+        qchat: qchatStatus.value,
+        view: viewMode.value,
+      }),
+    })
+  }
+  else if (!visible && roomPerfSampler) {
+    roomPerfSampler.stop()
+    roomPerfSampler = null
+  }
+}, { immediate: true })
+onUnmounted(() => {
+  roomPerfSampler?.stop()
+  roomPerfSampler = null
+})
 
 /** 切到房间页或切换账号时按需轻量拉取消息盒子首页，刷新「消息」切换红点 */
 watch([pageActive, loggedIn, () => pocketAccountKey(pocketAuthState.value)], ([active, isLoggedIn], [, , prevAccount]) => {
@@ -310,7 +338,8 @@ const roomArchiveStart = computed(() => resolveRoomArchiveStart(roomJoinTime.val
 /** 按日期查看的读取频道与不可用原因（见 resolveDateChannel）：关闭态只认历史存档频道，其余按视图取小房间 / 大房间；关闭却解析不到存档频道时弹层说明按日期无可读内容 */
 const dateTarget = computed(() => {
   const closed = roomClosed.value
-  const archive = archiveChannelOf(selectedUserId.value)
+  // 关闭存档只适用于大房间（旧留言频道）；小房间关闭后没有单独的存档频道
+  const archive = viewMode.value === 'small' ? null : archiveChannelOf(selectedUserId.value)
   return {
     channel: resolveDateChannel({
       closed,
@@ -607,13 +636,13 @@ async function onViewModeChange(mode: 'room' | 'small') {
  * 频道页签（大房间 + 已发现的小房间）：名称取服务端频道名（见 use-pocket-rooms 的 ensureChannelNames），未取到退回通用名；
  * 未读按频道分计，落在各自页签上。小房间未发现时也渲染整条页签栏（只剩大房间一个页签），保持头部结构稳定。
  */
-const roomTabs = computed<Array<{ mode: 'room' | 'small', name: string, icon: string, unread: number, locked: boolean }>>(() => {
+const roomTabs = computed<Array<{ mode: 'room' | 'small', name: string, icon: string, unread: number, locked: boolean, closed: boolean }>>(() => {
   const userId = selectedRoom.value?.userId
   if (userId === undefined)
     return []
   const unread = unreadChannelOf(userId)
-  const tabs: Array<{ mode: 'room' | 'small', name: string, icon: string, unread: number, locked: boolean }> = [
-    { mode: 'room', name: roomChannelName.value || '房间', icon: roomChannelIcon.value, unread: unread.big, locked: false },
+  const tabs: Array<{ mode: 'room' | 'small', name: string, icon: string, unread: number, locked: boolean, closed: boolean }> = [
+    { mode: 'room', name: roomChannelName.value || '房间', icon: roomChannelIcon.value, unread: unread.big, locked: false, closed: isRoomClosedOf(userId) },
   ]
   if (smallChannel.value) {
     tabs.push({
@@ -621,12 +650,26 @@ const roomTabs = computed<Array<{ mode: 'room' | 'small', name: string, icon: st
       name: smallChannelName.value || '小房间',
       icon: smallChannelIcon.value,
       unread: unread.small,
-      // 与当前视图无关：只要该频道被暗号拦着且本会话未解锁，锁就一直挂在页签上
-      locked: smallRequiresAnswer.value,
+      // 暗号或鸡腿 / 贡献等不可作答门禁都挂锁：与当前视图无关，页签上始终提示
+      locked: smallRequiresAnswer.value || smallGateNotice.value !== null,
+      closed: smallRoomClosed.value,
     })
   }
   return tabs
 })
+
+function roomTabTitle(tab: { mode: 'room' | 'small', name: string, locked: boolean, closed: boolean }): string {
+  const lockHint = tab.mode === 'small' && smallRequiresAnswer.value
+    ? '需要暗号，点击后输入'
+    : '需要满足成员设置的访问条件，点击查看'
+  if (tab.locked && tab.closed)
+    return `「${tab.name}」已关闭（${lockHint}）`
+  if (tab.locked)
+    return `「${tab.name}」${lockHint}`
+  if (tab.closed)
+    return `「${tab.name}」已关闭`
+  return `切换到「${tab.name}」`
+}
 
 /** 记录加载失败的页签图标 URL；图标换了地址会自动重试 */
 const failedTabIcons = ref<Set<string>>(new Set())
@@ -739,12 +782,14 @@ watch([selectedUserId, chatStatus], ([userId, status]) => {
   })
 }, { immediate: true })
 
-/** dev 调试：进入房间后打印归一化消息列表（仅 dev 生效，用来看消息格式与内容） */
+/** dev 调试：进入房间后看消息规模；需要完整消息体时显式开 VITE_ROOM_MESSAGE_DUMP=1 */
 watch(chatStatus, (status) => {
   if (status !== 'ready' || !import.meta.env.DEV)
     return
-
-  debugLog('rooms-page', '进入房间获取的消息列表', JSON.parse(JSON.stringify(messages.value)))
+  if (import.meta.env.VITE_ROOM_MESSAGE_DUMP === '1')
+    debugLog('rooms-page', '进入房间获取的消息列表', JSON.parse(JSON.stringify(messages.value)))
+  else
+    debugLog('rooms-page', `进入房间消息列表就绪：${messages.value.length} 条`)
 })
 // ===== 消息流自动滚底 =====
 // 切房强制回底（新房子的滚动位置没有意义）；同房新消息且本就贴底才拽回，上翻看历史不强行打断；翻更早历史保持视口。
@@ -1637,8 +1682,13 @@ const giftOpen = ref(false)
 const giftAccount = computed(() => pocketAccountKey(pocketAuthState.value))
 /** 面板贴在输入条上方：输入条在文档流里而非浮层，用实测高度换算成底边避让量 */
 const roomGiftLayerStyle = computed(() => ({ '--dm-compose-clearance': `${composerHeight.value}px` }))
-watch([giftAccount, currentChannelId, canSendGift, composerVisible], () => {
+watch([giftAccount, currentChannelId], () => {
   giftOpen.value = false
+}, { flush: 'sync' })
+// 权限收回或输入条隐藏时，发送中 / 结果页保留面板让用户看到结果；与直播侧 hasOrder 口径一致。
+watch([canSendGift, composerVisible], () => {
+  if ((!canSendGift.value || !composerVisible.value) && !giftPanel.value?.hasOrder)
+    giftOpen.value = false
 }, { flush: 'sync' })
 
 function toggleGiftPanel() {
@@ -2233,7 +2283,7 @@ watch([chatStatus, chatStatusText], () => {
             </span>
             <div class="chat-shell__main-text">
               <div class="chat-shell__main-name-row">
-                <h3 class="chat-shell__main-name ellipsis">
+                <h3 class="chat-shell__main-name">
                   {{ selectedRoom.nickname }}
                 </h3>
                 <span
@@ -2249,7 +2299,7 @@ watch([chatStatus, chatStatusText], () => {
                 <span v-if="selectedRoom.temporary" class="room-temp-tag">临时</span>
                 <span v-if="selectedRoom.live" class="main-live-tag">直播中</span>
               </div>
-              <p class="chat-shell__main-sub ellipsis">
+              <p class="chat-shell__main-sub">
                 {{ roomHeadSubtitle }}
               </p>
             </div>
@@ -2267,9 +2317,9 @@ watch([chatStatus, chatStatusText], () => {
                 type="button"
                 role="tab"
                 class="room-tab"
-                :class="{ 'is-active': viewMode === tab.mode }"
+                :class="{ 'is-active': viewMode === tab.mode, 'is-closed': tab.closed }"
                 :aria-selected="viewMode === tab.mode"
-                :title="tab.locked ? `「${tab.name}」需要暗号，点击后输入` : `切换到「${tab.name}」`"
+                :title="roomTabTitle(tab)"
                 @click="onViewModeChange(tab.mode)"
               >
                 <img
@@ -2283,10 +2333,11 @@ watch([chatStatus, chatStatusText], () => {
                 <el-icon v-else class="room-tab-icon-fallback" :size="13">
                   <ChatDotRound />
                 </el-icon>
+                <span class="room-tab-name">{{ tab.name }}</span>
                 <el-icon v-if="tab.locked" :size="12" class="room-tab-lock">
                   <Lock />
                 </el-icon>
-                <span class="room-tab-name">{{ tab.name }}</span>
+                <MediaIcon v-if="tab.closed" class="room-tab-closed" name="ban" :size="14" />
                 <span v-if="tab.unread" class="unread-badge">{{ unreadBadgeText(tab.unread) }}</span>
               </button>
             </div>
@@ -2647,65 +2698,65 @@ watch([chatStatus, chatStatusText], () => {
               <!-- 小房间门禁层：不展示消息内容。两种形态——暗号门禁给输入框（本地可作答）；
                    赠送鸡腿一类的门槛只说明原因，本地无从解锁，给输入框只会把人引到「输错了无数遍」的死路 -->
               <div v-else-if="smallLocked" class="small-lock">
-                <div v-if="smallGateNotice" class="small-lock-card">
+                <div class="small-lock-card">
                   <span class="small-lock-badge">
                     <el-icon :size="18">
                       <Lock />
                     </el-icon>
                   </span>
                   <p class="small-lock-title">
-                    「{{ smallChannelName || '小房间' }}」需要权限
+                    「{{ smallChannelName || '小房间' }}」{{ smallGateNotice ? '需要权限' : '需要暗号' }}
                   </p>
-                  <!-- 门槛原文是服务端对当前账号的判定（含刷新说明），原样转述，不自己编改写规则 -->
-                  <blockquote v-if="smallGateNotice.message" class="small-lock-question">
-                    {{ smallGateNotice.message }}
-                  </blockquote>
-                  <p class="small-lock-hint">
-                    {{ smallGateHint }}
-                  </p>
-                </div>
-
-                <div v-else class="small-lock-card">
-                  <span class="small-lock-badge">
-                    <el-icon :size="18">
-                      <Lock />
-                    </el-icon>
-                  </span>
-                  <p class="small-lock-title">
-                    「{{ smallChannelName || '小房间' }}」需要暗号
-                  </p>
-                  <blockquote v-if="smallQuestion?.question" class="small-lock-question">
-                    {{ smallQuestion.question }}
-                  </blockquote>
-                  <p v-else-if="smallQuestionLoading" class="small-lock-hint">
-                    正在获取暗号问题…
-                  </p>
-                  <p v-else class="small-lock-hint">
-                    未取到暗号问题，可直接输入暗号
-                  </p>
-
-                  <div class="small-lock-form">
-                    <el-input
-                      v-model="smallAnswer"
-                      placeholder="输入暗号"
-                      clearable
-                      autofocus
-                      :disabled="smallSubmitting"
-                      @input="smallAnswerError = ''"
-                      @keyup.enter="submitSmallAnswer"
-                    />
-                    <el-button
-                      type="primary"
-                      :loading="smallSubmitting"
-                      @click="submitSmallAnswer"
-                    >
-                      进入
-                    </el-button>
+                  <div v-if="smallRoomPreview" class="small-lock-preview">
+                    <span class="small-lock-preview-head">
+                      <span class="small-lock-preview-tag">最新消息</span>
+                      <span v-if="smallRoomPreview.starName" class="small-lock-preview-nick">{{ smallRoomPreview.starName }}</span>
+                    </span>
+                    <span class="small-lock-preview-text">{{ smallRoomPreview.text }}</span>
                   </div>
+                  <template v-if="smallGateNotice">
+                    <!-- 门槛原文是服务端对当前账号的判定（含刷新说明），原样转述，不自己编改写规则 -->
+                    <blockquote v-if="smallGateNotice.message" class="small-lock-question">
+                      {{ smallGateNotice.message }}
+                    </blockquote>
+                    <p class="small-lock-hint">
+                      {{ smallGateHint }}
+                    </p>
+                  </template>
+                  <template v-else>
+                    <blockquote v-if="smallQuestion?.question" class="small-lock-question">
+                      {{ smallQuestion.question }}
+                    </blockquote>
+                    <p v-else-if="smallQuestionLoading" class="small-lock-hint">
+                      正在获取暗号问题…
+                    </p>
+                    <p v-else class="small-lock-hint">
+                      未取到暗号问题，可直接输入暗号
+                    </p>
 
-                  <p v-if="smallAnswerError" class="small-lock-error">
-                    {{ smallAnswerError }}
-                  </p>
+                    <div class="small-lock-form">
+                      <el-input
+                        v-model="smallAnswer"
+                        placeholder="输入暗号"
+                        clearable
+                        autofocus
+                        :disabled="smallSubmitting"
+                        @input="smallAnswerError = ''"
+                        @keyup.enter="submitSmallAnswer"
+                      />
+                      <el-button
+                        type="primary"
+                        :loading="smallSubmitting"
+                        @click="submitSmallAnswer"
+                      >
+                        进入
+                      </el-button>
+                    </div>
+
+                    <p v-if="smallAnswerError" class="small-lock-error">
+                      {{ smallAnswerError }}
+                    </p>
+                  </template>
                 </div>
               </div>
 
@@ -2765,7 +2816,7 @@ watch([chatStatus, chatStatusText], () => {
 
               <!-- 房间送礼面板：复用直播礼物面板的交互，但按 room/info 的房主与 sendGift 权限独立加载 -->
               <div
-                v-if="giftOpen && canSendGift && currentChannelId"
+                v-if="giftOpen && currentChannelId && (canSendGift || giftPanel?.hasOrder)"
                 class="room-gift-layer"
                 :style="roomGiftLayerStyle"
               >
@@ -2968,7 +3019,7 @@ watch([chatStatus, chatStatusText], () => {
             </span>
             <div class="chat-shell__main-text">
               <div class="chat-shell__main-name-row">
-                <h3 class="chat-shell__main-name ellipsis">
+                <h3 class="chat-shell__main-name">
                   {{ guestSelectedRoom.nickname }}
                 </h3>
                 <span v-if="guestSelectedTeam.teamName" class="main-head-team">
@@ -2980,7 +3031,7 @@ watch([chatStatus, chatStatusText], () => {
                 <span class="guest-tag">游客</span>
                 <span v-if="guestSelectedRoom.live" class="main-live-tag">直播中</span>
               </div>
-              <p class="chat-shell__main-sub ellipsis">
+              <p class="chat-shell__main-sub">
                 {{ guestSelectedRoom.live?.title || '本机关注 · 游客模式' }}
               </p>
             </div>
@@ -3487,11 +3538,38 @@ watch([chatStatus, chatStatusText], () => {
 }
 
 /* 频道页签（大房间 / 小房间）：落在头部右侧，显示服务端真实频道名。强调色用房间主题青（页面里所有房间语义都用它），
- * 不用品牌紫——这一条正是「我在哪个频道」最需要一眼看清的地方；未读走全局 .unread-badge */
+ * 不用品牌紫——这一条正是「我在哪个频道」最需要一眼看清的地方；未读走全局 .unread-badge。
+ * 频道名与房间名都不做长度截断（不省略号），窄窗口时头部允许换行 */
+.rooms-main .chat-shell__main-head {
+  flex-wrap: wrap;
+}
+
+.rooms-main .chat-shell__main-name-row {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.rooms-main .chat-shell__main-name,
+.rooms-main .chat-shell__main-sub {
+  overflow: visible;
+  white-space: normal;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+.rooms-main .chat-shell__main-name {
+  line-height: 1.35;
+}
+
+.rooms-main .chat-shell__main-sub {
+  line-height: 1.4;
+}
+
 .room-tabs {
   @extend %segmented;
 
-  max-width: 340px;
+  flex-wrap: wrap;
+  max-width: 100%;
   margin-left: auto;
 }
 
@@ -3499,10 +3577,10 @@ watch([chatStatus, chatStatusText], () => {
   @extend %pill-tab;
 
   display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
   align-items: center;
   gap: 4px;
-  min-width: 0;
-  max-width: 160px;
 
   &:hover {
     color: var(--color-rooms);
@@ -3552,12 +3630,25 @@ watch([chatStatus, chatStatusText], () => {
   color: inherit;
 }
 
-/* 频道名可能很长：页签宽度封顶，超出省略 */
+.room-tab.is-closed .room-tab-name {
+  opacity: 0.6;
+}
+
+/* 关闭标记：禁止/不可用图标（圆圈斜杠），避免与关闭按钮的叉号混淆；title 里有「已关闭」说明 */
+.room-tab-closed {
+  flex: none;
+  color: var(--el-text-color-regular);
+}
+
+.room-tab.is-active .room-tab-closed {
+  color: inherit;
+}
+
+/* 频道名完整展示，窄窗口允许换行而非横向溢出 */
 .room-tab-name {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
 }
 
 /* 小房间门禁层：盖住消息区，不展示任何消息内容。卡片自成一块「门牌」：徽标 → 标题 → 成员设的条件（引用块）→ 输入行 / 说明 → 兜底提示。
@@ -3637,6 +3728,53 @@ watch([chatStatus, chatStatusText], () => {
   .el-input {
     flex: 1;
   }
+}
+
+/* 小房间最新一条消息预览：即使未解锁也可展示（来自主进程 lastMsgList 镜像），只做线索不给全文 */
+.small-lock-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--el-fill-color-lighter);
+  text-align: left;
+}
+
+.small-lock-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.small-lock-preview-tag {
+  flex: none;
+  color: var(--color-rooms);
+  font-weight: 600;
+}
+
+.small-lock-preview-nick {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--el-text-color-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.small-lock-preview-text {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-text-color-regular);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .small-lock-error {

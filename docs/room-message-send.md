@@ -45,7 +45,7 @@
 
 - **发送（`24/10`）**：
   - 纯文本：`type = 0`，正文放 `body`（属性 10）。
-  - 回复：`type = 100`，`body` 留空，`attachment`（属性 11）放 `{ replyInfo: { replyName, replyText, replyMessageId, text }, messageType: 'REPLY' }`。
+  - 回复：`type = 100`，`body` 留空，`attachment`（属性 11）放 `{ replyInfo: { replyName, replyText, replyMessageId, text }, messageType: 'REPLY' }`；回复目标为礼物消息时改为 `{ giftReplyInfo: { ...replyInfo, giftInfo }, messageType: 'GIFTREPLY' }`。
   - `ext`（属性 12）：包含 `module: 'QCHAT'` 与从 `user/api/v1/user/info/reload` 拉取并缓存的 `user` 资料（不支持伪造他人身份）。
 - **三源去重**：ACK 只回 `msgIdClient` / `msgIdServer` / 时刻，主进程用入参合成回显返回；ACK 回显、QChat `24/11` 推送与 HTTP 轮询共用归一化逻辑，按 `msgIdClient` 去重。ACK 回显不受「只看房主」过滤，保证自己发言立即可见。
 - **删除自己消息（HTTP）**：`POST im/api/v1/team/msg/delete`（`{ accId, msgIdClient, channelId, msgTime }`），成功后本地立即摘除并保留去重键，防止传播延迟内被轮询写回。
@@ -68,7 +68,7 @@
 | 项           | 值                                                                 |
 | ------------ | ------------------------------------------------------------------ |
 | `IM_APP_KEY` | `632feff1f4c838541ab75195d1ceb3fa`                                 |
-| IM 凭据      | `POST im/api/v1/im/userinfo`（`P-Sign-Type: V0`）                  |
+| IM 凭据      | `POST im/api/v1/im/userinfo`                                       |
 | 发言者资料   | `POST user/api/v1/user/info/reload`（`{ from: 'appstart' }`）      |
 | 房间权限     | `POST im/api/v1/im/team/room/info`（`userFunction.sendText`/`cdTime`） |
 | 删除消息     | `POST im/api/v1/team/msg/delete`                                   |

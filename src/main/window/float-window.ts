@@ -16,6 +16,7 @@ import { ConfigStore } from '../config-store'
 import { isDev } from '../electron-platform'
 import { sendIpc } from '../ipc/send'
 import { log } from '../logger'
+import { wireRendererConsole } from './renderer-console'
 import { isTopmostSupported } from './topmost-support'
 import { wireWindowStateEvents } from './window-events'
 
@@ -201,6 +202,7 @@ export function openFloatWindow(kind: FloatPlayerKind, payload: FloatPlayerPaylo
     applied: initialTopmost,
   }
   records.set(key, record)
+  wireRendererConsole(win, `float:${kind}`)
 
   win.once('ready-to-show', () => {
     if (win.isDestroyed())

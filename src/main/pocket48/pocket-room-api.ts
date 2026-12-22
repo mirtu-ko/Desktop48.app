@@ -1,3 +1,4 @@
+import type { PocketEnvelope } from './pocket-auth-core'
 import {
   ROOM_ANSWER_VERIFY_URL,
   ROOM_ESSENCE_MESSAGE_URL,
@@ -96,6 +97,26 @@ function rememberServerDetailIcon(detail: PocketServerDetail, generation = serve
 const ROOM_PERMISSION_TTL = 30 * 1000
 const roomPermissionCache = new Map<string, { value: PocketRoomPermission | null, at: number }>()
 const roomPermissionInflight = new Map<string, Promise<PocketRoomPermission | null>>()
+/**
+ * room/info 原始回包短缓存 + 在途合并：进房权限、门禁定性、暗号题面、房主反查常常在几秒内
+ * 对同一频道各打一次；5s 内复用同一回包（含门禁失败回包），避免重复请求。
+ * 写操作（提交暗号通过）与换号会失效缓存。
+ */
+const ROOM_INFO_TTL = 5 * 1000
+let roomInfoGeneration = 0
+const roomInfoCache = new Map<string, { envelope: PocketEnvelope<Record<string, unknown>>, at: number }>()
+const roomInfoInflight = new Map<string, Promise<PocketEnvelope<Record<string, unknown>>>>()
+/** 失效 room/info 短缓存：传 channelId 只清该频道，不传清全部 */
+export function invalidateRoomInfoCache(channelId?: string): void {
+  if (channelId) {
+    roomInfoCache.delete(channelId)
+    roomInfoInflight.delete(channelId)
+    return
+  }
+  roomInfoGeneration++
+  roomInfoCache.clear()
+  roomInfoInflight.clear()
+}
 /** 同一成员并发 server/jump 合并：房间页批量解析、未读轮询与 IPC 共用一次在途请求 */
 const roomChannelInflight = new Map<number, Promise<PocketRoomChannel>>()
 
@@ -106,6 +127,7 @@ onSessionReset(() => {
   clearStarServerMapCache()
   roomPermissionCache.clear()
   roomPermissionInflight.clear()
+  invalidateRoomInfoCache()
   roomChannelInflight.clear()
   clearServerIconCache()
 })
@@ -181,6 +203,57 @@ export interface PocketRoomOwnerInfo {
   channelId: string
   serverId: string
   ownerId: number
+  /** 房间详情里的频道功能类型（如 CHAT_CHANNEL）：server/detail 只给 ID/名称时据此判断是否聊天频道 */
+  functionType?: string
+  /** 频道形态：0 主房间 / 1 小房间/额外频道 */
+  channelPocketType?: number
+  /** 访问策略：0 默认开放 / 1 口令 / 2 最近赠送过礼物 */
+  pocketAccessMode?: number
+  /** 是否开放留言板（false = 已关闭/无留言板） */
+  hasMsgBoard?: boolean | null
+  /** server 类型：1 成员 server / 2 官方 server */
+  serverType?: number
+}
+
+/** 排查用：打印 room/info 完整回包（请求 channelId + 调用方 + 原始信封），dev 模式生效 */
+function debugRoomInfoEnvelope(channelId: string, caller: string, envelope: unknown): void {
+  debug('[pocket-auth] room/info 完整回包：', JSON.stringify({ channelId: String(channelId), caller, envelope }))
+}
+
+/**
+ * room/info 统一出口：5s 短缓存 + 同频道在途合并。token 失效不缓存并上抛；网络异常不缓存。
+ * 失败业务回包也缓存（门禁 / 频道不存在等），避免权限、门禁、题面三条链路对同一频道重复探测。
+ */
+async function postRoomInfo(channelId: string, caller: string): Promise<PocketEnvelope<Record<string, unknown>>> {
+  const cached = roomInfoCache.get(channelId)
+  if (cached && Date.now() - cached.at < ROOM_INFO_TTL)
+    return cached.envelope
+  const pending = roomInfoInflight.get(channelId)
+  if (pending)
+    return pending
+  const token = getToken()
+  if (!token)
+    throw new Error('未登录口袋48账号')
+  const generation = roomInfoGeneration
+  debug('[pocket-auth] room/info 请求：', JSON.stringify({ channelId: String(channelId), caller }))
+  const task = postPocket<Record<string, unknown>>(
+    ROOM_INFO_URL,
+    { channelId: String(channelId) },
+    token,
+  ).then((envelope) => {
+    if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
+      throwAuthExpired()
+    debugRoomInfoEnvelope(channelId, caller, envelope)
+    // 失效 / 换号后旧请求不得写回缓存
+    if (roomInfoGeneration === generation && roomInfoInflight.get(channelId) === task)
+      roomInfoCache.set(channelId, { envelope, at: Date.now() })
+    return envelope
+  }).finally(() => {
+    if (roomInfoInflight.get(channelId) === task)
+      roomInfoInflight.delete(channelId)
+  })
+  roomInfoInflight.set(channelId, task)
+  return task
 }
 
 /**
@@ -192,28 +265,23 @@ export async function getRoomChannelOwner(channelId: string): Promise<PocketRoom
   const token = getToken()
   if (!token || !channelId)
     return { channelId, serverId: '', ownerId: 0 }
-  debug('[pocket-auth] 反查频道详情请求：', JSON.stringify({ channelId: String(channelId) }))
-  const envelope = await postPocket<Record<string, unknown>>(
-    ROOM_INFO_URL,
-    { channelId: String(channelId) },
-    token,
-  )
-  if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
-    throwAuthExpired()
+  const envelope = await postRoomInfo(channelId, 'owner')
   if (!envelope.success) {
     // 失败原因随错误带给消费方（ES2022 Error.cause）：归属自愈据此区分「别的门禁」与「真的打不开」
     const gate = classifyChannelGate(envelope)
-    // 失败回包要整条打出来：排查新门禁靠的就是码值与原文
-    debug('[pocket-auth] room/info 业务失败（原始回包）：', channelId, JSON.stringify(envelope))
     throw new Error(gate.message || '获取房间归属失败', { cause: gate })
   }
   const content = envelope.content || {}
   const channelInfo = (content.channelInfo || {}) as Record<string, unknown>
-  debug('[pocket-auth] room/info 原始回包：', JSON.stringify(content))
   return {
     channelId: String(channelInfo.channelId ?? channelId).trim(),
     serverId: String(channelInfo.serverId || '').trim(),
     ownerId: Number(channelInfo.ownerId) || 0,
+    functionType: readChannelText(channelInfo.functionType),
+    channelPocketType: readChannelNumber(channelInfo.channelPocketType),
+    pocketAccessMode: readChannelNumber(channelInfo.pocketAccessMode),
+    hasMsgBoard: typeof channelInfo.hasMsgBoard === 'number' ? channelInfo.hasMsgBoard > 0 : null,
+    serverType: readChannelNumber(channelInfo.serverType),
   }
 }
 
@@ -458,14 +526,21 @@ export interface PocketRoomPermission {
   cdTime: number
   /** 房间身份："0" = 普通成员（房主/管理另有取值） */
   roomRole: string
-  /** 是否已关注当前房间所属成员（room/info 顶层字段） */
+  /** 字段含义未确认：实测已关注成员的回包也可能为 false，勿用于关注/权限判断 */
   followFlag: boolean
   /**
-   * 该频道是否有房间留言板（`channelInfo.hasMsgBoard`）。
-   * 房间关闭后 jump 会退到该 server 的直播频道，那里为 0、消息恒空；
+   * 该频道是否有房间留言板（`channelInfo.hasMsgBoard`）；`false` = 已关闭/无留言板。
    * 字段缺失时给 null，调用方不得据此推断
    */
   hasMsgBoard: boolean | null
+  /** 频道形态：0 主房间 / 1 小房间/额外频道 */
+  channelPocketType?: number
+  /** 访问策略：0 默认开放 / 1 口令 / 2 最近赠送过礼物 */
+  pocketAccessMode?: number
+  /** 频道功能类型：CHAT_CHANNEL / USER_LIVE / ... */
+  functionType?: string
+  /** server 类型：1 成员 server / 2 官方 server */
+  serverType?: number
 }
 
 /**
@@ -497,14 +572,7 @@ async function fetchRoomPermissions(channelId: string): Promise<PocketRoomPermis
   const token = getToken()
   if (!token || !channelId)
     return null
-  debug('[pocket-auth] 房间发言权限请求：', JSON.stringify({ channelId: String(channelId) }))
-  const envelope = await postPocket<Record<string, unknown>>(
-    ROOM_INFO_URL,
-    { channelId: String(channelId) },
-    token,
-  )
-  if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
-    throwAuthExpired()
+  const envelope = await postRoomInfo(channelId, 'permissions')
   if (!envelope.success) {
     log('[pocket-auth] room/info 业务失败', channelId, envelope.status, envelope.message)
     throw new Error(envelope.message || '获取房间发言权限失败')
@@ -512,8 +580,6 @@ async function fetchRoomPermissions(channelId: string): Promise<PocketRoomPermis
   const content = (envelope.content || {}) as Record<string, unknown>
   const userFunction = (content.userFunction || {}) as Record<string, unknown>
   const channelInfo = (content.channelInfo || {}) as Record<string, unknown>
-  // 房间关闭只能从这条回包读（channelStatus 语义不明），出问题时这行是唯一现场
-  debug('[pocket-auth] room/info 回包：', JSON.stringify(content))
   return {
     // 字段缺失（协议变动）时按可发言处理：宁可让服务端拒绝，也不要误判成禁言把人锁在外面
     sendText: typeof userFunction.sendText === 'boolean' ? userFunction.sendText : true,
@@ -523,6 +589,10 @@ async function fetchRoomPermissions(channelId: string): Promise<PocketRoomPermis
     roomRole: String(content.roomRole ?? '0'),
     followFlag: content.followFlag === true,
     hasMsgBoard: typeof channelInfo.hasMsgBoard === 'number' ? channelInfo.hasMsgBoard > 0 : null,
+    channelPocketType: readChannelNumber(channelInfo.channelPocketType),
+    pocketAccessMode: readChannelNumber(channelInfo.pocketAccessMode),
+    functionType: readChannelText(channelInfo.functionType),
+    serverType: readChannelNumber(channelInfo.serverType),
   }
 }
 
@@ -588,13 +658,13 @@ function readChannelText(value: unknown): string | undefined {
   return undefined
 }
 
-/** 频道类型只认明确的数字 / 数字字符串；null / 空串不能变成 0（否则会被误判成系统频道） */
-function parseChannelType(value: unknown): number | undefined {
+/** 频道数字字段只认明确的数字 / 数字字符串；null / 空串不能变成 0（否则会被误判成系统频道） */
+export function readChannelNumber(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value))
     return value
   if (typeof value === 'string' && /^-?\d+$/.test(value.trim())) {
-    const type = Number(value.trim())
-    return Number.isFinite(type) ? type : undefined
+    const number = Number(value.trim())
+    return Number.isFinite(number) ? number : undefined
   }
   return undefined
 }
@@ -705,7 +775,7 @@ async function fetchServerDetail(serverId: string): Promise<PocketServerDetail> 
     .map((item) => {
       const channelId = String(item.channelId ?? '').trim()
       const channelName = String(item.channelName ?? '').trim()
-      const channelType = parseChannelType(item.type)
+      const channelType = readChannelNumber(item.type)
       const ownerId = Number(item.ownerId)
       const icon = readChannelText(item.icon)
       const channelCustom = parseChannelCustom(item.channelCustom)
@@ -778,14 +848,7 @@ export async function getRoomGate(channelId: string): Promise<ChannelAccessGate 
   const token = getToken()
   if (!token || !channelId)
     return null
-  debug('[pocket-auth] 拉取房间门禁请求：', JSON.stringify({ channelId: String(channelId) }))
-  const envelope = await postPocket<Record<string, unknown>>(
-    ROOM_INFO_URL,
-    { channelId: String(channelId) },
-    token,
-  )
-  if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
-    throwAuthExpired()
+  const envelope = await postRoomInfo(channelId, 'gate')
   if (envelope.success)
     return null
   const gate = classifyChannelGate(envelope)
@@ -827,14 +890,7 @@ export async function getRoomQuestion(channelId: string): Promise<PocketRoomQues
   const token = getToken()
   if (!token || !channelId)
     return null
-  debug('[pocket-auth] 拉取暗号问题请求：', JSON.stringify({ channelId: String(channelId) }))
-  const envelope = await postPocket<Record<string, unknown>>(
-    ROOM_INFO_URL,
-    { channelId: String(channelId) },
-    token,
-  )
-  if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
-    throwAuthExpired()
+  const envelope = await postRoomInfo(channelId, 'question')
   if (envelope.success)
     return null
   const question = parseQuestionEnvelope(envelope.message || '')
@@ -902,8 +958,11 @@ export async function checkRoomAnswer(
     )
     if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
       throwAuthExpired()
-    if (envelope.success)
+    if (envelope.success) {
+      // 暗号刚通过：作废 room/info 短缓存，下一次权限 / 门禁查询拿到解锁后的回包
+      invalidateRoomInfoCache(channelId)
       return { ok: true, via: 'server' }
+    }
     debug('[pocket-auth] 暗号校验未通过：', channelId, JSON.stringify(envelope))
     return { ok: false, reason: 'wrong', message: envelope.message || '回答错误' }
   }
