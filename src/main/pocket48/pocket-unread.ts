@@ -177,6 +177,11 @@ function discoverJitterMs(serverId: string): number {
     hash = (hash * 31 + serverId.charCodeAt(i)) >>> 0
   return (hash % 10) * (SMALL_DISCOVER_JITTER_MS / 10)
 }
+/**
+ * 本轮主动发现遇到过瞬态失败（500 / 网络）的 server（仅本进程内）：后台轮询仍等 5 分钟缩短间隔，
+ * 但用户点进该成员房间时允许 refreshSmallChannel 立即重试，避免小房间入口被失败结果挡在门外。
+ */
+const uncertainDiscoverServers = new Set<string>()
 /** 已判定「房间关闭中」的旧留言频道（→ serverId + 复核时刻）：只存内存，随快照广播 */
 const closedChannels = new Map<string, { serverId: string, rank: number, resolvedAt: number }>()
 
@@ -243,6 +248,7 @@ function resetRuntimeState(accountId: string | null): void {
   lastProbeAt.clear()
   accessDeniedUntil.clear()
   markEpoch.clear()
+  uncertainDiscoverServers.clear()
   closedChannels.clear()
 }
 
@@ -825,7 +831,9 @@ async function discoverSmallChannels(
   const eligible: DiscoverEntry[] = []
   for (const entry of byServer.values()) {
     const checkedAt = data.smallDiscoverAt[entry.serverId]
-    if (!force && checkedAt !== undefined && now - checkedAt <= SMALL_DISCOVER_TTL) {
+    // 用户点选成员（targets）触发的发现：若上次是瞬态失败，绕过 5 分钟间隔立即重试
+    const userRetry = !!targets && uncertainDiscoverServers.has(entry.serverId)
+    if (!force && !userRetry && checkedAt !== undefined && now - checkedAt <= SMALL_DISCOVER_TTL) {
       skipped.push(`${entry.targetOwners.join('+')}(server ${entry.serverId} 距上次枚举 ${Math.round((now - checkedAt) / 1000)}s，未到 ${SMALL_DISCOVER_TTL / 1000}s)`)
       continue
     }
@@ -1028,10 +1036,13 @@ async function discoverSmallChannels(
       if (uncertain) {
         // 瞬态失败不按整轮 TTL 锁死：把上次枚举时刻往前拨，5 分钟后重试
         setDiscoverAt(serverId, Date.now() - SMALL_DISCOVER_TTL + SMALL_DISCOVER_RETRY_MS)
+        uncertainDiscoverServers.add(serverId)
         debug('[pocket-unread] 候选探测存在瞬态失败，缩短该 server 的重试间隔', displayOwner, serverId)
       }
-      else if (!found.size && !invalidated) {
-        debug('[pocket-unread] 该 server 未发现小房间（列表里没有要求暗号 / 赠送鸡腿的频道）', displayOwner, serverId)
+      else {
+        uncertainDiscoverServers.delete(serverId)
+        if (!found.size && !invalidated)
+          debug('[pocket-unread] 该 server 未发现小房间（列表里没有要求暗号 / 赠送鸡腿的频道）', displayOwner, serverId)
       }
     }
     catch (error) {
@@ -1042,6 +1053,7 @@ async function discoverSmallChannels(
       log('[pocket-unread] 小房间主动发现失败（下轮重试）', displayOwner, serverId, error)
       // 失败不占用间隔：下一轮重试同一 server
       clearDiscoverAt(serverId)
+      uncertainDiscoverServers.delete(serverId)
     }
   })
   debug(
@@ -1377,6 +1389,7 @@ export function clearAccountUnread(): void {
   data.unreadChannels = {}
   data.readMarks = {}
   data.smallDiscoverAt = {}
+  uncertainDiscoverServers.clear()
   latestPreviews = []
   alignPending.clear()
   lastProbeAt.clear()

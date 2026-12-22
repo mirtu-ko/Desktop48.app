@@ -588,6 +588,28 @@ describe('pocket-unread（房间未读检测）', () => {
     expect(auth.getServerChannels.mock.calls.length).toBeGreaterThan(serverCalls)
   })
 
+  it('瞬态失败后用户点选成员：refreshSmallChannel 立即重试并发现小房间', async () => {
+    const { mod, auth } = await freshModule()
+    stubOnline(auth, lastOf('k1'))
+    auth.getRoomMessages.mockResolvedValue(pageOf('m1'))
+    auth.getServerChannels.mockResolvedValue([
+      { channelId: 'c1', channelName: '大房间' },
+      { channelId: 'cX', channelName: '小房间' },
+    ])
+    auth.getRoomChannelOwner
+      .mockRejectedValueOnce(new Error('服务器异常，请重试'))
+      .mockRejectedValue(gateError('{"questionId":"9","question":"暗号"}'))
+
+    await runTick(auth, mod)
+    await settle()
+    expect(mod.getSmallChannel(1)).toBeNull()
+    expect(auth.getServerChannels).toHaveBeenCalledTimes(1)
+
+    // 不等到 5 分钟缩短间隔：用户选中成员触发的刷新立即重试并拿到小房间
+    await expect(mod.refreshSmallChannel(1, false)).resolves.toEqual({ serverId: 's1', channelId: 'cX' })
+    expect(auth.getServerChannels).toHaveBeenCalledTimes(2)
+  })
+
   it('小房间消息探测遇瞬态 500：短冷却后重试，不按大房间作废', async () => {
     let clock = Date.now()
     vi.spyOn(Date, 'now').mockImplementation(() => clock)
