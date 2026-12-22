@@ -19,6 +19,7 @@ import { debug } from '../logger'
 import { pocketDeviceId } from './client-profile'
 import {
   decodeProperties,
+  decodePropertiesAt,
   encodeProperties,
   encodeVarint,
   makePacket,
@@ -263,43 +264,62 @@ export function normalizeQChatMessage(body: Buffer): QChatRawMessage {
 }
 
 /**
- * 订阅回包里的失败频道：嵌套属性表清单中找属性 2 = channelId 的条目。
- * 回包结构未公开，外层属性表包清单 / 直接是清单两种形态都试；解不出视为无失败
- * （成员订阅被拒时还有访客订阅兜底）。
+ * 订阅回包里的失败频道（按 Pocket48 7.1.44 内嵌 QChat SDK 的真实格式）：
+ * - 25/9（访客订阅，qchat/d/c/df）：varint failedCount + failedCount × 属性表 {1: serverId, 2: channelId}
+ * - 24/15（成员订阅，qchat/d/c/dg）：varint unreadCount + unreadCount × 未读属性表，
+ *   随后可选 varint failedCount + failedCount × 属性表 {1: serverId, 2: channelId}
+ * 空回包 / 截断返回已解析到的失败项（解不出视为无失败）。
  */
-export function readSubscribeFailures(body: Buffer): string[] {
+export function readSubscribeFailures(body: Buffer, visitor: boolean): string[] {
   const failed: string[] = []
-  const visitList = (buffer: Buffer) => {
-    const count = readVarint(buffer)
-    if (!count || count.value === 0 || count.value > 100)
-      return
-    let offset = count.size
-    for (let index = 0; index < count.value; index++) {
-      const length = readVarint(buffer, offset)
-      if (!length)
+  let offset = 0
+  const readCount = (): number | null => {
+    const count = readVarint(body, offset)
+    if (!count || count.value > 1000)
+      return null
+    offset += count.size
+    return count.value
+  }
+  const skipEntries = (count: number): boolean => {
+    for (let index = 0; index < count; index++) {
+      const table = decodePropertiesAt(body, offset)
+      if (!table)
+        return false
+      offset = table.next
+    }
+    return true
+  }
+  const readFailedEntries = (count: number): void => {
+    for (let index = 0; index < count; index++) {
+      const table = decodePropertiesAt(body, offset)
+      if (!table)
         return
-      offset += length.size
-      if (offset + length.value > buffer.length)
-        return
-      const entry = buffer.subarray(offset, offset + length.value)
-      offset += length.value
-      try {
-        const channelId = text(decodeProperties(entry).get(2))
-        if (channelId)
-          failed.push(channelId)
-      }
-      catch {
-        // 条目不是属性表：跳过
-      }
+      offset = table.next
+      const channelId = text(table.properties.get(2))
+      if (channelId)
+        failed.push(channelId)
     }
   }
-  try {
-    for (const value of decodeProperties(body).values())
-      visitList(value)
+
+  if (visitor) {
+    const failedCount = readCount()
+    if (failedCount === null)
+      return []
+    readFailedEntries(failedCount)
+    return failed
   }
-  catch {
-    visitList(body)
-  }
+
+  const unreadCount = readCount()
+  if (unreadCount === null)
+    return []
+  if (!skipEntries(unreadCount))
+    return []
+  if (offset >= body.length)
+    return []
+  const failedCount = readCount()
+  if (failedCount === null)
+    return []
+  readFailedEntries(failedCount)
   return failed
 }
 
@@ -610,7 +630,7 @@ export class NimQChatClient {
       debug(`[nim-qchat] 订阅请求超时，自动重试一次：${channelKey(serverId, channelId)}（${visitor ? '访客' : '成员'}）`)
       response = await send()
     }
-    if (readSubscribeFailures(response.body).includes(String(channelId)))
+    if (readSubscribeFailures(response.body, visitor).includes(String(channelId)))
       throw protocolError('订阅房间频道被拒', 403)
   }
 
