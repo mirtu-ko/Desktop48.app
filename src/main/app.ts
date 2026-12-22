@@ -25,6 +25,7 @@ import { cleanupStreamSessions, createFlvStreamProcess } from './stream'
 import { destroyTray, installTray, isTrayActive } from './tray'
 import { initUpdater, scheduleStartupCheck, startPendingInstall } from './updater'
 import { closeAllFloatWindows } from './window/float-window'
+import { wireRendererConsole } from './window/renderer-console'
 import { closeSplashWindow, fadeInWindow, fadeOutSplashWindow, isSplashWindow, showSplashWindow } from './window/splash-window'
 import { centerWindow, computeWindowBounds, fitWindowToWorkArea } from './window/window-bounds'
 import { wireWindowStateEvents } from './window/window-events'
@@ -176,6 +177,7 @@ function createWindow(): void {
     },
   })
   mainWindow = win
+  wireRendererConsole(win, 'main')
 
   // 托盘 / 菜单栏常驻：关闭主窗口时隐藏（不销毁），退出流程中照常关闭；只隐藏，不切程序坞显隐
   // （TransformProcessType 会强制重排菜单栏）

@@ -30,8 +30,9 @@ import { resolveMemberRoomChannel } from '@renderer/services/room-channel'
 import { danmakuPlacement, ensureDanmakuPlacement, setDanmakuPlacement } from '@renderer/stores/danmaku-placement'
 import { useLiveStatusStore } from '@renderer/stores/live-status'
 import { pocketAuthState } from '@renderer/stores/pocket-auth'
-import { debugLog } from '@renderer/utils/debug'
+import { debugLog, perfLog } from '@renderer/utils/debug'
 import { describeLoadFailure, getStreamRetryDelay, isBilibiliQnUnavailable, isEndedLiveDetail, isLiveEndedMessage, isLiveRemovedMessage, isRetryableStreamError, isRiskCooldownError, resolveRecordSourceUrl } from '@renderer/utils/live-stream'
+import { startPerfSampler } from '@renderer/utils/perf-sampler'
 import { flushPlayDuration, markPlayDurationStarted } from '@renderer/utils/play-duration'
 import { formatMediaTime } from '@renderer/utils/time-format'
 import Tools from '@renderer/utils/tools'
@@ -96,6 +97,8 @@ const failedEndAvatars = reactive(new Set<string>())
 const isManuallyUnmounted = ref(false)
 
 let livePlayTracked = false
+/** 本次播放会话起点（performance.now）：量首帧/恢复耗时 */
+let sessionStartedAt = 0
 /** 一次播放会话只报一条 live:end（下架等关窗路径不走 finishLiveEnded，需单独去重） */
 let liveEndTracked = false
 
@@ -957,6 +960,7 @@ async function recoverStream() {
 /** 会话启动（getLiveOne 开始）：复位 loading 与重试计数 */
 function beginSession() {
   debugLog('live', `①直播会话开始（liveId=${props.liveId}, source=${props.source}），复位 loading 与重试计数`)
+  sessionStartedAt = performance.now()
   mediaLoading.value = true
   retry.reset()
   // 换场 / 重开允许新会话重新上报终态
@@ -965,6 +969,15 @@ function beginSession() {
 
 function onPlayerCanPlay() {
   debugLog('live', '①直播:播放就绪（canplay），复位恢复态与重试预算')
+  perfLog('live-canplay', {
+    liveId: props.liveId,
+    source: props.source,
+    liveType: props.liveType,
+    first: !livePlayTracked,
+    ms: sessionStartedAt > 0 ? Math.round(performance.now() - sessionStartedAt) : 0,
+    retries: retry.retryCount.value,
+    streamSource: activeStreamSource.value,
+  })
   stopStallTimer()
   stallRecovering.value = false
   clearLoadFailure()
@@ -1266,8 +1279,34 @@ async function resumeLive() {
 }
 
 let playerWatchStopHandle: (() => void) | null = null
+let livePerfSampler: ReturnType<typeof startPerfSampler> | null = null
 
 onMounted(() => {
+  livePerfSampler = startPerfSampler('live-player', {
+    enabled: () => !liveEnded.value && !isManuallyUnmounted.value,
+    extra: () => {
+      const media = (isRadio.value ? nativeAudio.value : nativeVideo.value) as HTMLMediaElement | null
+      const quality = nativeVideo.value?.getVideoPlaybackQuality?.()
+      const buffered = media?.buffered
+      const bufferAhead = media && buffered && buffered.length
+        ? Math.max(0, buffered.end(buffered.length - 1) - media.currentTime)
+        : 0
+      return {
+        liveId: props.liveId,
+        source: props.source,
+        liveType: props.liveType,
+        loading: mediaLoading.value,
+        paused: media?.paused ?? true,
+        readyState: media?.readyState ?? -1,
+        bufferAhead: Number(bufferAhead.toFixed(2)),
+        dropped: quality?.droppedVideoFrames ?? 0,
+        totalFrames: quality?.totalVideoFrames ?? 0,
+        rate: media?.playbackRate ?? 1,
+        retries: retry.retryCount.value,
+        bubbles: danmakuItems.value.length,
+      }
+    },
+  })
   // 播放器实例跟随播放地址：地址一变就重建。
   // 首次播放 / 断流重试 / 恢复播放都只是「写 localPlaybackUrl」，
   // 重建播放器的逻辑收敛在这一处（immediate 让首挂载也走同一条路径）。
@@ -1286,6 +1325,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  livePerfSampler?.stop()
+  livePerfSampler = null
   // 先 dispose：所有在途异步回包（详情响应、开会话响应）立即失效
   session.dispose()
   stopStallTimer()

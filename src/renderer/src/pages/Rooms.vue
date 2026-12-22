@@ -43,6 +43,7 @@ import { useRoomPinsStore } from '@renderer/stores/room-pins'
 import { copyText } from '@renderer/utils/clipboard'
 import { confirmDanger } from '@renderer/utils/confirm'
 import { debugLog } from '@renderer/utils/debug'
+import { startPerfSampler } from '@renderer/utils/perf-sampler'
 import { pocketAvatarUrl } from '@renderer/utils/pocket-avatar'
 import { isPlaceholderText, liveShareTitle, pocketRoomCopyTargets, resolvePocketRoomQuoteTone } from '@renderer/utils/pocket-room-message'
 import { arrivalIdsAfter } from '@renderer/utils/room-arrivals'
@@ -53,7 +54,7 @@ import { unreadBadgeText, unreadShownText } from '@renderer/utils/room-unread'
 import { trackEvent } from '@renderer/utils/umami'
 import { useDebounceFn, useDocumentVisibility, useEventListener, useIntersectionObserver, useResizeObserver } from '@vueuse/core'
 import { ElMessage } from 'element-plus'
-import { computed, h, nextTick, onActivated, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, h, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 /** 登录引导卡片的功能提要（与消息页共用 LoginGate，只换文案与主题色） */
@@ -137,6 +138,31 @@ const route = useRoute()
 const docVisibility = useDocumentVisibility()
 /** 房间页可见性：合并 KeepAlive 激活态与窗口可见性，不可见时暂停左列动效与未读补标 */
 const pageVisible = computed(() => pageActive.value && docVisibility.value === 'visible')
+
+// 房间页性能采样（仅开发模式）：FPS / long task / DOM / heap + 当前消息与房间规模
+let roomPerfSampler: ReturnType<typeof startPerfSampler> | null = null
+watch(pageVisible, (visible) => {
+  if (visible && !roomPerfSampler) {
+    roomPerfSampler = startPerfSampler('room-page', {
+      extra: () => ({
+        rooms: rooms.value.length,
+        messages: messages.value.length,
+        selected: selectedUserId.value ?? 0,
+        status: chatStatus.value,
+        qchat: qchatStatus.value,
+        view: viewMode.value,
+      }),
+    })
+  }
+  else if (!visible && roomPerfSampler) {
+    roomPerfSampler.stop()
+    roomPerfSampler = null
+  }
+}, { immediate: true })
+onUnmounted(() => {
+  roomPerfSampler?.stop()
+  roomPerfSampler = null
+})
 
 /** 切到房间页或切换账号时按需轻量拉取消息盒子首页，刷新「消息」切换红点 */
 watch([pageActive, loggedIn, () => pocketAccountKey(pocketAuthState.value)], ([active, isLoggedIn], [, , prevAccount]) => {
@@ -739,12 +765,14 @@ watch([selectedUserId, chatStatus], ([userId, status]) => {
   })
 }, { immediate: true })
 
-/** dev 调试：进入房间后打印归一化消息列表（仅 dev 生效，用来看消息格式与内容） */
+/** dev 调试：进入房间后看消息规模；需要完整消息体时显式开 VITE_ROOM_MESSAGE_DUMP=1 */
 watch(chatStatus, (status) => {
   if (status !== 'ready' || !import.meta.env.DEV)
     return
-
-  debugLog('rooms-page', '进入房间获取的消息列表', JSON.parse(JSON.stringify(messages.value)))
+  if (import.meta.env.VITE_ROOM_MESSAGE_DUMP === '1')
+    debugLog('rooms-page', '进入房间获取的消息列表', JSON.parse(JSON.stringify(messages.value)))
+  else
+    debugLog('rooms-page', `进入房间消息列表就绪：${messages.value.length} 条`)
 })
 // ===== 消息流自动滚底 =====
 // 切房强制回底（新房子的滚动位置没有意义）；同房新消息且本就贴底才拽回，上翻看历史不强行打断；翻更早历史保持视口。

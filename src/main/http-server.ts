@@ -1,6 +1,7 @@
+import { Buffer } from 'node:buffer'
 import { once } from 'node:events'
 import http from 'node:http'
-import { debug, error, log } from './logger'
+import { debug, error, log, perfLog } from './logger'
 import { createStreamIdleGuard, STREAM_IDLE_TIMEOUT_MS } from './stream-idle-guard'
 import { parseStreamRequestPath } from './stream-request-path'
 import {
@@ -97,6 +98,7 @@ export function createLiveStreamRequestHandler(options: LiveStreamServerOptions)
     }
 
     const liveId = liveMatch[1]
+    const requestStartedAt = performance.now()
     debug(`[http-server.ts] 收到播放请求: ${requestPath} → liveId=${liveId}`)
 
     try {
@@ -104,6 +106,8 @@ export function createLiveStreamRequestHandler(options: LiveStreamServerOptions)
       debug(`[http-server.ts] 已为 ${liveId} spawn FFmpeg 转流进程, pid=${ffmpeg.pid}`)
       let responseClosed = false
       let hasReceivedData = false
+      let firstByteMs = 0
+      let bytesOut = 0
       // 上游 TCP 活着但不再吐数据时 FFmpeg 不退出，由守卫结束响应触发播放器重连
       let idleGuard: ReturnType<typeof createStreamIdleGuard> | null = null
 
@@ -115,6 +119,17 @@ export function createLiveStreamRequestHandler(options: LiveStreamServerOptions)
         responseClosed = true
         idleGuard?.dispose()
         debug(`[http-server.ts] 关闭 ${liveId} 的响应与转流管道（收到过数据: ${hasReceivedData}）`)
+        const durationMs = Math.round(performance.now() - requestStartedAt)
+        perfLog('live-stream', {
+          event: 'closed',
+          liveId,
+          pid: ffmpeg.pid ?? 0,
+          durationMs,
+          firstByteMs,
+          bytesOut,
+          avgKbps: durationMs > 0 ? Math.round((bytesOut * 8) / durationMs) : 0,
+          hasReceivedData,
+        })
         try {
           ffmpeg.stdout.unpipe(res)
         }
@@ -137,10 +152,13 @@ export function createLiveStreamRequestHandler(options: LiveStreamServerOptions)
       req.on('aborted', closeResponse)
 
       // 首块流数据到达才发 200 FLV 头；未出首帧即失败才能返回真实 502/504
-      ffmpeg.stdout.on('data', () => {
+      ffmpeg.stdout.on('data', (chunk: unknown) => {
+        bytesOut += Buffer.isBuffer(chunk) ? chunk.length : 0
         if (!hasReceivedData) {
           hasReceivedData = true
+          firstByteMs = Math.round(performance.now() - requestStartedAt)
           debug(`[http-server.ts] ${liveId} 收到首帧流数据，开始向播放器输出`)
+          perfLog('live-stream', { event: 'first-frame', liveId, pid: ffmpeg.pid ?? 0, firstByteMs })
           if (!res.headersSent) {
             res.writeHead(200, {
               'Content-Type': 'video/x-flv',

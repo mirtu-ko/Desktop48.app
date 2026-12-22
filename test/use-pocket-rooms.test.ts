@@ -1,4 +1,4 @@
-import type { FloatPlayerKind, FloatPlayerPayload, PocketRoomBatch, PocketRoomPermission, PocketRoomQChatMessage, PocketServerDetail } from '@preload/ipc-contract'
+import type { FloatPlayerKind, FloatPlayerPayload, PocketRoomBatch, PocketRoomGate, PocketRoomPermission, PocketRoomQChatMessage, PocketServerDetail } from '@preload/ipc-contract'
 import type { PocketRoomMessageView } from '../src/renderer/src/utils/pocket-room-message'
 import type { RoomSnapshotRow } from '../src/renderer/src/utils/room-list-snapshot'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -75,7 +75,7 @@ vi.mock('@renderer/stores/pocket-auth', async () => {
   }
 })
 
-vi.mock('@renderer/utils/debug', () => ({ debugLog: vi.fn() }))
+vi.mock('@renderer/utils/debug', () => ({ debugLog: vi.fn(), perfLog: vi.fn() }))
 
 const visibilityMock = vi.hoisted(() => ({ current: null as { value: 'visible' | 'hidden' } | null }))
 vi.mock('@vueuse/core', async (importOriginal) => {
@@ -215,6 +215,8 @@ interface SetupOptions {
   refreshSmallChannels?: Record<number, { serverId: string, channelId: string } | null>
   /** channelId → 暗号问题；未设置 = 无门禁，切进去直接拉消息 */
   roomQuestions?: Record<string, { questionId: string, question: string }>
+  /** channelId → 门禁定性；未设置时按 roomQuestions 推导（有题面 = question，否则无门禁） */
+  roomGates?: Record<string, PocketRoomGate | null>
   /** channelId → 正确暗号；不设置则该频道的提交一律判错 */
   roomAnswers?: Record<string, string>
   /** channelId → room/info 报错文案（关闭中的旧频道 / 已删除频道） */
@@ -244,6 +246,8 @@ async function setup(options: SetupOptions = {}) {
     smallChannelInvalidated: [] as number[],
     /** 小房间重新发现请求（force = 旧频道刚失效，绕过主进程的发现间隔） */
     smallChannelRefreshed: [] as Array<{ userId: number, force: boolean }>,
+    roomQuestionsFetched: [] as string[],
+    roomGatesFetched: [] as string[],
     openFloatWindow: [] as Array<[FloatPlayerKind, FloatPlayerPayload]>,
     /** QChat 进房订阅（切房先订新房再退旧房，顺序即断言） */
     qchatEntered: [] as Array<{ serverId: string, channelId: string }>,
@@ -360,7 +364,18 @@ async function setup(options: SetupOptions = {}) {
         return options.smallChannels?.[userId] ?? null
       }),
       // 默认无门禁（room/info 未被拦）；给了问题即视为被暗号拦下
-      pocketGetRoomQuestion: vi.fn(async (channelId: string) => options.roomQuestions?.[channelId] ?? null),
+      pocketGetRoomQuestion: vi.fn(async (channelId: string) => {
+        calls.roomQuestionsFetched.push(channelId)
+        return options.roomQuestions?.[channelId] ?? null
+      }),
+      pocketGetRoomGate: vi.fn(async (channelId: string) => {
+        calls.roomGatesFetched.push(channelId)
+        if (options.roomGates && channelId in options.roomGates)
+          return options.roomGates[channelId]
+        if (options.roomQuestions?.[channelId])
+          return { kind: 'question' as const, status: 2001, message: '' }
+        return null
+      }),
       pocketCheckRoomAnswer: vi.fn(async (channelId: string, _questionId: string, answer: string) => {
         calls.answerChecks.push({ channelId, answer })
         return options.roomAnswers?.[channelId] === answer
@@ -1985,6 +2000,30 @@ describe('use-pocket-rooms / 选中连房与消息流', () => {
       },
     } satisfies SetupOptions
   }
+
+  it('鸡腿门禁只取门禁定性，不拉暗号问题（省掉必失败的 room/info）', async () => {
+    const { api, calls } = await setup({
+      pocketIds: [10001],
+      smallChannels: { 10001: { serverId: 'srv-10001', channelId: 'ch-10001-small' } },
+      roomGates: {
+        'ch-10001-small': { kind: 'chicken-leg', status: 2002, message: '最近30天内赠送过鸡腿礼物可访问频道' },
+      },
+      roomPages: {
+        'ch-10001': { 0: { nextTime: 0, messages: [roomMsg('a', 100, '大房间留言')] } },
+      },
+    })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.smallGateNotice.value).toMatchObject({ kind: 'chicken-leg' })
+    expect(api.smallQuestion.value).toBeNull()
+    expect(calls.roomGatesFetched).toContain('ch-10001-small')
+    expect(calls.roomQuestionsFetched).not.toContain('ch-10001-small')
+
+    await api.setViewMode('small')
+    expect(api.smallLocked.value).toBe(true)
+    expect(calls.roomQuestionsFetched).not.toContain('ch-10001-small')
+  })
 
   it('解锁一次后同会话内免校验：判错不放行、切走成员再回来不重锁', async () => {
     const { api, calls, digest } = await setup(smallRoomAnswerFixture())
