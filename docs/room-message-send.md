@@ -49,6 +49,10 @@
 >
 > 本应用按房间关注来源选择首选订阅身份：口袋关注（`followSource` 为 `pocket` / `both`）走成员订阅；本地关注（`local`）与临时房间在服务端不是好友，按官方客户端口径走访客订阅；首选身份被业务拒绝（非超时 408 / 非认证致命码 302/422）才回退另一种身份，`followSource` 缺失时保守走成员优先。订阅超时（`code 0`）在同一连接重发一次，不当作被拒；断线重连时按上次成功的身份优先恢复。
 >
+> **订阅回包格式（APK SDK 证据）**：25/9 访客订阅回包为 `varint failedCount + failedCount × 属性表 {1: serverId, 2: channelId}`（`qchat/d/c/df`）；24/15 成员订阅回包先给 `varint unreadCount + unreadCount × 未读属性表`，随后可选 `varint failedCount + failedCount × 失败属性表`（`qchat/d/c/dg`）。失败清单命中当前 `channelId` 视为订阅被拒，按业务拒绝回退另一种身份；不能把回包误当属性表或嵌套长度清单解析。
+>
+> 官方 App 的访客模式还会先发 `25/10 enterAsVisitor` + server 级访客订阅；Desktop48 只做 channel 级订阅，未发 `25/10`（实测 `25/9` 可独立订阅成功）。若后续遇到只接受已进入 server 的访客频道，再补 server 级流程。
+>
 > **历史排查记录**：「进入袋王官方频道后订阅很慢，再切回成员也慢」的根因不在 QChat 订阅身份或官方 server，而是官方号默认消息范围 `all` 与成员房 `member` 互切时触发了 `messageScope` watcher，重拉消息并推进 `selectRequestId`，把 `openChannel` 打断在 `syncQChatChannel()` 之前。修复见 `room-message-pipeline.md`。
 
 > 应答匹配必须同时比对 `serial` 与服务号/指令号，避免同 serial 的 `24/11` 推送顶替请求应答。

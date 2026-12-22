@@ -79,6 +79,30 @@ export function decodeProperties(body: Buffer): Map<number, Buffer> {
   return properties
 }
 
+/**
+ * 从指定偏移解一个属性表，并返回下一个字节位置（顺序解析多张属性表用）。
+ * 数据不完整返回 null；编码与 decodeProperties 相同：varint(条数) + N × (varint(key) + 长度前缀值)。
+ */
+export function decodePropertiesAt(body: Buffer, offset = 0): { properties: Map<number, Buffer>, next: number } | null {
+  const count = readVarint(body, offset)
+  if (!count)
+    return null
+  let cursor = offset + count.size
+  const properties = new Map<number, Buffer>()
+  for (let index = 0; index < count.value; index++) {
+    const key = readVarint(body, cursor)
+    const length = key ? readVarint(body, cursor + key.size) : null
+    if (!key || !length)
+      return null
+    cursor += key.size + length.size
+    if (cursor + length.value > body.length)
+      return null
+    properties.set(key.value, body.subarray(cursor, cursor + length.value))
+    cursor += length.value
+  }
+  return { properties, next: cursor }
+}
+
 export function text(buffer: Buffer | undefined): string {
   return (buffer || Buffer.alloc(0)).toString('utf8').trim()
 }

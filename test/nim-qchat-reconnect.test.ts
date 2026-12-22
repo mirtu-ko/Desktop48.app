@@ -2,7 +2,7 @@ import type { WirePacket } from '../src/main/pocket48/nim-common'
 import type { NimSession, SessionOptions } from '../src/main/pocket48/nim-session'
 import { Buffer } from 'node:buffer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { encodeVarint } from '../src/main/pocket48/nim-common'
+import { encodeProperties, encodeVarint } from '../src/main/pocket48/nim-common'
 import { NimQChatClient } from '../src/main/pocket48/nim-qchat'
 
 /**
@@ -42,6 +42,10 @@ class FakeSession implements NimSession {
   memberRejectCode: number | null = null
   /** 非空时：访客订阅 25/9 抛出带该业务码的拒绝，用来验证回退成员订阅 */
   visitorRejectCode: number | null = null
+  /** 非空时：访客订阅 25/9 回包失败清单命中该 channelId（真实 df 格式） */
+  visitorFailedChannel: string | null = null
+  /** 非空时：成员订阅 24/15 回包失败清单命中该 channelId（真实 dg 格式） */
+  memberFailedChannel: string | null = null
   /** 为 true 时：第一次成员订阅抛出超时（code 0），用来验证自动重发一次 */
   memberTimeoutOnce = false
   requests: Array<{ serviceId: number, commandId: number }> = []
@@ -71,6 +75,19 @@ class FakeSession implements NimSession {
       const error = new Error(`订阅房间频道失败（${this.visitorRejectCode}）`) as Error & { code?: number }
       error.code = this.visitorRejectCode
       throw error
+    }
+    if (serviceId === 25 && commandId === 9 && this.visitorFailedChannel !== null) {
+      const body = Buffer.concat([encodeVarint(1), encodeProperties({ 1: '1001', 2: this.visitorFailedChannel })])
+      return packet(serviceId, commandId, body)
+    }
+    if (serviceId === 24 && commandId === 15 && this.memberFailedChannel !== null) {
+      // 24/15：varint(未读数) + 未读表 + varint(失败数) + 失败表
+      const body = Buffer.concat([
+        encodeVarint(0),
+        encodeVarint(1),
+        encodeProperties({ 1: '1001', 2: this.memberFailedChannel }),
+      ])
+      return packet(serviceId, commandId, body)
     }
     if (serviceId === ADDRESS_REQUEST.serviceId && commandId === ADDRESS_REQUEST.commandId)
       return packet(serviceId, commandId, stringArrayBody(['127.0.0.1:9939']))
@@ -202,6 +219,28 @@ describe('nim-qchat / 断线重连', () => {
 
     expect(sessions[1].requests).toContainEqual(VISITOR_SUBSCRIBE)
     expect(sessions[1].requests).toContainEqual(MEMBER_SUBSCRIBE)
+  })
+
+  it('访客订阅回包失败清单命中频道：回退成员订阅', async () => {
+    const client = createClient()
+    await client.connect()
+    sessions[1].visitorFailedChannel = '2002'
+
+    await client.subscribeChannel('1001', '2002', true)
+
+    expect(sessions[1].requests).toContainEqual(VISITOR_SUBSCRIBE)
+    expect(sessions[1].requests).toContainEqual(MEMBER_SUBSCRIBE)
+  })
+
+  it('成员订阅回包失败清单命中频道：回退访客订阅', async () => {
+    const client = createClient()
+    await client.connect()
+    sessions[1].memberFailedChannel = '2002'
+
+    await client.subscribeChannel('1001', '2002')
+
+    expect(sessions[1].requests).toContainEqual(MEMBER_SUBSCRIBE)
+    expect(sessions[1].requests).toContainEqual(VISITOR_SUBSCRIBE)
   })
 
   it('重连后按上次成功的身份优先恢复订阅', async () => {

@@ -250,19 +250,37 @@ describe('nim-qchat / 24/1 地址回包与订阅失败清单', () => {
     expect(decodeQChatStringArray(encodeVarint(200))).toEqual([])
   })
 
-  it('订阅失败清单：外层属性表里找属性 2 = channelId 的嵌套条目', () => {
-    const list = Buffer.concat([
-      encodeVarint(2),
-      encodeVarint(encodeProperties({ 2: 'ch-fail-1' }).length),
-      encodeProperties({ 2: 'ch-fail-1' }),
-      encodeVarint(encodeProperties({ 2: 'ch-fail-2' }).length),
-      encodeProperties({ 2: 'ch-fail-2' }),
+  /** 失败清单：varint(数量) + N × 属性表 {1: serverId, 2: channelId} */
+  function failedListBody(channelIds: string[]): Buffer {
+    return Buffer.concat([
+      encodeVarint(channelIds.length),
+      ...channelIds.map(channelId => encodeProperties({ 1: '1001', 2: channelId })),
     ])
-    const body = encodeProperties({ 1: list })
+  }
 
-    expect(readSubscribeFailures(body)).toEqual(['ch-fail-1', 'ch-fail-2'])
-    // 没有失败条目：空清单（访客被拒还有正式成员订阅兜底）
-    expect(readSubscribeFailures(encodeProperties({ 3: 'x' }))).toEqual([])
+  it('25/9 访客订阅回包：varint(失败数) + 属性表条目', () => {
+    const body = failedListBody(['ch-fail-1', 'ch-fail-2'])
+
+    expect(readSubscribeFailures(body, true)).toEqual(['ch-fail-1', 'ch-fail-2'])
+    // 0 个失败 / 空回包：无失败项
+    expect(readSubscribeFailures(encodeVarint(0), true)).toEqual([])
+    expect(readSubscribeFailures(Buffer.alloc(0), true)).toEqual([])
+  })
+
+  it('24/15 成员订阅回包：先跳过未读表，再解析可选失败表', () => {
+    const unreadTable = Buffer.concat([
+      encodeVarint(1),
+      encodeProperties({ 1: '1001', 2: 'ch-ok', 3: 3 }),
+    ])
+    // 有未读 + 有失败表
+    expect(readSubscribeFailures(Buffer.concat([unreadTable, failedListBody(['ch-fail-1'])]), false))
+      .toEqual(['ch-fail-1'])
+    // 有未读、无失败表（回包到未读表结束）
+    expect(readSubscribeFailures(unreadTable, false)).toEqual([])
+    // 0 未读、0 失败 / 只有 0 未读
+    expect(readSubscribeFailures(Buffer.concat([encodeVarint(0), encodeVarint(0)]), false)).toEqual([])
+    expect(readSubscribeFailures(encodeVarint(0), false)).toEqual([])
+    expect(readSubscribeFailures(Buffer.alloc(0), false)).toEqual([])
   })
 })
 
