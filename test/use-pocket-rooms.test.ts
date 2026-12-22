@@ -1,4 +1,4 @@
-import type { FloatPlayerKind, FloatPlayerPayload, PocketRoomBatch, PocketRoomGate, PocketRoomPermission, PocketRoomQChatMessage, PocketServerDetail } from '@preload/ipc-contract'
+import type { FloatPlayerKind, FloatPlayerPayload, PocketRoomBatch, PocketRoomChannel, PocketRoomGate, PocketRoomPermission, PocketRoomQChatMessage, PocketServerDetail } from '@preload/ipc-contract'
 import type { PocketRoomMessageView } from '../src/renderer/src/utils/pocket-room-message'
 import type { RoomSnapshotRow } from '../src/renderer/src/utils/room-list-snapshot'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -210,9 +210,9 @@ interface SetupOptions {
   /** true = 拉取服务器图标失败 */
   serverIconsFail?: boolean
   /** userId → 已发现的小房间频道；未设置 = 未发现（页签只有大房间） */
-  smallChannels?: Record<number, { serverId: string, channelId: string }>
+  smallChannels?: Record<number, PocketRoomChannel>
   /** userId → 重新发现时返回的频道（房主换上新频道）；未设置 = 与 smallChannels 相同 */
-  refreshSmallChannels?: Record<number, { serverId: string, channelId: string } | null>
+  refreshSmallChannels?: Record<number, PocketRoomChannel | null>
   /** channelId → 暗号问题；未设置 = 无门禁，切进去直接拉消息 */
   roomQuestions?: Record<string, { questionId: string, question: string }>
   /** channelId → 门禁定性；未设置时按 roomQuestions 推导（有题面 = question，否则无门禁） */
@@ -491,10 +491,10 @@ async function setup(options: SetupOptions = {}) {
       closedChannels.value = channels
     },
     /** 模拟主进程检测轮的预览广播（pocketUnreadBatch.previews 镜像） */
-    setPreviews: (items: Array<{ channelId: string, msgContent: string, msgTime?: number }>) => {
+    setPreviews: (items: Array<{ channelId: string, msgContent: string, msgTime?: number, starName?: string }>) => {
       roomPreviews.value = new Map(items.map(item => [item.channelId, {
         channelId: item.channelId,
-        starName: '',
+        starName: item.starName ?? '',
         msgContent: item.msgContent,
         msgTime: item.msgTime ?? 0,
         unreadCount: null,
@@ -2000,6 +2000,93 @@ describe('use-pocket-rooms / 选中连房与消息流', () => {
       },
     } satisfies SetupOptions
   }
+
+  it('关闭小房间不污染大房间关闭态：按频道分别判定，切视图互不串台', async () => {
+    const { api, calls } = await setup({
+      pocketIds: [10001],
+      smallChannels: {
+        10001: { serverId: 'srv-10001', channelId: 'ch-10001-small', closed: true },
+      },
+      roomPermissions: {
+        'ch-10001': { sendText: true, cdTime: 10, roomRole: '0', followFlag: true, hasMsgBoard: true },
+        'ch-10001-small': { sendText: false, cdTime: 30, roomRole: '0', followFlag: true, hasMsgBoard: false },
+      },
+      roomPages: {
+        'ch-10001': { 0: { nextTime: 0, messages: [roomMsg('a', 100, '大房间留言')] } },
+      },
+    })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(50)
+    expect(api.smallRoomClosed.value).toBe(true)
+    expect(api.roomClosed.value).toBe(false)
+    expect(api.isRoomClosedOf(10001)).toBe(false)
+    expect(calls.roomGatesFetched).not.toContain('ch-10001-small')
+
+    await api.setViewMode('small')
+    await vi.advanceTimersByTimeAsync(50)
+    expect(api.roomClosed.value).toBe(true)
+    expect(api.isRoomClosedOf(10001)).toBe(false)
+
+    await api.setViewMode('room')
+    await vi.advanceTimersByTimeAsync(50)
+    expect(api.roomClosed.value).toBe(false)
+  })
+
+  it('官方账号副频道 hasMsgBoard=0 是禁言不是关闭：不标关闭、权限正常生效', async () => {
+    const { api } = await setup({
+      pocketIds: [63],
+      officials: { 63: { name: '袋王', avatar: '' } },
+      smallChannels: {
+        63: {
+          serverId: 'srv-63',
+          channelId: 'ch-63-announce',
+          channelPocketType: 1,
+          pocketAccessMode: 0,
+        },
+      },
+      roomPermissions: {
+        'ch-63': { sendText: false, cdTime: 10, roomRole: '0', followFlag: false, hasMsgBoard: false },
+        'ch-63-announce': { sendText: false, cdTime: 30, roomRole: '0', followFlag: false, hasMsgBoard: false },
+      },
+    })
+    await api.load()
+    await api.selectRoom(63)
+    await vi.advanceTimersByTimeAsync(50)
+    expect(api.isOfficialAccount(63)).toBe(true)
+    expect(api.roomClosed.value).toBe(false)
+    expect(api.smallRoomClosed.value).toBe(false)
+
+    await api.setViewMode('small')
+    await vi.advanceTimersByTimeAsync(50)
+    expect(api.roomClosed.value).toBe(false)
+    expect(api.smallRoomClosed.value).toBe(false)
+    expect(api.canSpeak.value).toBe(false)
+  })
+
+  it('小房间未解锁时展示最新消息预览（来自未读镜像）', async () => {
+    const { api, setPreviews } = await setup({
+      pocketIds: [10001],
+      smallChannels: { 10001: { serverId: 'srv-10001', channelId: 'ch-10001-small' } },
+      roomGates: {
+        'ch-10001-small': { kind: 'chicken-leg', status: 2002, message: '最近30天内赠送过鸡腿礼物可访问频道' },
+      },
+    })
+    setPreviews([{
+      channelId: 'ch-10001-small',
+      starName: '粉丝甲',
+      msgContent: JSON.stringify({ messageType: 'TEXT', text: '小房间最新一条' }),
+    }])
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(api.smallRoomPreview.value).toEqual({
+      text: '小房间最新一条',
+      starName: '粉丝甲',
+      msgTime: 0,
+    })
+  })
 
   it('鸡腿门禁只取门禁定性，不拉暗号问题（省掉必失败的 room/info）', async () => {
     const { api, calls } = await setup({

@@ -104,6 +104,8 @@ export {
   getServerChannels,
   getServerDetail,
   getStarServerMap,
+  invalidateRoomInfoCache,
+  readChannelNumber,
 } from './pocket-room-api'
 
 export type {

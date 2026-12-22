@@ -10,11 +10,16 @@ import {
   getFollowedIds,
   getLinkedAccounts,
   getRoomChannel,
+  getRoomChannelOwner,
+  getRoomGate,
   getRoomLastMessages,
   getRoomMessages,
+  getRoomPermissions,
+  getRoomQuestion,
   getRoomSenderProfile,
   getServerChannels,
   getStarServerMap,
+  invalidateRoomInfoCache,
   loginByCode,
   loginByPassword,
   loginBySiguaCode,
@@ -1015,6 +1020,57 @@ describe('pocket-auth verifyLogin 实名状态', () => {
       },
     }
     await expect(verifyLogin()).resolves.toMatchObject({ verified: true })
+  })
+})
+
+describe('pocket-auth room/info 短缓存', () => {
+  it('权限 / 门禁 / 题面 / 房主反查 5s 内共用一次 room/info 回包', async () => {
+    invalidateRoomInfoCache()
+    env.replies['room/info'] = {
+      status: 200,
+      body: {
+        status: 200,
+        success: true,
+        content: {
+          channelInfo: {
+            channelId: '7079270',
+            serverId: 's1',
+            ownerId: 1,
+            functionType: 'CHAT_CHANNEL',
+            channelPocketType: 1,
+            pocketAccessMode: 2,
+            hasMsgBoard: 0,
+            serverType: 1,
+          },
+          userFunction: { sendText: true, sendGift: false, cdTime: 10 },
+          roomRole: '0',
+          followFlag: false,
+        },
+      },
+    }
+    const [permission, gate, question, owner] = await Promise.all([
+      getRoomPermissions('7079270'),
+      getRoomGate('7079270'),
+      getRoomQuestion('7079270'),
+      getRoomChannelOwner('7079270'),
+    ])
+    expect(permission).toMatchObject({
+      hasMsgBoard: false,
+      channelPocketType: 1,
+      pocketAccessMode: 2,
+      functionType: 'CHAT_CHANNEL',
+      serverType: 1,
+    })
+    expect(gate).toBeNull()
+    expect(question).toBeNull()
+    expect(owner).toMatchObject({
+      ownerId: 1,
+      channelPocketType: 1,
+      pocketAccessMode: 2,
+      hasMsgBoard: false,
+      serverType: 1,
+    })
+    expect(env.requests.filter(r => r.url.includes('room/info'))).toHaveLength(1)
   })
 })
 

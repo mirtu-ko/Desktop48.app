@@ -34,7 +34,7 @@
 - **七级排序**（`sortRooms`）：临时房间 → 本地置顶 → 已关闭沉底 → 直播中 → 有未读 → 最新未读时刻降序 → 中文昵称。**只在未读「浮上来」时重排**，读掉未读不立即抽走当前条目。
 - **可用性与关闭判定**：
   - 列表过滤只认频道解析是否有效（`im/server/jump` 返回有效频道；`star/server/map/get` 仅用于提前过滤无房间成员，不看语义不明的 `channelStatus`）。
-  - 房间关闭后 `jump` 可能退到直播频道（`hasMsgBoard=0`），此时仍留在左列但标为已关闭并沉底；主进程将关闭前的旧留言频道随快照广播，供「按日期查看」读取历史。
+  - 房间关闭后 `jump` 可能退到直播频道（`hasMsgBoard=0`），此时仍留在左列但标为已关闭并沉底；主进程将关闭前的旧留言频道随快照广播，供「按日期查看」读取历史。关闭态按频道分别判定：实时结论按 `channelId` 存，小房间关闭不会污染同一成员大房间的关闭标记。
 - **临时房间与深链**：`/rooms?member=<userId>` 命中已关注成员时直接走 `enterRoom(userId, 'query')` 并清掉 query；未关注成员建临时条目（仅存内存、不参与未读），保留 query 维系其生命周期。
 
 ## 4. 消息流、轮询与归一化
@@ -61,7 +61,7 @@
 - **两步计数（60s 一轮）**：先用批量预览接口比对 `seenKeys` 判「哪些频道有新消息」，再对触发的频道拉一页 `homeowner` 消息（剔除官方号 `121569667`），数出比 `readMarks` 水位更新的条数（单频道封顶 `ROOM_MESSAGE_LIMIT`）。触发频道中大房间不降频（每轮按名额探测），小房间每 5 轮才探测一次（首见锚定与 `alignPending` 不降频）；常态轮最多探测 12 个频道，按上次探测时刻轮转。
 - **首轮放宽**：`lastProbeAt` 只在进程内，重启后全空、轮转没有依据，按常态名额排队会让最慢的房间等上几分钟（关注 60 人约 5 轮）。故本进程首轮（`probeRound === 0`，切号后同样从 0 起算）名额放宽到 60 个、并发 6 路，并按预览 `msgTime` 从新到旧排，先点亮房间列表最上面那几行；首轮末尾还会补探本轮才被 `healChannelOwners` / `discoverSmallChannels` 发现的频道（小房间通常没有预览条目，否则要等下一轮）。第二轮起回到 12 个 / 3 路、60s 一轮不变。
 - **自愈机制**：
-  - 未归属频道通过 `room/info` 反查房主或门禁（`healChannelOwners`），并记录已关闭的历史频道。
+  - 未归属频道通过 `room/info` 反查房主或门禁（`healChannelOwners`），并记录已关闭的历史频道。明确的负缓存（「频道不存在」/ 元数据判定非聊天频道）TTL 拉长到 6 小时；归属不唯一的门禁频道仍按 30 分钟重试。
   - 有效大房间按 60 分钟 TTL 定期复核归属（每轮最多 2 个）；有未读且超 30 分钟未探测的大房间强制补探并校对归属（小房间仍按 5 轮节拍）。
 - **水位与竞态护栏**：
   - 水位只在**首见锚定**与 **`markRead`** 对齐时推进；常规检测轮计数不推进水位。
@@ -73,9 +73,61 @@
 
 ## 6. 小房间与门禁
 
-- **发现与缓存**：主进程通过 `seine/server/detail` 枚举同 server 下非大房间频道并试探 `room/info`，被 `question`（暗号）或 `chicken-leg`（赠送鸡腿）门禁拦下即记入 `smallChannels`（按 server 30 分钟节流，频道失效时 `invalidateSmallChannel` 立即作废、下一轮强制重枚举）。同一 server 挂多位关注成员时不猜归属。
+- **发现与缓存**：主进程通过 `seine/server/detail` 枚举同 server 下非大房间频道并试探 `room/info`，被 `question`（暗号）或 `chicken-leg`（赠送鸡腿）门禁拦下即记入 `smallChannels`（按 server 30 分钟节流，频道失效时 `invalidateSmallChannel` 立即作废、下一轮强制重枚举）。已解锁时，若无门禁命中，仅将房主匹配且唯一的额外 `CHAT_CHANNEL` 认作小房间；`channelPocketType=1` 且 `serverType≠2`（排除官方 server 频道）是判据，缺失时回退 `functionType + 唯一性`。共享 server 上缺少频道归属时跳过。**例外**：`serverType=2` 的额外频道若房主本身是官方账号（如袋王的公告频道 `1590786`），允许作为官方账号的第二个频道展示；官方频道的 `hasMsgBoard=0` 表示禁言/只读公告，不按成员小房间判成已关闭。小房间记录同时缓存 `channelPocketType` / `pocketAccessMode` / `hasMsgBoard` / `closed`；`hasMsgBoard=0` 的已关闭小房间跳过常规未读探测与门禁查询，等发现轮复核是否重开。临时房间（未关注成员）由 `refreshSmallChannel` 临时解析一次大房间频道参与本轮枚举，不写入关注频道缓存。
 - **门禁定性（`classifyChannelGate`）**：按「暗号信封 → 文案关键字（鸡腿）→ 业务码（2002/2003 贡献/守护）→ `unknown`」顺序判定；门禁拒绝在 `probeChannels` 中不计 `failCount`。
-- **界面与解锁**：选中房间后页签栏始终渲染（至少有大房间页签，小房间未发现时也不隐藏）。暗号门禁提供输入框并通过 `question/answer/verify` 校验（解锁态存渲染层内存）；鸡腿与贡献/守护等不可作答门禁只展示服务端原文与说明，不给输入框。
+- **界面与解锁**：选中房间后页签栏始终渲染（至少有大房间页签，小房间未发现时也不隐藏）。暗号门禁提供输入框并通过 `question/answer/verify` 校验（解锁态存渲染层内存）；鸡腿与贡献/守护等不可作答门禁只展示服务端原文与说明，不给输入框。页签锁图标覆盖暗号与不可作答门禁两类，关闭的频道在页签上标「已关闭」。
+- **`room/info` 请求复用**：主进程对 `room/info` 原始回包做 5 秒短缓存并合并同频道在途请求（权限 / 门禁 / 题面 / 房主反查共用；暗号校验通过与换号时失效），避免进房链路对同一频道重复探测。
+
+### 6.1 `room/info` 回包字段速查
+
+端点：`POST im/api/v1/im/team/room/info`，入参 `{ channelId }`。成功回包外层为 `{ status: 200, success: true, message: "OK", content: {...} }`；失败时 `status` 常见 `2001`（暗号门禁，`message` 内嵌 `{questionId, question}` JSON）、`2002`（鸡腿/贡献类门槛）、`500`（业务异常/房间关闭中/频道不存在）。失败回包通常没有 `content.channelInfo`。
+
+#### `content.channelInfo`（频道属性，大小房间同 server/team/owner）
+
+| 字段 | 实测值 / 含义 | 备注 |
+|---|---|---|
+| `channelId` / `channelName` | 频道 ID / 名称 | 房间频道主键 |
+| `serverId` / `teamId` | 所属 server / 团队 ID | 同一成员的大、小房间相同 |
+| `ownerId` / `ownerName` | 房主 userId / 昵称 | 小房间归属判断用 |
+| `channelPocketType` | `0` 主房间（大房间）；`1` 小房间/额外频道 | **官方 server 的公告频道也可能为 `1`**（如袋王 `1590786`，同时 `serverType=2`、`hasMsgBoard=0`），不能单独作为小房间判据 |
+| `pocketAccessMode` | `0` 默认开放；`1` 口令/暗号访问；`2` 最近赠送过礼物可访问 | 这是频道的访问策略，不代表当前账号被拦；关闭的房间也可能保留原值（如 `7079270` 为 `2`） |
+| `hasMsgBoard` | `1` 开放发言/有留言板；`0` 关闭/无留言板 | **确认可作为关闭判据**；大房间关闭后 jump 退到的直播频道也是 `0`。官方公告频道也可能为 `0` |
+| `functionType` | 频道功能类型，聊天频道为 `CHAT_CHANNEL` | 已知非聊天：`H5_INFO` / `ANSWER_INFO` / `USER_LIVE`；关闭房间可能退到 `USER_LIVE` |
+| `serverType` | 成员 server 为 `1`；官方 server（如袋王）为 `2` | 可辅助排除官方公告频道，避免误认小房间 |
+| `channelStatus` | 正常/关闭房间都可能是 `1` | **不可用于判断关闭** |
+| `speakLevelLimit` | 发言等级限制（样本中为 `1`） | 含义未完全验证，目前未用于逻辑 |
+| `bgImg` | 频道背景图相对路径 | 小房间可能没有该字段 |
+| `activitySwitch` | 活动/互动开关（样本中 `false`） | 含义未完全验证 |
+
+#### `content.userFunction`（当前账号在当前频道的权限）
+
+| 字段 | 含义 |
+|---|---|
+| `sendText` | 能否发文字；房间级禁言/个人禁言/等级限制都被服务端合并进该布尔值 |
+| `sendImage` / `sendVideo` / `sendVoice` | 能否发图片/视频/语音 |
+| `sendGif` / `sendEmoticon` / `sendForward` | 能否发 GIF / 表情 / 转发 |
+| `sendGift` | 能否在当前房间送礼；送礼入口只认明确的 `true` |
+| `cdTime` | 房间级发言冷却（秒）；实际冷却取 `max(1.5s, cdTime)` |
+| `voiceChat` / `muteVoiceManage` / `channelManage` / `inTeamServer` | 语音/管理/团队相关权限位，当前业务未依赖 |
+| `gameCenter` / `gameCenterIcon` | 游戏中心入口配置，空串表示没有 |
+
+#### `content` 顶层其他字段
+
+| 字段 | 含义 |
+|---|---|
+| `roomRole` | 当前账号在频道的身份；`"0"` = 普通成员（房主/管理可能另有取值） |
+| `userChatConfig.bgImg` | 当前用户的聊天区背景；大房间可与 `channelInfo.bgImg` 相同，小房间可为空 |
+| `userChatConfig.bubbleId` | 聊天气泡皮肤 ID |
+| `monthCardBadge` | 月卡/徽章相关对象，当前样本为空对象 |
+| `hasRedEnvelopeSwitch` | 红包功能开关，当前未使用 |
+| `followFlag` | 代码注释曾记为“是否关注成员”，但实测已关注成员的回包也可能为 `false`，**不可靠，勿用于关注/权限判断** |
+
+#### 大小房间对比样例
+
+- 大房间 `7095802 反pai动物园`：`channelPocketType=0`、`pocketAccessMode=0`、`hasMsgBoard=1`、有 `bgImg`，`userChatConfig.bgImg` 与频道背景一致。
+- 已关闭小房间 `7079270 汗蒸房🧖`：`channelPocketType=1`、`pocketAccessMode=2`、`hasMsgBoard=0`、无 `bgImg`，`userChatConfig.bgImg` 为空。
+- 开放小房间 `36377366 门中门`（刘诗彤 server）：`channelPocketType=1`、`pocketAccessMode=0`、`hasMsgBoard=1`。
+- 官方公告频道 `1590786 都进来看公告🔥`（袋王）：`channelPocketType=1`、`pocketAccessMode=0`、`hasMsgBoard=0`、`serverType=2`，用于区分“额外频道 ≠ 成员小房间”；官方账号本人（袋王）的该频道按第二个频道展示，`hasMsgBoard=0` 表示禁言而非关闭。
 
 ## 7. 页面级交互约束（`Rooms.vue`）
 

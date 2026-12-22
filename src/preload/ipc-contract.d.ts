@@ -404,6 +404,12 @@ export interface PocketCheckInResult {
 export interface PocketRoomChannel {
   serverId: string
   channelId: string
+  /** room/info 的频道形态：0 主房间 / 1 小房间（仅小房间查询返回时可能带） */
+  channelPocketType?: number
+  /** room/info 的访问策略：0 默认开放 / 1 口令 / 2 最近赠送过礼物 */
+  pocketAccessMode?: number
+  /** 小房间是否已关闭（hasMsgBoard=0）；来自发现缓存或 room/info 实时结果 */
+  closed?: boolean
 }
 
 /** 房间发言权限（room/info 的 userFunction，服务端算好）；sendText=false = 禁发言（房间级或个人禁言） */
@@ -415,12 +421,20 @@ export interface PocketRoomPermission {
   cdTime: number
   /** 房间身份："0" = 普通成员 */
   roomRole: string
+  /** 字段含义未确认：实测已关注成员的回包也可能为 false，勿用于关注/权限判断 */
   followFlag: boolean
   /**
-   * 该频道是否有房间留言板；null = 回包没给。房间关闭后 jump 退到直播频道（hasMsgBoard=0、消息恒空），
-   * 据此区分「关闭」与「没人说话」
+   * 该频道是否有房间留言板；null = 回包没给。hasMsgBoard=0 = 已关闭/无留言板
    */
   hasMsgBoard: boolean | null
+  /** 频道形态：0 主房间 / 1 小房间/额外频道 */
+  channelPocketType?: number
+  /** 访问策略：0 默认开放 / 1 口令 / 2 最近赠送过礼物 */
+  pocketAccessMode?: number
+  /** 频道功能类型：CHAT_CHANNEL / USER_LIVE / ... */
+  functionType?: string
+  /** server 类型：1 成员 server / 2 官方 server */
+  serverType?: number
 }
 
 /** 频道自定义信息（seine 频道详情的 channelCustom） */
