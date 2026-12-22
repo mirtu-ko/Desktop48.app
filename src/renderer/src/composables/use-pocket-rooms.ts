@@ -450,20 +450,36 @@ export function usePocketRooms() {
     return selectedRoom.value?.channelId ?? ''
   })
 
-  /** 大房间（选中成员主频道）的真实频道名；空串 = 未取到，由渲染层回退通用名 */
+  /** 大房间（选中成员主频道）的真实频道名；server/detail 未取到时回退 room/info channelName */
   const roomChannelName = computed(() => {
     const room = selectedRoom.value
-    if (!room || channelMeta.value.serverId !== room.serverId)
+    if (!room)
       return ''
-    return channelMeta.value.byId.get(room.channelId)?.channelName ?? ''
+    if (channelMeta.value.serverId === room.serverId) {
+      const name = channelMeta.value.byId.get(room.channelId)?.channelName
+      if (name)
+        return name
+    }
+    const permission = roomPermission.value
+    if (permission?.channelId === room.channelId && permission.channelName)
+      return permission.channelName
+    return ''
   })
 
-  /** 小房间（暗号频道）的真实频道名；空串 = 未发现频道或未取到名称 */
+  /** 小房间（暗号频道）的真实频道名；server/detail 未取到时回退发现缓存 / room/info channelName */
   const smallChannelName = computed(() => {
     const small = smallChannel.value
-    if (!small || channelMeta.value.serverId !== small.serverId)
+    if (!small)
       return ''
-    return channelMeta.value.byId.get(small.channelId)?.channelName ?? ''
+    if (channelMeta.value.serverId === small.serverId) {
+      const name = channelMeta.value.byId.get(small.channelId)?.channelName
+      if (name)
+        return name
+    }
+    const permission = roomPermission.value
+    if (permission?.channelId === small.channelId && permission.channelName)
+      return permission.channelName
+    return small.channelName || ''
   })
 
   /** 大房间频道图标（channelCustom.channelIcon 优先，其次 GroupChannel.icon）；空串 = 用通用图标兜底 */

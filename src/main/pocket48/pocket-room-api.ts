@@ -203,6 +203,12 @@ export interface PocketRoomOwnerInfo {
   channelId: string
   serverId: string
   ownerId: number
+  /** room/info channelInfo 的通用频道元数据（名称 / 背景 / 类型 / 访问策略） */
+  channelName?: string
+  ownerName?: string
+  bgImg?: string
+  userChatConfigBgImg?: string
+  bubbleId?: string
   /** 房间详情里的频道功能类型（如 CHAT_CHANNEL）：server/detail 只给 ID/名称时据此判断是否聊天频道 */
   functionType?: string
   /** 频道形态：0 主房间 / 1 小房间/额外频道 */
@@ -213,6 +219,59 @@ export interface PocketRoomOwnerInfo {
   hasMsgBoard?: boolean | null
   /** server 类型：1 成员 server / 2 官方 server */
   serverType?: number
+}
+
+interface RoomInfoChannelMeta {
+  channelId: string
+  channelName?: string
+  serverId?: string
+  ownerId?: number
+  ownerName?: string
+  bgImg?: string
+  channelPocketType?: number
+  pocketAccessMode?: number
+  hasMsgBoard: boolean | null
+  functionType?: string
+  serverType?: number
+  userChatConfigBgImg?: string
+  bubbleId?: string
+}
+
+/** 统一解析 room/info 的 channelInfo + userChatConfig：房主反查与发言权限共用，大/小/官方频道一致 */
+function parseRoomInfoChannelMeta(
+  channelId: string,
+  channelInfo: Record<string, unknown>,
+  content?: Record<string, unknown>,
+): RoomInfoChannelMeta {
+  const rawId = channelInfo.channelId
+  const id = (typeof rawId === 'string' ? rawId.trim() : typeof rawId === 'number' ? String(rawId) : '') || channelId
+  const ownerId = Number(channelInfo.ownerId)
+  const channelName = readChannelText(channelInfo.channelName)
+  const serverId = readChannelText(channelInfo.serverId)
+  const ownerName = readChannelText(channelInfo.ownerName)
+  const bgImg = readChannelText(channelInfo.bgImg)
+  const channelPocketType = readChannelNumber(channelInfo.channelPocketType)
+  const pocketAccessMode = readChannelNumber(channelInfo.pocketAccessMode)
+  const functionType = readChannelText(channelInfo.functionType)
+  const serverType = readChannelNumber(channelInfo.serverType)
+  const userChatConfig = content && isRecord(content.userChatConfig) ? content.userChatConfig : {}
+  const userChatConfigBgImg = readChannelText(userChatConfig.bgImg)
+  const bubbleId = readChannelText(userChatConfig.bubbleId)
+  return {
+    channelId: id,
+    ...(channelName ? { channelName } : {}),
+    ...(serverId ? { serverId } : {}),
+    ...(Number.isFinite(ownerId) && ownerId > 0 ? { ownerId } : {}),
+    ...(ownerName ? { ownerName } : {}),
+    ...(bgImg ? { bgImg } : {}),
+    ...(channelPocketType !== undefined ? { channelPocketType } : {}),
+    ...(pocketAccessMode !== undefined ? { pocketAccessMode } : {}),
+    hasMsgBoard: typeof channelInfo.hasMsgBoard === 'number' ? channelInfo.hasMsgBoard > 0 : null,
+    ...(functionType ? { functionType } : {}),
+    ...(serverType !== undefined ? { serverType } : {}),
+    ...(userChatConfigBgImg ? { userChatConfigBgImg } : {}),
+    ...(bubbleId ? { bubbleId } : {}),
+  }
 }
 
 /** 排查用：打印 room/info 完整回包（请求 channelId + 调用方 + 原始信封），dev 模式生效 */
@@ -273,15 +332,12 @@ export async function getRoomChannelOwner(channelId: string): Promise<PocketRoom
   }
   const content = envelope.content || {}
   const channelInfo = (content.channelInfo || {}) as Record<string, unknown>
+  const meta = parseRoomInfoChannelMeta(channelId, channelInfo, content)
   return {
-    channelId: String(channelInfo.channelId ?? channelId).trim(),
-    serverId: String(channelInfo.serverId || '').trim(),
-    ownerId: Number(channelInfo.ownerId) || 0,
-    functionType: readChannelText(channelInfo.functionType),
-    channelPocketType: readChannelNumber(channelInfo.channelPocketType),
-    pocketAccessMode: readChannelNumber(channelInfo.pocketAccessMode),
-    hasMsgBoard: typeof channelInfo.hasMsgBoard === 'number' ? channelInfo.hasMsgBoard > 0 : null,
-    serverType: readChannelNumber(channelInfo.serverType),
+    ...meta,
+    channelId: meta.channelId,
+    serverId: meta.serverId ?? '',
+    ownerId: meta.ownerId ?? 0,
   }
 }
 
@@ -580,7 +636,9 @@ async function fetchRoomPermissions(channelId: string): Promise<PocketRoomPermis
   const content = (envelope.content || {}) as Record<string, unknown>
   const userFunction = (content.userFunction || {}) as Record<string, unknown>
   const channelInfo = (content.channelInfo || {}) as Record<string, unknown>
+  const meta = parseRoomInfoChannelMeta(channelId, channelInfo, content)
   return {
+    ...meta,
     // 字段缺失（协议变动）时按可发言处理：宁可让服务端拒绝，也不要误判成禁言把人锁在外面
     sendText: typeof userFunction.sendText === 'boolean' ? userFunction.sendText : true,
     // 送礼涉及扣费，口径相反：协议缺字段时按不可送处理，只有明确的 true 才展示入口。
@@ -588,11 +646,6 @@ async function fetchRoomPermissions(channelId: string): Promise<PocketRoomPermis
     cdTime: Number(userFunction.cdTime) || 0,
     roomRole: String(content.roomRole ?? '0'),
     followFlag: content.followFlag === true,
-    hasMsgBoard: typeof channelInfo.hasMsgBoard === 'number' ? channelInfo.hasMsgBoard > 0 : null,
-    channelPocketType: readChannelNumber(channelInfo.channelPocketType),
-    pocketAccessMode: readChannelNumber(channelInfo.pocketAccessMode),
-    functionType: readChannelText(channelInfo.functionType),
-    serverType: readChannelNumber(channelInfo.serverType),
   }
 }
 

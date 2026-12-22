@@ -1034,14 +1034,18 @@ describe('pocket-auth room/info 短缓存', () => {
         content: {
           channelInfo: {
             channelId: '7079270',
+            channelName: '汗蒸房🧖',
             serverId: 's1',
             ownerId: 1,
+            ownerName: '成员甲',
+            bgImg: '/channel-bg.png',
             functionType: 'CHAT_CHANNEL',
             channelPocketType: 1,
             pocketAccessMode: 2,
             hasMsgBoard: 0,
             serverType: 1,
           },
+          userChatConfig: { bgImg: '/user-bg.png', bubbleId: '12' },
           userFunction: { sendText: true, sendGift: false, cdTime: 10 },
           roomRole: '0',
           followFlag: false,
@@ -1055,6 +1059,14 @@ describe('pocket-auth room/info 短缓存', () => {
       getRoomChannelOwner('7079270'),
     ])
     expect(permission).toMatchObject({
+      channelId: '7079270',
+      channelName: '汗蒸房🧖',
+      serverId: 's1',
+      ownerId: 1,
+      ownerName: '成员甲',
+      bgImg: '/channel-bg.png',
+      userChatConfigBgImg: '/user-bg.png',
+      bubbleId: '12',
       hasMsgBoard: false,
       channelPocketType: 1,
       pocketAccessMode: 2,
@@ -1065,6 +1077,11 @@ describe('pocket-auth room/info 短缓存', () => {
     expect(question).toBeNull()
     expect(owner).toMatchObject({
       ownerId: 1,
+      channelName: '汗蒸房🧖',
+      ownerName: '成员甲',
+      bgImg: '/channel-bg.png',
+      userChatConfigBgImg: '/user-bg.png',
+      bubbleId: '12',
       channelPocketType: 1,
       pocketAccessMode: 2,
       hasMsgBoard: false,

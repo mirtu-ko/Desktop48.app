@@ -404,10 +404,16 @@ export interface PocketCheckInResult {
 export interface PocketRoomChannel {
   serverId: string
   channelId: string
+  /** room/info 的频道名（server/detail 未取到时的兜底） */
+  channelName?: string
   /** room/info 的频道形态：0 主房间 / 1 小房间（仅小房间查询返回时可能带） */
   channelPocketType?: number
   /** room/info 的访问策略：0 默认开放 / 1 口令 / 2 最近赠送过礼物 */
   pocketAccessMode?: number
+  /** room/info 的频道背景 / 当前用户聊天背景 / 气泡皮肤 */
+  bgImg?: string
+  userChatConfigBgImg?: string
+  bubbleId?: string
   /** 小房间是否已关闭（hasMsgBoard=0）；来自发现缓存或 room/info 实时结果 */
   closed?: boolean
 }
@@ -427,6 +433,16 @@ export interface PocketRoomPermission {
    * 该频道是否有房间留言板；null = 回包没给。hasMsgBoard=0 = 已关闭/无留言板
    */
   hasMsgBoard: boolean | null
+  /** 频道 ID / 名称 / 所属 server / 房主（room/info channelInfo，所有频道通用） */
+  channelId?: string
+  channelName?: string
+  serverId?: string
+  ownerId?: number
+  ownerName?: string
+  /** 频道背景 / 当前用户聊天背景 / 气泡皮肤（room/info 元数据，所有频道通用） */
+  bgImg?: string
+  userChatConfigBgImg?: string
+  bubbleId?: string
   /** 频道形态：0 主房间 / 1 小房间/额外频道 */
   channelPocketType?: number
   /** 访问策略：0 默认开放 / 1 口令 / 2 最近赠送过礼物 */
