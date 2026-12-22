@@ -1293,52 +1293,115 @@ export function usePocketRooms() {
     }
   }
 
+  /** 当前 QChat 尝试代数：切房 / 手动重连后旧 enter 回包不得再覆盖状态 */
+  let qchatAttempt = 0
+
+  /**
+   * 进入指定频道并按尝试代数收敛状态。若回包到达时已切房或被更新的尝试取代，
+   * 且本次订阅确实成功且频道已不是当前目标，立即退订避免幽灵订阅。
+   */
+  async function enterQChatChannel(channel: { serverId: string, channelId: string }, attempt: number): Promise<boolean> {
+    try {
+      const result = await window.mainAPI.pocketRoomQChatEnter(channel.serverId, channel.channelId)
+      if (attempt !== qchatAttempt || activeChannel !== channel) {
+        if (result.ok && activeChannel !== channel)
+          await leaveQChatChannel(channel)
+        return false
+      }
+      if (!result.ok) {
+        qchatStatus.value = 'disconnected'
+        qchatHint.value = result.message || '房间连接失败'
+        return false
+      }
+      qchatChannel = channel
+      qchatStatus.value = 'connected'
+      qchatHint.value = ''
+      return true
+    }
+    catch (error) {
+      if (attempt === qchatAttempt && activeChannel === channel) {
+        qchatStatus.value = 'disconnected'
+        qchatHint.value = error instanceof Error ? error.message : String(error)
+      }
+      return false
+    }
+  }
+
   async function reconcileQChatChannel(): Promise<void> {
     const next = activeChannel
     const previous = qchatChannel
     const sameChannel = !!next && !!previous && next.serverId === previous.serverId && next.channelId === previous.channelId
-    if (sameChannel || (!next && !previous))
+    if (!next && !previous)
       return
-    if (next) {
-      let entered = false
-      // 建连在途：占位显示「正在连接」
-      if (qchatStatus.value !== 'connected')
-        qchatStatus.value = 'connecting'
-      try {
-        const result = await window.mainAPI.pocketRoomQChatEnter(next.serverId, next.channelId)
-        entered = result.ok
-        if (!result.ok && activeChannel === next) {
-          qchatStatus.value = 'disconnected'
-          qchatHint.value = result.message || '房间连接失败'
-        }
-      }
-      catch (error) {
-        if (activeChannel === next) {
-          qchatStatus.value = 'disconnected'
-          qchatHint.value = error instanceof Error ? error.message : String(error)
-        }
-      }
-      if (activeChannel !== next) {
-        // 订阅回包期间又切了房：本次订阅已无用，退掉（旧房的退订交给后续同步）
-        if (entered)
-          await leaveQChatChannel(next)
+    if (sameChannel) {
+      // 同频道：连接正常 / 正在建连 / 自动重连中都不重复进房；断线失败时补一次重新进入
+      if (qchatStatus.value === 'connected' || qchatStatus.value === 'connecting' || qchatStatus.value === 'reconnecting')
         return
-      }
-      if (entered) {
-        qchatChannel = next
-        qchatHint.value = ''
-        // enter 仅在建连完成后返回 ok，故 ok 即已连接
-        qchatStatus.value = 'connected'
-      }
+      const attempt = ++qchatAttempt
+      qchatStatus.value = 'connecting'
+      qchatHint.value = ''
+      await enterQChatChannel(next, attempt)
+      return
     }
-    // 只有成功换到新房（或本就要退房）才退旧房：换房失败时旧订阅仍是唯一链路，
-    // 不能退。退房 / 卸载时 qchatChannel 还指着旧频道，无条件退并清空跟踪
-    if (previous && (!next || qchatChannel !== previous))
-      await leaveQChatChannel(previous)
-    if (!activeChannel) {
+    if (!next) {
+      if (previous)
+        await leaveQChatChannel(previous)
       qchatChannel = null
       qchatStatus.value = 'disconnected'
+      qchatHint.value = ''
+      return
     }
+    const attempt = ++qchatAttempt
+    // 切到新频道即视为未就绪：不能沿用上一个频道的 connected，否则新频道订阅完成前发送会打到旧会话上
+    qchatStatus.value = 'connecting'
+    qchatHint.value = ''
+    await enterQChatChannel(next, attempt)
+    if (attempt !== qchatAttempt || activeChannel !== next)
+      return
+    // 只有成功换到新房才退旧房：换房失败时旧订阅仍是唯一链路，不能退
+    if (previous && qchatChannel !== previous)
+      await leaveQChatChannel(previous)
+  }
+
+  /**
+   * 手动 / 自动重连当前频道：先退订当前频道（无剩余订阅时主进程会销毁会话，能中止卡住的建连），
+   * 再重新 enter。绕过 qchatSyncChain：原链路可能正卡在在途 enter 上。
+   */
+  async function retryQChatChannel(): Promise<boolean> {
+    const channel = activeChannel
+    if (!channel)
+      return false
+    const attempt = ++qchatAttempt
+    qchatStatus.value = 'connecting'
+    qchatHint.value = ''
+    await leaveQChatChannel(channel)
+    if (attempt !== qchatAttempt || activeChannel !== channel)
+      return false
+    qchatChannel = null
+    return enterQChatChannel(channel, attempt)
+  }
+
+  /** 发送错误是否属于「主进程连接/订阅已失效」：这类错误在请求发出前就失败，重连后重发一次安全 */
+  function isQChatConnectionInvalidError(message: string): boolean {
+    return message.includes('房间连接已失效') || message.includes('房间连接已断开')
+  }
+
+  async function deliverRoomMessage(
+    channel: { serverId: string, channelId: string },
+    body: string,
+    reply: ReturnType<typeof replyPayloadOf>,
+  ): Promise<{ ok: boolean, message?: string }> {
+    const result = await window.mainAPI.pocketSendRoomMessage(channel.serverId, channel.channelId, body, reply ?? undefined)
+    // 回包期间已切房：旧频道的 ACK 不得插进新房间的消息流
+    if (activeChannel !== channel)
+      return { ok: true }
+    // 自己刚发的消息不受「只看房主」过滤：发送就要有回音（房主过滤是给「看别人」的）
+    const view = normalizePocketRoomQChatMessage(result.message)
+    if (view)
+      mergeMessages([view], 'append')
+    replyTarget.value = null
+    startSendCooldown()
+    return { ok: true }
   }
 
   /**
@@ -1354,6 +1417,13 @@ export function usePocketRooms() {
     // 服务端已明确禁言：入口已拦住，这里是并发/时序变化时的兜底
     if (!canSpeak.value)
       return { ok: false, message: '房主已开启全员禁言，暂时不能发言' }
+    // 切房订阅未完成 / 断线时本地先拦住，避免打到主进程已失效的会话上
+    if (qchatStatus.value !== 'connected') {
+      return {
+        ok: false,
+        message: qchatHint.value || (qchatStatus.value === 'connecting' ? '房间正在连接，请稍候' : '房间未连接，暂不能发言'),
+      }
+    }
     if (sendBusy.value)
       return { ok: false }
     const body = text.trim()
@@ -1362,20 +1432,30 @@ export function usePocketRooms() {
     const reply = replyPayloadOf(replyTarget.value)
     sendBusy.value = true
     try {
-      const result = await window.mainAPI.pocketSendRoomMessage(channel.serverId, channel.channelId, body, reply ?? undefined)
-      // 回包期间已切房：旧频道的 ACK 不得插进新房间的消息流
-      if (activeChannel !== channel)
-        return { ok: true }
-      // 自己刚发的消息不受「只看房主」过滤：发送就要有回音（房主过滤是给「看别人」的）
-      const view = normalizePocketRoomQChatMessage(result.message)
-      if (view)
-        mergeMessages([view], 'append')
-      replyTarget.value = null
-      startSendCooldown()
-      return { ok: true }
-    }
-    catch (error) {
-      return { ok: false, message: error instanceof Error ? error.message : String(error) }
+      try {
+        return await deliverRoomMessage(channel, body, reply)
+      }
+      catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        if (!isQChatConnectionInvalidError(message))
+          return { ok: false, message }
+        // 主进程会话 / 频道订阅已丢失：自动重连当前频道后再发一次（这类错误发生在请求发出前，重发不会重复）
+        const reconnected = await retryQChatChannel()
+        if (!reconnected) {
+          return {
+            ok: false,
+            message: qchatHint.value ? `${message}（重连失败：${qchatHint.value}）` : message,
+          }
+        }
+        if (activeChannel !== channel)
+          return { ok: false, message: '房间已切换，请重新发送' }
+        try {
+          return await deliverRoomMessage(channel, body, reply)
+        }
+        catch (retryError) {
+          return { ok: false, message: retryError instanceof Error ? retryError.message : String(retryError) }
+        }
+      }
     }
     finally {
       sendBusy.value = false
@@ -1959,6 +2039,12 @@ export function usePocketRooms() {
     const requestId = selectRequestId
     const startedAt = performance.now()
     activeChannel = channel
+    // 切到不同频道时立刻撤掉旧房的 connected：消息首屏就绪后、新频道订阅完成前也不能放行发送
+    if (qchatStatus.value === 'connected'
+      && (!qchatChannel || qchatChannel.serverId !== channel.serverId || qchatChannel.channelId !== channel.channelId)) {
+      qchatStatus.value = 'connecting'
+      qchatHint.value = ''
+    }
     chatStatus.value = 'loading'
     chatStatusText.value = ''
     // 精华、首屏消息、发言权限三路并行：禁言态晚到也不影响消息先显示
@@ -2029,6 +2115,9 @@ export function usePocketRooms() {
         if (force)
           sameRoomRecheckAt.set(userId, now)
         void ensureSmallChannel(userId, force)
+        // 同房重选也顺便恢复断开的 QChat 连接（之前必须切走再回来才能重连）
+        if (qchatStatus.value === 'disconnected')
+          void syncQChatChannel()
       }
       return
     }
@@ -2489,6 +2578,8 @@ export function usePocketRooms() {
 
     qchatStatus,
     qchatHint,
+    /** 手动重连当前频道（连接断开 / 卡在正在连接时由输入条状态栏触发） */
+    retryQChatConnection: retryQChatChannel,
     /** 当前房间是否允许发言（房主房间级禁言时 false，输入框据此禁用并跳过建连） */
     canSpeak,
     canSendGift,

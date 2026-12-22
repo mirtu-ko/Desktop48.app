@@ -24,6 +24,8 @@
   - `pushBatch` 对 `kind === 'message'` 只投递给订阅了对应 `(serverId, channelId)` 的窗口；`kind === 'status'` 对同一 `WebContents` 去重后投递。
 - **重连与失效清理**：
   - 网络断开后按退避自动重连，重连时轮询切换 `qchatAddresses` 候选地址，断开前通过 `destroySessions()` 释放旧会话引用；重连成功后按内部订阅表自动恢复频道。
+  - 发送遇到「房间连接已失效 / 房间连接已断开」时，渲染层自动退订当前频道并重新进入，再重发一次（这类错误发生在请求发出前，重发不会重复）；重连失败则把原因写入 `qchatHint` 并置 `disconnected`。
+  - 同房重选会尝试恢复断开的连接；连接中 / 重连中 / 断开时输入条上方展示状态栏与「重试连接」入口，连接超过 8 秒会提示可重试，重试会先退订当前频道以中止卡住的建连。
   - 登出或 token 失效时调用 `resetRoomQChatSessions()` 销毁全部会话；应用退出时调用 `cleanupRoomQChatSessions()`。
 - **凭据隔离**：`getImCredentials()` 仅在主进程内部调用，IM token 不出主进程。
 

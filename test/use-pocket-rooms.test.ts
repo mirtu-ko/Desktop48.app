@@ -2830,8 +2830,24 @@ describe('use-pocket-rooms / 房间发言（QChat 发送与删除）', () => {
     expect(api.sendCooldownLeft.value).toBe(0)
   })
 
-  it('发送失败：如实回错，消息不入列，不开冷却', async () => {
-    const { api } = await setup(sendFixture())
+  it('发送失败（非连接错误）：如实回错，不重连，消息不入列，不开冷却', async () => {
+    const { api, calls } = await setup(sendFixture())
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+
+    vi.mocked(window.mainAPI.pocketSendRoomMessage).mockImplementationOnce(async () => {
+      throw new Error('发送房间消息失败')
+    })
+
+    expect(await api.sendMessage('发不出去')).toEqual({ ok: false, message: '发送房间消息失败' })
+    expect(calls.qchatEntered).toHaveLength(1)
+    expect(api.messages.value.map(item => item.text)).not.toContain('发不出去')
+    expect(api.sendCooldownLeft.value).toBe(0)
+  })
+
+  it('发送遇房间连接失效：自动重连当前频道并重发一次成功', async () => {
+    const { api, calls } = await setup(sendFixture())
     await api.load()
     await api.selectRoom(10001)
     await vi.advanceTimersByTimeAsync(0)
@@ -2840,9 +2856,31 @@ describe('use-pocket-rooms / 房间发言（QChat 发送与删除）', () => {
       throw new Error('房间连接已失效，请重新进入房间')
     })
 
-    expect(await api.sendMessage('发不出去')).toEqual({ ok: false, message: '房间连接已失效，请重新进入房间' })
-    expect(api.messages.value.map(item => item.text)).not.toContain('发不出去')
-    expect(api.sendCooldownLeft.value).toBe(0)
+    expect(await api.sendMessage('我发的消息')).toEqual({ ok: true })
+    expect(calls.qchatLeft).toContainEqual({ serverId: 'srv-10001', channelId: 'ch-10001' })
+    expect(calls.qchatEntered.filter(item => item.channelId === 'ch-10001')).toHaveLength(2)
+    expect(api.qchatStatus.value).toBe('connected')
+    expect(api.qchatHint.value).toBe('')
+    expect(api.messages.value.at(-1)).toMatchObject({ text: '我发的消息' })
+  })
+
+  it('发送遇房间连接失效且重连失败：返回重连原因并置 disconnected', async () => {
+    const { api } = await setup(sendFixture())
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+
+    vi.mocked(window.mainAPI.pocketSendRoomMessage).mockImplementationOnce(async () => {
+      throw new Error('房间连接已失效，请重新进入房间')
+    })
+    vi.mocked(window.mainAPI.pocketRoomQChatEnter).mockResolvedValueOnce({ ok: false, message: '连接超时' })
+
+    const result = await api.sendMessage('在吗')
+    expect(result.ok).toBe(false)
+    expect(result.message).toContain('房间连接已失效')
+    expect(result.message).toContain('连接超时')
+    expect(api.qchatStatus.value).toBe('disconnected')
+    expect(api.qchatHint.value).toBe('连接超时')
   })
 
   it('未进房 / 纯空白：拒绝发送且不进 IPC', async () => {
@@ -3148,6 +3186,92 @@ describe('use-pocket-rooms / QChat 订阅同步', () => {
     // 实时链路失败只禁发送；HTTP 轮询仍是消息链路兜底
     expect(api.chatStatus.value).toBe('ready')
     expect(api.messages.value).toHaveLength(1)
+  })
+
+  it('连接失败后同房重选自动重连，不必切走再回来', async () => {
+    const { api } = await setup(syncFixture())
+    await api.load()
+    vi.mocked(window.mainAPI.pocketRoomQChatEnter).mockImplementationOnce(async () => ({ ok: false, message: '连接超时' }))
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.qchatStatus.value).toBe('disconnected')
+
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.qchatStatus.value).toBe('connected')
+    expect(api.qchatHint.value).toBe('')
+    expect(window.mainAPI.pocketRoomQChatEnter).toHaveBeenCalledTimes(2)
+  })
+
+  it('切房订阅未完成时不沿用旧房 connected，发送在本地被拦下', async () => {
+    const { api } = await setup(syncFixture())
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.qchatStatus.value).toBe('connected')
+
+    let releaseEnter!: (value: { ok: boolean }) => void
+    vi.mocked(window.mainAPI.pocketRoomQChatEnter).mockImplementationOnce(() => new Promise((resolve) => {
+      releaseEnter = resolve
+    }))
+    await api.selectRoom(10002)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.qchatStatus.value).toBe('connecting')
+
+    expect(await api.sendMessage('提前发送')).toEqual({ ok: false, message: '房间正在连接，请稍候' })
+    expect(window.mainAPI.pocketSendRoomMessage).not.toHaveBeenCalled()
+
+    releaseEnter({ ok: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.qchatStatus.value).toBe('connected')
+  })
+
+  it('手动重连：卡在 connecting 时也能退订重进，旧请求回包不覆盖新状态', async () => {
+    const { api, calls } = await setup(syncFixture())
+    await api.load()
+    let releaseStuck!: (value: { ok: boolean, message?: string }) => void
+    vi.mocked(window.mainAPI.pocketRoomQChatEnter).mockImplementationOnce(() => new Promise((resolve) => {
+      releaseStuck = resolve
+    }))
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.qchatStatus.value).toBe('connecting')
+
+    vi.mocked(window.mainAPI.pocketRoomQChatEnter).mockResolvedValue({ ok: true })
+    await expect(api.retryQChatConnection()).resolves.toBe(true)
+    expect(api.qchatStatus.value).toBe('connected')
+    expect(calls.qchatLeft).toContainEqual({ serverId: 'srv-10001', channelId: 'ch-10001' })
+
+    // 旧的在途 enter 晚到失败：代数已变，不得把新连接状态改回 disconnected
+    releaseStuck({ ok: false, message: '旧请求失败' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.qchatStatus.value).toBe('connected')
+    expect(api.qchatHint.value).toBe('')
+  })
+
+  it('手动重连期间切房：旧房 enter 晚到成功时主动退订，避免幽灵订阅', async () => {
+    const { api, calls } = await setup(syncFixture())
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+
+    let releaseRetry!: (value: { ok: boolean }) => void
+    vi.mocked(window.mainAPI.pocketRoomQChatEnter).mockImplementationOnce(() => new Promise((resolve) => {
+      releaseRetry = resolve
+    }))
+    const pendingRetry = api.retryQChatConnection()
+    await vi.advanceTimersByTimeAsync(0)
+
+    await api.selectRoom(10002)
+    await vi.advanceTimersByTimeAsync(0)
+    const leftBefore = calls.qchatLeft.filter(item => item.channelId === 'ch-10001').length
+
+    releaseRetry({ ok: true })
+    await expect(pendingRetry).resolves.toBe(false)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(calls.qchatLeft.filter(item => item.channelId === 'ch-10001')).toHaveLength(leftBefore + 1)
+    expect(api.qchatStatus.value).toBe('connected')
   })
 })
 
