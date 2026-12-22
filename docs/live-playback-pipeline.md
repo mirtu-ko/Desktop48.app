@@ -105,3 +105,19 @@ mpegts 解析 FLV → MSE → <video> oncanplay → 解除 loading
 
 - **回放链路**：`openPlayback(payload)` → `PlaybackPlayer.vue`，直连 VOD 地址不经 FFmpeg。`usePlaybackEngine` 通过 `isHlsSourceUrl`（按 `URL.pathname` 识别，兼容带防盗链 query/hash 的 `.m3u8`）选择 `hls.js` 或原生 `<video>`；`usePlaybackDanmaku` 维护递增请求序号 `loadSeq`，在 `loadBarrages` 与 `resetBarrageSource` 拦截切源/重置后的过期回包。
 - **调试日志**：scope 定义见 `utils/debug.ts`（播放相关：`live` / `show` / `playback` / `net` / `list`）。渲染层由 `import.meta.env.DEV` 门控，主进程仅由 `isDev` 门控，IPC 由 `handleTraced` 自动记录耗时与错误。
+
+### 6.1 按开播日期查找回放
+
+在回放页选择「开播日期」，即可查看当天开播的回放。日期按设备本地时间计算，与卡片显示一致。例如，周一 23:50 开播、周二 00:30 结束的直播归入周一。日期可以单独使用，也可以与团体、队伍或成员筛选组合使用。清除日期会保留其他筛选条件。
+
+选定具体成员后，日历会用圆点标出已查到回放的日期。面板底部统计的是有回放的天数，同一天开播多次只计一天。**没有圆点的可选日期仍可点击查询**。如果面板显示「查询中」「结果可能不全」或「查询失败」，请直接选择目标日期查看列表。
+
+### 6.2 日期分页与日历请求
+
+[回放页](../src/renderer/src/pages/Playbacks.vue) 分别加载回放列表和日历标记。两者都调用 `Apis.playbackList`，列表查询不依赖日历缓存。
+
+- **按日分页**。[loadPlaybackPage](../src/renderer/src/utils/playback-date.ts) 在未选日期时透传原游标。选定日期后，首屏从本地次日零点向前查，两端各留 5 秒余量，最终按 `ctime` 保留当日零点（含）至次日零点（不含）的记录。若边界页没有命中且游标仍可前进，单次加载最多请求 3 页。连续 3 页仍未命中且可继续翻页时，列表提示加载失败。
+- **游标假设**。根据实测，`next` 对应末条记录的 `liveId`，高位表示自北京时间 2016-11-01 00:00 起的毫秒数，低 22 位不参与时间计算。计算时使用 `BigInt`，请求时传十进制字符串。若日期筛选出现跨日漏项，先核对接口返回的 `next`、末条 `liveId` 与 `ctime` 是否仍符合这一规律。
+- **缓存与限流**。[usePlaybackCalendar](../src/renderer/src/composables/use-playback-calendar.ts) 复用未选日期时的成员列表首屏，按成员和月份缓存日期及分页进度。本月缓存 10 分钟，历史月份缓存 24 小时。每条缓存最多额外请求 3 页，失败也计入次数。日历请求串行执行，两次发起至少间隔 2 秒。查询失败会停止本轮补页。只有收到 HTTP 429 时，所有成员的日历补页才会暂停 60 秒。超时、HTTP 500 或业务错误等情况仍按原有的 2 秒间隔调度。关闭面板或切换月份会取消尚未发出的请求。
+
+开发环境可按 `playback-calendar` 过滤日志，查看缓存复用、查询耗时和停止原因。运行 `npm test -- test/playback-date.test.ts test/playback-calendar.test.ts` 可验证跨日边界、游标精度、缓存与限流行为。

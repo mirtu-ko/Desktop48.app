@@ -1,5 +1,6 @@
 import type { LiveListContent } from '@renderer/services/api-types'
 import type { Ref } from 'vue'
+import { HttpError } from '@renderer/services/request'
 import { debugLog } from '@renderer/utils/debug'
 import { isPlaybackDateDisabled, playbackMonthBounds } from '@renderer/utils/playback-date'
 import { computed, reactive, ref, watch, watchEffect } from 'vue'
@@ -131,11 +132,12 @@ export function usePlaybackCalendar(
       }
       catch (error) {
         month.failed = true
-        debugLog('playback-calendar', label, `查询失败，耗时 ${Date.now() - started}ms，冷却 60 秒`, error instanceof Error ? error.name : 'Error')
-        // 失败后停止本次补页，所有成员共用一分钟冷却期。
+        const rateLimited = error instanceof HttpError && error.status === 429
+        debugLog('playback-calendar', label, `查询失败，耗时 ${Date.now() - started}ms`, rateLimited ? 'HTTP 429，冷却 60 秒' : error instanceof Error ? error.name : 'Error')
         if (current.value === month)
           settled.value = false
-        availableAt = Date.now() + 60_000
+        if (rateLimited)
+          availableAt = Date.now() + 60_000
       }
       finally {
         month.pages += 1

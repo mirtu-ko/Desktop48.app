@@ -2,10 +2,12 @@ import type { LiveListContent, LiveListItem } from '../src/renderer/src/services
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 import { seedPlaybackCalendar, usePlaybackCalendar } from '../src/renderer/src/composables/use-playback-calendar'
+import { HttpError } from '../src/renderer/src/services/request'
 
 const today = new Date(2025, 3, 15)
 const march = new Date(2025, 2, 15)
 let scope = effectScope()
+let clock = +today
 
 function page(date: Date, next = '0'): LiveListContent {
   return { liveList: [{ ctime: String(+date) } as LiveListItem], next }
@@ -21,7 +23,9 @@ function setup(id: string | null) {
 
 beforeEach(() => {
   vi.useFakeTimers()
-  vi.setSystemTime(today)
+  // 日历的请求间隔和冷却时间跨实例共享，避免上一条用例的时间戳影响下一条。
+  vi.setSystemTime(clock)
+  clock += 3600_000
   scope = effectScope()
 })
 afterEach(() => {
@@ -88,14 +92,34 @@ it('快速翻月只查最后一月，限制分页频率和总量，重开复用'
   expect(cal.status.value).toBe('已查到 1 天有回放，结果可能不全')
 })
 
-it('失败后不重试，切换成员仍受冷却限制', async () => {
+it('收到 HTTP 429 后不自动重试，切换成员仍需等满 60 秒', async () => {
   const cal = setup('d')
-  cal.fetch.mockRejectedValueOnce(new Error('429'))
-  await vi.advanceTimersByTimeAsync(30000)
+  cal.fetch.mockRejectedValueOnce(new HttpError(429, '/list'))
+  await vi.advanceTimersToNextTimerAsync() // 面板停留
+  await vi.advanceTimersToNextTimerAsync() // 首次请求
+  await vi.advanceTimersByTimeAsync(10000)
   expect(cal.status.value).toBe('查询失败，请稍后重试')
   expect(cal.fetch).toHaveBeenCalledTimes(1)
   cal.member.value = 'e'
   expect(cal.status.value).toBe('查询中…')
-  await vi.advanceTimersByTimeAsync(20000)
+  await vi.advanceTimersByTimeAsync(49999)
   expect(cal.fetch).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(cal.fetch).toHaveBeenCalledTimes(2)
+})
+
+it.each([
+  ['HTTP 500', new HttpError(500, '/list')],
+  ['普通异常', new Error('429')],
+] as const)('%s 停止本轮补页，切换成员只需遵守 2 秒间隔', async (id, error) => {
+  const cal = setup(id)
+  cal.fetch.mockRejectedValueOnce(error)
+  await vi.advanceTimersToNextTimerAsync()
+  await vi.advanceTimersToNextTimerAsync()
+  expect(cal.status.value).toBe('查询失败，请稍后重试')
+  cal.member.value = `${id}-next`
+  await vi.advanceTimersByTimeAsync(1999)
+  expect(cal.fetch).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(cal.fetch).toHaveBeenCalledTimes(2)
 })
