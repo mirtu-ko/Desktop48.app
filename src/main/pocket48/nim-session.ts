@@ -106,7 +106,7 @@ export type SessionFactory = (options: SessionOptions) => NimSession
 export interface NimSession {
   connected: boolean
   connect: () => Promise<void>
-  request: (serviceId: number, commandId: number, body: Buffer, failureMessage: string) => Promise<WirePacket>
+  request: (serviceId: number, commandId: number, body: Buffer, failureMessage: string, timeoutMs?: number) => Promise<WirePacket>
   /** fire-and-forget 发送（聊天室回执 13/35 用）：未连接时静默丢弃 */
   send: (serviceId: number, commandId: number, body: Buffer) => void
   destroy: () => void
@@ -270,7 +270,7 @@ export class CommonlinkSession implements NimSession {
   }
 
   /** 发一个请求并按 serial 等响应；resultCode 非 200 即拒绝（错误带 code） */
-  request(serviceId: number, commandId: number, body: Buffer, failureMessage: string): Promise<WirePacket> {
+  request(serviceId: number, commandId: number, body: Buffer, failureMessage: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<WirePacket> {
     if (!this.connected || !this.socket || !this.encryptor)
       return Promise.reject(new Error('云信会话未连接'))
     const serial = this.nextSerial()
@@ -280,7 +280,7 @@ export class CommonlinkSession implements NimSession {
       const timer = setTimeout(() => {
         this.pending.delete(serial)
         reject(protocolError(`${failureMessage}：请求超时`, 0))
-      }, REQUEST_TIMEOUT_MS)
+      }, timeoutMs)
       this.pending.set(serial, { serviceId, commandId, resolve, reject, timer })
       try {
         socket.write(encryptor.apply(makePacket(serviceId, commandId, serial, body)))

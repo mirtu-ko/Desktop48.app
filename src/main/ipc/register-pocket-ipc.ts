@@ -263,8 +263,8 @@ export function registerPocketIPC(): void {
     pocketAuth.checkRoomAnswer(channelId, questionId, answer))
   // 房间消息发送（QChat 长连接，见 pocket-room-qchat.ts）：进房订阅 / 离房退订 / 发言 /
   // 删自己消息；删除走 HTTP，其余走 QChat 24/10
-  handleTraced('pocketRoomQChatEnter', (event: IpcMainInvokeEvent, serverId: string, channelId: string) =>
-    handleRoomQChatEnter(serverId, channelId, event.sender))
+  handleTraced('pocketRoomQChatEnter', (event: IpcMainInvokeEvent, serverId: string, channelId: string, forceReconnect = false, preferVisitor = false) =>
+    handleRoomQChatEnter(serverId, channelId, event.sender, forceReconnect, preferVisitor))
   handleTraced('pocketRoomQChatLeave', (event: IpcMainInvokeEvent, serverId: string, channelId: string) =>
     handleRoomQChatLeave(serverId, channelId, event.sender))
   handleTraced('pocketSendRoomMessage', (

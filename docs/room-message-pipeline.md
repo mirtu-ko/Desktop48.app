@@ -45,7 +45,7 @@
 - **分页与游标约束**：
   - `append` 轮询与 QChat 推送不直接推进 `historyCursor`，也不判到头；消息窗口裁剪时会归零游标并清 `historyExhausted`。
   - 上翻连续 2 次无进展（无新增且游标未前移）才置 `historyExhausted`；游标归 0 时改用最早持有消息的 `msgTime` 兜底探测。
-  - 切换 `只看房主 / 全部消息` 走 `reloadMessagesForScope()`，只复位消息流，保留当前频道与精华缓存。
+  - 切换 `只看房主 / 全部消息` 走 `reloadMessagesForScope()`，只复位消息流，保留当前频道与精华缓存。`selectRoom` 复位默认范围（官方号 `all` / 成员 `member`）时用 `suppressScopeReload` 跳过该 watcher：这是换房初始化，不应重拉一页消息，也不应推进 `selectRequestId` 把在途 `openChannel` 打断在末尾 `syncQChatChannel()` 之前（否则官方号与成员互切时 QChat 会停在 `connecting`）。
 - **左列预览所有权**：日常更新由主进程 `pocketUnreadBatch.previews` 镜像广播（替代渲染层自有预览轮询）；选中且在大房间视图的未关闭房间归消息轮询即时维护，批量预览不回写。
 - **归一化要点（`pocket-room-message.ts`）**：
   - `DELETE` 返回 `null` 过滤；未识别类型降级展示不丢弃；`TEXT` 中不含 `text`/`messageType` 的非空 JSON 字面量原样保留文本（`{}` 返回空串）。

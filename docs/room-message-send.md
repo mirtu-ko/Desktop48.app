@@ -18,12 +18,18 @@
 ## 2. 会话生命周期与连接策略
 
 - **进房即常驻连接**：进入房间就绪后自动调用 `pocketRoomQChatEnter` 建连并订阅；`KeepAlive` 切去其他页面时保持连接常驻（切回房间页秒发消息、无重连延迟）。
+- **消息范围复位不打断进房**：`selectRoom` 会把默认消息范围复位为官方号 `all`、成员 `member`，这一步属于换房初始化，不能触发 `messageScope` watcher 重拉消息；否则 watcher 推进 `selectRequestId` 会让在途 `openChannel` 提前返回，跳过末尾的 `syncQChatChannel()`，表现为官方号与成员互切时 QChat 一直停在 `connecting`。
 - **先订新房再退旧房**：同一账号共用一条 QChat 连接（按 `accid` 索引），切换房间时串行执行「先订阅新频道，成功后再退订旧频道」，避免旧频道作为最后一条订阅被退掉时销毁整条连接。
+- **退订不阻塞切房**：主进程 `leaveChannel` 对退订请求 fire-and-forget（失败只记 debug）；最后一个订阅退订时立即销毁连接，连接销毁本身即完成退订。渲染层 `leaveQChatChannel` 同样不阻塞串行同步链。
 - **并发与投递隔离**：
   - `ChannelState.subscribing` 复用同频道的在途订阅 Promise，防止并发进房提前返回 `ok`。
   - `pushBatch` 对 `kind === 'message'` 只投递给订阅了对应 `(serverId, channelId)` 的窗口；`kind === 'status'` 对同一 `WebContents` 去重后投递。
 - **重连与失效清理**：
   - 网络断开后按退避自动重连，重连时轮询切换 `qchatAddresses` 候选地址，断开前通过 `destroySessions()` 释放旧会话引用；重连成功后按内部订阅表自动恢复频道。
+  - 订阅请求单独用 2s 超时；超时（`code 0`）同一连接自动重发一次（新 serial），仍超时由渲染层判断为可恢复失败，自动以 `forceReconnect` 重建一次会话再试。
+  - 发送遇到「房间连接已失效 / 房间连接已断开」时，渲染层自动强制重建当前频道会话（`pocketRoomQChatEnter(..., true)`）再重发一次（这类错误发生在请求发出前，重发不会重复）；重连失败则把原因写入 `qchatHint` 并置 `disconnected`。
+  - **手动重试与 `forceReconnect`**：主进程 `handleRoomQChatEnter(..., forceReconnect=true)` 先 `discardSession` 丢弃该账号旧会话（含半开连接与旧频道订阅，并通知其他窗口 `disconnected`），再重建；渲染层用 `qchatAttempt` 代数防止旧 enter 回包覆盖新状态。重试入口为输入条发送钮旁的独立圆形图标按钮，正常 `connecting` 不显示，仅 `disconnected`、`reconnecting` 或 `connecting` 超过 8 秒时显示，不额外占行避免切房布局跳动。
+  - 同房重选会尝试恢复断开的连接。
   - 登出或 token 失效时调用 `resetRoomQChatSessions()` 销毁全部会话；应用退出时调用 `cleanupRoomQChatSessions()`。
 - **凭据隔离**：`getImCredentials()` 仅在主进程内部调用，IM token 不出主进程。
 
@@ -37,7 +43,13 @@
 | 2    | NIM 登录                                           | `2` / `2`                       | 终端类型恒 `1`（AOS），客户端身份取自 `client-profile.ts` |
 | 3    | 索取 QChat 服务器地址列表                          | `24` / `1`                      | 返回候选地址数组（重连时轮询使用）                      |
 | 4    | QChat 登录                                         | `24` / `2`                      | 使用硬编码常量 `IM_APP_KEY` 与 `accid` / `imToken`      |
-| 5    | 订阅频道（visitor 优先，403/404 回退普通订阅）     | `25`/`9` 或 `24`/`15`           | 心跳为 `1` / `2`（15s）                                 |
+| 5    | 订阅频道（正式成员优先，业务拒绝回退访客）        | `24`/`15` 或 `25`/`9`           | 心跳为 `1` / `2`（15s）；订阅超时 2s 同连接重发一次     |
+
+> **订阅身份（APK 证据，Pocket48 7.1.44）**：`ChannelMsgViewModel` 按 `visitor` 选择 `MessageManger.subscribeChannel`（成员，`QChatSubscribeChannelParam(CHANNEL_MSG, SUB)` → `24/15`）或 `subscribeChannelAsVisitor`（访客，`QChatSubscribeChannelAsVisitorParam` → `25/9`）；进房入口按 `JumpResp.isFriend()` 计算 `visitor`（非好友/未关注为访客，好友为成员）。SDK 报文操作属性：成员 `{1:1, 2:1}`、访客 `{1:6, 2:1}`。官方 server（`serverType=2`）在 QChat 订阅上没有特殊分支。
+>
+> 本应用按房间关注来源选择首选订阅身份：口袋关注（`followSource` 为 `pocket` / `both`）走成员订阅；本地关注（`local`）与临时房间在服务端不是好友，按官方客户端口径走访客订阅；首选身份被业务拒绝（非超时 408 / 非认证致命码 302/422）才回退另一种身份，`followSource` 缺失时保守走成员优先。订阅超时（`code 0`）在同一连接重发一次，不当作被拒；断线重连时按上次成功的身份优先恢复。
+>
+> **历史排查记录**：「进入袋王官方频道后订阅很慢，再切回成员也慢」的根因不在 QChat 订阅身份或官方 server，而是官方号默认消息范围 `all` 与成员房 `member` 互切时触发了 `messageScope` watcher，重拉消息并推进 `selectRequestId`，把 `openChannel` 打断在 `syncQChatChannel()` 之前。修复见 `room-message-pipeline.md`。
 
 > 应答匹配必须同时比对 `serial` 与服务号/指令号，避免同 serial 的 `24/11` 推送顶替请求应答。
 
@@ -57,7 +69,7 @@
   - `muted`：`im/team/room/info` 的 `userFunction.sendText === false`（房间级或个人禁言），输入框直接展示禁言态并拦截点击。
 - **发言冷却**：主进程进房时异步预热服务端 `cdTime`（常规房间 10s / 禁言房 30s），实际冷却取 `max(1500ms, cdTime)`；冷却起点在拉取发言资料完成后记录，发送失败即清零冷却。渲染层同步镜像倒数与禁用态。
 - **IPC 通道**（`ipc-contract.d.ts` ↔ `preload/index.ts` ↔ `register-pocket-ipc.ts`）：
-  - `pocketRoomQChatEnter(serverId, channelId)`
+  - `pocketRoomQChatEnter(serverId, channelId, forceReconnect?, preferVisitor?)`
   - `pocketRoomQChatLeave(serverId, channelId)`
   - `pocketSendRoomMessage(serverId, channelId, text, reply?)`
   - `pocketDeleteRoomMessage(channelId, msgIdClient, msgTime)`

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { InputInstance } from 'element-plus'
-import { Close, Lock } from '@element-plus/icons-vue'
+import { Close, Lock, Refresh } from '@element-plus/icons-vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { ref } from 'vue'
 
@@ -25,6 +25,9 @@ defineProps<{
   usable: boolean
   sendHint: string
   sendLabel: string
+  /** 实时连接未就绪时展示独立的重试连接图标按钮 */
+  showRetry: boolean
+  retryBusy: boolean
   /** 服务端明确允许本账号在当前房间送礼时才显示入口 */
   canGift: boolean
   /** 礼物面板是否展开 */
@@ -37,6 +40,7 @@ const emit = defineEmits<{
   'composerClick': []
   'draftEnter': [event: KeyboardEvent]
   'send': []
+  'retry': []
   'gift': []
 }>()
 
@@ -112,6 +116,19 @@ defineExpose({ focus })
           </span>
         </template>
       </el-input>
+      <button
+        v-if="showRetry"
+        type="button"
+        class="composer-retry"
+        :disabled="retryBusy"
+        :title="retryBusy ? '正在重新连接房间' : '连接未就绪，点击重试连接'"
+        :aria-label="retryBusy ? '正在重新连接房间' : '重试连接'"
+        @click="emit('retry')"
+      >
+        <el-icon :size="15" :class="{ 'is-loading': retryBusy }">
+          <Refresh />
+        </el-icon>
+      </button>
       <el-button
         class="composer-send"
         type="primary"
@@ -246,6 +263,36 @@ defineExpose({ focus })
     border-color: var(--color-gifts);
     background: var(--color-gifts);
     box-shadow: 0 2px 6px -2px color-mix(in srgb, var(--color-gifts) 55%, transparent);
+  }
+}
+
+/* 重试连接：独立于发送钮的圆形图标按钮，高度与礼物钮一致，不改变输入条高度 */
+.composer-retry {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 50%;
+  color: var(--color-rooms);
+  background: var(--el-fill-color-blank);
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+
+  &:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--color-rooms) 45%, transparent);
+    background: color-mix(in srgb, var(--color-rooms) 10%, transparent);
+  }
+
+  &:disabled {
+    color: var(--el-text-color-placeholder);
+    cursor: default;
   }
 }
 

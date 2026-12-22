@@ -120,6 +120,7 @@ const {
 
   qchatStatus,
   qchatHint,
+  retryQChatConnection,
   canSpeak,
   canSendGift,
   currentChannelId,
@@ -1636,6 +1637,58 @@ const canSend = computed(() =>
   && qchatStatus.value === 'connected',
 )
 
+/** 连接耗时提示：连接超过 8 秒仍未就绪时换文案，提示可以重试，避免用户以为卡死 */
+const qchatConnectingSlow = ref(false)
+let qchatSlowTimer: ReturnType<typeof setTimeout> | undefined
+function resetQChatSlowTimer() {
+  if (qchatSlowTimer) {
+    clearTimeout(qchatSlowTimer)
+    qchatSlowTimer = undefined
+  }
+  qchatConnectingSlow.value = false
+  if (qchatStatus.value === 'connecting') {
+    qchatSlowTimer = setTimeout(() => {
+      qchatConnectingSlow.value = true
+      qchatSlowTimer = undefined
+    }, 8_000)
+  }
+}
+watch(qchatStatus, resetQChatSlowTimer, { immediate: true })
+onUnmounted(() => {
+  if (qchatSlowTimer)
+    clearTimeout(qchatSlowTimer)
+})
+
+/** 实时连接未就绪且可发言时：输入条右侧展示独立的重试图标按钮（不占新行，避免切房布局跳动）。
+ * 正常建连（connecting）不显示，只有失败 / 重连中 / 建连超过 8 秒仍未就绪才显示，避免误以为失败。 */
+const showQChatRetry = computed(() =>
+  composerVisible.value
+  && !speakBlock.value
+  && (qchatStatus.value === 'disconnected'
+    || qchatStatus.value === 'reconnecting'
+    || (qchatStatus.value === 'connecting' && qchatConnectingSlow.value)),
+)
+
+const qchatRetryChannelKey = ref('')
+const qchatRetryBusy = computed(() =>
+  qchatRetryChannelKey.value !== '' && qchatRetryChannelKey.value === currentChannelId.value,
+)
+async function onRetryQChat() {
+  const key = currentChannelId.value
+  if (!key || qchatRetryBusy.value)
+    return
+  qchatRetryChannelKey.value = key
+  // 重试时连接态可能仍停在 connecting，watcher 不会触发，这里手动复位慢连接提示与计时
+  resetQChatSlowTimer()
+  try {
+    await retryQChatConnection()
+  }
+  finally {
+    if (qchatRetryChannelKey.value === key)
+      qchatRetryChannelKey.value = ''
+  }
+}
+
 /** 占位文案即状态：未就绪时只提示连接 / 重连，不给点击引导 */
 const composerPlaceholder = computed(() => {
   if (!composerVisible.value)
@@ -1650,7 +1703,7 @@ const composerPlaceholder = computed(() => {
   if (sendCooldownLeft.value > 0)
     return `发送冷却中（${Math.ceil(sendCooldownLeft.value / 1000)}s）…`
   if (qchatStatus.value === 'connecting')
-    return '正在连接房间…'
+    return qchatConnectingSlow.value ? '连接较慢，可点击重试' : '正在连接房间…'
   if (qchatStatus.value === 'reconnecting')
     return qchatHint.value || '连接断开，正在重连…'
   if (qchatStatus.value !== 'connected')
@@ -2791,7 +2844,8 @@ watch([chatStatus, chatStatusText], () => {
                 </template>
               </div>
 
-              <!-- 发言输入条：房间就绪后常驻消息区底部。进房即订阅，未就绪时占位文案即状态 -->
+              <!-- 发言输入条：房间就绪后常驻消息区底部。进房即订阅，未就绪时占位文案即状态；
+                   连接未就绪时在发送钮旁展示独立的重试图标按钮，不额外占行避免切房布局跳动 -->
               <RoomComposer
                 v-if="composerMounted"
                 ref="composerEl"
@@ -2805,12 +2859,15 @@ watch([chatStatus, chatStatusText], () => {
                 :usable="composerUsable"
                 :send-hint="sendButtonHint"
                 :send-label="sendButtonLabel"
+                :show-retry="showQChatRetry"
+                :retry-busy="qchatRetryBusy"
                 :can-gift="canSendGift"
                 :gift-open="giftOpen"
                 @cancel-reply="cancelReply"
                 @composer-click="onComposerClick"
                 @draft-enter="onDraftEnter"
                 @send="onSendClick('button')"
+                @retry="onRetryQChat"
                 @gift="toggleGiftPanel"
               />
 
