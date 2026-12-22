@@ -21,7 +21,7 @@ const { clientMock, authMock, sendMock, expireAuthMock } = vi.hoisted(() => ({
       connected: boolean
       options: Record<string, unknown>
       connectCalls: number
-      subscribeCalls: Array<{ serverId: string, channelId: string }>
+      subscribeCalls: Array<{ serverId: string, channelId: string, preferVisitor: boolean }>
       unsubscribeCalls: Array<{ serverId: string, channelId: string }>
       sendCalls: unknown[]
       destroyCalls: number
@@ -30,6 +30,8 @@ const { clientMock, authMock, sendMock, expireAuthMock } = vi.hoisted(() => ({
     connectImpl: null as null | (() => Promise<void>),
     /** subscribeChannel 行为覆写 */
     subscribeImpl: null as null | (() => Promise<void>),
+    /** unsubscribeChannel 行为覆写（挂起即模拟服务端不响应退订） */
+    unsubscribeImpl: null as null | (() => Promise<void>),
     /** sendMessage 覆写；默认回成功 ACK */
     sendImpl: null as null | (() => Promise<{ msgIdClient: string, msgIdServer: string, time: number }>),
   },
@@ -76,7 +78,7 @@ vi.mock('../src/main/pocket48/nim-qchat', () => ({
     connected = false
     options: Record<string, unknown>
     connectCalls = 0
-    subscribeCalls: Array<{ serverId: string, channelId: string }> = []
+    subscribeCalls: Array<{ serverId: string, channelId: string, preferVisitor: boolean }> = []
     unsubscribeCalls: Array<{ serverId: string, channelId: string }> = []
     sendCalls: unknown[] = []
     destroyCalls = 0
@@ -94,13 +96,15 @@ vi.mock('../src/main/pocket48/nim-qchat', () => ({
       ;(this.options.onConnected as (() => void) | undefined)?.()
     }
 
-    async subscribeChannel(serverId: string, channelId: string): Promise<void> {
+    async subscribeChannel(serverId: string, channelId: string, preferVisitor = false): Promise<void> {
       if (clientMock.subscribeImpl)
         await clientMock.subscribeImpl()
-      this.subscribeCalls.push({ serverId, channelId })
+      this.subscribeCalls.push({ serverId, channelId, preferVisitor })
     }
 
     async unsubscribeChannel(serverId: string, channelId: string): Promise<void> {
+      if (clientMock.unsubscribeImpl)
+        await clientMock.unsubscribeImpl()
       this.unsubscribeCalls.push({ serverId, channelId })
     }
 
@@ -174,6 +178,7 @@ beforeEach(() => {
   clientMock.instances = []
   clientMock.connectImpl = null
   clientMock.subscribeImpl = null
+  clientMock.unsubscribeImpl = null
   clientMock.sendImpl = null
   authMock.credentialsImpl = null
   authMock.profileImpl = null
@@ -198,7 +203,7 @@ describe('pocket-room-qchat / 进房订阅', () => {
 
     expect(clientMock.instances).toHaveLength(1)
     expect(clientMock.instances[0].connectCalls).toBe(1)
-    expect(clientMock.instances[0].subscribeCalls).toEqual([{ serverId: '111', channelId: '222' }])
+    expect(clientMock.instances[0].subscribeCalls).toEqual([{ serverId: '111', channelId: '222', preferVisitor: false }])
     // 建连用内置常量 appKey（后端不下发）
     expect(clientMock.instances[0].options.appKey).toBe('fixed-app-key')
     // 连接过程的状态事件送到订阅窗口
@@ -217,6 +222,33 @@ describe('pocket-room-qchat / 进房订阅', () => {
     expect(clientMock.instances[0].subscribeCalls).toHaveLength(1)
   })
 
+  it('preferVisitor：本地关注 / 临时房间把访客优先传给客户端', async () => {
+    const sender = fakeSender()
+
+    expect(await handleRoomQChatEnter('111', '222', sender, false, true)).toEqual({ ok: true })
+
+    expect(clientMock.instances[0].subscribeCalls).toEqual([
+      { serverId: '111', channelId: '222', preferVisitor: true },
+    ])
+  })
+
+  it('forceReconnect：销毁旧会话（含旧频道与订阅）并重建新会话', async () => {
+    const sender = fakeSender()
+    await handleRoomQChatEnter('111', '222', sender)
+    expect(clientMock.instances).toHaveLength(1)
+
+    const result = await handleRoomQChatEnter('333', '444', sender, true)
+
+    expect(result).toEqual({ ok: true })
+    // 旧客户端被销毁，新建了第二个客户端并重新订阅目标频道
+    expect(clientMock.instances[0].destroyCalls).toBe(1)
+    expect(clientMock.instances).toHaveLength(2)
+    expect(clientMock.instances[1].connectCalls).toBe(1)
+    expect(clientMock.instances[1].subscribeCalls).toEqual([{ serverId: '333', channelId: '444', preferVisitor: false }])
+    // 旧订阅者 destroyed 钩子已摘除，新订阅只挂一个
+    expect(sender.listenerCount()).toBe(1)
+  })
+
   it('连接失败：摘除本次登记，不留幽灵订阅（再进会重新走订阅）', async () => {
     clientMock.connectImpl = async () => {
       throw new Error('连接超时')
@@ -233,7 +265,7 @@ describe('pocket-room-qchat / 进房订阅', () => {
     // 恢复连接后再进同一频道：订阅必须重新发生（幽灵订阅会让它跳过）
     clientMock.connectImpl = null
     expect((await handleRoomQChatEnter('111', '222', fakeSender())).ok).toBe(true)
-    expect(clientMock.instances.at(-1)!.subscribeCalls).toEqual([{ serverId: '111', channelId: '222' }])
+    expect(clientMock.instances.at(-1)!.subscribeCalls).toEqual([{ serverId: '111', channelId: '222', preferVisitor: false }])
   })
 
   it('凭据失效：不进协议层，如实返回原因', async () => {
@@ -297,6 +329,22 @@ describe('pocket-room-qchat / 退订与销毁', () => {
 
     expect(clientMock.instances[0].unsubscribeCalls).toHaveLength(0)
     expect(clientMock.instances[0].destroyCalls).toBe(0)
+  })
+
+  it('退订请求不响应时 leave 也立即返回，不阻塞后续切房', async () => {
+    const sender = fakeSender()
+    await handleRoomQChatEnter('111', '222', sender)
+    await handleRoomQChatEnter('333', '444', sender)
+    // 模拟服务端不回应退订：unsubscribe 永远挂起
+    clientMock.unsubscribeImpl = () => new Promise(() => {})
+
+    await expect(handleRoomQChatLeave('111', '222', sender)).resolves.toBeUndefined()
+    // 还有另一个频道订阅，连接不能销毁
+    expect(clientMock.instances[0].destroyCalls).toBe(0)
+
+    // 最后一个频道退订：同样立即返回，并立刻销毁会话
+    await expect(handleRoomQChatLeave('333', '444', sender)).resolves.toBeUndefined()
+    expect(clientMock.instances[0].destroyCalls).toBe(1)
   })
 
   it('登录态变更：广播 disconnected 后销毁全部会话', async () => {

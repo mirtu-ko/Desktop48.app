@@ -3,15 +3,15 @@
  *
  * 与聊天室同源不同族，且需要**两条 TCP**：
  * 1. NIM 会话（2/2 登录）：LBS `conf.jsp` 取地址 → 在其上发 24/1 索取 QChat 接入地址；
- * 2. QChat 会话（24/2 登录）：用该地址另建连接 → 订阅频道（访客 25/9 优先，
- *    被拒 403/404 退正式成员 24/15）→ 收发 24/10 / 24/11。
+ * 2. QChat 会话（24/2 登录）：用该地址另建连接 → 订阅频道（正式成员 24/15 优先，
+ *    被业务拒绝才退访客 25/9）→ 收发 24/10 / 24/11。
  * 任一条断开即整体重连（QChat 地址需重新索取）。
  *
  * 身份取自 client-profile.ts 的 `nimIdentity()`，终端类型（属性 3）恒为 AOS。
  * 会话骨架见 nim-session.ts，帧 / 属性表 / RC4 原语见 nim-common.ts。
  */
 import type { NimClientIdentity } from './client-profile'
-
+import type { WirePacket } from './nim-common'
 import type { NimSession, SessionFactory, SessionOptions, TcpAddress } from './nim-session'
 import { Buffer } from 'node:buffer'
 import { ANDROID_DEVICE } from '@common/android-device'
@@ -46,6 +46,11 @@ const CMD_SUBSCRIBE_MEMBER = 15
 
 /** 单连接订阅频道数上限 */
 const CHANNEL_SUBSCRIBE_LIMIT = 100
+/**
+ * 订阅请求单独用更短超时：实测偶发服务端不回订阅响应，
+ * 等满默认 12s 会让用户长时间卡在「正在连接」；2s 无响应即自动重发一次（新 serial），仍超时则由渲染层强制重建会话。
+ */
+const SUBSCRIBE_TIMEOUT_MS = 2_000
 
 // ===== 传输层形状 =====
 
@@ -260,7 +265,7 @@ export function normalizeQChatMessage(body: Buffer): QChatRawMessage {
 /**
  * 订阅回包里的失败频道：嵌套属性表清单中找属性 2 = channelId 的条目。
  * 回包结构未公开，外层属性表包清单 / 直接是清单两种形态都试；解不出视为无失败
- * （访客被拒时还有正式成员订阅兜底）。
+ * （成员订阅被拒时还有访客订阅兜底）。
  */
 export function readSubscribeFailures(body: Buffer): string[] {
   const failed: string[] = []
@@ -357,27 +362,33 @@ export class NimQChatClient {
     return this.connectPromise
   }
 
-  /** 订阅频道：访客（25/9）优先，被拒（403/404）退正式成员（24/15） */
-  async subscribeChannel(serverId: string, channelId: string): Promise<void> {
+  /**
+   * 订阅频道：默认优先正式成员订阅（24/15）；preferVisitor=true 时优先访客订阅（25/9）。
+   * 首选身份被业务拒绝才回退另一种身份。
+   * APK 证据：官方客户端按 JumpResp.isFriend() 选择订阅身份——口袋账号已关注/好友走
+   * subscribeChannel 成员订阅，非好友（本地关注 / 临时房间）才走 subscribeChannelAsVisitor。
+   */
+  async subscribeChannel(serverId: string, channelId: string, preferVisitor = false): Promise<void> {
     if (!this.connected || !this.qchatSession)
       throw new Error('房间连接已断开')
     const key = channelKey(serverId, channelId)
     if (this.subscriptions.size >= CHANNEL_SUBSCRIBE_LIMIT && !this.subscriptions.has(key))
       throw new Error('云信频道订阅数已达上限')
     try {
-      await this.requestSubscribe(serverId, channelId, true)
-      this.subscriptions.set(key, { serverId, channelId, visitor: true })
-      debug(`[nim-qchat] 订阅成功：${key}（访客）`)
+      await this.requestSubscribe(serverId, channelId, preferVisitor)
+      this.subscriptions.set(key, { serverId, channelId, visitor: preferVisitor })
+      debug(`[nim-qchat] 订阅成功：${key}（${preferVisitor ? '访客' : '成员'}）`)
       return
     }
     catch (error) {
       if (!isSubscribeRejected(error))
         throw error
-      debug(`[nim-qchat] 访客订阅被拒，退正式成员订阅：${key}`)
+      debug(`[nim-qchat] ${preferVisitor ? '访客' : '成员'}订阅被拒，退${preferVisitor ? '成员' : '访客'}订阅：${key}`)
     }
-    await this.requestSubscribe(serverId, channelId, false)
-    this.subscriptions.set(key, { serverId, channelId, visitor: false })
-    debug(`[nim-qchat] 订阅成功：${key}（成员）`)
+    const fallbackVisitor = !preferVisitor
+    await this.requestSubscribe(serverId, channelId, fallbackVisitor)
+    this.subscriptions.set(key, { serverId, channelId, visitor: fallbackVisitor })
+    debug(`[nim-qchat] 订阅成功：${key}（${fallbackVisitor ? '访客' : '成员'}）`)
   }
 
   /** 退订频道：失败不抛（连接断开时退订本无意义），仅从订阅表摘除 */
@@ -500,12 +511,12 @@ export class NimQChatClient {
       this.everConnected = true
       this.reconnectAttempt = 0
 
-      // 重连后恢复订阅（访客/成员身份重判，subscribeChannel 内部会更新订阅表）
+      // 重连后恢复订阅：按上次成功的身份优先恢复，subscribeChannel 内部会更新订阅表
       const restoring = [...this.subscriptions.values()]
       let restored = 0
       for (const subscription of restoring) {
         try {
-          await this.subscribeChannel(subscription.serverId, subscription.channelId)
+          await this.subscribeChannel(subscription.serverId, subscription.channelId, subscription.visitor)
           restored++
         }
         catch (error) {
@@ -580,12 +591,25 @@ export class NimQChatClient {
     const session = this.qchatSession
     if (!session)
       throw new Error('房间连接已断开')
-    const response = await session.request(
+    const body = buildQChatSubscriptionBody(serverId, channelId, visitor, true)
+    const send = () => session.request(
       visitor ? SERVICE_QCHAT_VISITOR : SERVICE_QCHAT,
       visitor ? CMD_SUBSCRIBE_VISITOR : CMD_SUBSCRIBE_MEMBER,
-      buildQChatSubscriptionBody(serverId, channelId, visitor, true),
+      body,
       '订阅房间频道失败',
+      SUBSCRIBE_TIMEOUT_MS,
     )
+    let response: WirePacket
+    try {
+      response = await send()
+    }
+    catch (error) {
+      // 订阅请求超时（code 0）多为服务端漏回包：同一连接重发一次即可恢复，不当作订阅被拒
+      if ((error as { code?: number } | null)?.code !== 0)
+        throw error
+      debug(`[nim-qchat] 订阅请求超时，自动重试一次：${channelKey(serverId, channelId)}（${visitor ? '访客' : '成员'}）`)
+      response = await send()
+    }
     if (readSubscribeFailures(response.body).includes(String(channelId)))
       throw protocolError('订阅房间频道被拒', 403)
   }
@@ -602,7 +626,9 @@ function channelKey(serverId: string, channelId: string): string {
 
 function isSubscribeRejected(error: unknown): boolean {
   const code = (error as { code?: number } | null)?.code
-  return code === 403 || code === 404
+  // 首选身份被服务端拒绝时回退另一种身份：除了 403/404，也覆盖其他业务拒绝码；
+  // 超时（408）与认证致命码（302/422）不当作「被拒」，直接失败由上层提示
+  return typeof code === 'number' && code > 0 && code !== 408 && code !== 302 && code !== 422
 }
 
 /** 云信不可恢复的认证类致命错误码（302 凭证失效、403 禁止访问、422 账号封禁） */

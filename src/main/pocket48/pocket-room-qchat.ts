@@ -96,7 +96,9 @@ async function leaveChannel(session: RoomSession, key: string, sender: WebConten
   if (channel.subscribers.size > 0)
     return
   session.channels.delete(key)
-  await session.client.unsubscribeChannel(channel.serverId, channel.channelId)
+  // 退订请求不阻塞 leave：服务端偶发不回退订响应，等待会卡住后续切房的 enter；
+  // 请求本身在 unsubscribeChannel 内部吞掉失败，连接销毁时未完成请求也会随之作废
+  void session.client.unsubscribeChannel(channel.serverId, channel.channelId)
   if (session.channels.size === 0) {
     session.client.destroy()
     // 身份守卫：登出重登后旧会话的钩子可能晚到，不能顺手删掉同账号的新会话
@@ -117,14 +119,33 @@ function primeChannelCooldown(channel: ChannelState): void {
   })
 }
 
+/** 销毁一个账号会话：摘掉所有订阅者钩子并通知其他窗口，随后销毁连接、移出会话表 */
+function discardSession(session: RoomSession, except?: WebContents, message = '房间连接已重置，请重试'): void {
+  for (const channel of session.channels.values()) {
+    for (const [subscriber, hook] of channel.subscribers) {
+      subscriber.removeListener('destroyed', hook)
+      if (message && subscriber !== except && !subscriber.isDestroyed())
+        sendIpc(subscriber, 'pocketRoomBatch', { kind: 'status', status: 'disconnected', message })
+    }
+  }
+  session.channels.clear()
+  session.client.destroy()
+  if (sessions.get(session.accid) === session)
+    sessions.delete(session.accid)
+}
+
 /**
  * 进房：确保当前账号的 QChat 会话存在、连接就绪、频道已订阅；
  * 连接状态经 pocketRoomBatch 送达，失败返回 !ok 与原因，不抛给渲染层。
+ * forceReconnect=true：先丢弃该账号旧会话（含半开/无响应连接与所有旧频道订阅）再重建。
+ * preferVisitor=true：本地关注 / 临时房间按官方客户端口径优先访客订阅（25/9）。
  */
 export async function handleRoomQChatEnter(
   serverId: string,
   channelId: string,
   sender: WebContents,
+  forceReconnect = false,
+  preferVisitor = false,
 ): Promise<PocketRoomQChatEnterResult> {
   // 本次登记（新建的频道条目 / 订阅者）：失败时原样摘除，别把幽灵订阅留在会话表里
   let createdChannel: ChannelState | null = null
@@ -137,6 +158,11 @@ export async function handleRoomQChatEnter(
     // 等凭据期间窗口可能已关闭
     if (sender.isDestroyed())
       return { ok: false, message: '窗口已关闭' }
+    if (forceReconnect) {
+      const existing = sessions.get(credentials.accid)
+      if (existing)
+        discardSession(existing, sender)
+    }
     // appKey 是硬编码常量（后端不下发），不参与会话复用判定
     const appKey = IM_APP_KEY
     let activeSession = sessions.get(credentials.accid)
@@ -211,12 +237,19 @@ export async function handleRoomQChatEnter(
     }
     // 新房频道显式订阅；并发进入同一频道时共享在途 Promise，确保返回 ok 时订阅已完成
     if (createdChannel) {
-      const subscribePromise = client.subscribeChannel(serverId, channelId).finally(() => {
+      const subscribePromise = client.subscribeChannel(serverId, channelId, preferVisitor).finally(() => {
         if (channel.subscribing === subscribePromise)
           channel.subscribing = null
       })
       channel.subscribing = subscribePromise
       await subscribePromise
+      // 订阅在途期间被 leave（退订/手动重连）摘除：本次订阅已作废，避免留下幽灵订阅；
+      // 若同频道已被新的 enter 重新登记（session.channels 里是同 key 的新对象），不重复退订
+      if (session.channels.get(key) !== channel || !channel.subscribers.has(sender)) {
+        if (!session.channels.has(key))
+          void client.unsubscribeChannel(serverId, channelId)
+        return { ok: false, message: '房间连接已变更，请重试' }
+      }
     }
     else if (channel.subscribing) {
       await channel.subscribing
@@ -244,7 +277,7 @@ export async function handleRoomQChatEnter(
       expireStoredAuth()
       return { ok: false, message: '登录已过期，请重新登录口袋48账号' }
     }
-    debug(`[pocket-room-qchat] 进入房间连接失败：${message}`)
+    debug(`[pocket-room-qchat] 进入房间连接失败：${serverId}/${channelId} ${message}`)
     return { ok: false, message }
   }
 }
@@ -331,11 +364,10 @@ export async function sendRoomMessage(
 
 /** 登录态变更（登出 / token 失效）时断开全部会话并告知订阅者；应用退出走 cleanupRoomQChatSessions（没必再发 IPC） */
 export function resetRoomQChatSessions(): void {
-  for (const session of sessions.values()) {
+  for (const session of [...sessions.values()]) {
     pushBatch(session, { kind: 'status', status: 'disconnected', message: '登录状态已变更，请重新进入房间' })
-    session.client.destroy()
+    discardSession(session, undefined, '')
   }
-  sessions.clear()
 }
 
 /** 应用退出前清理全部会话；由 app.ts 的 before-quit 显式调用 */

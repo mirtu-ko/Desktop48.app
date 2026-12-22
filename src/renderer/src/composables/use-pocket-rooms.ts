@@ -312,6 +312,8 @@ export function usePocketRooms() {
   const chatEpoch = ref(0)
   /** 消息范围（见 PocketRoomMessageScope）；切房时官方号默认 all，其余默认 member */
   const messageScope = ref<PocketRoomMessageScope>('member')
+  /** selectRoom 复位默认范围时置位：这次赋值不是用户切档，不触发 watcher 重拉/重开 */
+  let suppressScopeReload = false
   /** 大房间 / 小房间视图（见 PocketRoomViewMode）；切换时换频道重拉 */
   const viewMode = ref<PocketRoomViewMode>('room')
   /** 选中成员的小房间频道；null = 未发现（主进程归属自愈只认 lastMsgList 回包里出现过的频道） */
@@ -1297,18 +1299,37 @@ export function usePocketRooms() {
   let qchatAttempt = 0
 
   /**
+   * 订阅身份：口袋关注（pocket / both）走成员订阅；本地关注 / 临时房间服务端不是好友，
+   * 按官方客户端口径走访客订阅。followSource 缺失（旧快照等未知态）保守走成员优先，被拒仍回退访客。
+   */
+  function preferVisitorSubscription(): boolean {
+    const room = selectedRoom.value
+    if (!room)
+      return false
+    return room.temporary === true || room.followSource === 'local'
+  }
+
+  /**
    * 进入指定频道并按尝试代数收敛状态。若回包到达时已切房或被更新的尝试取代，
    * 且本次订阅确实成功且频道已不是当前目标，立即退订避免幽灵订阅。
    */
-  async function enterQChatChannel(channel: { serverId: string, channelId: string }, attempt: number): Promise<boolean> {
+  async function enterQChatChannel(
+    channel: { serverId: string, channelId: string },
+    attempt: number,
+    forceReconnect = false,
+    preferVisitor = preferVisitorSubscription(),
+  ): Promise<boolean> {
     try {
-      const result = await window.mainAPI.pocketRoomQChatEnter(channel.serverId, channel.channelId)
+      const result = await window.mainAPI.pocketRoomQChatEnter(channel.serverId, channel.channelId, forceReconnect, preferVisitor)
       if (attempt !== qchatAttempt || activeChannel !== channel) {
         if (result.ok && activeChannel !== channel)
-          await leaveQChatChannel(channel)
+          void leaveQChatChannel(channel)
         return false
       }
       if (!result.ok) {
+        // 订阅/建连超时多为旧连接半开或服务端漏回包：强制重建一次会话再试，避免卡在旧连接上
+        if (!forceReconnect && isRecoverableQChatEnterFailure(result.message ?? ''))
+          return enterQChatChannel(channel, attempt, true, preferVisitor)
         qchatStatus.value = 'disconnected'
         qchatHint.value = result.message || '房间连接失败'
         return false
@@ -1345,7 +1366,7 @@ export function usePocketRooms() {
     }
     if (!next) {
       if (previous)
-        await leaveQChatChannel(previous)
+        void leaveQChatChannel(previous)
       qchatChannel = null
       qchatStatus.value = 'disconnected'
       qchatHint.value = ''
@@ -1358,14 +1379,15 @@ export function usePocketRooms() {
     await enterQChatChannel(next, attempt)
     if (attempt !== qchatAttempt || activeChannel !== next)
       return
-    // 只有成功换到新房才退旧房：换房失败时旧订阅仍是唯一链路，不能退
+    // 只有成功换到新房才退旧房：换房失败时旧订阅仍是唯一链路，不能退。
+    // 退订不阻塞同步链：旧频道退订慢/无响应时，下一次切房不能被它卡住
     if (previous && qchatChannel !== previous)
-      await leaveQChatChannel(previous)
+      void leaveQChatChannel(previous)
   }
 
   /**
-   * 手动 / 自动重连当前频道：先退订当前频道（无剩余订阅时主进程会销毁会话，能中止卡住的建连），
-   * 再重新 enter。绕过 qchatSyncChain：原链路可能正卡在在途 enter 上。
+   * 手动 / 自动重连当前频道：让主进程直接丢弃旧会话（含半开连接与旧频道订阅）后重建。
+   * 绕过 qchatSyncChain：原链路可能正卡在在途 enter 上。
    */
   async function retryQChatChannel(): Promise<boolean> {
     const channel = activeChannel
@@ -1374,11 +1396,17 @@ export function usePocketRooms() {
     const attempt = ++qchatAttempt
     qchatStatus.value = 'connecting'
     qchatHint.value = ''
-    await leaveQChatChannel(channel)
-    if (attempt !== qchatAttempt || activeChannel !== channel)
-      return false
     qchatChannel = null
-    return enterQChatChannel(channel, attempt)
+    return enterQChatChannel(channel, attempt, true)
+  }
+
+  /** 进入房间失败是否属于「旧连接已死 / 无响应」：值得强制重建一次会话再试 */
+  function isRecoverableQChatEnterFailure(message: string): boolean {
+    return message.includes('请求超时')
+      || message.includes('连接超时')
+      || message.includes('连接云信超时')
+      || message.includes('房间连接已断开')
+      || message.includes('房间连接已变更')
   }
 
   /** 发送错误是否属于「主进程连接/订阅已失效」：这类错误在请求发出前就失败，重连后重发一次安全 */
@@ -2126,7 +2154,19 @@ export function usePocketRooms() {
     // 官方号（袋王 / 各团官方号）的频道由官方账号发言组成，没有「房主本人」，
     // homeowner 会把它们当系统账号过滤掉，开场就是空列表——默认走全部消息。
     // 手动切过的范围随切房复位，与其他成员口径一致。
-    messageScope.value = userId !== null && isOfficialAccount(userId) ? 'all' : 'member'
+    // 复位属于「换房初始化」，不是用户切范围：不能触发 watcher 重拉消息，
+    // 否则它会推进 selectRequestId，把在途 openChannel 打断在末尾 syncQChatChannel 之前，
+    // 导致官方号 / 切回成员房都停在「正在连接」。
+    const nextScope = userId !== null && isOfficialAccount(userId) ? 'all' : 'member'
+    if (messageScope.value !== nextScope) {
+      suppressScopeReload = true
+      try {
+        messageScope.value = nextScope
+      }
+      finally {
+        suppressScopeReload = false
+      }
+    }
     // 视图随选中成员复位到大房间；小房间频道异步发现（不阻塞大房间首屏）
     viewMode.value = 'room'
     smallChannel.value = null
@@ -2481,7 +2521,11 @@ export function usePocketRooms() {
   // 切换消息范围：接口按范围过滤，只能重拉当前频道最近一页（未选中时切了也无需动作）。
   // 走 reloadMessagesForScope：频道没变，不必清掉与范围无关的精华。
   // 小房间锁定态不拉消息（暗号层展示），只补一次题面。
+  // 同步 flush：selectRoom 复位默认范围时才能用 suppressScopeReload 精确跳过；
+  // 异步 watcher 会在 openChannel 的 await 期间重拉消息、推进 selectRequestId 打断进房流程。
   watch(messageScope, () => {
+    if (suppressScopeReload)
+      return
     if (selectedUserId.value === null)
       return
     if (!activeChannel) {
@@ -2494,7 +2538,7 @@ export function usePocketRooms() {
       return
     }
     void reloadMessagesForScope()
-  })
+  }, { flush: 'sync' })
 
   // 卸载/作用域销毁：停轮询、退 QChat 订阅（消息区状态随页面销毁自然废弃）
   onScopeDispose(() => {

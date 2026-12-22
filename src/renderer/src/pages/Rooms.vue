@@ -1659,20 +1659,15 @@ onUnmounted(() => {
     clearTimeout(qchatSlowTimer)
 })
 
-/** 实时连接状态栏：连接中 / 重连中 / 已断开时给出说明与「重试连接」入口 */
-const showQChatNotice = computed(() =>
+/** 实时连接未就绪且可发言时：输入条右侧展示独立的重试图标按钮（不占新行，避免切房布局跳动）。
+ * 正常建连（connecting）不显示，只有失败 / 重连中 / 建连超过 8 秒仍未就绪才显示，避免误以为失败。 */
+const showQChatRetry = computed(() =>
   composerVisible.value
-  && qchatStatus.value !== 'connected'
-  && !speakBlock.value,
+  && !speakBlock.value
+  && (qchatStatus.value === 'disconnected'
+    || qchatStatus.value === 'reconnecting'
+    || (qchatStatus.value === 'connecting' && qchatConnectingSlow.value)),
 )
-
-const qchatNoticeText = computed(() => {
-  if (qchatStatus.value === 'connecting')
-    return qchatConnectingSlow.value ? '连接较慢，仍在尝试，可点击重试' : '正在连接房间…'
-  if (qchatStatus.value === 'reconnecting')
-    return qchatHint.value ? `连接断开，正在重连（${qchatHint.value}）…` : '连接断开，正在重连…'
-  return qchatHint.value || '房间连接已断开，暂时无法发言'
-})
 
 const qchatRetryChannelKey = ref('')
 const qchatRetryBusy = computed(() =>
@@ -2849,20 +2844,8 @@ watch([chatStatus, chatStatusText], () => {
                 </template>
               </div>
 
-              <!-- 实时连接状态栏：未就绪时明确告知进度并提供重试入口，避免用户干等 -->
-              <div v-if="showQChatNotice" class="qchat-notice" role="status">
-                <span class="qchat-notice-text">{{ qchatNoticeText }}</span>
-                <button
-                  type="button"
-                  class="qchat-notice-retry"
-                  :disabled="qchatRetryBusy"
-                  @click="onRetryQChat"
-                >
-                  {{ qchatRetryBusy ? '重连中…' : '重试连接' }}
-                </button>
-              </div>
-
-              <!-- 发言输入条：房间就绪后常驻消息区底部。进房即订阅，未就绪时占位文案即状态 -->
+              <!-- 发言输入条：房间就绪后常驻消息区底部。进房即订阅，未就绪时占位文案即状态；
+                   连接未就绪时在发送钮旁展示独立的重试图标按钮，不额外占行避免切房布局跳动 -->
               <RoomComposer
                 v-if="composerMounted"
                 ref="composerEl"
@@ -2876,12 +2859,15 @@ watch([chatStatus, chatStatusText], () => {
                 :usable="composerUsable"
                 :send-hint="sendButtonHint"
                 :send-label="sendButtonLabel"
+                :show-retry="showQChatRetry"
+                :retry-busy="qchatRetryBusy"
                 :can-gift="canSendGift"
                 :gift-open="giftOpen"
                 @cancel-reply="cancelReply"
                 @composer-click="onComposerClick"
                 @draft-enter="onDraftEnter"
                 @send="onSendClick('button')"
+                @retry="onRetryQChat"
                 @gift="toggleGiftPanel"
               />
 
@@ -3720,53 +3706,6 @@ watch([chatStatus, chatStatusText], () => {
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: left;
-}
-
-/* 实时连接状态栏：贴在输入条上方，未就绪时给出进度与手动重试入口 */
-.qchat-notice {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 6px var(--chat-pad-x);
-  border-top: 1px solid var(--el-border-color-lighter);
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--el-text-color-secondary);
-  background: var(--el-fill-color-lighter);
-}
-
-.qchat-notice-text {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.qchat-notice-retry {
-  flex: none;
-  padding: 2px 9px;
-  border: 1px solid var(--el-border-color);
-  border-radius: var(--radius-pill);
-  font-family: inherit;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--color-rooms);
-  background: var(--el-bg-color);
-  cursor: pointer;
-  transition:
-    color 0.15s ease,
-    border-color 0.15s ease,
-    background-color 0.15s ease;
-
-  &:hover:not(:disabled) {
-    border-color: color-mix(in srgb, var(--color-rooms) 45%, transparent);
-    background: color-mix(in srgb, var(--color-rooms) 10%, var(--el-bg-color));
-  }
-
-  &:disabled {
-    color: var(--el-text-color-placeholder);
-    cursor: default;
-  }
 }
 
 /* 小房间门禁层：盖住消息区，不展示任何消息内容。卡片自成一块「门牌」：徽标 → 标题 → 成员设的条件（引用块）→ 输入行 / 说明 → 兜底提示。

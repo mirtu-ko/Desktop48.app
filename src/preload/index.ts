@@ -267,7 +267,8 @@ const api = {
     onIpc('pocketAccountsChanged', callback),
 
   // 房间消息发送（QChat 圈组长连接）：对端 main/pocket48/pocket-room-qchat.ts
-  pocketRoomQChatEnter: (serverId: string, channelId: string) => invokeIpc('pocketRoomQChatEnter', serverId, channelId),
+  pocketRoomQChatEnter: (serverId: string, channelId: string, forceReconnect = false, preferVisitor = false) =>
+    invokeIpc('pocketRoomQChatEnter', serverId, channelId, forceReconnect, preferVisitor),
   pocketRoomQChatLeave: (serverId: string, channelId: string) => invokeIpc('pocketRoomQChatLeave', serverId, channelId),
   pocketSendRoomMessage: (serverId: string, channelId: string, text: string, reply?: PocketRoomReplyTarget) =>
     invokeIpc('pocketSendRoomMessage', serverId, channelId, text, reply),

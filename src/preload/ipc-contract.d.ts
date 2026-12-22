@@ -904,8 +904,12 @@ interface StaticIpcInvokeMap {
   pocketMarkRead: InvokeSpec<[userId: number, target?: 'room' | 'small'], PocketRoomReadMark | null>
   /** 一键已读：把所有有未读的频道（含大 / 小房间）一次清零、广播，并把水位推到当下；不返回分割线锚点 */
   pocketMarkAllRead: InvokeSpec<[], PocketMarkAllReadResult>
-  /** 进入房间频道的 QChat 连接（订阅实时消息）；同一账号多频道复用一条连接，最后一个订阅者离开即断开 */
-  pocketRoomQChatEnter: InvokeSpec<[serverId: string, channelId: string], PocketRoomQChatEnterResult>
+  /**
+   * 进入房间频道的 QChat 连接（订阅实时消息）；同一账号多频道复用一条连接，最后一个订阅者离开即断开。
+   * forceReconnect=true 时先销毁该账号旧会话再重建（用于连接卡死/半开时恢复）。
+   * preferVisitor=true 时优先访客订阅（25/9），用于本地关注 / 临时房间（服务端非好友）。
+   */
+  pocketRoomQChatEnter: InvokeSpec<[serverId: string, channelId: string, forceReconnect?: boolean, preferVisitor?: boolean], PocketRoomQChatEnterResult>
   pocketRoomQChatLeave: InvokeSpec<[serverId: string, channelId: string], void>
   /** 在房间频道发言（QChat 24/10）；reply 非空为回复某条消息。未连接 / 冷却中 / 目标频道未订阅均 reject */
   pocketSendRoomMessage: InvokeSpec<[serverId: string, channelId: string, text: string, reply?: PocketRoomReplyTarget], PocketRoomSendResult>
