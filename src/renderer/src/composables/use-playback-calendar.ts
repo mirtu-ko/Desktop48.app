@@ -1,9 +1,11 @@
 import type { LiveListContent } from '@renderer/services/api-types'
 import type { Ref } from 'vue'
+import { debugLog } from '@renderer/utils/debug'
 import { isPlaybackDateDisabled, playbackMonthBounds } from '@renderer/utils/playback-date'
 import { computed, reactive, ref, watch, watchEffect } from 'vue'
 
 interface Month {
+  failed?: boolean
   days: Set<number>
   cursor: string
   pages: number
@@ -12,6 +14,7 @@ interface Month {
 
 // 页面重建也保留预算和缓存。只存日期与游标，不持有卡片或媒体地址。
 const cache = new Map<string, Month>()
+const MAX_PAGES = 3
 const busy = ref(false)
 let availableAt = 0
 
@@ -74,12 +77,34 @@ export function usePlaybackCalendar(
     return getMonth(member.value, date)
   })
 
+  const status = computed(() => {
+    if (!panel.value)
+      return ''
+    if (!member.value)
+      return '选择成员后可查看回放日期'
+    const month = current.value
+    if (!month)
+      return ''
+    const count = month.days.size
+    const found = `已查到 ${count} 天有回放`
+    if (!month.cursor)
+      return count ? found : '当月暂无回放'
+    if (month.failed)
+      return count ? `${found}，后续查询失败` : '查询失败，请稍后重试'
+    if (month.pages >= MAX_PAGES)
+      return count ? `${found}，结果可能不全` : '暂未查到回放，结果可能不全'
+    return count ? `查询中…${found}` : '查询中…'
+  })
+
   // 仅在日期面板停留时补页。切换月份、成员或关闭面板都会撤销待发请求。
   const settled = ref(false)
   watch([panel, member], ([date, id], [previous, previousId], cleanup) => {
     settled.value = false
     if (!date || !id)
       return
+    const month = current.value
+    if (month && (month.days.size || month.pages || !month.cursor))
+      debugLog('playback-calendar', '复用缓存', date.getFullYear(), date.getMonth() + 1, status.value)
     const timer = setTimeout(() => {
       settled.value = true
     }, previous && previousId === id ? 220 : 500)
@@ -89,24 +114,31 @@ export function usePlaybackCalendar(
     const month = current.value
     const date = panel.value
     const id = member.value
-    if (!month?.cursor || month.pages >= 3 || !date || !id || !settled.value || busy.value || loading.value)
+    if (!month?.cursor || month.pages >= MAX_PAGES || !date || !id || !settled.value || busy.value || loading.value)
       return
     const timer = setTimeout(async () => {
       busy.value = true
       // 请求耗时计入两秒间隔，busy 仍保证串行。
-      availableAt = Date.now() + 2000
-      month.pages += 1
+      const started = Date.now()
+      availableAt = started + 2000
+      month.failed = false
+      const label = `${date.getFullYear()}年${date.getMonth() + 1}月 第${month.pages + 1}页`
+      debugLog('playback-calendar', label, '开始查询')
       try {
         const page = await fetchPage(id, month.cursor)
         appendPage(id, month, date, page)
+        debugLog('playback-calendar', label, `${month.days.size} 天有回放，耗时 ${Date.now() - started}ms`, !month.cursor ? '查询完成' : month.pages + 1 >= MAX_PAGES ? '达到分页上限' : '还有下一页')
       }
-      catch {
+      catch (error) {
+        month.failed = true
+        debugLog('playback-calendar', label, `查询失败，耗时 ${Date.now() - started}ms，冷却 60 秒`, error instanceof Error ? error.name : 'Error')
         // 失败后停止本次补页，所有成员共用一分钟冷却期。
         if (current.value === month)
           settled.value = false
         availableAt = Date.now() + 60_000
       }
       finally {
+        month.pages += 1
         busy.value = false
       }
     }, Math.max(0, availableAt - Date.now()))
@@ -126,5 +158,5 @@ export function usePlaybackCalendar(
       ? 'has-playback'
       : ''
   }
-  return { visibleChange, panelChange, cellClass }
+  return { visibleChange, panelChange, cellClass, status }
 }

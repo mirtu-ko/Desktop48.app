@@ -327,6 +327,7 @@ watch([selectedFilter, playbackDate], () => {
             type="date"
             placeholder="开播日期"
             aria-label="按开播日期筛选回放"
+            popper-class="playback-calendar"
             style="width: 150px"
             clearable
             :editable="false"
@@ -334,7 +335,13 @@ watch([selectedFilter, playbackDate], () => {
             :cell-class-name="calendar.cellClass"
             @visible-change="calendar.visibleChange"
             @panel-change="calendar.panelChange"
-          />
+          >
+            <template #sidebar>
+              <div v-if="calendar.status.value" class="calendar-status" role="status">
+                {{ calendar.status.value }}
+              </div>
+            </template>
+          </el-date-picker>
           <el-cascader
             v-model="selectedFilter"
             style="width: clamp(130px, 24vw, 240px)" transfer
@@ -477,6 +484,24 @@ watch([selectedFilter, playbackDate], () => {
 }
 
 /* 空态：样式见全局 .empty-block */
+
+/* 日期面板仅提供侧栏插槽，将它排在日期网格下方。 */
+:global(.playback-calendar .el-date-picker.has-sidebar) {
+  width: 322px;
+}
+
+:global(.playback-calendar .el-picker-panel__body-wrapper) {
+  display: flex;
+  flex-direction: column-reverse;
+}
+
+.calendar-status {
+  padding: 4px 12px;
+  border-top: 1px solid var(--el-border-color-lighter);
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  text-align: center;
+}
 
 :global(.el-date-table td.has-playback .el-date-table-cell::after) {
   content: '';

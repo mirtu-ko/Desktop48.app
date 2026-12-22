@@ -31,6 +31,7 @@ afterEach(() => {
 
 it('未选成员不查，复用成员首屏，关闭后取消排队请求', async () => {
   const cal = setup(null)
+  expect(cal.status.value).toBe('选择成员后可查看回放日期')
   await vi.advanceTimersByTimeAsync(10000)
   seedPlaybackCalendar('a', page(today))
   cal.member.value = 'a'
@@ -40,8 +41,21 @@ it('未选成员不查，复用成员首屏，关闭后取消排队请求', asyn
   expect(cal.cellClass(today)).toBe('')
   await vi.advanceTimersByTimeAsync(300)
   cal.visibleChange(false)
+  expect(cal.status.value).toBe('')
   await vi.advanceTimersByTimeAsync(10000)
   expect(cal.fetch).not.toHaveBeenCalled()
+})
+
+it('按本月日期去重，复用首屏，区分空月和查询中', async () => {
+  const first = page(today)
+  first.liveList.push(...page(today).liveList, ...page(new Date(2025, 3, 2)).liveList, ...page(march).liveList)
+  seedPlaybackCalendar('count', first)
+  const cal = setup('count')
+  expect(cal.status.value).toBe('已查到 2 天有回放')
+  cal.member.value = 'empty'
+  expect(cal.status.value).toBe('查询中…')
+  seedPlaybackCalendar('empty', page(march))
+  expect(cal.status.value).toBe('当月暂无回放')
 })
 
 it('翻月立即显示首屏中的跨月记录，不额外预取', async () => {
@@ -61,6 +75,7 @@ it('快速翻月只查最后一月，限制分页频率和总量，重开复用'
   expect(cal.fetch).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(100)
   expect(cal.fetch).toHaveBeenCalledTimes(1)
+  expect(cal.status.value).toBe('查询中…已查到 1 天有回放')
   expect(cal.cellClass(march)).toBe('has-playback')
   expect(cal.cellClass(today)).toBe('')
   await vi.advanceTimersByTimeAsync(10000)
@@ -70,14 +85,17 @@ it('快速翻月只查最后一月，限制分页频率和总量，重开复用'
   cal.panelChange(march, 'month', 'date')
   await vi.advanceTimersByTimeAsync(10000)
   expect(cal.fetch).toHaveBeenCalledTimes(3)
+  expect(cal.status.value).toBe('已查到 1 天有回放，结果可能不全')
 })
 
 it('失败后不重试，切换成员仍受冷却限制', async () => {
   const cal = setup('d')
   cal.fetch.mockRejectedValueOnce(new Error('429'))
   await vi.advanceTimersByTimeAsync(30000)
+  expect(cal.status.value).toBe('查询失败，请稍后重试')
   expect(cal.fetch).toHaveBeenCalledTimes(1)
   cal.member.value = 'e'
+  expect(cal.status.value).toBe('查询中…')
   await vi.advanceTimersByTimeAsync(20000)
   expect(cal.fetch).toHaveBeenCalledTimes(1)
 })
