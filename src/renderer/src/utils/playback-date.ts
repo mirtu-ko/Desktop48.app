@@ -53,3 +53,14 @@ export async function loadPlaybackPage(
   }
   throw new Error('回放日期筛选连续多页未命中，请检查分页游标')
 }
+
+export function playbackMonthBounds(date: Date) {
+  const start = dayjs(date).startOf('month')
+  const end = start.add(1, 'month')
+  return {
+    start: start.valueOf(),
+    end: end.valueOf(),
+    lower: cursorAt(start.valueOf() - CLOCK_MARGIN_MS),
+    upper: cursorAt(end.valueOf() + CLOCK_MARGIN_MS),
+  }
+}

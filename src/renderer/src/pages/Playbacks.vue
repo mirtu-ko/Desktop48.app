@@ -10,6 +10,7 @@ import CardSkeletonGrid from '@renderer/components/ui/skeleton/CardSkeletonGrid.
 import { useFollowedMemberEntries } from '@renderer/composables/use-followed-member-entries'
 import { useMemberDetail } from '@renderer/composables/use-member-detail'
 import { enrichLiveItem, usePagedLiveList } from '@renderer/composables/use-paged-live-list'
+import { seedPlaybackCalendar, usePlaybackCalendar } from '@renderer/composables/use-playback-calendar'
 import { useActiveFollows } from '@renderer/composables/use-pocket-follow'
 import Apis from '@renderer/services/apis'
 import EventBus from '@renderer/services/event-bus'
@@ -101,14 +102,22 @@ const {
     else if (groupId != null)
       params.groupId = String(groupId)
 
-    return loadPlaybackPage(playbackDate.value, next, cursor =>
-      Apis.playbackList({ ...params, next: cursor }))
+    const date = playbackDate.value
+    return loadPlaybackPage(date, next, async (cursor) => {
+      const page = await Apis.playbackList({ ...params, next: cursor })
+      if (!date && cursor === '0' && params.userId !== '0')
+        seedPlaybackCalendar(params.userId, page)
+      return page
+    })
   },
   // 封面/日期/成员信息补全：与直播页共用 enrichLiveItem；
   // 成员查询失败直接抛出，由 stopOnError 接管整批停止
   processItem: item => enrichLiveItem(item),
   stopOnError: true,
 })
+
+const calendar = usePlaybackCalendar(activeQuickUserId, playbackDate, loading, (userId, next) =>
+  Apis.playbackList({ userId, next, groupId: '0', teamId: '0' }, { silent: true, retries: 0 }))
 
 // 首屏/筛选刷新后列表为空时显示骨架屏；已有列表时刷新只反馈到右上角 dock
 const showSkeleton = computed(() => loading.value && playbackList.value.length === 0)
@@ -322,6 +331,9 @@ watch([selectedFilter, playbackDate], () => {
             clearable
             :editable="false"
             :disabled-date="isPlaybackDateDisabled"
+            :cell-class-name="calendar.cellClass"
+            @visible-change="calendar.visibleChange"
+            @panel-change="calendar.panelChange"
           />
           <el-cascader
             v-model="selectedFilter"
@@ -465,4 +477,16 @@ watch([selectedFilter, playbackDate], () => {
 }
 
 /* 空态：样式见全局 .empty-block */
+
+:global(.el-date-table td.has-playback .el-date-table-cell::after) {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--el-color-primary);
+}
 </style>
