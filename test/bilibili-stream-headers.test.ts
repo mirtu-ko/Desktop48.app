@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const spawnMock = vi.fn()
 const resolveMock = vi.fn()
+const clearCacheMock = vi.fn()
 
 vi.mock('node:child_process', () => ({
   spawn: (...args: unknown[]) => spawnMock(...args),
@@ -24,6 +25,7 @@ vi.mock('../src/main/http-server', () => ({
 
 vi.mock('../src/main/bilibili/live-playurl', () => ({
   resolveBilibiliLiveStream: (...args: unknown[]) => resolveMock(...args),
+  clearBilibiliLiveCache: (...args: unknown[]) => clearCacheMock(...args),
 }))
 
 vi.mock('../src/main/net/allowed-hosts', () => ({
@@ -70,6 +72,7 @@ function resolvedStream(overrides: Record<string, unknown> = {}) {
       'https://fast.bilivideo.com/live/stream.flv?qn=250',
       'https://backup.bilivideo.com/live/stream.flv?qn=250',
     ],
+    fallbackCandidates: [],
     roomId: 5050,
     title: '测试直播',
     qn: 250,
@@ -86,6 +89,7 @@ describe('bilibili 直播流 FFmpeg 输入头与候选切换', () => {
   beforeEach(() => {
     spawnMock.mockReset()
     resolveMock.mockReset()
+    clearCacheMock.mockReset()
     resolveMock.mockResolvedValue(resolvedStream())
     cleanupStreamSessions()
   })
@@ -198,5 +202,55 @@ describe('bilibili 直播流 FFmpeg 输入头与候选切换', () => {
     expect(got).toHaveLength(1)
     expect(got[0].toString()).toBe('flv-data')
     handleStopLiveStream('bili-failover')
+  })
+
+  it('flv 候选全部失败时切换 hls(ts) 兜底候选', async () => {
+    const flv = createFakeProcess()
+    const hls = createFakeProcess()
+    spawnMock.mockReturnValueOnce(flv).mockReturnValueOnce(hls)
+    resolveMock.mockResolvedValue(resolvedStream({
+      candidates: ['https://fast.bilivideo.com/live/stream.flv?qn=250'],
+      fallbackCandidates: ['https://hls.bilivideo.com/live/stream.m3u8?qn=250'],
+    }))
+
+    await handleCreateBilibiliLiveStream(5050, 'bili-hls-fallback')
+    createFlvStreamProcess('bili-hls-fallback')
+    expect(spawnMock).toHaveBeenCalledTimes(1)
+    expect((spawnMock.mock.calls[0][1] as string[])[(spawnMock.mock.calls[0][1] as string[]).indexOf('-i') + 1])
+      .toContain('fast.bilivideo.com/live/stream.flv')
+
+    // FLV 首字节前退出（即便退出码为 0，如空 200）→ HLS 兜底
+    flv.emit('close', 0, null)
+    expect(spawnMock).toHaveBeenCalledTimes(2)
+    const fallbackArgs = spawnMock.mock.calls[1][1] as string[]
+    expect(fallbackArgs[fallbackArgs.indexOf('-i') + 1]).toContain('hls.bilivideo.com/live/stream.m3u8')
+
+    hls.stdout.write(Buffer.from('flv-data'))
+    handleStopLiveStream('bili-hls-fallback')
+    expect(clearCacheMock).not.toHaveBeenCalled()
+  })
+
+  it('全部候选首字节前失败且非主动停止时清理该房间 playurl 缓存，主动停止不清理', async () => {
+    const failed = createFakeProcess()
+    spawnMock.mockReturnValueOnce(failed)
+    resolveMock.mockResolvedValue(resolvedStream({
+      candidates: ['https://fast.bilivideo.com/live/stream.flv?qn=250'],
+      fallbackCandidates: [],
+    }))
+
+    await handleCreateBilibiliLiveStream(5050, 'bili-cache-clear')
+    createFlvStreamProcess('bili-cache-clear')
+    failed.emit('close', 8, null)
+    expect(clearCacheMock).toHaveBeenCalledWith(5050)
+
+    // 主动停止进程（用户切房间/销毁播放器）不触发缓存清理
+    clearCacheMock.mockReset()
+    const stopped = createFakeProcess()
+    spawnMock.mockReturnValueOnce(stopped)
+    await handleCreateBilibiliLiveStream(5050, 'bili-stop-no-clear')
+    createFlvStreamProcess('bili-stop-no-clear')
+    handleStopLiveStream('bili-stop-no-clear')
+    stopped.emit('close', 0, null)
+    expect(clearCacheMock).not.toHaveBeenCalled()
   })
 })

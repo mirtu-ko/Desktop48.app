@@ -36,7 +36,7 @@ mpegts 解析 FLV → MSE → <video> oncanplay → 解除 loading
 ```
 
 - **48 源音频必须重编码**：48 官方 RTMP（Zego 推流）的 AAC 音轨缺少 AudioSpecificConfig，`-c:a copy` 会让 FFmpeg 写出只有 `af 00` 的空 AAC 序列头，mpegts.js 报 `Flv: Invalid AAC packet, missing AACPacketType or/and Data!` 且不派发音轨元数据（无声）。故 48 源转流用 `-c:v copy -c:a aac -b:a 64k` 由编码器补齐合法 ASC；B 站 HTTP-FLV 的 ASC 完整，保持 `-c:a copy` 不浪费转码开销。录制任务（仅 48 源）同理在通用 `-c copy` 后覆盖 `-c:a aac -b:a 64k`，否则录出的 FLV 同样没有音轨配置。
-- **B 站源分支**：公演可配置 B 站优先，关注直播直接以 `source='bilibili'` 建流；主进程 `handleCreateBilibiliLiveStream` 解析 B 站 playurl 并登记 HTTP-FLV 会话（`kind: 'bilibili'`），FFmpeg 加 UA/Referer 拉流，失败按候选 CDN 轮换。
+- **B 站源分支**：公演可配置 B 站优先，关注直播直接以 `source='bilibili'` 建流；主进程 `handleCreateBilibiliLiveStream` 解析 B 站 playurl 并登记 HTTP-FLV 会话（`kind: 'bilibili'`），FFmpeg 加 UA/Referer 拉流，未出首帧即失败时按候选轮换：先轮换多个 FLV CDN，再兜底尝试 HLS(ts/avc)（实测 B 站 FLV 路径偶发 404 期间 HLS 仍可用，FFmpeg 转封装成 FLV 对播放器透明）。全部候选失败且非主动停止时清理该房间 playurl 缓存，下一次重试重新解析新鲜地址。
 - **延迟启动与首帧发头**：`handleCreateLiveStream` 不启动 FFmpeg，播放器真正发起 HTTP GET 时才 spawn（避免建窗即关留孤儿进程；同地址复用会话）。`http-server.ts` 延迟到收到 `ffmpeg.stdout` 首块流数据时再发 `200 video/x-flv` 头：未出首帧即退出/超时返回 `502`/`504`（读错误返回 `500`），已发 200 后异常退出一律空 `res.end('')`，不向二进制流追加纯文本污染 FLV。
 - **Linux FFmpeg 回落**：`resolveFfmpegEnvironment` 按「显式目录 → 系统 `ffmpeg`（`findSystemFfmpeg`）」优先级查找。`ffmpeg-static` 的 Linux 静态链接产物无动态加载器，解析域名会 `EAI_SYSTEM`/SIGSEGV（`-version` 冒烟测不出来），故 deb 包声明 `depends: ffmpeg` 兜底。
 - **本地服务端口与绑定策略**：只绑 `127.0.0.1`（不触发 macOS 应用防火墙/本地网络授权弹窗）。候选端口 `39300-39303`（IANA 未分配段，避开 8080 这类被容器/内网穿透占坑的注册端口与 macOS AirPlay 的 5000/7000）→ 最后退 `0`（系统分配临时端口）。`EADDRINUSE`/`EACCES`/`EADDRNOTAVAIL` 换下一个候选；`EPERM`（macOS 沙盒缺 `network.server`）/`EMFILE`/`ENFILE`/`EINVAL` 立即终止，换端口无用。端口对渲染层透明：`handleCreateLiveStream` 开头 `await getLocalStreamReady()` 拿到实际端口再拼 URL，绑定失败时错误原文直达渲染层（并附 win32 保留端口段的排查提示）；首轮失败不判死，下次开播惰性重试，无需冷却与定时器。
@@ -105,3 +105,19 @@ mpegts 解析 FLV → MSE → <video> oncanplay → 解除 loading
 
 - **回放链路**：`openPlayback(payload)` → `PlaybackPlayer.vue`，直连 VOD 地址不经 FFmpeg。`usePlaybackEngine` 通过 `isHlsSourceUrl`（按 `URL.pathname` 识别，兼容带防盗链 query/hash 的 `.m3u8`）选择 `hls.js` 或原生 `<video>`；`usePlaybackDanmaku` 维护递增请求序号 `loadSeq`，在 `loadBarrages` 与 `resetBarrageSource` 拦截切源/重置后的过期回包。
 - **调试日志**：scope 定义见 `utils/debug.ts`（播放相关：`live` / `show` / `playback` / `net` / `list`）。渲染层由 `import.meta.env.DEV` 门控，主进程仅由 `isDev` 门控，IPC 由 `handleTraced` 自动记录耗时与错误。
+
+### 6.1 按开播日期查找回放
+
+在回放页选择「开播日期」，即可查看当天开播的回放。日期按设备本地时间计算，与卡片显示一致。例如，周一 23:50 开播、周二 00:30 结束的直播归入周一。日期可以单独使用，也可以与团体、队伍或成员筛选组合使用。清除日期会保留其他筛选条件。2019-04-15 之前的旧回放因 `liveId` 迁移无法全站顺序扫描，需要先选定具体成员再按日期筛选。
+
+选定具体成员后，日历会用圆点标出已查到回放的日期。面板底部统计的是有回放的天数，同一天开播多次只计一天。**没有圆点的可选日期仍可点击查询**。如果面板显示「查询中」「结果可能不全」或「查询失败」，请直接选择目标日期查看列表。
+
+### 6.2 日期分页与日历请求
+
+[回放页](../src/renderer/src/pages/Playbacks.vue) 分别加载回放列表和日历标记。两者都调用 `Apis.playbackList`，列表查询不依赖日历缓存。
+
+- **按日分页**。[loadPlaybackPage](../src/renderer/src/utils/playback-date.ts) 在未选日期时透传原游标。选定日期后，首屏从本地次日零点向前查，两端各留 5 秒余量，最终按 `ctime` 保留当日零点（含）至次日零点（不含）的记录。若边界页没有命中且游标仍可前进，单次加载最多请求 3 页；2019-04-15 之前的旧记录需要从迁移游标上沿顺序扫描，最多请求 20 页。超出上限仍未命中且可继续翻页时，列表提示加载失败。
+- **游标假设**。根据实测，`next` 对应末条记录的 `liveId`，高位表示自北京时间 2016-11-01 00:00 起的毫秒数，低 22 位不参与时间计算。2019-04-15 老回放迁移时，旧记录被集中重排到北京时间 09:35:53–09:36:06 的 `liveId` 区间，其高位不再对应 `ctime`，但仍按 `ctime` 倒序排列；早于 2019-04-15 的日期改用该区间上沿游标顺序扫描，并按 `ctime` 判断是否越过当天。计算时使用 `BigInt`，请求时传十进制字符串。若日期筛选出现跨日漏项，先核对接口返回的 `next`、末条 `liveId` 与 `ctime` 是否仍符合这一规律。
+- **缓存与限流**。[usePlaybackCalendar](../src/renderer/src/composables/use-playback-calendar.ts) 复用未选日期时的成员列表首屏，按成员和月份缓存日期及分页进度。本月缓存 10 分钟，历史月份缓存 24 小时。每条缓存最多额外请求 3 页，旧记录月份最多请求 20 页，失败也计入次数。日历请求串行执行，两次发起至少间隔 2 秒。查询失败会停止本轮补页。只有收到 HTTP 429 时，所有成员的日历补页才会暂停 60 秒。超时、HTTP 500 或业务错误等情况仍按原有的 2 秒间隔调度。关闭面板或切换月份会取消尚未发出的请求。
+
+开发环境可按 `playback-calendar` 过滤日志，查看缓存复用、查询耗时和停止原因。运行 `npm test -- test/playback-date.test.ts test/playback-calendar.test.ts` 可验证跨日边界、游标精度、缓存与限流行为。

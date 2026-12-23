@@ -2520,6 +2520,7 @@ describe('use-pocket-rooms / 刷新与卸载', () => {
       msgTime: 1728000000000,
       quote: null,
       imageUrl: '',
+      giftImage: '',
       imageWidth: 0,
       imageHeight: 0,
       audioUrl: '',

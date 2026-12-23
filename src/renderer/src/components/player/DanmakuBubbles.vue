@@ -181,7 +181,7 @@ function onEmoteError(item: DanmakuOverlayItem, index: number) {
   color: var(--brand-primary-light);
 }
 
-/* 等级徽章：字号略小于正文，避免抢戏。
+/* 等级徽章：字号小于正文，避免抢戏。
  * 顶对齐后胶囊中心仍比名字墨迹中心高 ~1px（PingFang 类字体墨迹偏上），下移 0.09em 对齐 */
 .danmaku-level {
   position: relative;
@@ -192,7 +192,7 @@ function onEmoteError(item: DanmakuOverlayItem, index: number) {
   background: rgba(255, 212, 121, 0.16);
   box-shadow: inset 0 0 0 1px rgba(255, 212, 121, 0.4);
   color: #ffd479;
-  font-size: 0.78em;
+  font-size: 0.7em;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1.35;
@@ -203,14 +203,18 @@ function onEmoteError(item: DanmakuOverlayItem, index: number) {
   border-radius: 1em;
 }
 
+/* 入场只动独立的 translate 属性，不碰 transform：TransitionGroup 的 FLIP 补位靠内联 transform，
+ * CSS 动画（含 fill 保持）优先级高于内联样式，动画期间会把 FLIP 盖掉，气泡直接瞬移补位。
+ * 投放节拍 250ms 小于入场时长 280ms，高密度时每条气泡都会在入场中途撞上下一批而跳一下。
+ * translate 与 transform 是两个属性、会叠加，入场未结束时 FLIP 照样生效 */
 @keyframes danmaku-rise {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    translate: 0 8px;
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    translate: 0 0;
   }
 }
 </style>

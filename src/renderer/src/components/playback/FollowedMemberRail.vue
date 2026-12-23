@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import type { FollowedMemberEntry } from '@renderer/composables/use-followed-member-entries'
-import { ArrowDown, ArrowUp, Close, StarFilled } from '@element-plus/icons-vue'
+import { ArrowDown, Close, StarFilled } from '@element-plus/icons-vue'
+import { parseRecentUserIds, QUICK_FILTER_RECENT_KEY, rememberRecentUserId, sortByRecent } from '@renderer/utils/quick-filter-recent'
+import { readStoredRaw, writeStoredRaw } from '@renderer/utils/storage'
 import Tools from '@renderer/utils/tools'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 /**
  * 回放页的关注成员快速筛选条：一排圆形头像，点击只看某人的回放，再次点击同一项取消筛选。
@@ -11,11 +13,11 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
  * （与右上角级联筛选共用同一个筛选轴，见 pages/Playbacks.vue）。
  *
  * 版式：与右侧筛选 / 刷新控件同组贴右，自身也是一枚磨砂胶囊（共用 .frosted-surface）；
- * 宽度自适应：内容短时贴合内容，长了先压缩自己（轨道横向滚动 + 两端渐隐）。
- * 折叠入口在轨道右端、不随轨道滚动；条目只留头像，姓名放进 title / aria-label。
+ * 宽度自适应：内容短时贴合内容；显示不下时把溢出条目收进「+N」第二排浮窗，
+ * 不再把第一条撑宽或依赖横向滚动。
  *
- * 条目取舍：默认只放在役成员，暂休 / 退团 / 荣誉毕业生收进「+N」折叠区——
- * 关注名单长期累积，绝大多数历史关注已无回放可筛，铺开会把在役成员挤到裁切外。
+ * 排序：在役分组在前、非现役分组在后；最近选过的成员只在各自分组内优先，
+ * 选择记录按 userId 持久化。条目只留头像，姓名放进 title / aria-label。
  */
 const props = withDefaults(defineProps<{
   members: FollowedMemberEntry[]
@@ -27,46 +29,139 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ select: [userId: string] }>()
 
+const rootRef = ref<HTMLElement>()
 const trackRef = ref<HTMLElement>()
+const markRef = ref<HTMLElement>()
+const chipMeasureRef = ref<HTMLElement>()
+const toggleMeasureRef = ref<HTMLElement>()
 
-/** 折叠区是否展开（默认收起：只看在役） */
+/** 第二排浮窗是否展开（默认收起） */
 const expanded = ref(false)
 
-const activeMembers = computed(() => props.members.filter(member => member.active))
-const restMembers = computed(() => props.members.filter(member => !member.active))
+const recentIds = ref<string[]>(parseRecentUserIds(readStoredRaw(QUICK_FILTER_RECENT_KEY)))
 
-/** 两组都在时才有折叠的意义；整条关注都是非现役时直接铺开，否则只会剩一个「+N」 */
-const collapsible = computed(() => activeMembers.value.length > 0 && restMembers.value.length > 0)
+function recordRecent(userId: string | null | undefined) {
+  const id = userId?.trim()
+  if (!id || recentIds.value[0] === id)
+    return
+  recentIds.value = rememberRecentUserId(recentIds.value, id)
+  writeStoredRaw(QUICK_FILTER_RECENT_KEY, JSON.stringify(recentIds.value))
+}
 
-/**
- * 折叠时仍要露出的非现役成员：正被筛中的那一位。
- * 从成员页跳到暂休成员时，选中项不能因为折叠而消失。
- */
-const pinnedMembers = computed(() =>
-  restMembers.value.filter(member => member.userId === props.activeUserId),
+watch(() => props.activeUserId, recordRecent, { immediate: true })
+
+const activeMembers = computed(() =>
+  sortByRecent(props.members.filter(member => member.active), recentIds.value),
+)
+const restMembers = computed(() =>
+  sortByRecent(props.members.filter(member => !member.active), recentIds.value),
 )
 
-/** 实际渲染的条目：在役在前、非现役在后；折叠时只留非现役里的选中项 */
-const items = computed(() => {
-  const list = !collapsible.value || expanded.value
-    ? [...activeMembers.value, ...restMembers.value]
-    : [...activeMembers.value, ...pinnedMembers.value]
+/** 默认排序：在役分组整体在前，非现役分组在后；组内最近选过优先 */
+const orderedMembers = computed(() => [...activeMembers.value, ...restMembers.value])
+
+/** 当前宽度下第一条实际能展示的成员数；其余收进第二排浮窗 */
+const visibleCount = ref(orderedMembers.value.length)
+const visibleMembers = computed(() => orderedMembers.value.slice(0, visibleCount.value))
+const hiddenMembers = computed(() => orderedMembers.value.slice(visibleCount.value))
+
+function toItems(list: FollowedMemberEntry[]) {
   return list.map((member, index) => ({
     member,
     divider: index > 0 && !member.active && !!list[index - 1]?.active,
   }))
-})
+}
 
-/** 轨道两端是否还有被裁掉的条目：据此给同侧加渐隐，提示可横向滚动 */
-const fadeLeft = ref(false)
-const fadeRight = ref(false)
+const items = computed(() => toItems(visibleMembers.value))
+const hiddenItems = computed(() => toItems(hiddenMembers.value))
 
-function updateFade() {
+/** 轨道分隔线占位宽度（width 1px + 左右 margin 各 2px），须与 .follow-strip__divider 保持一致 */
+const TRACK_DIVIDER_WIDTH = 5
+
+function flexGap(style: CSSStyleDeclaration) {
+  return Number.parseFloat(style.columnGap || style.gap || '0') || 0
+}
+
+function paddingX(style: CSSStyleDeclaration) {
+  return (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0)
+}
+
+function getAvailableRootWidth(): number | null {
+  const root = rootRef.value
+  const trail = root?.parentElement
+  const toolbar = trail?.parentElement
+  if (!root || !trail || !toolbar || !toolbar.clientWidth)
+    return null
+  const toolbarGap = flexGap(getComputedStyle(toolbar))
+  const trailGap = flexGap(getComputedStyle(trail))
+  const tab = trail.previousElementSibling as HTMLElement | null
+  const dock = root.nextElementSibling as HTMLElement | null
+  return Math.max(
+    0,
+    toolbar.clientWidth - (tab?.offsetWidth ?? 0) - toolbarGap - (dock?.offsetWidth ?? 0) - trailGap,
+  )
+}
+
+function trackContentWidth(count: number, chipWidth: number, gap: number, padX: number) {
+  const dividerCount = activeMembers.value.length > 0 && count > activeMembers.value.length ? 1 : 0
+  return padX
+    + count * chipWidth
+    + dividerCount * TRACK_DIVIDER_WIDTH
+    + (count + dividerCount) * gap
+}
+
+function measure() {
+  const root = rootRef.value
   const track = trackRef.value
-  if (!track)
+  const total = orderedMembers.value.length
+  if (!root || !track || !total || !chipMeasureRef.value) {
+    visibleCount.value = total
     return
-  fadeLeft.value = track.scrollLeft > 2
-  fadeRight.value = track.scrollLeft + track.clientWidth < track.scrollWidth - 2
+  }
+  const available = getAvailableRootWidth()
+  const chipWidth = chipMeasureRef.value.offsetWidth
+  // 尚未布局（隐藏/宽度未就绪）时保留上次结果；可用宽度为 0 则走正常溢出计算，
+  // 把条目收进 +N，而不是全部铺开导致溢出。
+  if (available === null || !chipWidth) {
+    visibleCount.value = Math.min(visibleCount.value, total)
+    return
+  }
+  const rootStyle = getComputedStyle(root)
+  const trackStyle = getComputedStyle(track)
+  const rootPaddingX = paddingX(rootStyle)
+  const rootGap = flexGap(rootStyle)
+  const trackPaddingX = paddingX(trackStyle)
+  const trackGap = flexGap(trackStyle)
+  const markWidth = markRef.value?.offsetWidth ?? 0
+  const allWidth = rootPaddingX + markWidth + rootGap
+    + trackContentWidth(total, chipWidth, trackGap, trackPaddingX)
+  if (allWidth <= available + 0.5) {
+    visibleCount.value = total
+    return
+  }
+  const toggleWidth = toggleMeasureRef.value?.offsetWidth ?? 46
+  const maxTrackWidth = Math.max(
+    0,
+    available - rootPaddingX - markWidth - rootGap * 2 - toggleWidth,
+  )
+  let count = 0
+  for (let candidate = 1; candidate < total; candidate++) {
+    if (trackContentWidth(candidate, chipWidth, trackGap, trackPaddingX) <= maxTrackWidth + 0.5)
+      count = candidate
+    else
+      break
+  }
+  visibleCount.value = count
+}
+
+let measureFrame: number | null = null
+function scheduleMeasure() {
+  if (measureFrame !== null)
+    cancelAnimationFrame(measureFrame)
+  measureFrame = requestAnimationFrame(() => {
+    measureFrame = null
+    measure()
+  })
 }
 
 /** 无头像时的兜底字：姓名首字（官方号 / 名录未同步的账号走这条） */
@@ -74,94 +169,120 @@ function initial(name: string) {
   return (name || '?').slice(0, 1)
 }
 
-/** 条目只显示头像，姓名与动作说明全靠这句（title 与 aria-label 共用） */
+/** 在团是默认状态不展示，只标注暂休 / 退团 / 荣誉毕业生 */
+function statusSuffix(member: FollowedMemberEntry) {
+  if (member.active || !member.statusLabel)
+    return ''
+  return `（${member.statusLabel}）`
+}
+
+/** 无障碍标签保留动作说明；hover 提示只留姓名与非现役状态 */
 function chipLabel(member: FollowedMemberEntry) {
   if (member.userId === props.activeUserId)
     return `取消筛选：${member.name}`
-  const status = member.statusLabel ? `（${member.statusLabel}）` : ''
-  return `只看 ${member.name} 的回放${status}`
+  return `只看 ${member.name} 的回放${statusSuffix(member)}`
 }
 
-/**
- * 纵向滚轮转横向滚动：筛选条通常横向溢出、纵向不滚，
- * 不接管的话滚轮会在这一条上「空转」（与 FloatingTabBar 的处理一致）。
- */
-function onWheel(event: WheelEvent) {
-  const track = trackRef.value
-  if (!track || track.scrollWidth <= track.clientWidth)
-    return
-  const delta = event.deltaY + event.deltaX
-  if (!delta)
-    return
-  event.preventDefault()
-  track.scrollLeft += delta
+function chipTitle(member: FollowedMemberEntry) {
+  return `${member.name}${statusSuffix(member)}`
 }
 
-/** 选中项滚入可视区：从成员页跳转 / 选中靠后的成员时，条目不会停在裁切外。
- *  用瞬时滚动而非 smooth：这是 40px 高的一条，位移动画反而晃眼，且被外部状态改动触发时
- *  用户并没有「点击」这个上下文 */
-async function revealActive() {
-  const userId = props.activeUserId
-  if (!userId)
-    return
-  await nextTick()
-  trackRef.value
-    ?.querySelector<HTMLElement>(`[data-user-id="${CSS.escape(userId)}"]`)
-    ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+function selectMember(userId: string) {
+  expanded.value = false
+  emit('select', userId)
 }
-
-watch(() => props.activeUserId, revealActive)
 
 function toggleExpanded() {
   expanded.value = !expanded.value
-  nextTick(updateFade)
-  revealActive()
 }
 
-/** 条目增减 / 展开收起都会改变 scrollWidth（不改变轨道自身尺寸），须手动重算渐隐 */
-watch(() => items.value.length, () => nextTick(updateFade))
+function onDocumentPointerDown(event: PointerEvent) {
+  if (!expanded.value)
+    return
+  if (!rootRef.value?.contains(event.target as Node))
+    expanded.value = false
+}
+
+function onDocumentKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && expanded.value)
+    expanded.value = false
+}
+
+/** 条目增减或排序变化后重算第一条可容纳数量 */
+watch([() => orderedMembers.value.length, recentIds], scheduleMeasure, { flush: 'post' })
+watch(() => hiddenItems.value.length, (length) => {
+  if (!length)
+    expanded.value = false
+})
 
 let resizeObserver: ResizeObserver | undefined
 
 onMounted(() => {
-  updateFade()
+  document.addEventListener('pointerdown', onDocumentPointerDown, true)
+  document.addEventListener('keydown', onDocumentKeydown)
+  window.addEventListener('resize', scheduleMeasure)
   if (typeof ResizeObserver !== 'undefined') {
-    resizeObserver = new ResizeObserver(updateFade)
-    if (trackRef.value)
-      resizeObserver.observe(trackRef.value)
+    resizeObserver = new ResizeObserver(scheduleMeasure)
+    const trail = rootRef.value?.parentElement
+    const toolbar = trail?.parentElement
+    if (toolbar) {
+      resizeObserver.observe(toolbar)
+      if (toolbar.firstElementChild)
+        resizeObserver.observe(toolbar.firstElementChild)
+    }
+    if (trail)
+      resizeObserver.observe(trail)
+    if (rootRef.value?.nextElementSibling)
+      resizeObserver.observe(rootRef.value.nextElementSibling)
   }
+  scheduleMeasure()
 })
 
-onBeforeUnmount(() => resizeObserver?.disconnect())
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
+  if (measureFrame !== null)
+    cancelAnimationFrame(measureFrame)
+  document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+  document.removeEventListener('keydown', onDocumentKeydown)
+  window.removeEventListener('resize', scheduleMeasure)
+})
 </script>
 
 <template>
-  <div class="follow-strip frosted-surface">
+  <div ref="rootRef" class="follow-strip frosted-surface" data-title-delay="250">
+    <!-- 隐藏量具：测量头像按钮与 +N 按钮的真实宽度，供溢出收起计算使用 -->
+    <span ref="chipMeasureRef" class="follow-chip follow-chip--measure" aria-hidden="true" />
+    <button
+      ref="toggleMeasureRef"
+      type="button"
+      class="follow-toggle follow-toggle--measure"
+      tabindex="-1"
+      aria-hidden="true"
+    >
+      <span>+{{ orderedMembers.length || 1 }}</span>
+      <el-icon :size="9" class="follow-toggle__arrow">
+        <ArrowDown />
+      </el-icon>
+    </button>
+
     <!-- 语义锚点：一枚鎏金星标（不带文案）。整条只有头像，若无标记就只剩一排人脸 -->
-    <span class="follow-strip__mark" title="已关注成员">
+    <span ref="markRef" class="follow-strip__mark" title="已关注成员">
       <el-icon :size="12">
         <StarFilled />
       </el-icon>
     </span>
 
-    <div
-      ref="trackRef"
-      class="follow-strip__track no-scrollbar"
-      :class="{ 'fade-left': fadeLeft, 'fade-right': fadeRight }"
-      @wheel="onWheel"
-      @scroll="updateFade"
-    >
+    <div ref="trackRef" class="follow-strip__track">
       <template v-for="item in items" :key="item.member.userId">
         <span v-if="item.divider" class="follow-strip__divider" aria-hidden="true" />
         <button
           type="button"
           class="follow-chip"
-          :class="{ 'is-active': item.member.userId === activeUserId, 'is-rest': !item.member.active }"
-          :data-user-id="item.member.userId"
+          :class="{ 'is-active': item.member.userId === activeUserId }"
           :aria-pressed="item.member.userId === activeUserId"
           :aria-label="chipLabel(item.member)"
-          :title="chipLabel(item.member)"
-          @click="emit('select', item.member.userId)"
+          :title="chipTitle(item.member)"
+          @click="selectMember(item.member.userId)"
         >
           <span class="follow-chip__avatar" :style="Tools.colorVarStyle('--chip-color', item.member.color)">
             <el-image class="follow-chip__img" :src="item.member.avatar" fit="cover" lazy>
@@ -183,22 +304,62 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
       </template>
     </div>
 
-    <!-- 折叠入口在轨道外：条目横向溢出时它不跟着被滚出去 -->
+    <!-- 溢出入口在轨道外：显示不下时把剩余成员收进第二排浮窗 -->
     <button
-      v-if="collapsible"
+      v-if="hiddenItems.length"
       type="button"
       class="follow-toggle"
       :class="{ 'is-open': expanded }"
       :aria-expanded="expanded"
-      :title="expanded ? '收起暂休 / 退团 / 荣誉毕业生' : '展开暂休 / 退团 / 荣誉毕业生'"
+      aria-controls="follow-overflow-panel"
+      :title="expanded ? '收起更多关注成员' : '展开更多关注成员'"
       @click="toggleExpanded"
     >
-      <span>{{ expanded ? '收起' : `+${restMembers.length}` }}</span>
-      <el-icon :size="9">
-        <ArrowUp v-if="expanded" />
-        <ArrowDown v-else />
+      <span>+{{ hiddenItems.length }}</span>
+      <el-icon :size="9" class="follow-toggle__arrow">
+        <ArrowDown />
       </el-icon>
     </button>
+
+    <!-- 第二排浮窗：展示当前宽度下放不下的成员，保持原分组与组内顺序 -->
+    <Transition name="follow-panel">
+      <div
+        v-if="expanded && hiddenItems.length"
+        id="follow-overflow-panel"
+        class="follow-panel frosted-surface no-scrollbar"
+        role="group"
+        aria-label="更多关注成员"
+      >
+        <template v-for="item in hiddenItems" :key="item.member.userId">
+          <span v-if="item.divider" class="follow-strip__divider" aria-hidden="true" />
+          <button
+            type="button"
+            class="follow-chip"
+            :class="{ 'is-active': item.member.userId === activeUserId }"
+            :aria-pressed="item.member.userId === activeUserId"
+            :aria-label="chipLabel(item.member)"
+            :title="chipTitle(item.member)"
+            @click="selectMember(item.member.userId)"
+          >
+            <span class="follow-chip__avatar" :style="Tools.colorVarStyle('--chip-color', item.member.color)">
+              <el-image class="follow-chip__img" :src="item.member.avatar" fit="cover" lazy>
+                <template #placeholder>
+                  <span class="follow-chip__letter">{{ initial(item.member.name) }}</span>
+                </template>
+                <template #error>
+                  <span class="follow-chip__letter">{{ initial(item.member.name) }}</span>
+                </template>
+              </el-image>
+              <span v-if="item.member.userId === activeUserId" class="follow-chip__clear">
+                <el-icon :size="8">
+                  <Close />
+                </el-icon>
+              </span>
+            </span>
+          </button>
+        </template>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -209,7 +370,8 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
 .follow-strip {
   --rail-accent: var(--color-follow);
 
-  /* 与筛选器同组贴右：内容短时贴合内容，长了先压缩自己（轨道横向滚动），
+  position: relative;
+  /* 与筛选器同组贴右：内容短时贴合内容，长了把溢出条目收进「+N」浮窗，
    * 不挤左侧的 tab 栏与右侧的筛选 / 刷新控件 */
   flex: 0 1 auto;
   min-width: 0;
@@ -222,6 +384,13 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
   /* 玻璃底由全局 .frosted-surface 提供，与左上 tab 栏 / 右上工具条同一套 token */
 }
 
+.follow-chip--measure,
+.follow-toggle--measure {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 /* 语义锚点：鎏金星标，整条只有头像，没标记就只剩一排人脸（文案见模板） */
 .follow-strip__mark {
   flex: none;
@@ -232,42 +401,17 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
   cursor: default;
 }
 
-/* 轨道：横向滚动、纵向裁切；两端溢出时用遮罩渐隐代替滚动条 */
+/* 轨道：放得下的头像单行排开，溢出部分由 measure() 收进「+N」浮窗 */
 .follow-strip__track {
-  /* 渐隐只需交代「被裁掉了」，太宽会把整张头像抹成一团浅影 */
-  --fade: 14px;
-
   flex: 0 1 auto;
   min-width: 0;
   display: flex;
   align-items: center;
   gap: 5px;
   padding: 0 2px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  overscroll-behavior-x: contain;
-
-  /* 尾部留一点空：滚到底时最后一个胶囊不贴着「+N」的边 */
-  &::after {
-    content: '';
-    flex: none;
-    width: 4px;
-  }
-
-  &.fade-left {
-    mask-image: linear-gradient(to right, transparent, #000 var(--fade));
-  }
-
-  &.fade-right {
-    mask-image: linear-gradient(to right, #000 calc(100% - var(--fade)), transparent);
-  }
-
-  &.fade-left.fade-right {
-    mask-image: linear-gradient(to right, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent);
-  }
 }
 
-/* 在役 / 非现役之间的分组线：1px 竖线，展开后才出现 */
+/* 在役 / 非现役之间的分组线：同组容器内跨组时出现 */
 .follow-strip__divider {
   flex: none;
   width: 1px;
@@ -289,26 +433,14 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
   border-radius: 50%;
   background: transparent;
   cursor: pointer;
-  transition:
-    background-color 0.16s ease,
-    opacity 0.16s ease;
-
-  /* 非现役：整体压暗一档，仍可点，但视觉上退到第二层 */
-  &.is-rest {
-    opacity: 0.62;
-  }
+  transition: background-color 0.16s ease;
 
   &:hover {
     background: color-mix(in srgb, var(--rail-accent) 14%, transparent);
-
-    &.is-rest {
-      opacity: 1;
-    }
   }
 
   /* 选中：金色底片 + 头像外环（见下）+ 右下角小叉，三者叠加足以在纯头像里读出来 */
   &.is-active {
-    opacity: 1;
     background: color-mix(in srgb, var(--rail-accent) 22%, transparent);
   }
 }
@@ -401,11 +533,54 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
   }
 }
 
+.follow-toggle__arrow {
+  transition: transform 0.16s ease;
+}
+
+.follow-toggle.is-open .follow-toggle__arrow {
+  transform: rotate(180deg);
+}
+
+/* 第二排浮窗：锚在轨道下方，横向换行；条目多了限高滚动，不把工具栏撑宽 */
+.follow-panel {
+  position: absolute;
+  top: calc(100% + fluid(6px, 8px));
+  right: 0;
+  z-index: 7;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 5px;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 32px));
+  max-height: 176px;
+  padding: fluid(5px, 7px);
+  border-radius: var(--radius-lg);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.follow-panel-enter-active,
+.follow-panel-leave-active {
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s ease;
+}
+
+.follow-panel-enter-from,
+.follow-panel-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
 /* 无障碍：跟随系统「减少动态效果」关掉全部过渡 */
 @media (prefers-reduced-motion: reduce) {
   .follow-chip,
   .follow-chip__img,
-  .follow-toggle {
+  .follow-toggle,
+  .follow-toggle__arrow,
+  .follow-panel-enter-active,
+  .follow-panel-leave-active {
     transition: none;
   }
 }

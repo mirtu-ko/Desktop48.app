@@ -175,6 +175,38 @@ describe('resolveBilibiliLiveStream（缓存/强制刷新/风控冷却）', () =
     expect(fetchMock).toHaveBeenCalledTimes(9)
   })
 
+  it('短号解析按真实房间号缓存，按真实号或短号都能清理', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('get_info'))
+        return jsonResponse({ code: 0, data: { room_id: 5050, title: '测试直播', live_status: 1 } })
+      if (url.includes('/nav'))
+        return navResponse()
+      return playResponse()
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    // 短号 6 → 真实号 5050：首轮 get_info + nav + playInfo
+    const stream = await resolveBilibiliLiveStream(6)
+    expect(stream.roomId).toBe(5050)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+
+    // 无论用真实号还是短号再次解析，都命中同一份真实号缓存
+    await resolveBilibiliLiveStream(5050)
+    await resolveBilibiliLiveStream(6)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+
+    // 按真实号清理（stream.ts 失败路径传的是 stream.roomId）能清掉短号写入的缓存
+    clearBilibiliLiveCache(5050)
+    await resolveBilibiliLiveStream(6)
+    expect(fetchMock).toHaveBeenCalledTimes(5)
+
+    // 按短号清理也能清掉真实号下的缓存
+    clearBilibiliLiveCache(6)
+    await resolveBilibiliLiveStream(5050)
+    expect(fetchMock).toHaveBeenCalledTimes(7)
+  })
+
   it('并发解析同一房间时合并 in-flight 请求', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)

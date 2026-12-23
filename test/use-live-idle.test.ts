@@ -90,7 +90,7 @@ vi.mock('@renderer/composables/use-bilibili-access', () => ({
   }),
 }))
 
-async function setupIdle(initialEmpty = true) {
+async function setupIdle(initialEmpty = true, wantBilibiliRooms?: () => boolean) {
   const { useLiveIdle } = await import('../src/renderer/src/composables/use-live-idle')
   const isEmpty = ref(initialEmpty)
   const onLiveFound = vi.fn()
@@ -98,6 +98,7 @@ async function setupIdle(initialEmpty = true) {
   const idle = scope.run(() => useLiveIdle({
     isEmpty: () => isEmpty.value,
     onLiveFound,
+    wantBilibiliRooms,
   }))!
 
   for (const fn of lifecycleHooks.mounted.splice(0))
@@ -424,6 +425,77 @@ describe('useLiveIdle（空态附加 B 站关注直播）', () => {
 
     await vi.advanceTimersByTimeAsync(30_000)
     expect(bilibiliApi.getBilibiliFollowedLiveRooms).toHaveBeenCalledTimes(2)
+
+    dispose()
+  })
+
+  it('列表态在播较少时按 wantBilibiliRooms 拉取，条件关闭后清空', async () => {
+    bilibiliAccess.enabled.value = true
+    bilibiliApi.getBilibiliFollowedLiveRooms.mockResolvedValue([1, 2, 3, 4, 5, 6].map(makeRoom))
+    const want = ref(false)
+    const { idle, dispose } = await setupIdle(false, () => want.value)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(bilibiliAccess.refresh).not.toHaveBeenCalled()
+    expect(bilibiliApi.getBilibiliFollowedLiveRooms).not.toHaveBeenCalled()
+    expect(idle.hasBilibiliRooms.value).toBe(false)
+
+    want.value = true
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(bilibiliAccess.refresh).toHaveBeenCalledTimes(1)
+    expect(bilibiliApi.getBilibiliFollowedLiveRooms).toHaveBeenCalledWith(false)
+    expect(idle.hasBilibiliRooms.value).toBe(true)
+    expect(idle.bilibiliRoomCount.value).toBe(6)
+    expect(idle.previewBilibiliRooms.value.map(room => room.roomId)).toEqual([1, 2, 3, 4, 5])
+
+    want.value = false
+    await nextTick()
+    expect(idle.hasBilibiliRooms.value).toBe(false)
+    expect(idle.bilibiliRoomCount.value).toBe(0)
+    expect(idle.previewBilibiliRooms.value).toEqual([])
+
+    dispose()
+  })
+
+  it('列表态 cookie 无效时不请求关注列表', async () => {
+    const want = ref(true)
+    const { idle, dispose } = await setupIdle(false, () => want.value)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(bilibiliAccess.refresh).toHaveBeenCalled()
+    expect(bilibiliApi.getBilibiliFollowedLiveRooms).not.toHaveBeenCalled()
+    expect(idle.hasBilibiliRooms.value).toBe(false)
+
+    dispose()
+  })
+
+  it('列表态停留期间同样每 120 秒刷新一次', async () => {
+    bilibiliAccess.enabled.value = true
+    bilibiliApi.getBilibiliFollowedLiveRooms.mockResolvedValue([makeRoom(1)])
+    const want = ref(true)
+    const { dispose } = await setupIdle(false, () => want.value)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(bilibiliApi.getBilibiliFollowedLiveRooms).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(bilibiliApi.getBilibiliFollowedLiveRooms).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(bilibiliApi.getBilibiliFollowedLiveRooms).toHaveBeenCalledTimes(2)
+
+    dispose()
+  })
+
+  it('refreshBilibiliRooms(true) 走强制刷新参数', async () => {
+    bilibiliAccess.enabled.value = true
+    bilibiliApi.getBilibiliFollowedLiveRooms.mockResolvedValue([makeRoom(1)])
+    const { idle, dispose } = await setupIdle(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(bilibiliApi.getBilibiliFollowedLiveRooms).toHaveBeenLastCalledWith(false)
+
+    await idle.refreshBilibiliRooms(true)
+    expect(bilibiliApi.getBilibiliFollowedLiveRooms).toHaveBeenLastCalledWith(true)
 
     dispose()
   })
