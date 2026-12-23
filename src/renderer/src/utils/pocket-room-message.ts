@@ -77,6 +77,8 @@ export interface PocketRoomMessageView {
 
   /** 图片直链（IMAGE/EXPRESSIMAGE） */
   imageUrl: string
+  /** 礼物图片直链（礼物消息 giftInfo 的 picPath / giftPic 等）；空串 = 无图，只显示文案 */
+  giftImage: string
   /** 图片原始宽高；0 = 未返回（无法预留占位，加载时仍会轻微抖动） */
   imageWidth: number
   imageHeight: number
@@ -255,6 +257,26 @@ function bodyText(msg: Record<string, unknown>, body: Record<string, unknown> | 
     : filled
 }
 
+/** 房间消息的礼物对象：不同客户端/消息类型分别在 giftInfo、presentInfo 等字段 */
+function giftInfoOf(body: Record<string, unknown> | null | undefined): Record<string, unknown> {
+  return parseJson(body?.giftInfo) || parseJson(body?.presentInfo)
+    || parseJson(body?.present) || parseJson(body?.gift) || body || {}
+}
+
+const GIFT_IMAGE_KEYS = ['picPath', 'giftPic', 'giftPicPath', 'giftImage', 'image', 'img', 'pic', 'icon']
+
+/**
+ * 礼物图片：协议放在 giftInfo（或嵌套 gift）的 picPath / giftPic 等字段里，
+ * 相对路径挂 source.48.cn；取不到返回空串，气泡退回纯文案。
+ */
+function giftImageOf(gift: Record<string, unknown> | null): string {
+  if (!gift)
+    return ''
+  const nested = parseJson(gift.gift)
+  const raw = firstStr(gift, GIFT_IMAGE_KEYS) || firstStr(nested, GIFT_IMAGE_KEYS)
+  return raw ? mediaUrl(raw, 'source') : ''
+}
+
 /** 礼物摘要：[礼物] 名 / [礼物] 名 xN；取不到礼物名返回空串。正文与引用摘要共用。 */
 function giftSummary(gift: Record<string, unknown> | null): string {
   if (!gift)
@@ -338,8 +360,7 @@ function messageText(msgType: string, msg: Record<string, unknown>, body: Record
     case 'GIFT_TEXT':
     case 'RED_PACKET_2024':
     case 'ZHONGQIU_ACTIVITY_LANTERN_FANS': {
-      const info = parseJson(body?.giftInfo) || body || {}
-      return giftSummary(info) || '[礼物]'
+      return giftSummary(giftInfoOf(body)) || '[礼物]'
     }
     case 'VOTE':
       return '[投票]'
@@ -448,6 +469,7 @@ export function normalizePocketRoomMessage(raw: unknown): PocketRoomMessageView 
   let audioUrl = ''
   let videoUrl = ''
   let videoPoster = ''
+  let giftImage = ''
   let videoWidth = 0
   let videoHeight = 0
 
@@ -489,6 +511,9 @@ export function normalizePocketRoomMessage(raw: unknown): PocketRoomMessageView 
       videoUrl = mediaUrl(firstStr(answer, ['url']), 'mp4')
   }
 
+  if (kind === 'gift')
+    giftImage = giftImageOf(giftInfoOf(body))
+
   // 直播分享目标：LIVEPUSH 封面在 livePushInfo.liveCover，SHARE_LIVE 封面在 shareInfo.sharePic
   // （相对路径挂 source.48.cn）；SHARE_LIVE 的 liveId 可能只藏在 jumpPath（…id=12345…）里。
   // 回放标记是宽容匹配——口袋真实分享不带该标记，在播与否由房间页按直播列表判定
@@ -529,6 +554,7 @@ export function normalizePocketRoomMessage(raw: unknown): PocketRoomMessageView 
     quote,
 
     imageUrl,
+    giftImage,
     imageWidth,
     imageHeight,
     audioUrl,

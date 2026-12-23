@@ -382,6 +382,33 @@ describe('pocket-room-message / 分享、礼物与系统通知', () => {
     }))!
     expect(view.kind).toBe('gift')
     expect(view.text).toBe('[礼物] 小心心 x3')
+    expect(view.giftImage).toBe('')
+  })
+
+  it('礼物图片取自 giftInfo.picPath（相对路径补 source.48.cn），兼容 giftPic / 嵌套 gift 与完整 URL', () => {
+    const pic = normalizePocketRoomMessage(roomMessage('GIFT_TEXT', {
+      bodys: { giftInfo: { giftName: '小心心', giftNum: 1, picPath: '/mediasource/live/gift/1.png' } },
+    }))!
+    expect(pic.giftImage).toBe('https://source.48.cn/mediasource/live/gift/1.png')
+
+    const nested = normalizePocketRoomMessage(roomMessage('PRESENT_NORMAL', {
+      bodys: { giftInfo: { giftName: '荧光棒', gift: { picPath: '/gift/2.png' } } },
+    }))!
+    expect(nested.giftImage).toBe('https://source.48.cn/gift/2.png')
+
+    const full = normalizePocketRoomMessage(roomMessage('GIFT_TEXT', {
+      bodys: { giftInfo: { giftName: '星愿', giftPic: 'https://cdn.example.com/g.png' } },
+    }))!
+    expect(full.giftImage).toBe('https://cdn.example.com/g.png')
+  })
+
+  it('礼物对象只有 presentInfo 时文案与图片口径一致', () => {
+    const view = normalizePocketRoomMessage(roomMessage('PRESENT_NORMAL', {
+      bodys: { presentInfo: { giftName: '小心心', giftNum: 2, picPath: '/mediasource/live/gift/present.png' } },
+    }))!
+    expect(view.kind).toBe('gift')
+    expect(view.text).toBe('[礼物] 小心心 x2')
+    expect(view.giftImage).toBe('https://source.48.cn/mediasource/live/gift/present.png')
   })
 
   it('disableSpeak/closeRoomChat 归为系统通知', () => {

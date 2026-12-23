@@ -2128,6 +2128,14 @@ const messageImageUrls = computed(() => messageImageState.value.urls)
 const messageImageMetas = computed(() => messageImageState.value.metas)
 const messageImageIndex = computed(() => messageImageState.value.indexMap)
 
+/** 加载失败的礼物图片：退回纯文案，不再显示破图 */
+const failedGiftImages = ref<Set<string>>(new Set())
+function markGiftImageFailed(src: string) {
+  if (!src || failedGiftImages.value.has(src))
+    return
+  failedGiftImages.value = new Set(failedGiftImages.value).add(src)
+}
+
 /**
  * 分隔条预计算：消息下标 → 文案。跨天用日期（今天/昨天/M月D日），同一天内断档超过 5 分钟用时刻（HH:mm）。
  * 底层走原生 Date + 整数日期键（见 utils/room-message-layout.ts）。
@@ -2535,6 +2543,7 @@ watch([chatStatus, chatStatusText], () => {
                     message.imageUrl ? messageImageIndex.get(message.id) : null,
                     message.imageUrl ? selectedRoom?.nickname : null,
                     message.kind === 'live' ? isSharedLiveOnAir(message.liveId) : null,
+                    message.giftImage ? failedGiftImages.has(message.giftImage) : false,
                   ]"
                   class="msg-item"
                 >
@@ -2674,6 +2683,7 @@ watch([chatStatus, chatStatusText], () => {
                           :class="{
                             'msg-bubble--media': message.imageUrl || message.audioUrl || message.videoUrl,
                             'msg-bubble--live': message.kind === 'live',
+                            'msg-bubble--gift': message.kind === 'gift',
                           }"
                         >
                           <!-- 图片：PreviewImage（el-image 全屏预览 + 下载工具条，按原始尺寸占位；预览范围 = 当前已加载消息的图片列表） -->
@@ -2724,6 +2734,16 @@ watch([chatStatus, chatStatusText], () => {
                             @open="openSharedLive(message)"
                           />
                           <template v-else>
+                            <!-- 礼物图片：协议在 giftInfo.picPath 等字段里，随文案并排展示；取不到图或加载失败只留文案 -->
+                            <img
+                              v-if="message.kind === 'gift' && message.giftImage && !failedGiftImages.has(message.giftImage)"
+                              class="msg-gift-image"
+                              :src="message.giftImage"
+                              alt=""
+                              loading="lazy"
+                              referrerpolicy="no-referrer"
+                              @error="markGiftImageFailed(message.giftImage)"
+                            >
                             <!-- 正文：超长的先收起（由 measureLongText 量出高度登记），末行渐隐提示还有内容 -->
                             <div
                               class="msg-text"
@@ -4103,6 +4123,22 @@ watch([chatStatus, chatStatusText], () => {
 .msg-row--gift .msg-bubble {
   color: var(--msg-gift-ink);
   background: color-mix(in srgb, var(--el-color-warning) 14%, transparent);
+}
+
+/* 礼物消息：图片与名称/数量并排，图片小图标化，避免撑高气泡。
+ * 必须 inline-flex（不是 flex）：flex 是块级容器会把气泡拉成通栏 */
+.msg-bubble--gift {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(100%, 420px);
+}
+
+.msg-gift-image {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
 }
 
 /* 成员（xox）消息整卡提亮：房间页的主角是成员发言，与普通用户气泡拉开层级。

@@ -22,6 +22,7 @@ function mockMessage(overrides: Partial<PocketRoomMessageView> & { id: string })
     level: 0,
     text: 'hello',
     imageUrl: '',
+    giftImage: '',
     imageWidth: 0,
     imageHeight: 0,
     audioUrl: '',
