@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { MemberTreeGroupPayload } from '@preload/ipc-contract'
 import type { LiveListItemView } from '@renderer/services/api-types'
+import { Search } from '@element-plus/icons-vue'
 import FollowedMemberRail from '@renderer/components/playback/FollowedMemberRail.vue'
 import FloatingRefreshDock from '@renderer/components/ui/FloatingRefreshDock.vue'
 import LiveItem from '@renderer/components/ui/LiveItem.vue'
@@ -18,7 +19,7 @@ import useFloatPlayersStore from '@renderer/stores/float-players'
 import { useMemberTreeStore } from '@renderer/stores/member-tree'
 import Constants from '@renderer/utils/constants'
 import { memberOptionMatches } from '@renderer/utils/member-list'
-import { isPlaybackDateDisabled, loadPlaybackPage } from '@renderer/utils/playback-date'
+import { isLegacyPlaybackDate, isPlaybackDateDisabled, loadPlaybackPage } from '@renderer/utils/playback-date'
 import { ElMessage } from 'element-plus'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -103,6 +104,8 @@ const {
       params.groupId = String(groupId)
 
     const date = playbackDate.value
+    if (date && params.userId === '0' && isLegacyPlaybackDate(date))
+      return { liveList: [], next: '0' }
     return loadPlaybackPage(date, next, async (cursor) => {
       const page = await Apis.playbackList({ ...params, next: cursor })
       if (!date && cursor === '0' && params.userId !== '0')
@@ -116,8 +119,13 @@ const {
   stopOnError: true,
 })
 
+const firstPlaybackDate = computed(() => {
+  const time = Number(playbackList.value[0]?.ctime)
+  return Number.isFinite(time) && time > 0 ? new Date(time) : null
+})
+
 const calendar = usePlaybackCalendar(activeQuickUserId, playbackDate, loading, (userId, next) =>
-  Apis.playbackList({ userId, next, groupId: '0', teamId: '0' }, { silent: true, retries: 0 }))
+  Apis.playbackList({ userId, next, groupId: '0', teamId: '0' }, { silent: true, retries: 0 }), firstPlaybackDate)
 
 // 首屏/筛选刷新后列表为空时显示骨架屏；已有列表时刷新只反馈到右上角 dock
 const showSkeleton = computed(() => loading.value && playbackList.value.length === 0)
@@ -129,7 +137,12 @@ watch(loading, (pending) => {
     void onInfiniteScroll()
 }, { flush: 'post' })
 
+const legacyDateNeedsMember = computed(() =>
+  !!playbackDate.value && !activeQuickUserId.value && isLegacyPlaybackDate(playbackDate.value))
+
 const emptyText = computed(() => {
+  if (legacyDateNeedsMember.value)
+    return '2019-04-15 之前的回放请先选择成员后再按日期筛选'
   if (loadFailed.value)
     return '回放加载失败，请刷新重试'
   if (playbackDate.value)
@@ -313,6 +326,7 @@ watch([selectedFilter, playbackDate], () => {
              条目默认只列在役成员，暂休 / 退团 / 荣誉毕业生收在「+N」里 -->
         <FollowedMemberRail
           v-if="followedEntries.length"
+          class="playback-follow-rail"
           :members="followedEntries"
           :active-user-id="activeQuickUserId"
           @select="selectQuickMember"
@@ -328,11 +342,12 @@ watch([selectedFilter, playbackDate], () => {
             placeholder="开播日期"
             aria-label="按开播日期筛选回放"
             popper-class="playback-calendar"
-            style="width: 150px"
+            style="width: 140px"
             clearable
             :editable="false"
             :disabled-date="isPlaybackDateDisabled"
             :cell-class-name="calendar.cellClass"
+            :default-value="calendar.pickerDate.value ?? firstPlaybackDate ?? undefined"
             @visible-change="calendar.visibleChange"
             @panel-change="calendar.panelChange"
           >
@@ -344,7 +359,7 @@ watch([selectedFilter, playbackDate], () => {
           </el-date-picker>
           <el-cascader
             v-model="selectedFilter"
-            style="width: clamp(130px, 24vw, 240px)" transfer
+            style="width: clamp(130px, 24vw, 220px)" transfer
             clearable placeholder="请选择团体/队伍/成员"
             filterable :filter-method="filterMethod" :options="memberOption" :props="{
               label: 'label',
@@ -358,7 +373,11 @@ watch([selectedFilter, playbackDate], () => {
               lazy: false,
             }"
             @change="onFilterPickerChange"
-          />
+          >
+            <template #prefix>
+              <el-icon><Search /></el-icon>
+            </template>
+          </el-cascader>
         </FloatingRefreshDock>
       </div>
     </div>
@@ -442,6 +461,13 @@ watch([selectedFilter, playbackDate], () => {
   }
 }
 
+/* 窄窗口优先保证日期与成员筛选可用，关注快速筛选条让位隐藏 */
+@media (max-width: 960px) {
+  .playback-follow-rail {
+    display: none;
+  }
+}
+
 /* 筛选控件不压缩，避免窄窗口下按钮被挤掉文案 */
 :deep(.el-button) {
   flex-shrink: 0;
@@ -452,6 +478,12 @@ watch([selectedFilter, playbackDate], () => {
 .page-toolbar :deep(.el-date-editor),
 .page-toolbar :deep(.el-cascader) {
   --el-component-size: #{fluid(28px, 32px)};
+}
+
+/* 成员筛选回填路径较长时从左省略，优先露出右侧的成员名 */
+:deep(.el-cascader .el-input .el-input__inner) {
+  direction: rtl;
+  text-align: left;
 }
 
 /* 筛选控件：圆角化、弱化生硬边框，与胶囊标签呼应 */
