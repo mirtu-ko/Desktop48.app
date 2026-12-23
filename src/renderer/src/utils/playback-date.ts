@@ -18,6 +18,11 @@ function cursorAt(time: number): bigint {
   return BigInt(time - LIVE_ID_EPOCH) << LIVE_ID_SHIFT
 }
 
+/** 该上界游标是否整体早于旧记录迁移区间 */
+function isBeforeLegacyCursor(cursor: bigint): boolean {
+  return cursor < LEGACY_CURSOR
+}
+
 export function isPlaybackDateDisabled(date: Date): boolean {
   return date.getTime() > Date.now() || dayjs(date).endOf('day').valueOf() < LIVE_ID_EPOCH
 }
@@ -25,7 +30,7 @@ export function isPlaybackDateDisabled(date: Date): boolean {
 /** 该日期是否落在 2019-04-15 迁移前的旧 liveId 区间 */
 export function isLegacyPlaybackDate(date: Date): boolean {
   const end = dayjs(date).add(1, 'day').startOf('day').valueOf()
-  return cursorAt(end + CLOCK_MARGIN_MS) < LEGACY_CURSOR
+  return isBeforeLegacyCursor(cursorAt(end + CLOCK_MARGIN_MS))
 }
 
 /** 按回放卡片使用的本地自然日取一页。未选日期时保持原始请求和响应。 */
@@ -42,7 +47,7 @@ export async function loadPlaybackPage(
   const end = day.add(1, 'day').startOf('day').valueOf()
   const lower = cursorAt(start - CLOCK_MARGIN_MS)
   const syntheticUpper = cursorAt(end + CLOCK_MARGIN_MS)
-  const legacy = isLegacyPlaybackDate(date)
+  const legacy = isBeforeLegacyCursor(syntheticUpper)
   let cursor = next === '0' ? (legacy ? LEGACY_CURSOR : syntheticUpper) : BigInt(next)
   const maxAttempts = legacy ? MAX_LEGACY_SCAN_PAGES : MAX_SCAN_PAGES
 
@@ -62,10 +67,7 @@ export async function loadPlaybackPage(
       return Number.isFinite(time) && time > 0 && time < start
     })
 
-    if (!items.length || reachedStart || !page.next || page.next === '0')
-      return { liveList, next: '0' }
-
-    if (!/^\d+$/.test(page.next))
+    if (!items.length || reachedStart || !/^\d+$/.test(page.next || '') || page.next === '0')
       return { liveList, next: '0' }
     const following = BigInt(page.next)
     if (following <= lower || following >= cursor)
@@ -81,7 +83,7 @@ export function playbackMonthBounds(date: Date) {
   const start = dayjs(date).startOf('month')
   const end = start.add(1, 'month')
   const syntheticUpper = cursorAt(end.valueOf() + CLOCK_MARGIN_MS)
-  const legacy = syntheticUpper < LEGACY_CURSOR
+  const legacy = isBeforeLegacyCursor(syntheticUpper)
   return {
     start: start.valueOf(),
     end: end.valueOf(),

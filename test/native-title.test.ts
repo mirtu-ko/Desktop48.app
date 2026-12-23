@@ -1,6 +1,6 @@
 // 原生 title 替身的定位与静止判定：重点验证边缘翻转与手抖容差。
 import { describe, expect, it } from 'vitest'
-import { isPointerStill, TITLE_TIP_DELAY, TITLE_TIP_MOVE_TOLERANCE, titleTipPosition } from '../src/renderer/src/utils/native-title'
+import { isPointerStill, resolveTitleTipDelay, TITLE_TIP_DELAY, TITLE_TIP_MOVE_TOLERANCE, titleTipPosition } from '../src/renderer/src/utils/native-title'
 
 const viewport = { width: 1280, height: 800 }
 
@@ -67,5 +67,22 @@ describe('native-title.isPointerStill', () => {
 describe('native-title.TITLE_TIP_DELAY', () => {
   it('延迟与浏览器原生 tooltip 的约 1 秒一致', () => {
     expect(TITLE_TIP_DELAY).toBe(1000)
+  })
+})
+
+describe('native-title.resolveTitleTipDelay', () => {
+  it('自定义毫秒数生效，支持 0', () => {
+    expect(resolveTitleTipDelay('250')).toBe(250)
+    expect(resolveTitleTipDelay('0')).toBe(0)
+  })
+
+  it('缺失 / 空串 / 非法值回退默认延迟', () => {
+    expect(resolveTitleTipDelay(undefined)).toBe(TITLE_TIP_DELAY)
+    expect(resolveTitleTipDelay(null)).toBe(TITLE_TIP_DELAY)
+    expect(resolveTitleTipDelay('')).toBe(TITLE_TIP_DELAY)
+    expect(resolveTitleTipDelay('  ')).toBe(TITLE_TIP_DELAY)
+    expect(resolveTitleTipDelay('abc')).toBe(TITLE_TIP_DELAY)
+    expect(resolveTitleTipDelay('-10')).toBe(TITLE_TIP_DELAY)
+    expect(resolveTitleTipDelay('Infinity')).toBe(TITLE_TIP_DELAY)
   })
 })

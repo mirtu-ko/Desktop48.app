@@ -27,16 +27,29 @@ function maxPages(month: Month) {
   return month.legacy ? MAX_LEGACY_PAGES : MAX_PAGES
 }
 
+function nextCursorInRange(
+  next: bigint,
+  rawNext: string,
+  itemCount: number,
+  reachedStart: boolean,
+  lower: bigint,
+  upper: bigint,
+): string {
+  return !reachedStart && itemCount > 0 && next > 0n && next > lower && next < upper ? rawNext : ''
+}
+
 function getMonth(id: string, date: Date) {
   const { start, end, upper, legacy } = playbackMonthBounds(date)
   const key = `${id}:${start}`
+  const now = Date.now()
   let month = cache.get(key)
-  if (!month || month.expires <= Date.now()) {
+  if (!month || month.expires <= now) {
+    const isCurrent = end > now
     month = reactive({
       days: new Set<number>(),
-      cursor: end > Date.now() ? '0' : String(upper),
+      cursor: isCurrent ? '0' : String(upper),
       pages: 0,
-      expires: Date.now() + (end > Date.now() ? 10 * 60_000 : 24 * 3600_000),
+      expires: now + (isCurrent ? 10 * 60_000 : 24 * 3600_000),
       legacy,
     })
     cache.set(key, month)
@@ -89,13 +102,20 @@ function appendPage(id: string, month: Month, date: Date, page: LiveListContent,
       if (!bounds.unseeded)
         continue
       const crossedStart = oldestTime < bounds.start
-      target.cursor = !crossedStart && items.length && next > 0n && next > bounds.lower && next < bounds.upper ? page.next : ''
+      target.cursor = nextCursorInRange(
+        next,
+        page.next,
+        items.length,
+        crossedStart,
+        bounds.lower,
+        bounds.upper,
+      )
     }
   }
   if (!advance)
     return
   const previous = month.cursor === '0' ? upper : BigInt(month.cursor)
-  month.cursor = !reachedStart && items.length && next > 0n && next > lower && next < previous ? page.next : ''
+  month.cursor = nextCursorInRange(next, page.next, items.length, reachedStart, lower, previous)
 }
 
 export function usePlaybackCalendar(
@@ -111,8 +131,9 @@ export function usePlaybackCalendar(
     const date = panel.value
     if (!date || !member.value)
       return null
+    const now = Date.now()
     const { start, end } = playbackMonthBounds(date)
-    if (start > Date.now() || isPlaybackDateDisabled(new Date(Math.min(end - 1, Date.now()))))
+    if (start > now || isPlaybackDateDisabled(new Date(Math.min(end - 1, now))))
       return null
     return getMonth(member.value, date)
   })

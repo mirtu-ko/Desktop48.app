@@ -140,11 +140,13 @@ watch(loading, (pending) => {
 const legacyDateNeedsMember = computed(() =>
   !!playbackDate.value && !activeQuickUserId.value && isLegacyPlaybackDate(playbackDate.value))
 
+const LOAD_FAILED_TEXT = '回放加载失败，请刷新重试'
+
 const emptyText = computed(() => {
   if (legacyDateNeedsMember.value)
     return '2019-04-15 之前的回放请先选择成员后再按日期筛选'
   if (loadFailed.value)
-    return '回放加载失败，请刷新重试'
+    return LOAD_FAILED_TEXT
   if (playbackDate.value)
     return '所选日期暂无回放'
   return activeQuickUserId.value ? '该成员暂无回放' : '暂无回放'
@@ -342,7 +344,6 @@ watch([selectedFilter, playbackDate], () => {
             placeholder="开播日期"
             aria-label="按开播日期筛选回放"
             popper-class="playback-calendar"
-            style="width: 140px"
             clearable
             :editable="false"
             :disabled-date="isPlaybackDateDisabled"
@@ -359,7 +360,9 @@ watch([selectedFilter, playbackDate], () => {
           </el-date-picker>
           <el-cascader
             v-model="selectedFilter"
-            style="width: clamp(130px, 24vw, 220px)" transfer
+            transfer
+            popper-class="playback-member-cascader"
+            :fit-input-width="540"
             clearable placeholder="请选择团体/队伍/成员"
             filterable :filter-method="filterMethod" :options="memberOption" :props="{
               label: 'label',
@@ -409,7 +412,7 @@ watch([selectedFilter, playbackDate], () => {
         </div>
       </div>
       <div v-if="noMore && playbackList.length > 0" class="list-end">
-        {{ loadFailed ? '回放加载失败，请刷新重试' : '没有更多回放了' }}
+        {{ loadFailed ? LOAD_FAILED_TEXT : '没有更多回放了' }}
       </div>
     </el-scrollbar>
 
@@ -480,10 +483,29 @@ watch([selectedFilter, playbackDate], () => {
   --el-component-size: #{fluid(28px, 32px)};
 }
 
+.page-toolbar :deep(.el-date-editor) {
+  width: 140px;
+}
+
+.page-toolbar :deep(.el-cascader) {
+  width: clamp(130px, 24vw, 220px);
+}
+
 /* 成员筛选回填路径较长时从左省略，优先露出右侧的成员名 */
 :deep(.el-cascader .el-input .el-input__inner) {
   direction: rtl;
   text-align: left;
+}
+
+/* 固定成员筛选浮窗宽度，避免 1~3 列展开时左右跳动 */
+:global(.playback-member-cascader .el-cascader-panel) {
+  width: 540px;
+}
+
+:global(.playback-member-cascader .el-cascader-menu) {
+  flex: 0 0 180px;
+  width: 180px;
+  min-width: 180px;
 }
 
 /* 筛选控件：圆角化、弱化生硬边框，与胶囊标签呼应 */
@@ -535,7 +557,7 @@ watch([selectedFilter, playbackDate], () => {
   text-align: center;
 }
 
-:global(.el-date-table td.has-playback .el-date-table-cell::after) {
+:global(.playback-calendar .el-date-table td.has-playback .el-date-table-cell::after) {
   content: '';
   position: absolute;
   bottom: 0;

@@ -3,6 +3,14 @@
 /** 与浏览器原生 tooltip 一致的静止时长 */
 export const TITLE_TIP_DELAY = 1000
 
+/** 元素可用 data-title-delay 覆盖默认延迟；非法值回退默认 */
+export function resolveTitleTipDelay(raw: string | null | undefined): number {
+  if (raw == null || raw.trim() === '')
+    return TITLE_TIP_DELAY
+  const value = Number(raw)
+  return Number.isFinite(value) && value >= 0 ? value : TITLE_TIP_DELAY
+}
+
 export const TITLE_TIP_MOVE_TOLERANCE = 4
 
 const OFFSET_X = 12

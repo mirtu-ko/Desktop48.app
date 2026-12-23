@@ -1,10 +1,11 @@
-import { isPointerStill, TITLE_TIP_DELAY, titleTipPosition } from '@renderer/utils/native-title'
+import { isPointerStill, resolveTitleTipDelay, titleTipPosition } from '@renderer/utils/native-title'
 import { useEventListener } from '@vueuse/core'
 import { onScopeDispose } from 'vue'
 
 /**
  * 原生 title 的替身：Electron 无边框窗口下浏览器 tooltip 常不弹，这里在鼠标静止 1 秒后显示纯文本小浮层。
  * 全应用只挂一次，模板里的 title 都无需改动；接管期间摘掉 title，避免双提示。
+ * 需要更快提示的区域可在自身或祖先挂 `data-title-delay="毫秒"` 覆盖默认延迟。
  */
 export function useNativeTitle() {
   // HMR 会重跑 setup，先清掉上一轮的浮层
@@ -84,7 +85,8 @@ export function useNativeTitle() {
     hide()
     if (!host || !text)
       return
-    timer = setTimeout(show, TITLE_TIP_DELAY)
+    const delay = resolveTitleTipDelay(host.closest<HTMLElement>('[data-title-delay]')?.dataset.titleDelay)
+    timer = setTimeout(show, delay)
   }
 
   /** 就近取带 title 的元素；接管期间 title 暂存于 data-native-title */

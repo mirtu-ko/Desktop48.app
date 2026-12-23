@@ -20,8 +20,9 @@ export interface FollowedMemberEntry {
   /** 队色（带 # 的 CSS 颜色），空串表示无队色 */
   color: string
   /**
-   * 现役在团：有房间、能出回放的那批。快速筛选条默认只展示它们，暂休 / 退团 / 荣誉毕业生收在折叠区
-   * （判据同成员页「在团」口径）。
+   * 现役在团：有房间、能出回放的那批。快速筛选条默认把在役成员排在前面，
+   * 暂休 / 退团 / 荣誉毕业生以及官方账号归入非现役分组。
+   * （成员判据同成员页「在团」口径；官方号查不到成员档案但命中 officialInfo）。
    */
   active: boolean
   /** 非现役时的状态文案（暂休 / 退团 / 荣誉毕业生），用于折叠区的悬浮说明 */
@@ -50,8 +51,8 @@ export function useFollowedMemberEntries() {
       name: member?.realName || member?.nickname || official?.name || item.realName || `口袋用户 ${userId}`,
       avatar: member?.avatar || official?.avatar || '',
       color: Tools.toHex(member?.ringColor || member?.teamColor || item.teamColor),
-      // 名录查不到（官方号 / 反查失败）按在役处理：宁可多显示一条，也不要因一次失败的请求把人悄悄藏进折叠区
-      active: !member || (!honorary && member.status === Constants.MemberStatus.Active),
+      // 官方号（袋王 / 各团官方号）归入非现役第二组；仅名录与官方索引都查不到时按在役兜底
+      active: member ? !honorary && member.status === Constants.MemberStatus.Active : !official,
       statusLabel: !member
         ? ''
         : honorary
