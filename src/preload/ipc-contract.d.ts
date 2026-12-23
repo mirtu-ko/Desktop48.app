@@ -865,6 +865,8 @@ interface StaticIpcInvokeMap {
   pocketFollowMember: InvokeSpec<[userId: number, account: string], void>
   pocketUnfollowMember: InvokeSpec<[userId: number, account: string], void>
   /** 解析成员的房间频道（房间留言流用，非直播间弹幕）；未登录返回空频道，过期 reject */
+  pocketHasRoomVoice: InvokeSpec<[channelId: string], boolean>
+  pocketStartRoomVoice: InvokeSpec<[channelId: string], LiveStreamSession>
   pocketGetRoomChannel: InvokeSpec<[userId: number], PocketRoomChannel>
   /** 批量解析成员房间频道（房间页首灌）：命中持久化缓存直接回；待解析全部失败且名单内无有效频道才 reject。不做取关清理 */
   pocketGetRoomChannels: InvokeSpec<[userIds: number[]], Array<{ userId: number, channel: PocketRoomChannel }>>

@@ -121,7 +121,17 @@ describe('bilibili 直播流 FFmpeg 输入头与候选切换', () => {
     expect(args.slice(args.indexOf('-c:v'), args.indexOf('-c:v') + 2)).toEqual(['-c:v', 'copy'])
     expect(args.slice(args.indexOf('-c:a'), args.indexOf('-c:a') + 2)).toEqual(['-c:a', 'aac'])
     expect(args[args.indexOf('-b:a') + 1]).toBe('64k')
+    expect(args).not.toContain('-analyzeduration')
     handleStopLiveStream('pocket-audio')
+  })
+
+  it('房间语音在输入前限制探测时长和字节数', async () => {
+    spawnMock.mockReturnValue(createFakeProcess())
+    await handleCreateLiveStream('rtmp://idol.tv.48.cn/test', 'voice-test', 'voice')
+    createFlvStreamProcess('voice-test')
+    const args = spawnMock.mock.calls[0][1] as string[]
+    expect(args.slice(args.indexOf('-i') - 4, args.indexOf('-i'))).toEqual(['-analyzeduration', '500000', '-probesize', '32768'])
+    handleStopLiveStream('voice-test')
   })
 
   it('兼容旧解析结果：无 candidates/qualities/referer 时兜底单地址与默认 Referer', async () => {

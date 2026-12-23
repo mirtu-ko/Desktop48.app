@@ -18,7 +18,7 @@ interface StreamSession {
   liveId: string
   inputUrl: string
   /** pocket = 48 官方 rtmp；bilibili = B 站 HTTP-FLV（CDN 只校验 UA/Referer） */
-  kind: 'pocket' | 'bilibili'
+  kind: 'pocket' | 'voice' | 'bilibili'
   /** B 站多 CDN 候选（已按线路健康度排序，首项即 inputUrl） */
   candidates?: string[]
   /** B 站 CDN 所需的房间页 Referer */
@@ -335,7 +335,11 @@ export function createFlvStreamProcess(liveId: string): FlvStreamProcessLike {
   }
 
   // 输入专用参数必须在 -i 之前：B 站 CDN 只校验 Referer/UA，Cookie 只用于主进程 API 解析
-  const ffmpeg = spawn(ffmpegPath, buildFfmpegArgs(['-rtmp_live', 'live'], session.inputUrl, buildAudioArgs(true)), {
+  const inputArgs = session.inputUrl.startsWith('rtmp://') ? ['-rtmp_live', 'live'] : []
+  // 低码率房间语音默认探测可能超过本地服务 10 秒首包超时。普通直播仍需完整探测视频轨。
+  if (session.kind === 'voice')
+    inputArgs.push('-analyzeduration', '500000', '-probesize', '32768')
+  const ffmpeg = spawn(ffmpegPath, buildFfmpegArgs(inputArgs, session.inputUrl, buildAudioArgs(true)), {
     stdio: ['pipe', 'pipe', 'pipe'],
   })
 
@@ -359,7 +363,7 @@ export function createFlvStreamProcess(liveId: string): FlvStreamProcessLike {
 }
 
 // 这里只导出纯业务函数（可测试、无副作用）；IPC 通道在 ipc/register-stream-ipc.ts。
-export async function handleCreateLiveStream(rtmpUrl: string, liveId: string) {
+export async function handleCreateLiveStream(rtmpUrl: string, liveId: string, kind: 'pocket' | 'voice' = 'pocket') {
   // rtmpUrl 直接交给 ffmpeg 拉流，必须过白名单，否则渲染层被攻破即可诱导主进程连任意地址
   if (!isAllowedStreamUrl(rtmpUrl))
     throw new Error(`直播流地址不在允许范围内: ${rtmpUrl}`)
@@ -373,7 +377,7 @@ export async function handleCreateLiveStream(rtmpUrl: string, liveId: string) {
   const existingSession = streamSessions.get(sessionId)
   const publicPath = getStreamRoute(liveId)
 
-  if (existingSession && existingSession.inputUrl === rtmpUrl) {
+  if (existingSession && existingSession.kind === kind && existingSession.inputUrl === rtmpUrl) {
     const url = `http://${STREAM_SERVER_HOST}:${port}${publicPath}`
     debug(`[stream.ts] 复用已有直播会话: ${liveId} → ${url}`)
     return {
@@ -391,7 +395,7 @@ export async function handleCreateLiveStream(rtmpUrl: string, liveId: string) {
     sessionId,
     liveId,
     inputUrl: rtmpUrl,
-    kind: 'pocket',
+    kind,
   })
 
   const url = `http://${STREAM_SERVER_HOST}:${port}${publicPath}`

@@ -101,6 +101,7 @@ export {
   getRoomPermissions,
   getRoomQuestion,
   getRoomServerIcons,
+  getRoomVoiceUrl,
   getServerChannels,
   getServerDetail,
   getStarServerMap,

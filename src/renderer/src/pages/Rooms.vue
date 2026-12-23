@@ -32,6 +32,7 @@ import { useMemberDetail } from '@renderer/composables/use-member-detail'
 import { setPocketFollow } from '@renderer/composables/use-pocket-follow'
 import { hasUnreadPocketMessages, refreshUnreadPocketMessages } from '@renderer/composables/use-pocket-messages'
 import { usePocketRooms } from '@renderer/composables/use-pocket-rooms'
+import { useRoomVoice } from '@renderer/composables/use-room-voice'
 import { useUnreadSeenGuard } from '@renderer/composables/use-unread-seen'
 import { useMemberDirectoryStore } from '@renderer/stores/member-directory'
 import { useFollowedMembersStore } from '@renderer/stores/member-flags'
@@ -1735,6 +1736,9 @@ const giftOpen = ref(false)
 const giftAccount = computed(() => pocketAccountKey(pocketAuthState.value))
 /** 面板贴在输入条上方：输入条在文档流里而非浮层，用实测高度换算成底边避让量 */
 const roomGiftLayerStyle = computed(() => ({ '--dm-compose-clearance': `${composerHeight.value}px` }))
+const voiceChannel = computed(() => loggedIn.value ? currentChannelId.value : '')
+const { voiceAvailable, voiceState, toggleVoice } = useRoomVoice(voiceChannel, giftAccount, pageVisible)
+
 watch([giftAccount, currentChannelId], () => {
   giftOpen.value = false
 }, { flush: 'sync' })
@@ -2429,6 +2433,17 @@ watch([chatStatus, chatStatusText], () => {
                   <span class="essence-bar-nick">{{ newestEssence.nick }}：</span>
                   <span class="essence-bar-text">{{ essenceSummary }}</span>
                   <span v-if="essenceMessages.length > 1" class="essence-bar-count">{{ essenceMessages.length }}</span>
+                </button>
+                <button
+                  v-if="voiceAvailable"
+                  type="button"
+                  class="date-jump-btn"
+                  :aria-pressed="voiceState !== 'idle'"
+                  :title="voiceState === 'idle' ? '收听房间语音' : '停止收听'"
+                  @click="toggleVoice"
+                >
+                  <span class="voice-live-dot" aria-hidden="true" />
+                  <span>{{ voiceState === 'idle' ? '正在语音' : voiceState === 'loading' ? '取消连接' : '停止收听' }}</span>
                 </button>
                 <button
                   type="button"
@@ -3465,6 +3480,28 @@ watch([chatStatus, chatStatusText], () => {
     color: var(--el-text-color-primary);
     background: var(--el-bg-color);
     box-shadow: 0 1px 3px rgb(0 0 0 / 10%);
+  }
+}
+
+.voice-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--el-color-success);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .voice-live-dot {
+    animation: voice-pulse 1.6s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes voice-pulse {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 1;
   }
 }
 
