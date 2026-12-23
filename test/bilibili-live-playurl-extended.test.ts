@@ -122,6 +122,57 @@ describe('pickBilibiliFlvSelection（多候选 / 画质档位）', () => {
       { qn: 400, label: '蓝光' },
       { qn: 250, label: '超清' },
     ])
+    expect(selection?.fallbackCandidates).toEqual([])
+  })
+
+  it('收集 http_hls/ts/avc 作为 FLV 失败时的兜底候选，跳过 hevc 与非白名单', () => {
+    const selection = pickBilibiliFlvSelection({
+      stream: [
+        {
+          protocol_name: 'http_stream',
+          format: [{
+            format_name: 'flv',
+            codec: [{
+              codec_name: 'avc',
+              current_qn: 250,
+              base_url: '/live/a.flv?',
+              url_info: [{ host: 'https://a.bilivideo.com', extra: 'qn=250' }],
+            }],
+          }],
+        },
+        {
+          protocol_name: 'http_hls',
+          format: [
+            {
+              format_name: 'ts',
+              codec: [
+                {
+                  codec_name: 'avc',
+                  current_qn: 250,
+                  base_url: '/live/a.m3u8?',
+                  url_info: [
+                    { host: 'https://hls1.bilivideo.com', extra: 'qn=250' },
+                    { host: 'https://evil.example.com', extra: 'qn=250' },
+                  ],
+                },
+                {
+                  codec_name: 'hevc',
+                  base_url: '/live/hevc.m3u8',
+                  url_info: [{ host: 'https://hls2.bilivideo.com', extra: 'qn=250' }],
+                },
+              ],
+            },
+            {
+              format_name: 'fmp4',
+              codec: [{ codec_name: 'avc', base_url: '/live/x.m3u8', url_info: [{ host: 'https://hls3.bilivideo.com', extra: '' }] }],
+            },
+          ],
+        },
+      ],
+    })
+    expect(selection?.fallbackCandidates).toEqual([
+      'https://hls1.bilivideo.com/live/a.m3u8?qn=250',
+    ])
   })
 })
 
@@ -169,6 +220,7 @@ describe('resolveBilibiliLiveStream（多 CDN 探测排序 / Referer）', () => 
       'https://fast.bilivideo.com/live/stream.flv?qn=250&cdn=fast',
       'https://slow.bilivideo.com/live/stream.flv?qn=250&cdn=slow',
     ])
+    expect(stream.fallbackCandidates).toEqual(['https://hls.bilivideo.com/live/x.m3u8'])
     expect(stream.url).toBe(stream.candidates[0])
     // get_info + nav + playInfo + 两个 host 探测
     expect(fetchMock).toHaveBeenCalledTimes(5)

@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { formatBilibiliQnLabel } from '../common/bilibili-rooms'
 import { BILIBILI_REFERER, BILIBILI_USER_AGENT } from './bilibili/browser-headers'
-import { resolveBilibiliLiveStream } from './bilibili/live-playurl'
+import { clearBilibiliLiveCache, resolveBilibiliLiveStream } from './bilibili/live-playurl'
 import { ConfigStore } from './config-store'
 import { resolveFfmpegBinary } from './ffmpeg/ffmpeg-process'
 import { getLocalStreamReady } from './http-server'
@@ -19,8 +19,10 @@ interface StreamSession {
   inputUrl: string
   /** pocket = 48 官方 rtmp；bilibili = B 站 HTTP-FLV（CDN 只校验 UA/Referer） */
   kind: 'pocket' | 'bilibili'
-  /** B 站多 CDN 候选（已按线路健康度排序，首项即 inputUrl） */
+  /** B 站多 CDN 候选（FLV 优先，末尾追加 HLS 兜底；首项即 inputUrl） */
   candidates?: string[]
+  /** B 站直播间真实房间号：流失败时用于精准清理 playurl 缓存 */
+  roomId?: number
   /** B 站 CDN 所需的房间页 Referer */
   referer?: string
   /** 当前正在尝试的候选下标 */
@@ -213,6 +215,7 @@ class BilibiliFlvProcess extends EventEmitter {
     private readonly ffmpegPath: string,
     private readonly candidates: string[],
     private readonly referer: string,
+    private readonly roomId?: number,
   ) {
     super()
     this.startCandidate()
@@ -261,10 +264,9 @@ class BilibiliFlvProcess extends EventEmitter {
   private handleChildClose(child: SpawnedProcess, code: number | null, signal: NodeJS.Signals | null): void {
     if (this.child !== child)
       return
+    // 未主动停止且没有任何输出视为该候选失败：无论退出码是 0（空 200）还是非零都切换下一个
     const canFailover = !this.stopped
       && !this.hasOutput
-      && code !== 0
-      && !signal
       && this.candidateIndex + 1 < this.candidates.length
     if (canFailover) {
       this.candidateIndex++
@@ -281,6 +283,9 @@ class BilibiliFlvProcess extends EventEmitter {
     this.finalized = true
     this.exitCode = code ?? (signal ? 1 : 0)
     this.child = null
+    // 非主动停止却异常结束：清掉该房间缓存的 playurl，下一次重试才能拿到新鲜地址（CDN 404/过期）
+    if (!this.stopped && this.roomId !== undefined && (code !== 0 || signal !== null || !this.hasOutput))
+      clearBilibiliLiveCache(this.roomId)
     unregisterActiveProcess(this.sessionId, this)
     this.stdout.end()
     log(`[stream.ts] ffmpeg closed (${this.liveId}), code=${code}, signal=${signal}`)
@@ -329,6 +334,7 @@ export function createFlvStreamProcess(liveId: string): FlvStreamProcessLike {
       ffmpegPath,
       candidates,
       session.referer || BILIBILI_REFERER,
+      session.roomId,
     )
     registerActiveProcess(sessionId, wrapper)
     return wrapper
@@ -415,9 +421,10 @@ export async function handleCreateBilibiliLiveStream(roomId: number, liveId: str
     ...(forceRefresh ? { forceRefresh: true } : {}),
     ...(typeof qn === 'number' ? { qn } : {}),
   })
-  const rawCandidates = Array.isArray(stream.candidates) && stream.candidates.length > 0
-    ? stream.candidates
-    : [stream.url]
+  const rawCandidates = [
+    ...(Array.isArray(stream.candidates) && stream.candidates.length > 0 ? stream.candidates : [stream.url]),
+    ...(Array.isArray(stream.fallbackCandidates) ? stream.fallbackCandidates : []),
+  ]
   const candidates = [...new Set(rawCandidates)].filter(url => typeof url === 'string' && url.length > 0)
   const referer = typeof stream.referer === 'string' && stream.referer ? stream.referer : BILIBILI_REFERER
   // 纵深防御：解析层已校验候选，这里登记前再校验一次（URL 直接交给 spawn）
@@ -444,6 +451,7 @@ export async function handleCreateBilibiliLiveStream(roomId: number, liveId: str
   ) {
     existingSession.candidates = candidates
     existingSession.referer = referer
+    existingSession.roomId = stream.roomId
     debug(`[stream.ts] 复用已有 B 站直播会话: ${liveId} → ${url}`)
     return { url, liveId, qn: stream.qn, qualities }
   }
@@ -457,6 +465,7 @@ export async function handleCreateBilibiliLiveStream(roomId: number, liveId: str
     inputUrl,
     kind: 'bilibili',
     candidates,
+    roomId: stream.roomId,
     referer,
     candidateIndex: 0,
   })
