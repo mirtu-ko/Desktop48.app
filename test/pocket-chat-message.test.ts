@@ -203,6 +203,70 @@ describe('pocket-chat-message.normalizePocketChatMessage', () => {
     expect(noLevelResult?.level).toBeUndefined()
   })
 
+  it('带进场装扮的普通弹幕仍展示聊天正文，文本帧与自定义帧都适用', () => {
+    const ext = {
+      messageType: 'BARRAGE_NORMAL',
+      sourceId: '123',
+      liveIntoPromptDescribe: '进入了房间',
+      user: { userId: '42', nickName: '小河' },
+    }
+    const raw = [
+      { type: 'text', attach: '晚安', text: '晚安', custom: JSON.stringify(ext) },
+      { type: 'custom', attach: JSON.stringify({ ...ext, text: '晚安' }) },
+    ]
+    for (const msg of raw) {
+      expect(normalizePocketChatMessage(msg, '123')).toMatchObject({
+        kind: 'barrage',
+        text: '晚安',
+        nick: '小河',
+        userId: '42',
+      })
+    }
+  })
+
+  it('成员和付费弹幕的正文不被进场描述覆盖', () => {
+    for (const messageType of ['BARRAGE_MEMBER', 'BARRAGE_PAY', 'BARRAGE_SUPERMAN']) {
+      const custom = JSON.stringify({ messageType, liveIntoPromptDescribe: '来了', text: '好听' })
+      expect(normalizePocketChatMessage({ type: 'custom', custom })).toMatchObject({ kind: 'barrage', text: '好听' })
+    }
+  })
+
+  it.each(['EVENT_VIP_ENTER', 'EVENT_NOHEAD_ENTER', 'EVENT_HAVEHEAD_ENTER'])('%s 没有文案时显示默认进场提示，有专属文案则保留', (messageType) => {
+    const base = { messageType, sourceId: '123', user: { userName: '小河', userId: '42' } }
+    const msg = { type: 'custom', attach: JSON.stringify(base) }
+    expect(normalizePocketChatMessage(msg, '123')).toMatchObject({
+      kind: 'system',
+      nick: '小河',
+      text: '进入了房间',
+    })
+    expect(normalizePocketChatMessage(msg, '456')).toBeNull()
+    const attach = JSON.stringify({ ...base, liveIntoPromptDescribe: '总督降临' })
+    expect(normalizePocketChatMessage({ type: 'custom', attach })).toMatchObject({ kind: 'system', text: '总督降临' })
+  })
+
+  it('礼物和分享消息不会被发送者的进场描述替换', () => {
+    const gift = { messageType: 'PRESENT_NORMAL', liveIntoPromptDescribe: '进入了房间', giftInfo: { giftName: '星星', giftNum: 2 } }
+    expect(normalizePocketChatMessage({ type: 'custom', attach: JSON.stringify(gift) })).toMatchObject({
+      kind: 'gift',
+      text: '赠送 2 × 「星星」🎁',
+    })
+    const custom = JSON.stringify({ messageType: 'SHARE_LIVE', liveIntoPromptDescribe: '来了', text: '分享了直播' })
+    expect(normalizePocketChatMessage({ type: 'custom', custom })?.text).toBe('分享了直播')
+  })
+
+  it('未声明类型的聊天有正文时优先显示正文', () => {
+    const custom = JSON.stringify({ text: '1', liveIntoPromptDescribe: '进入了房间' })
+    expect(normalizePocketChatMessage({ type: 'custom', custom })).toMatchObject({ kind: 'barrage', text: '1' })
+  })
+
+  it('付费弹幕只在礼物附言里有正文时仍显示附言，普通文本也不被附带的礼物字段覆盖', () => {
+    const giftInfo = { giftName: '星星', attachData: { text: '晚安' } }
+    const attach = JSON.stringify({ messageType: 'BARRAGE_PAY', giftInfo, liveIntoPromptDescribe: '1' })
+    expect(normalizePocketChatMessage({ type: 'custom', attach })).toMatchObject({ kind: 'barrage', text: '晚安' })
+    const custom = JSON.stringify({ messageType: 'TEXT', giftInfo: {}, liveIntoPromptDescribe: '1' })
+    expect(normalizePocketChatMessage({ type: 'text', custom, text: '早安' })).toMatchObject({ kind: 'barrage', text: '早安' })
+  })
+
   it('进场消息归一为系统消息：昵称进 nick 字段作作者前缀，正文只留动作', () => {
     const msg = {
       type: 'custom',
@@ -264,6 +328,41 @@ describe('pocket-chat-message.normalizePocketChatMessage', () => {
     const msg = makeTextMessage()
     expect(normalizePocketChatMessage(msg, '995010563687649280')).not.toBeNull()
     expect(normalizePocketChatMessage(msg, '12345')).toBeNull()
+  })
+
+  it('弹幕优先按 sourceId 归属，liveId 仅在缺少 sourceId 时兜底', () => {
+    const liveId = '1338579072986189824'
+    const raw = makeTextMessage({
+      custom: '{"messageType":"BARRAGE_NORMAL","sourceId":1338579072986189824,"liveId":0}',
+    })
+    expect(normalizePocketChatMessage(raw, liveId)?.text).toBe('今天也要加油鸭')
+    const plain = makeTextMessage({ custom: JSON.stringify({ messageType: 'TEXT', sourceId: liveId, liveId: '0' }) })
+    expect(normalizePocketChatMessage(plain, liveId)?.kind).toBe('barrage')
+    const other = makeTextMessage({
+      custom: JSON.stringify({ messageType: 'BARRAGE_MEMBER', sourceId: '42', liveId }),
+    })
+    expect(normalizePocketChatMessage(other, liveId)).toBeNull()
+    const fallback = makeTextMessage({ custom: JSON.stringify({ messageType: 'BARRAGE_NORMAL', liveId }) })
+    expect(normalizePocketChatMessage(fallback, liveId)?.kind).toBe('barrage')
+    expect(normalizePocketChatMessage(fallback, '42')).toBeNull()
+  })
+
+  it('控制消息有任一场次字段不符仍拦截', () => {
+    for (const messageType of ['CLOSELIVE', 'DISABLE_SPEAK', 'LIVE_ANNOUNCE', 'INFORM_PULL_STREAM']) {
+      const custom = JSON.stringify({ messageType, sourceId: '1', liveId: '2', text: '通知' })
+      expect(normalizePocketChatMessage({ type: 'text', custom }, '1')).toBeNull()
+    }
+  })
+
+  it('文本帧的属性 3 是正文，即使是 JSON 也不参与场次、指令和正文解析', () => {
+    const text = '{"liveId":"2","messageType":"CLOSELIVE","text":"示例"}'
+    const msg = { type: 'text', attach: text, text, custom: '{"sourceId":"1"}' }
+    expect(normalizePocketChatMessage(msg, '1')).toMatchObject({ kind: 'barrage', text })
+  })
+
+  it('自定义弹幕只有数值正文时也能显示', () => {
+    const msg = { type: 'custom', attach: '{"messageType":"BARRAGE_PAY","giftInfo":{"attachData":{"text":666}}}' }
+    expect(normalizePocketChatMessage(msg)).toMatchObject({ kind: 'barrage', text: '666' })
   })
 
   it('扩展无 sourceId 时不做过滤（部分系统消息不带）', () => {
