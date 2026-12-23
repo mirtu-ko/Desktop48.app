@@ -86,12 +86,12 @@ function paddingX(style: CSSStyleDeclaration) {
   return (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0)
 }
 
-function getAvailableRootWidth() {
+function getAvailableRootWidth(): number | null {
   const root = rootRef.value
   const trail = root?.parentElement
   const toolbar = trail?.parentElement
-  if (!root || !trail || !toolbar)
-    return 0
+  if (!root || !trail || !toolbar || !toolbar.clientWidth)
+    return null
   const toolbarGap = flexGap(getComputedStyle(toolbar))
   const trailGap = flexGap(getComputedStyle(trail))
   const tab = trail.previousElementSibling as HTMLElement | null
@@ -120,8 +120,10 @@ function measure() {
   }
   const available = getAvailableRootWidth()
   const chipWidth = chipMeasureRef.value.offsetWidth
-  if (!available || !chipWidth) {
-    visibleCount.value = total
+  // 尚未布局（隐藏/宽度未就绪）时保留上次结果；可用宽度为 0 则走正常溢出计算，
+  // 把条目收进 +N，而不是全部铺开导致溢出。
+  if (available === null || !chipWidth) {
+    visibleCount.value = Math.min(visibleCount.value, total)
     return
   }
   const rootStyle = getComputedStyle(root)
