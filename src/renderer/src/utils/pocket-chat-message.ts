@@ -77,6 +77,7 @@ const BARRAGE_PREFIX = 'BARRAGE_'
 /** 富文本进场 / 顶部通知横幅（如 BARRAGE_NOTIFY_2023）：text 为 HTML 片段，不能按普通弹幕原样上屏 */
 const BARRAGE_NOTIFY_PREFIX = 'BARRAGE_NOTIFY'
 const GIFT_PREFIXES = ['PRESENT_', 'GIFT_']
+const ENTRY_TYPES = new Set(['EVENT_VIP_ENTER', 'EVENT_HAVEHEAD_ENTER', 'EVENT_NOHEAD_ENTER'])
 
 /**
  * 连麦/PK 消息类型（官方 z7/a 门禁集合 + 类型表，共 14 类）：官方明确不进聊天列表，
@@ -177,15 +178,17 @@ function parseJson(value: unknown): Record<string, unknown> | null {
  * （attach / custom / remoteExtension / msg_attach_ …），逐候选合并、再展开一层嵌套。
  */
 export function parseMessageExtension(msg: Record<string, unknown>): Record<string, unknown> {
+  // 云信文本帧的属性 3 同时映射为 attach 和 text。用户输入的 JSON 不是业务扩展。
+  const attach = msg.type === 'text' && msg.attach === msg.text ? undefined : msg.attach
   const candidates = [
     msg.msg_attach_,
     msg.msgAttach,
     msg.attachment,
-    typeof msg.attach === 'string' ? msg.attach : null,
+    typeof attach === 'string' ? attach : null,
     msg.custom,
     msg.remoteExtension,
     msg.ext,
-    parseJson(msg.attach)?.custom,
+    parseJson(attach)?.custom,
   ]
   let extension: Record<string, unknown> = {}
   for (const candidate of candidates) {
@@ -265,14 +268,18 @@ function stripHtmlText(html: string): string {
 /** 弹幕正文：扩展 text 优先，礼物附言（attachData.text）与 SDK 的 msg.text 兜底 */
 function extractBarrageText(msg: Record<string, unknown>, extension: Record<string, unknown>): string {
   const giftInfo = parseJson(extension.giftInfo) || {}
-  const attachData = parseJson(extension.attachData) || parseJson(giftInfo.attachData) || {}
-  return str(extension.text) || str(attachData.text) || str(giftInfo.attachData ? (parseJson(giftInfo.attachData) as Record<string, unknown> | null)?.text : '')
-    || str(msg.text)
+  const candidates = [extension.text, parseJson(extension.attachData)?.text, parseJson(giftInfo.attachData)?.text, msg.text]
+  for (const value of candidates) {
+    const text = typeof value === 'number' && Number.isFinite(value) ? String(value) : str(value)
+    if (text)
+      return text
+  }
+  return ''
 }
 
 /**
  * 归一一条聊天室消息。
- * liveId 有值时用它过滤跨直播间串扰：扩展带 sourceId/liveId 且与 liveId 不等时丢弃。
+ * 弹幕按 sourceId 归属，缺失时回退 liveId。控制消息仍校验所有场次字段。
  */
 function normalizePocketMessage(
   msg: Record<string, unknown>,
@@ -283,15 +290,21 @@ function normalizePocketMessage(
   const extension = parseMessageExtension(msg)
   const messageType = (str(extension.messageType) || str(extension.msgType) || str(extension.type))
     .toUpperCase()
-  // 跨直播间串扰过滤：两侧都带 id 且不相等时丢弃（任一侧缺省视为同房间）
+  const explicitBarrage = messageType.startsWith(BARRAGE_PREFIX)
+    || (msg.type === 'text' && (!messageType || messageType === 'TEXT'))
   const expected = liveId ? String(liveId) : ''
   if (expected) {
     for (const id of [extension.sourceId, extension.liveId]) {
       if (typeof id === 'number' && !Number.isSafeInteger(id))
         return null
       const sourceId = strLoose(id)
-      if (sourceId && sourceId !== expected)
+      if (!sourceId)
+        continue
+      if (sourceId !== expected)
         return null
+      // 普通弹幕已由 sourceId 确认归属，不再让辅助字段 liveId 否决。
+      if (explicitBarrage)
+        break
     }
   }
 
@@ -336,23 +349,23 @@ function normalizePocketMessage(
     return { kind: 'rank', text: '', nick: '', userId: '', rankUsers, liveOnline: stats.online, liveAllMoney: stats.allMoney }
   }
 
-  // 进场提示：liveIntoPromptDescribe 即描述语，昵称放 nick 作作者前缀，正文只留动作
+  const user = extractUser(msg, extension)
+  const hasGiftPayload = !!(extension.giftInfo || extension.presentInfo || extension.present || extension.gift)
+  // 进场装扮字段也会随聊天、礼物等消息下发。只有无类型、无正文的旧报文才靠它推断进场。
   const intoDescribe = str(extension.liveIntoPromptDescribe)
-  if (intoDescribe) {
-    const intoUser = extractUser(msg, extension)
+  const legacyEntry = !messageType && intoDescribe && !hasGiftPayload && !extractBarrageText(msg, extension)
+  if (ENTRY_TYPES.has(messageType) || legacyEntry) {
     return {
       kind: 'system',
-      text: intoDescribe,
-      nick: intoUser.nick,
-      userId: intoUser.userId,
-      level: intoUser.level || undefined,
-      avatar: intoUser.avatar || undefined,
+      text: intoDescribe || '进入了房间',
+      nick: user.nick,
+      userId: user.userId,
+      level: user.level || undefined,
+      avatar: user.avatar || undefined,
     }
   }
 
-  const user = extractUser(msg, extension)
-  const hasGiftPayload = !!(extension.giftInfo || extension.presentInfo || extension.present || extension.gift)
-  const isGift = !messageType.startsWith(BARRAGE_PREFIX)
+  const isGift = !explicitBarrage
     && (GIFT_PREFIXES.some(prefix => messageType.startsWith(prefix)) || hasGiftPayload)
   if (isGift) {
     const gift = extractGift(extension)

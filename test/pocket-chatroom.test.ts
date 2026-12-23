@@ -104,6 +104,33 @@ describe('pocket-chatroom / 会话在册管理', () => {
     expect(onStatusB).toHaveBeenCalledWith('connected', undefined)
   })
 
+  it('同批某条消息解析异常不影响后续弹幕', () => {
+    const api = setup()
+    const received: string[] = []
+    const session = connectPocketChatroom({ chatroomId: '111', liveId: '1', onMessage: msg => received.push(msg.text) })
+    api.resolveStart(true)
+    const broken = { type: 'custom', attach: '{"messageType":"LIVEUPDATE","liveUpdateInfo":{"online":{"toString":0}}}' }
+    api.emit({ chatroomId: '111', kind: 'messages', items: [barrage('前'), broken, barrage('后')] })
+    expect(received).toEqual(['前', '后'])
+    session.destroy()
+  })
+
+  it('一个订阅者回调抛错时其他订阅者仍能收到整批', () => {
+    const api = setup()
+    const received: string[] = []
+    const first = connectPocketChatroom({
+      chatroomId: '112',
+      liveId: '1',
+      onMessage: () => { throw new Error('回调异常') },
+    })
+    const second = connectPocketChatroom({ chatroomId: '112', liveId: '1', onMessage: msg => received.push(msg.text) })
+    api.resolveStart(true)
+    api.emit({ chatroomId: '112', kind: 'messages', items: [barrage('前'), barrage('后')] })
+    expect(received).toEqual(['前', '后'])
+    first.destroy()
+    second.destroy()
+  })
+
   it('destroy 只摘自己：同房间其他订阅者不受影响、连接不停', () => {
     const api = setup()
     const onMessageA = vi.fn()

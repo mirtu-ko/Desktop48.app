@@ -117,15 +117,31 @@ function dispatchRawMessage(chatroomId: string, raw: Record<string, unknown>): b
   if (!entry || entry.dead)
     return false
   // 归一只做一次（同房间 liveId 一致），再 fan-out
-  const normalized = normalizePocketChatMessage(raw, entry.liveId)
+  let normalized: PocketChatMessage | null
+  try {
+    normalized = normalizePocketChatMessage(raw, entry.liveId)
+  }
+  catch (error) {
+    // 一批里混有榜单、礼物和弹幕，单条异常不应截断同批剩余消息。
+    debugLog('live', '口袋弹幕: 消息解析异常', raw?.uuid, error)
+    return false
+  }
   if (!normalized) {
     if (import.meta.env.DEV)
       debugLog('live', '口袋弹幕: 归一丢弃', raw)
     return false
   }
-  for (const subscriber of [...entry.subscribers])
-    subscriber.onMessage(normalized)
-  return true
+  let delivered = false
+  for (const subscriber of [...entry.subscribers]) {
+    try {
+      subscriber.onMessage(normalized)
+      delivered = true
+    }
+    catch (error) {
+      debugLog('live', '口袋弹幕: 订阅回调异常', normalized.uuid, error)
+    }
+  }
+  return delivered
 }
 
 /**
