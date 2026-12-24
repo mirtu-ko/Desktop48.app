@@ -35,7 +35,11 @@ openPlayDuration(kind)
 // undefined=载荷加载中；null=主进程已查不到，窗口信息失效
 const payload = ref<FloatPlayerPayload | null | undefined>(undefined)
 const avatarUrl = ref('')
-const viewportWidth = ref(window.innerWidth)
+/**
+ * 窄窗标记（< 420）：只在跨过阈值时更新，避免拖动缩放窗口的每一帧 resize 都触发整窗重渲染。
+ * 播放器内部 CSS 尺寸仍由容器宽度驱动，不依赖这个 JS 状态。
+ */
+const compact = ref(window.innerWidth < 420)
 
 // 最大化状态由主进程持有：挂载时查一次初值，之后靠 windowOnMaximizeChange 推回来
 const isMaximized = ref(false)
@@ -108,10 +112,6 @@ watchEffect(() => {
   if (title)
     document.title = `${kind === 'live' ? '直播' : '回放'} · ${title}`
 })
-
-// 窄窗标记，只给播放器内部用（弹幕字号 / 玻璃条尺寸 / 失败卡排布 / 榜单默认收起）；
-// 标题栏不消费它 —— 标题栏窄窗由 flex 自然压缩处理。
-const compact = computed(() => viewportWidth.value < 420)
 
 /** 窗口控制通道按 event.sender 定位，作用于本窗而非主窗口 */
 function onClose() {
@@ -306,7 +306,9 @@ function onLiveUnavailable(id: string) {
 }
 
 useEventListener(window, 'resize', () => {
-  viewportWidth.value = window.innerWidth
+  const nextCompact = window.innerWidth < 420
+  if (nextCompact !== compact.value)
+    compact.value = nextCompact
   if (announcementOpen.value)
     void nextTick(updateAnnouncementPopoverPosition)
 })
