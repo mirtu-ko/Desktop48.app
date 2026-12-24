@@ -161,6 +161,32 @@ export function pocketRoomCopyTargets(message: PocketRoomMessageView): Array<{ k
   return targets
 }
 
+/** 复制动作的展示文案：消息行 hover 快捷条与右键菜单共用同一份，避免两处文案漂移 */
+export const POCKET_ROOM_COPY_LABELS: Record<PocketRoomCopyKey, string> = {
+  text: '复制文字',
+  image: '复制图片链接',
+  audio: '复制语音链接',
+  video: '复制视频链接',
+}
+
+/** 可回复的消息：有 msgIdClient 的文本 / 回复 / 礼物，且正文非占位（媒体消息没有可引用的文字，引用块会只剩空壳） */
+export function canReplyRoomMessage(
+  message: Pick<PocketRoomMessageView, 'msgIdClient' | 'kind' | 'text'>,
+): boolean {
+  return !!message.msgIdClient
+    && (message.kind === 'text' || message.kind === 'reply' || message.kind === 'gift')
+    && !isPlaceholderText(message.text)
+}
+
+/** 可删除的消息：自己发的，且 ID 与时刻齐全（删除接口三者都要） */
+export function canDeleteRoomMessage(
+  message: Pick<PocketRoomMessageView, 'userId' | 'msgIdClient' | 'msgTime'>,
+  ownUserId: string,
+): boolean {
+  return !!ownUserId && !!message.userId && message.userId === ownUserId
+    && !!message.msgIdClient && message.msgTime > 0
+}
+
 function parseJson(value: unknown): Record<string, unknown> | null {
   if (value && typeof value === 'object')
     return value as Record<string, unknown>

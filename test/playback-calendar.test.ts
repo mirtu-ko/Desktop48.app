@@ -1,6 +1,6 @@
 import type { LiveListContent, LiveListItem } from '../src/renderer/src/services/api-types'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { effectScope, ref } from 'vue'
+import { effectScope, nextTick, ref } from 'vue'
 import { seedPlaybackCalendar, usePlaybackCalendar } from '../src/renderer/src/composables/use-playback-calendar'
 import { HttpError } from '../src/renderer/src/services/request'
 import { playbackMonthBounds } from '../src/renderer/src/utils/playback-date'
@@ -146,9 +146,49 @@ it('打开日历时优先定位到列表第一条回放所在月份', () => {
   cal.visibleChange(true)
   expect(cal.cellClass(feb)).toBe('has-playback')
   expect(cal.cellClass(today)).toBe('')
-  expect(cal.pickerDate.value?.getMonth()).toBe(1)
+  expect(cal.pickerAnchor.value?.getMonth()).toBe(1)
   cal.visibleChange(false)
-  expect(cal.pickerDate.value).toBeNull()
+  expect(cal.status.value).toBe('')
+})
+
+it('关闭时同步首条回放的定位月', async () => {
+  const firstPlaybackDate = ref<Date | null>(null)
+  const cal = scope.run(() => usePlaybackCalendar(ref('closed-anchor'), ref(null), ref(false), vi.fn(), firstPlaybackDate))!
+  expect(cal.pickerAnchor.value.getMonth()).toBe(3)
+  firstPlaybackDate.value = new Date(2025, 1, 20)
+  await nextTick()
+  expect(cal.pickerAnchor.value.getMonth()).toBe(1)
+})
+
+it('打开期间首条回放变化不劫持定位月，关闭后才同步并换引用', async () => {
+  const firstPlaybackDate = ref<Date | null>(new Date(2025, 0, 15))
+  const cal = scope.run(() => usePlaybackCalendar(ref('frozen-anchor'), ref(null), ref(false), vi.fn(), firstPlaybackDate))!
+  cal.visibleChange(true)
+  const openedAnchor = cal.pickerAnchor.value
+  firstPlaybackDate.value = new Date(2025, 1, 20)
+  await nextTick()
+  expect(cal.pickerAnchor.value).toBe(openedAnchor)
+  expect(cal.pickerAnchor.value.getMonth()).toBe(0)
+  cal.visibleChange(false)
+  expect(cal.pickerAnchor.value).not.toBe(openedAnchor)
+  expect(cal.pickerAnchor.value.getMonth()).toBe(1)
+})
+
+it('手动翻月后关闭重开会刷新锚点引用并回到定位月', () => {
+  const feb = new Date(2025, 1, 20)
+  const firstPlaybackDate = ref<Date | null>(feb)
+  seedPlaybackCalendar('reopen-anchor', page(feb))
+  const cal = scope.run(() => usePlaybackCalendar(ref('reopen-anchor'), ref(null), ref(false), vi.fn(), firstPlaybackDate))!
+  cal.visibleChange(true)
+  const openedAnchor = cal.pickerAnchor.value
+  cal.panelChange(new Date(2025, 2, 15), 'month', 'date')
+  cal.visibleChange(false)
+  expect(cal.pickerAnchor.value).not.toBe(openedAnchor)
+  expect(cal.pickerAnchor.value.getMonth()).toBe(1)
+  cal.visibleChange(true)
+  expect(cal.cellClass(feb)).toBe('has-playback')
+  expect(cal.pickerAnchor.value.getMonth()).toBe(1)
+  cal.visibleChange(false)
 })
 
 it('快速翻月只查最后一月，限制分页频率和总量，重开复用', async () => {

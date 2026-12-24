@@ -348,7 +348,7 @@ watch([selectedFilter, playbackDate], () => {
             :editable="false"
             :disabled-date="isPlaybackDateDisabled"
             :cell-class-name="calendar.cellClass"
-            :default-value="calendar.pickerDate.value ?? firstPlaybackDate ?? undefined"
+            :default-value="calendar.pickerAnchor.value"
             @visible-change="calendar.visibleChange"
             @panel-change="calendar.panelChange"
           >
@@ -539,21 +539,32 @@ watch([selectedFilter, playbackDate], () => {
 
 /* 空态：样式见全局 .empty-block */
 
-/* 日期面板仅提供侧栏插槽，将它排在日期网格下方。 */
-:global(.playback-calendar .el-date-picker.has-sidebar) {
+/* 状态栏借 #sidebar 插槽注入，排在日期网格下方并随内容自适应高度。 */
+:global(.playback-calendar .el-date-picker.el-picker-panel) {
   width: 322px;
 }
 
 :global(.playback-calendar .el-picker-panel__body-wrapper) {
   display: flex;
-  flex-direction: column-reverse;
+  flex-direction: column;
+}
+
+:global(.playback-calendar .el-picker-panel__body-wrapper::after) {
+  display: none;
+}
+
+:global(.playback-calendar .el-picker-panel__body) {
+  order: 1;
 }
 
 .calendar-status {
-  padding: 4px 12px;
+  order: 2;
+  flex: none;
+  padding: 6px 12px;
   border-top: 1px solid var(--el-border-color-lighter);
   color: var(--el-text-color-regular);
   font-size: 13px;
+  line-height: 18px;
   text-align: center;
 }
 

@@ -137,3 +137,4 @@
 - **KeepAlive 视口还原**：停用会把消息子树搬进离线容器，重新插回文档时浏览器丢弃布局、`scrollTop` 归零（实测不派发 `scroll` 事件）。`onDeactivated` 记下 `savedAtBottom` / `savedScrollTop`（子树已 detach 时退回 `lastSeenScrollTop` 基线），`onActivated` 的 `nextTick` 后还原：贴底则重新钉底并 `markBottomReached()`，否则回到原位置；还原期间 `restoringScroll` 压住可能派发的假滚动，否则会被判成用户上翻（退钉底 → 触顶翻更早历史 → 视口停在最上面 → 新消息只进「N 条新消息」浮标）。
 - **翻历史不抢视口**：`onLoadMore` 回包后若平滑回底在途（`smoothRaf !== 0`）直接让位（滚动锚定会自行补偿头部插入）；否则若期间已回底（`atBottom` 为真）则 `scrollToBottom()`，而非按插入增量把视口拽回旧位置。`evaluateListScroll` 在平滑回底在途时也不触发触顶补页。
 - **按日期查看**：`RoomDateDialog` 走独立只读轨道，不干扰主消息流、已读水位与轮询。
+- **消息行组件与列表更新**：每条气泡由 `components/rooms/RoomMessageRow.vue` 独立渲染（props 浅比较跳过未变化行），页面不再对整列做 `v-memo`；左列预览用 getter 延迟读值，避免单条新消息触发整列 `RoomListItem` 重渲染。到达高亮用独立伪元素只动画 `opacity`，`.msg-item` 开 `contain: layout style`。

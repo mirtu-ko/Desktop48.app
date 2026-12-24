@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
  * QChat 推送改写成 HTTP 链路原始形状后复用同一套归一。
  */
 
-import { isPlaceholderText, liveShareTitle, normalizePocketRoomMessage, normalizePocketRoomPreview, normalizePocketRoomQChatMessage, pocketRoomCopyTargets, resolvePocketRoomQuoteTone } from '../src/renderer/src/utils/pocket-room-message'
+import { canDeleteRoomMessage, canReplyRoomMessage, isPlaceholderText, liveShareTitle, normalizePocketRoomMessage, normalizePocketRoomPreview, normalizePocketRoomQChatMessage, POCKET_ROOM_COPY_LABELS, pocketRoomCopyTargets, resolvePocketRoomQuoteTone } from '../src/renderer/src/utils/pocket-room-message'
 
 /** 构造一条房间消息：bodys 可传对象（自动 JSON 化），extInfo 随 user 一并拼成 JSON 串 */
 function roomMessage(msgType: string, options: {
@@ -636,6 +636,52 @@ describe('pocket-room-message / 可复制内容', () => {
 
     const system = normalizePocketRoomMessage(roomMessage('DISABLE_SPEAK'))!
     expect(pocketRoomCopyTargets(system)).toEqual([])
+  })
+})
+
+/**
+ * 消息操作资格（canReplyRoomMessage / canDeleteRoomMessage）与复制文案（POCKET_ROOM_COPY_LABELS）：
+ * 行组件、编排层与页面共用同一份规则 / 常量，避免三处各写一套后漂移。
+ */
+describe('pocket-room-message / 消息操作资格与复制文案', () => {
+  it('可回复：有客户端 ID 且正文非占位的文本 / 回复 / 礼物才可回复', () => {
+    const text = normalizePocketRoomMessage(roomMessage('TEXT', { bodys: '你好' }))!
+    expect(canReplyRoomMessage(text)).toBe(true)
+    const reply = normalizePocketRoomMessage(roomMessage('REPLY', {
+      bodys: { replyInfo: { replyName: '甲', replyText: '原话', text: '回复正文' } },
+    }))!
+    expect(canReplyRoomMessage(reply)).toBe(true)
+    const gift = normalizePocketRoomMessage(roomMessage('GIFT_TEXT', {
+      bodys: { giftInfo: { giftName: '荧光棒', giftNum: 1 } },
+    }))!
+    expect(canReplyRoomMessage(gift)).toBe(true)
+
+    const noClient = normalizePocketRoomMessage(roomMessage('TEXT', { bodys: '你好', msgIdClient: '' }))!
+    expect(canReplyRoomMessage(noClient)).toBe(false)
+    const image = normalizePocketRoomMessage(roomMessage('IMAGE', { bodys: { url: '/img/a.jpg' } }))!
+    expect(canReplyRoomMessage(image)).toBe(false)
+    expect(canReplyRoomMessage({ msgIdClient: 'c-1', kind: 'text', text: '[图片消息]' })).toBe(false)
+  })
+
+  it('可删除：只有自己发的、带客户端 ID 且时刻有效的消息可删除', () => {
+    const mine = normalizePocketRoomMessage(roomMessage('TEXT', { bodys: '你好', msgIdClient: 'c-9' }))!
+    expect(canDeleteRoomMessage(mine, '42')).toBe(true)
+    expect(canDeleteRoomMessage(mine, '99')).toBe(false)
+    expect(canDeleteRoomMessage(mine, '')).toBe(false)
+
+    const noClient = normalizePocketRoomMessage(roomMessage('TEXT', { bodys: '你好', msgIdClient: '' }))!
+    expect(canDeleteRoomMessage(noClient, '42')).toBe(false)
+    const noTime = normalizePocketRoomMessage(roomMessage('TEXT', { bodys: '你好', msgIdClient: 'c-10', msgTime: 0 }))!
+    expect(canDeleteRoomMessage(noTime, '42')).toBe(false)
+  })
+
+  it('复制文案：四个 key 与页面右键菜单 / 行内快捷条共用同一份', () => {
+    expect(POCKET_ROOM_COPY_LABELS).toEqual({
+      text: '复制文字',
+      image: '复制图片链接',
+      audio: '复制语音链接',
+      video: '复制视频链接',
+    })
   })
 })
 
