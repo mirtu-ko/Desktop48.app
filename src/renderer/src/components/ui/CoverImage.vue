@@ -4,9 +4,11 @@ import { computed, ref, watch } from 'vue'
 
 /**
  * 封面图统一兜底组件：img 加载失败时切换到占位插槽。
- * 失败态为组件内部状态，src/version 变化时自动复位，无需调用方手动清理；
+ * 失败态为组件内部状态，调用方无需手动清理：
+ * - src 变化：复位失败态，按新地址重新请求；
+ * - version 变化：仅当本图失败过时才重新请求，并带上 `_r=version` 绕过失败缓存（见 Tools.retryImageUrl）；
+ *   未失败过的成功图片不会因为刷新版本号变化而重新下载。
  * 占位内容由默认插槽提供（文字 / 图标均可），无插槽则留空，尺寸由外部 class 决定。
- * 只有本图失败过，version 才会拼进 URL（见 Tools.retryImageUrl）。
  */
 const props = defineProps<{
   src: string
@@ -18,11 +20,22 @@ const props = defineProps<{
 }>()
 
 const failed = ref(false)
+/** 当前请求附加的重试版本号；失败后遇到新的 version 时更新 */
+const retryVersion = ref(0)
 
-const requestSrc = computed(() => Tools.retryImageUrl(props.src, failed.value ? Number(props.version) || 0 : 0))
+const requestSrc = computed(() => Tools.retryImageUrl(props.src, retryVersion.value))
 
-watch(() => [props.src, props.version], () => {
+watch(() => props.src, () => {
   failed.value = false
+  retryVersion.value = 0
+})
+
+watch(() => props.version, (version) => {
+  if (!failed.value)
+    return
+  // 失败图在刷新时换新版本号强制重试；成功后 failed 复位，后续 version 变化不再改成功图的地址
+  failed.value = false
+  retryVersion.value = Number(version) || 0
 })
 
 function onError() {

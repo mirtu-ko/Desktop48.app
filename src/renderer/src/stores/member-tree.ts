@@ -10,10 +10,12 @@
  */
 import type { MemberTreeGroupPayload } from '@preload/ipc-contract'
 import EventBus from '@renderer/services/event-bus'
-import { ref } from 'vue'
+import { shallowRef } from 'vue'
 
 /** 成员树（团体 → 队伍 → 成员）：成员页与回放页读同一份 */
-const memberTree = ref<MemberTreeGroupPayload[]>([])
+// 成员树只在整棵替换时更新（成员同步），不会有条目字段原地改写：
+// shallowRef 避免给几百个成员节点套深层响应式代理；回放页只做派生排序
+const memberTree = shallowRef<MemberTreeGroupPayload[]>([])
 
 /**
  * 缓存的是**请求 Promise** 而不是结果数组：并发调用只发一次请求，且「作废后立刻重拉」与紧接着的读方

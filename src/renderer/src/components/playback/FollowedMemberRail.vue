@@ -208,8 +208,11 @@ function onDocumentKeydown(event: KeyboardEvent) {
     expanded.value = false
 }
 
-/** 条目增减或排序变化后重算第一条可容纳数量 */
-watch([() => orderedMembers.value.length, recentIds], scheduleMeasure, { flush: 'post' })
+/**
+ * 条目增减 / 在役分组人数变化后重算第一条可容纳数量。
+ * 最近选择的排序只改顺序、不改轨道总宽，不触发 measure（避免每次点选都同步量一遍布局）
+ */
+watch([() => orderedMembers.value.length, () => activeMembers.value.length], scheduleMeasure, { flush: 'post' })
 watch(() => hiddenItems.value.length, (length) => {
   if (!length)
     expanded.value = false

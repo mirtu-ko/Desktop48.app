@@ -1,6 +1,6 @@
 import type { Ref } from 'vue'
 import { debugLog } from '@renderer/utils/debug'
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import useLoadMore from './use-load-more'
 
 /** 分页接口的归一化返回结构：next 为下一页游标（'0' 表示没有更多） */
@@ -47,7 +47,9 @@ export function usePagedList<TIn, TOut extends TIn = TIn>({
   stopOnError = false,
   scrollbarRef = ref<any>(null),
 }: UsePagedListOptions<TIn, TOut>) {
-  const list = ref<TOut[]>([]) as Ref<TOut[]>
+  // 列表条目是不可变快照（enrich / 过滤都返回新对象，页面不改写条目字段）：
+  // shallowRef 避免为几百张卡片逐个创建深层响应式代理；列表增删一律整数组替换
+  const list = shallowRef<TOut[]>([]) as Ref<TOut[]>
   const listNext = ref('0')
   const loading = ref(false)
   const noMore = ref(false)
@@ -122,7 +124,8 @@ export function usePagedList<TIn, TOut extends TIn = TIn>({
       // 兜底去重，避免接口分页边界返回重复项导致列表出现重复卡片
       const existedIds = new Set(list.value.map(item => itemKey(item)))
       const fresh = items.filter(item => !existedIds.has(itemKey(item)))
-      list.value.push(...fresh)
+      if (fresh.length)
+        list.value = [...list.value, ...fresh]
       debugLog('list', `①翻页: 拉取 ${page.items.length} 条 → 过滤后 ${items.length} 条 → 去重后新增 ${fresh.length} 条${items.length - fresh.length > 0 ? `（丢弃重复 ${items.length - fresh.length} 条）` : ''}，next=${page.next}${noMore.value ? '（无更多）' : ''}`)
       return true
     }

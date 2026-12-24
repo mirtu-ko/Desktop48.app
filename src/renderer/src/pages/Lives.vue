@@ -258,7 +258,7 @@ function onLiveUnavailable(liveId: string) {
   const index = liveList.value.findIndex(item => item.liveId === liveId)
   debugLog('list', `③收到下架广播: ${liveId}（来自播放器链的 live-unavailable 事件）在本页列表中: ${index !== -1}${index !== -1 ? ' → 从列表移除' : ' → 忽略'}`)
   if (index !== -1)
-    liveList.value.splice(index, 1)
+    liveList.value = liveList.value.filter(item => item.liveId !== liveId)
   removeLive(liveId)
   removeShow(liveId)
 }
