@@ -4,10 +4,11 @@ import type { MessageImageMeta } from '@renderer/utils/room-message-layout'
 import type { ComponentPublicInstance } from 'vue'
 import { ChatDotRound, Delete, DocumentCopy } from '@element-plus/icons-vue'
 import RoomLiveCard from '@renderer/components/rooms/RoomLiveCard.vue'
+import RoomShareCard from '@renderer/components/rooms/RoomShareCard.vue'
 import RoomVoiceBar from '@renderer/components/rooms/RoomVoiceBar.vue'
 import PreviewImage from '@renderer/components/ui/PreviewImage.vue'
 import { pocketAvatarUrl } from '@renderer/utils/pocket-avatar'
-import { canDeleteRoomMessage, canReplyRoomMessage, isPlaceholderText, liveShareTitle, POCKET_ROOM_COPY_LABELS, pocketRoomCopyTargets } from '@renderer/utils/pocket-room-message'
+import { canDeleteRoomMessage, canReplyRoomMessage, isPlaceholderText, liveShareTitle, POCKET_ROOM_COPY_LABELS, pocketRoomCopyTargets, webShareTitle } from '@renderer/utils/pocket-room-message'
 import { formatClockTime, formatShortTime } from '@renderer/utils/room-message-layout'
 import { computed } from 'vue'
 
@@ -54,6 +55,7 @@ const emit = defineEmits<{
   mediaLoad: []
   giftError: [src: string]
   openLive: [message: PocketRoomMessageView]
+  openShare: [message: PocketRoomMessageView]
 }>()
 
 /** 消息时刻（HH:mm:ss）：走原生 Date，无 dayjs 解析开销 */
@@ -256,6 +258,7 @@ const liveHint = computed(() => {
             :class="{
               'msg-bubble--media': message.imageUrl || message.audioUrl || message.videoUrl,
               'msg-bubble--live': message.kind === 'live',
+              'msg-bubble--share': message.kind === 'share',
               'msg-bubble--gift': message.kind === 'gift',
             }"
           >
@@ -305,6 +308,15 @@ const liveHint = computed(() => {
               :title="liveShareTitle(message.text)"
               :start-time-text="message.liveStartTime ? formatShortTime(message.liveStartTime) : ''"
               @open="emit('openLive', message)"
+            />
+            <!-- 网页分享卡：标题 + 摘要 + 方形封面，整卡外链；无标题降级只读 -->
+            <RoomShareCard
+              v-else-if="message.kind === 'share'"
+              :cover="message.shareCover"
+              :title="webShareTitle(message.text)"
+              :desc="message.shareDesc"
+              :url="message.shareUrl"
+              @open="emit('openShare', message)"
             />
             <template v-else>
               <!-- 礼物图片：协议在 giftInfo.picPath 等字段里，随文案并排展示；取不到图或加载失败只留文案 -->
@@ -790,8 +802,10 @@ const liveHint = computed(() => {
   word-break: break-word;
 }
 
-/* ===== 直播/回放分享卡：竖排小卡（LiveItem 同构）——16:9 封面 + 角标叠封面 + 标题 + 时间/动作 ===== */
-.msg-bubble--live {
+/* ===== 直播/回放分享卡 ===== */
+/* 卡片自带圆角与内边距，气泡只留 4px 外框；网页分享卡同款外框 */
+.msg-bubble--live,
+.msg-bubble--share {
   padding: 4px;
   background: var(--el-fill-color-light);
 }

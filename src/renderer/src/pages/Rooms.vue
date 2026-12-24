@@ -9,7 +9,7 @@ import type { MessageImageMeta } from '@renderer/utils/room-message-layout'
 import type { Component, ComponentPublicInstance } from 'vue'
 import { MESSAGE_FONT_TIERS } from '@common/app-config'
 import { pocketAccountKey } from '@common/pocket-accounts'
-import { ArrowRight, Calendar, ChatDotRound, Check, Delete, DocumentCopy, Lock, Microphone, Picture, Refresh, StarFilled, VideoCamera } from '@element-plus/icons-vue'
+import { ArrowRight, Calendar, ChatDotRound, Check, Delete, DocumentCopy, Link, Lock, Microphone, Picture, Refresh, StarFilled, VideoCamera } from '@element-plus/icons-vue'
 import LiveGiftPanel from '@renderer/components/player/LiveGiftPanel.vue'
 import FanpaiComposer from '@renderer/components/rooms/FanpaiComposer.vue'
 import RoomAlbum from '@renderer/components/rooms/RoomAlbum.vue'
@@ -1427,6 +1427,7 @@ const measuredTextIds = new Set<string>()
 function isPlainTextBubble(message: PocketRoomMessageView): boolean {
   return message.kind !== 'system'
     && message.kind !== 'live'
+    && message.kind !== 'share'
     && !(message.kind === 'flip' && message.quote)
     && !message.imageUrl
     && !message.audioUrl
@@ -1904,6 +1905,7 @@ const COPY_ITEMS: Record<PocketRoomCopyKey, { label: string, icon: Component }> 
   image: { label: POCKET_ROOM_COPY_LABELS.image, icon: Picture },
   audio: { label: POCKET_ROOM_COPY_LABELS.audio, icon: Microphone },
   video: { label: POCKET_ROOM_COPY_LABELS.video, icon: VideoCamera },
+  link: { label: POCKET_ROOM_COPY_LABELS.link, icon: Link },
 }
 
 /** 右键菜单项：danger 只影响配色（删除是破坏性操作，与普通动作分开） */
@@ -2009,6 +2011,15 @@ function onMenuPick(key: string) {
 /** 消息右键：模板已 .prevent，这里只走一次入口 */
 function openMessageMenu(event: MouseEvent, message: PocketRoomMessageView) {
   openMenu(event, { kind: 'message', message })
+}
+
+/** 网页分享卡：h5.48.cn 由主进程开带 dsbridge 注入的应用内窗（Chrome 直开会缺 token） */
+function openSharedWeb(message: PocketRoomMessageView) {
+  if (!message.shareUrl)
+    return
+  void window.mainAPI.openShareWeb(message.shareUrl).catch((error: unknown) => {
+    ElMessage.error(error instanceof Error ? error.message : '打开网页失败')
+  })
 }
 
 // ===== 左列房间条目的右键菜单 =====
@@ -2512,6 +2523,7 @@ watch([chatStatus, chatStatusText], () => {
                   @media-load="onMediaLoad"
                   @gift-error="markGiftImageFailed"
                   @open-live="openSharedLive"
+                  @open-share="openSharedWeb"
                 />
               </div>
 

@@ -78,6 +78,7 @@ const api = {
   // ===== 文件系统与目录 =====
   // 对端：main/ipc/register-system-ipc.ts（相册下载在 main/pocket48/room-album-download.ts）
   openPath: (filePath: string) => invokeIpc('openPath', filePath),
+  openShareWeb: (url: string) => invokeIpc('openShareWeb', url),
   selectDirectory: () => invokeIpc('selectDirectory'),
   pathJoin: (...paths: string[]) => invokeIpc('pathJoin', ...paths),
   copyImageToClipboard: (dataUrl: string) => invokeIpc('copyImageToClipboard', dataUrl),

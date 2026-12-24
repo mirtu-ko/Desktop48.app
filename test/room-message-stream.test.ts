@@ -40,6 +40,9 @@ function msg(id: string, msgTime: number, text = id): PocketRoomMessageView {
     liveStartTime: 0,
     liveCover: '',
     liveIsPlayback: false,
+    shareCover: '',
+    shareDesc: '',
+    shareUrl: '',
   }
 }
 

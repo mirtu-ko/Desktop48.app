@@ -7,6 +7,7 @@
 import type { IpcMainInvokeEvent } from 'electron'
 import { BrowserWindow } from 'electron'
 import { allowSleepForSender, preventSleepForSender } from '../app'
+import { openShareWebWindow } from '../window/share-web-window'
 import { isTopmostSupported } from '../window/topmost-support'
 import { handleTraced } from './trace'
 
@@ -36,6 +37,11 @@ export function registerWindowIPC(): void {
   })
   // 置顶能力与具体窗口无关，只看平台：Crostini 的 Ash 不采信置顶请求
   handleTraced('windowTopmostSupported', () => isTopmostSupported())
+
+  // 网页分享：受信任口袋 H5 走应用内 dsbridge 分享窗，其他外链交系统浏览器
+  handleTraced('openShareWeb', (event, url: string) => {
+    openShareWebWindow(url, senderWindow(event))
+  })
 
   // 阻止/允许系统休眠：id 由主进程按 webContents 维护，渲染进程刷新/崩溃无法回传 id
   handleTraced('preventSleep', event => preventSleepForSender(event.sender))

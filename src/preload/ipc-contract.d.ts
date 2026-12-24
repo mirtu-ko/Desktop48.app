@@ -736,6 +736,8 @@ interface StaticIpcInvokeMap {
   getConfig: InvokeSpec<[key: ConfigKey], string>
   setConfig: InvokeSpec<[key: ConfigKey, value: string], void>
   openPath: InvokeSpec<[filePath: string], void>
+  /** 打开网页分享：h5.48.cn 走带 dsbridge 注入的应用内分享窗（带当前账号 token），其他外链交系统浏览器 */
+  openShareWeb: InvokeSpec<[url: string], void>
   selectDirectory: InvokeSpec<[], string | null>
   pathJoin: InvokeSpec<[...paths: string[]], string>
   copyImageToClipboard: InvokeSpec<[dataUrl: string], void>

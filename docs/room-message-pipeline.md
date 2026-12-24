@@ -52,6 +52,9 @@
   - `TEXT` 正文里的富文本内嵌对象占位符（U+FFFC，实测 `bodys` 原文就是「￼」）直接剔除；剔空后退回 `[未识别的表情]`（已入占位文案集合，不进复制清单）——对象数据不随报文下发，官方端也只留一个不可见字符。
   - `replyInfo.text` 是本条回复正文，`replyInfo.replyText` 是被引用内容。
   - 翻牌（`FLIPCARD*`）兼容 `flipCard*` / `filpCard*` 拼写，独立渲染为问答卡（不复用引用块）。
+  - 网页分享（`SHARE_WEB`）归一为 `share` 卡：`shareInfo.shareTitle` → `[分享] 标题`、`shareDesc` 摘要、`sharePic` 换 `source.48.cn` 封面；`jumpPath` 仅接受 `http(s)` 才写入 `shareUrl`，缺字段时降级只读卡，不再落 `[新消息]` 兜底。
+  - 网页分享卡的 `shareUrl` 进复制清单（`key: 'link'`，文案「复制链接」）：hover 快捷条与右键菜单都走 `pocketRoomCopyTargets`，缺链接的只读卡无复制项。
+  - 网页分享点击走 `main/window/share-web-window.ts`：`h5.48.cn` 官方 H5 在 Chrome 里缺 App 的 dsbridge token（接口报「token解密失败」），故用独立窗口 + 仅受信任域生效的 preload 注入 `snhAppInfo` / `snhUserInfo`（当前账号 token 只经受信任 sender 的同步 IPC 传入），并补 `ontouchstart` 让 `common_v1.js` 识别为 App WebView；其他外链仍交系统浏览器，切换账号 / 登出会关闭旧分享窗。
   - 表情占位符（`[爱心]`）仅在用户原文处映射为 emoji，不对 `[图片消息]` / `[礼物]` 等业务前缀替换。
 
 ## 5. 未读检测与已读水位（主进程唯一真相）

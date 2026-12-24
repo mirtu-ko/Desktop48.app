@@ -36,6 +36,9 @@ function mockMessage(overrides: Partial<PocketRoomMessageView> & { id: string })
     liveMode: 0,
     liveStartTime: 0,
     liveIsPlayback: false,
+    shareCover: '',
+    shareDesc: '',
+    shareUrl: '',
     quote: null,
     ...overrides,
   }

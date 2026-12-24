@@ -2535,6 +2535,9 @@ describe('use-pocket-rooms / 刷新与卸载', () => {
       liveStartTime: 1728000000000,
       liveCover: '',
       liveIsPlayback: false,
+      shareCover: '',
+      shareDesc: '',
+      shareUrl: '',
     }
     return { ...base, ...overrides }
   }

@@ -19,6 +19,7 @@ import {
   sendRoomMessage,
 } from '../pocket48/pocket-room-qchat'
 import * as pocketUnread from '../pocket48/pocket-unread'
+import { closeAllShareWebWindows } from '../window/share-web-window'
 import { openSiguaLoginWindow } from '../window/sigua-login-window'
 import { broadcastIpc } from './send'
 import { handleTraced } from './trace'
@@ -61,6 +62,8 @@ function afterActiveAccountChanged(previous: AuthSnapshot, next: AuthState): Aut
     || previousState.savedAt !== next.savedAt
     || previousState.loggedIn !== next.loggedIn
   if (changed) {
+    // 账号切换 / 登出后关掉旧身份的网页分享窗，避免页面里残留上一个账号的 token
+    closeAllShareWebWindows()
     // 同一条目内大/小号原地切换（userId 变、accountId 不变）沿用同一未读文件会把旧身份水位带过去，
     // 必须清未读但保留频道缓存；同账号重登（userId 不变）则保留未读。
     const identityChanged = previousState.accountId === next.accountId && previousState.userId !== next.userId
