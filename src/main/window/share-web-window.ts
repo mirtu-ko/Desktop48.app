@@ -106,8 +106,9 @@ function ensureShareWebBridgeInstalled(): void {
   ipcMain.on(SHARE_BRIDGE_NAV_CHANNEL, (event, action: unknown) => {
     if (!trustedSenderIds.has(event.sender.id) || !shareWindow
       || shareWindow.webContents !== event.sender
-      || event.senderFrame !== shareWindow.webContents.mainFrame)
+      || event.senderFrame !== shareWindow.webContents.mainFrame) {
       return
+    }
     if (action === 'back') {
       const history = event.sender.navigationHistory
       if (history.canGoBack())
@@ -118,10 +119,12 @@ function ensureShareWebBridgeInstalled(): void {
       return
     try {
       const target = new URL(action, event.sender.getURL() || 'https://h5.48.cn/').toString()
-      if (isPocketShareWebUrl(target))
+      if (isPocketShareWebUrl(target)) {
         void event.sender.loadURL(target)
-      else if (isHttpWebUrl(target))
+      }
+      else if (isHttpWebUrl(target)) {
         void shell.openExternal(target)
+      }
     }
     catch {
       // 非 URL 动作（原生路由名等）忽略，不离开受信任页面

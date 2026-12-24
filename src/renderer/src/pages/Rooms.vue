@@ -2481,7 +2481,7 @@ watch([chatStatus, chatStatusText], () => {
               </div>
 
               <div
-                v-if="messages.length"
+                v-if="messages.length && !smallLocked"
                 ref="listRef"
                 class="msg-scroll detail-scroll"
                 :style="{ '--arrive-flash': `${ARRIVE_FLASH_MS}ms`, '--collapse-lines': COLLAPSE_LINES }"

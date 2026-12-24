@@ -23,6 +23,7 @@ class FakeSession implements NimSession {
   connected = false
   destroyed = false
   failConnect = false
+  connectGate: Promise<void> | null = null
   sent: Array<{ serviceId: number, commandId: number, body: Buffer }> = []
   /** 收到的请求（13/6 等需要回包的指令）；requestReply 为回包帧体，缺省空体 */
   requests: Array<{ serviceId: number, commandId: number, body: Buffer }> = []
@@ -31,6 +32,8 @@ class FakeSession implements NimSession {
   constructor(private options: SessionOptions) {}
 
   async connect(): Promise<void> {
+    if (this.connectGate)
+      await this.connectGate
     if (this.failConnect)
       throw new Error('聊天室 登录失败（417）')
     this.connected = true
@@ -95,7 +98,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function createClient(firstSessionFails = false, onMessage?: (message: PocketRawChatMessage) => void): NimChatroomClient {
+function createClient(firstSessionFails = false, onMessage?: (message: PocketRawChatMessage) => void, connectGate?: Promise<void>): NimChatroomClient {
   return new NimChatroomClient({
     appKey: 'app-key',
     account: 'acc-1',
@@ -105,6 +108,7 @@ function createClient(firstSessionFails = false, onMessage?: (message: PocketRaw
     sessionFactory: (options) => {
       const session = new FakeSession(options)
       session.failConnect = firstSessionFails && sessions.length === 0
+      session.connectGate = connectGate ?? null
       sessions.push(session)
       return session
     },
@@ -208,6 +212,42 @@ describe('nim-chatroom / 会话消费', () => {
 
     expect(sessions).toHaveLength(1)
     expect(client.connected).toBe(false)
+  })
+
+  it('请求聊天室地址期间 destroy：迟到地址回包不再建会话 / 不发布 connected', async () => {
+    let releaseFetch!: (value: unknown) => void
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => {
+      releaseFetch = resolve
+    })))
+    const client = createClient()
+    const connecting = client.connect()
+    await vi.waitFor(() => expect(releaseFetch).toBeTypeOf('function'))
+
+    client.destroy()
+    releaseFetch({ ok: true, status: 200, json: async () => ({ link: ['127.0.0.1:9939'] }) })
+    await connecting
+
+    expect(sessions).toHaveLength(0)
+    expect(client.connected).toBe(false)
+    expect(events).not.toContain('connected')
+  })
+
+  it('会话 connect 在途 destroy：迟到成功不发布 connected 且会话被销毁', async () => {
+    let releaseConnect!: () => void
+    const connectGate = new Promise<void>((resolve) => {
+      releaseConnect = resolve
+    })
+    const client = createClient(false, undefined, connectGate)
+    const connecting = client.connect()
+    await vi.waitFor(() => expect(sessions).toHaveLength(1))
+
+    client.destroy()
+    releaseConnect()
+    await connecting
+
+    expect(sessions[0].destroyed).toBe(true)
+    expect(client.connected).toBe(false)
+    expect(events).not.toContain('connected')
   })
 })
 

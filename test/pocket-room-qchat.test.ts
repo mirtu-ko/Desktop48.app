@@ -37,6 +37,7 @@ const { clientMock, authMock, sendMock, expireAuthMock } = vi.hoisted(() => ({
   },
   authMock: {
     credentials: { accid: 'acc-me', token: 'im-token' } as { accid: string, token: string },
+    generation: 0,
     profile: {
       userId: '999',
       nickname: '我',
@@ -125,6 +126,7 @@ vi.mock('../src/main/pocket48/nim-qchat', () => ({
 vi.mock('../src/main/pocket48/pocket-auth', () => ({
   IM_APP_KEY: 'fixed-app-key',
   getImCredentials: async () => (authMock.credentialsImpl ? authMock.credentialsImpl() : authMock.credentials),
+  getSessionGeneration: () => authMock.generation,
   getRoomSenderProfile: async () => (authMock.profileImpl ? authMock.profileImpl() : authMock.profile),
   getRoomPermissions: async (channelId: string) => {
     const permission = authMock.permissions[channelId]
@@ -183,6 +185,7 @@ beforeEach(() => {
   authMock.credentialsImpl = null
   authMock.profileImpl = null
   authMock.credentials = { accid: 'acc-me', token: 'im-token' }
+  authMock.generation = 0
   authMock.permissions = {}
   sendMock.calls = []
   expireAuthMock.mockClear()
@@ -304,6 +307,54 @@ describe('pocket-room-qchat / 进房订阅', () => {
     expect(expireAuthMock).not.toHaveBeenCalled()
     expect(sender.listenerCount()).toBe(0)
     expect(clientMock.instances[0].destroyCalls).toBe(1)
+  })
+
+  it('等凭据期间切号：丢弃旧凭据，不创建会话', async () => {
+    let releaseCredentials!: () => void
+    authMock.credentialsImpl = () => new Promise((resolve) => {
+      releaseCredentials = () => resolve(authMock.credentials)
+    })
+    const pending = handleRoomQChatEnter('111', '222', fakeSender())
+    await vi.waitFor(() => expect(releaseCredentials).toBeTypeOf('function'))
+
+    authMock.generation += 1
+    releaseCredentials()
+    const result = await pending
+
+    expect(result.ok).toBe(false)
+    expect(clientMock.instances).toHaveLength(0)
+  })
+
+  it('建连在途切号重置：迟到 connect 不再订阅、不返回 ok、不清新凭证', async () => {
+    let releaseConnect!: () => void
+    clientMock.connectImpl = () => new Promise<void>((resolve) => {
+      releaseConnect = resolve
+    })
+    const sender = fakeSender()
+    const pending = handleRoomQChatEnter('111', '222', sender)
+    await vi.waitFor(() => expect(releaseConnect).toBeTypeOf('function'))
+
+    resetRoomQChatSessions()
+    authMock.generation += 1
+    releaseConnect()
+    const result = await pending
+
+    expect(result.ok).toBe(false)
+    expect(clientMock.instances[0].subscribeCalls).toHaveLength(0)
+    expect(expireAuthMock).not.toHaveBeenCalled()
+    expect(sender.listenerCount()).toBe(0)
+  })
+
+  it('旧会话迟到的致命认证错误：不清除当前账号凭证', async () => {
+    const sender = fakeSender()
+    await handleRoomQChatEnter('111', '222', sender)
+    const staleFatal = clientMock.instances[0].options.onFatalAuthError as () => void
+
+    resetRoomQChatSessions()
+    expireAuthMock.mockClear()
+    staleFatal()
+
+    expect(expireAuthMock).not.toHaveBeenCalled()
   })
 })
 

@@ -362,6 +362,8 @@ export class NimQChatClient {
   private stopped = true
   private everConnected = false
   private connectPromise: Promise<void> | null = null
+  /** 建连代际：destroy / 会话关闭 / 新一次 connect 使旧 establish 作废，迟到结果不得发布 connected */
+  private generation = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private reconnectAttempt = 0
 
@@ -376,10 +378,13 @@ export class NimQChatClient {
     if (this.connectPromise)
       return this.connectPromise
     this.stopped = false
-    this.connectPromise = this.establish().finally(() => {
-      this.connectPromise = null
+    const generation = ++this.generation
+    const tracked = this.establish(generation).finally(() => {
+      if (this.connectPromise === tracked)
+        this.connectPromise = null
     })
-    return this.connectPromise
+    this.connectPromise = tracked
+    return tracked
   }
 
   /**
@@ -451,6 +456,8 @@ export class NimQChatClient {
 
   destroy(): void {
     this.stopped = true
+    this.generation += 1
+    this.connectPromise = null
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
@@ -464,20 +471,42 @@ export class NimQChatClient {
     return this.options.sessionFactory ? this.options.sessionFactory(options) : new CommonlinkSession(options)
   }
 
+  private isCurrentAttempt(generation: number): boolean {
+    return !this.stopped && generation === this.generation
+  }
+
+  /** 只清理本次尝试自己的会话：旧尝试迟到收尾时不能误杀新代际已建立的连接 */
+  private releaseOwnedSessions(nimSession: NimSession | null, qchatSession: NimSession | null): void {
+    nimSession?.destroy()
+    qchatSession?.destroy()
+    if (this.nimSession === nimSession)
+      this.nimSession = null
+    if (this.qchatSession === qchatSession)
+      this.qchatSession = null
+  }
+
   /**
    * 双会话建立 + 订阅恢复；任一步失败即整体作废（静默清理，不触发重连）。
    * 登录身份恒为 AOS（属性 3 = 1，见 buildNimLoginPacket）。
    */
-  private async establish(): Promise<void> {
+  private async establish(generation: number): Promise<void> {
     const { appKey, account, token, nim } = this.options
     if (!appKey || !account || !token)
       throw new Error('缺少云信 AppKey、账号或令牌')
+    if (!this.isCurrentAttempt(generation))
+      return
     this.destroySessions()
+    let nimSession: NimSession | null = null
+    let qchatSession: NimSession | null = null
     try {
       const address = await requestNimAddress(appKey, account, nim.sdkVersion)
+      if (!this.isCurrentAttempt(generation)) {
+        this.releaseOwnedSessions(nimSession, qchatSession)
+        return
+      }
       const deviceId = pocketDeviceId()
 
-      const nimSession = this.createSession({
+      nimSession = this.createSession({
         address,
         loginPacket: buildNimLoginPacket({ appKey, account, token, deviceId, nim }),
         loginServiceId: SERVICE_NIM,
@@ -488,6 +517,10 @@ export class NimQChatClient {
       })
       this.nimSession = nimSession
       await nimSession.connect()
+      if (!this.isCurrentAttempt(generation)) {
+        this.releaseOwnedSessions(nimSession, qchatSession)
+        return
+      }
 
       // NIM 会话上索取 QChat 接入地址，再建第二条连接
       const addressResponse = await nimSession.request(
@@ -496,12 +529,16 @@ export class NimQChatClient {
         encodeProperties({ 1: 0 }),
         '获取 QChat 地址失败',
       )
+      if (!this.isCurrentAttempt(generation)) {
+        this.releaseOwnedSessions(nimSession, qchatSession)
+        return
+      }
       const qchatAddresses = decodeQChatStringArray(addressResponse.body)
       if (!qchatAddresses.length)
         throw new Error('云信没有返回 QChat 连接地址')
 
       const qchatAddress = qchatAddresses[this.reconnectAttempt % qchatAddresses.length]
-      const qchatSession = this.createSession({
+      qchatSession = this.createSession({
         address: parseTcpAddress(qchatAddress),
         loginPacket: buildQChatLoginPacket({ appKey, account, token, deviceId, nim }),
         loginServiceId: SERVICE_QCHAT,
@@ -523,18 +560,25 @@ export class NimQChatClient {
       })
       this.qchatSession = qchatSession
       await qchatSession.connect()
+      if (!this.isCurrentAttempt(generation)) {
+        this.releaseOwnedSessions(nimSession, qchatSession)
+        return
+      }
 
       // 置位必须在恢复订阅之前：subscribeChannel 以 connected 为守卫，晚于循环会让
       // 每条恢复都抛「房间连接已断开」——订阅表条目还在、线上零订阅，随后照样广播
       // connected（HTTP 轮询还能跑，界面上看不出异常）
       this.connected = true
       this.everConnected = true
-      this.reconnectAttempt = 0
 
       // 重连后恢复订阅：按上次成功的身份优先恢复，subscribeChannel 内部会更新订阅表
       const restoring = [...this.subscriptions.values()]
       let restored = 0
       for (const subscription of restoring) {
+        if (!this.isCurrentAttempt(generation)) {
+          this.releaseOwnedSessions(nimSession, qchatSession)
+          return
+        }
         try {
           await this.subscribeChannel(subscription.serverId, subscription.channelId, subscription.visitor)
           restored++
@@ -543,15 +587,25 @@ export class NimQChatClient {
           this.reportError(error instanceof Error ? error : new Error(String(error)))
         }
       }
+      if (!this.isCurrentAttempt(generation)) {
+        this.releaseOwnedSessions(nimSession, qchatSession)
+        return
+      }
+      // 「已连接」的语义是「订阅可用」：有订阅恢复失败就不能广播 connected，交给退避重连
+      if (restored < restoring.length)
+        throw new Error(`QChat 订阅恢复失败（${restored}/${restoring.length}）`)
+      this.reconnectAttempt = 0
 
-      // 「已连接」的语义是「订阅可用」，所以这句必须晚于恢复：先报已连接再恢复，
-      // 渲染层就会在收不到推送的状态下显示正常。恢复期间若连接又断了，不再补报
+      // 恢复期间若连接又断了，不再补报
       debug(`[nim-qchat] QChat 已连接：账号=${account} 订阅恢复=${restored}/${restoring.length}`)
       if (this.connected)
         this.options.onConnected?.()
     }
     catch (error) {
-      this.destroySessions()
+      if (this.isCurrentAttempt(generation))
+        this.destroySessions()
+      else
+        this.releaseOwnedSessions(nimSession, qchatSession)
       throw error
     }
   }
@@ -575,6 +629,9 @@ export class NimQChatClient {
       return
     if (this.stopped)
       return
+    // 当前会话已断：作废在途 establish 与共享 Promise，避免旧建连结果回写 connected
+    this.generation += 1
+    this.connectPromise = null
     this.destroySessions()
     if (!this.everConnected)
       return
@@ -594,15 +651,18 @@ export class NimQChatClient {
         return
       // 走 connect 而非直接 establish：进房时的 connect 与此处共用同一 Promise，
       // 不会出现两条 establish 并发互毁会话
-      this.connect().catch((error: Error) => {
+      const promise = this.connect()
+      const attemptGeneration = this.generation
+      promise.catch((error: Error) => {
+        if (this.stopped || attemptGeneration !== this.generation)
+          return
         this.reportError(error)
         if (isFatalAuthError(error)) {
           this.destroy()
           this.options.onFatalAuthError?.(error)
           return
         }
-        if (!this.stopped)
-          this.scheduleReconnect()
+        this.scheduleReconnect()
       })
     }, delay)
   }

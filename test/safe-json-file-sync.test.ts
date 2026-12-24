@@ -39,6 +39,23 @@ describe('safeJSONFileSync', () => {
     expect(adapter.read()).toEqual({ starInfo: [4, 5] })
   })
 
+  it('主文件为合法但非对象的 JSON：按损坏隔离，后续首写不覆盖唯一 .bak', () => {
+    const file = join(dir, 'database.json')
+    const adapter = newAdapter(file)
+
+    adapter.write({ starInfo: [1, 2, 3] })
+    adapter.write({ starInfo: [4, 5] })
+    writeFileSync(file, 'null')
+
+    expect(adapter.read()).toEqual({ starInfo: [1, 2, 3] })
+    expect(existsSync(`${file}.corrupt`)).toBe(true)
+
+    adapter.write({ starInfo: [6] })
+
+    expect(JSON.parse(readFileSync(`${file}.bak`, 'utf-8'))).toEqual({ starInfo: [1, 2, 3] })
+    expect(JSON.parse(readFileSync(file, 'utf-8'))).toEqual({ starInfo: [6] })
+  })
+
   it('主文件损坏时隔离为 .corrupt 并回退 .bak', () => {
     const file = join(dir, 'database.json')
     const adapter = newAdapter(file)

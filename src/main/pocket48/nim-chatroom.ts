@@ -197,6 +197,8 @@ export class NimChatroomClient {
   private options: NimChatroomClientOptions
   private session: NimSession | null = null
   private stopped = true
+  /** 连接代际：destroy/新一次 connect 使在途建连作废，迟到回包不得再发布 connected */
+  private generation = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private reconnectAttempt = 0
   private seenMessageIds = new Set<string>()
@@ -211,11 +213,13 @@ export class NimChatroomClient {
     if (!appKey || !account || !token || !/^\d{1,32}$/.test(roomId))
       return Promise.reject(new Error('聊天室连接参数无效（appKey/账号/凭据/房间 ID）'))
     this.stopped = false
-    return this.openConnection()
+    const generation = ++this.generation
+    return this.openConnection(generation)
   }
 
   destroy(): void {
     this.stopped = true
+    this.generation += 1
     this.connected = false
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
@@ -302,10 +306,16 @@ export class NimChatroomClient {
     return this.options.sessionFactory ? this.options.sessionFactory(options) : new CommonlinkSession(options)
   }
 
-  private async openConnection(): Promise<void> {
+  private isCurrentAttempt(generation: number): boolean {
+    return !this.stopped && generation === this.generation
+  }
+
+  private async openConnection(generation: number): Promise<void> {
     const { appKey, account, token, roomId, nim } = this.options
     debug(`[nim-chatroom] 连接聊天室：房间=${roomId} 账号=${account} 身份=${nim.packageName}@${nim.sdkVersion}`)
     const address = await this.requestAddress()
+    if (!this.isCurrentAttempt(generation))
+      return
     const session = this.createSession({
       address,
       // 登录包 serial 硬编码 1（与 QChat 的 buildNimLoginPacket 同款）；会话 serial 从 2 起，与线上序列一致
@@ -331,14 +341,30 @@ export class NimChatroomClient {
         if (closed !== this.session || this.stopped)
           return
         this.connected = false
-        this.session?.destroy()
+        if (this.session === closed)
+          this.session = null
+        closed.destroy()
         this.options.onDisconnected?.()
         this.scheduleReconnect()
       },
       onError: error => this.reportError(error),
     })
     this.session = session
-    await session.connect()
+    try {
+      await session.connect()
+    }
+    catch (error) {
+      if (this.session === session)
+        this.session = null
+      session.destroy()
+      throw error
+    }
+    if (!this.isCurrentAttempt(generation) || this.session !== session) {
+      session.destroy()
+      if (this.session === session)
+        this.session = null
+      return
+    }
     this.connected = true
     this.reconnectAttempt = 0
     this.options.onConnected?.()
@@ -419,10 +445,12 @@ export class NimChatroomClient {
     this.reconnectTimer = setTimeout(() => {
       if (this.stopped)
         return
-      this.openConnection().catch((error: Error) => {
+      const generation = this.generation
+      this.openConnection(generation).catch((error: Error) => {
+        if (this.stopped || generation !== this.generation)
+          return
         this.reportError(error)
-        if (!this.stopped)
-          this.scheduleReconnect()
+        this.scheduleReconnect()
       })
     }, delay)
   }

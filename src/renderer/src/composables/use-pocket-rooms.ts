@@ -1142,6 +1142,12 @@ export function usePocketRooms() {
     clearSendCooldown()
   }
 
+  /** 门禁生效后立即丢弃已加载消息（门禁结果异步到达，不能把先前加载的内容留在状态里继续轮询/标已读） */
+  watch(smallLocked, (locked) => {
+    if (locked)
+      clearChat()
+  })
+
   /**
    * 并入归一后的消息（规则集中在 utils/room-message-stream.ts）：replace = 首屏升序；
    * prepend = 翻更早历史；append = 轮询增量并按贴底状态裁剪窗口。返回新并入条数。
