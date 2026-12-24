@@ -2,6 +2,7 @@
 import type { MemberDetail } from '@renderer/utils/member-merge'
 import { Hide, Star, StarFilled, User, View } from '@element-plus/icons-vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
+import MemberAvatar from '@renderer/components/ui/MemberAvatar.vue'
 import { followStatus } from '@renderer/composables/use-pocket-follow'
 import { pinyinLine } from '@renderer/utils/member-text'
 import { segments } from '@renderer/utils/text-highlight'
@@ -91,18 +92,14 @@ const subSegments = computed(() =>
     <div class="avatar-slot">
       <div class="avatar-wrap">
         <span class="avatar-flow" />
-        <el-image class="avatar" :src="member.avatar" fit="cover" lazy>
-          <template #placeholder>
-            <div class="media-ph" />
-          </template>
-          <template #error>
-            <div class="media-ph">
-              <el-icon :size="30">
-                <User />
-              </el-icon>
-            </div>
-          </template>
-        </el-image>
+        <!-- 原生 img 懒加载 + 失败占位：不用 el-image，避免成员库近千张卡片各挂一个 IntersectionObserver -->
+        <MemberAvatar class="avatar" :src="member.avatar" :alt="member.realName" loading="lazy">
+          <div class="media-ph avatar">
+            <el-icon :size="30">
+              <User />
+            </el-icon>
+          </div>
+        </MemberAvatar>
 
         <span v-if="member.ranking" class="rank-crown">
           <MediaIcon name="crownFilled" :size="crownSize" />

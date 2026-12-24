@@ -3,9 +3,10 @@ import type { BirthdayEntry } from '@renderer/utils/member-birthday'
 import type { MemberDetail } from '@renderer/utils/member-merge'
 import { ArrowDown, ArrowRight, User } from '@element-plus/icons-vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
+import MemberAvatar from '@renderer/components/ui/MemberAvatar.vue'
 import { formatBirthdayCountdown, nextUpcomingBirthday, todayBirthdays } from '@renderer/utils/member-birthday'
 import { memberCardKey } from '@renderer/utils/member-list'
-import { computed, ref } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 
 /**
  * 生日墙：成员页顶部的生日提醒横幅。折叠态一句话说清「今天谁生日 / 本月还有谁」，展开是本月的寿星日历。
@@ -24,6 +25,34 @@ const emit = defineEmits<{
 }>()
 
 const expanded = ref(false)
+/**
+ * 生日墙列表是否挂载：折叠态不渲染 59 个条目与头像（原生 lazy 在 overflow/visibility 裁切下仍可能被判进视口预取）；
+ * 展开时立即挂载并播放展开过渡，收起时延迟一档卸载让 0.3s 收合动画走完。
+ */
+const wallRendered = ref(false)
+let wallUnmountTimer: ReturnType<typeof setTimeout> | null = null
+watch(expanded, (open) => {
+  if (wallUnmountTimer) {
+    clearTimeout(wallUnmountTimer)
+    wallUnmountTimer = null
+  }
+  if (open) {
+    wallRendered.value = true
+    return
+  }
+  if (!wallRendered.value)
+    return
+  wallUnmountTimer = setTimeout(() => {
+    wallUnmountTimer = null
+    wallRendered.value = false
+  }, 320)
+})
+onUnmounted(() => {
+  if (wallUnmountTimer) {
+    clearTimeout(wallUnmountTimer)
+    wallUnmountTimer = null
+  }
+})
 
 /** 今天生日的人：横幅是否走「节庆态」由它决定 */
 const todayList = computed(() => todayBirthdays(props.entries))
@@ -98,7 +127,7 @@ const summary = computed(() => {
          收起时一并切 visibility，免得被裁掉的内容还能被 Tab 聚焦 -->
     <div class="bday__wall-wrap" :class="{ 'is-open': expanded }">
       <div class="bday__wall">
-        <ul class="bday__list">
+        <ul v-if="wallRendered" class="bday__list">
           <li v-for="entry in entries" :key="memberCardKey(entry.member)">
             <button
               class="bday-item"
@@ -107,15 +136,13 @@ const summary = computed(() => {
               :title="`查看 ${entry.member.realName} 的资料`"
               @click="emit('select', entry.member)"
             >
-              <el-image class="bday-item__avatar" :src="entry.member.avatar" fit="cover">
-                <template #error>
-                  <span class="bday-item__fallback">
-                    <el-icon :size="15">
-                      <User />
-                    </el-icon>
-                  </span>
-                </template>
-              </el-image>
+              <MemberAvatar class="bday-item__avatar" :src="entry.member.avatar" :alt="entry.member.realName" loading="lazy">
+                <span class="bday-item__fallback">
+                  <el-icon :size="15">
+                    <User />
+                  </el-icon>
+                </span>
+              </MemberAvatar>
 
               <span class="bday-item__main">
                 <span class="bday-item__name ellipsis">{{ entry.member.realName }}</span>
@@ -370,7 +397,10 @@ const summary = computed(() => {
   }
 }
 
-.bday-item__avatar {
+/* 头像改用原生 img（MemberAvatar）：折叠时 loading="lazy" 不请求视口内被裁掉的 50+ 张头像；
+   失败插槽根节点也按头像盒尺寸自撑，不再依赖 el-image 外壳 */
+.bday-item .bday-item__avatar,
+.bday-item__fallback {
   flex: none;
   width: 36px;
   height: 36px;
@@ -383,8 +413,6 @@ const summary = computed(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 100%;
-  height: 100%;
   color: var(--el-text-color-placeholder);
 }
 
