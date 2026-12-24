@@ -14,6 +14,7 @@ vi.mock('../src/main/ipc/send', () => ({ broadcastIpc: broadcastMock, sendIpc: v
 
 const { UpdaterEngine } = await import('../src/main/updater/engine')
 const { INSTALL_RETRY_COOLDOWN_MS } = await import('../src/main/updater/memory')
+const { NOTICE_SNOOZE_MS } = await import('../src/main/updater/policy')
 const { DOWNLOAD_STALL_TIMEOUT_MS, CHECK_TIMEOUT_MS, STARTUP_INSTALL_TIMEOUT_MS } = await import('../src/main/updater/engine')
 
 /** 内存版记忆存储：engine 只认 read/write，不关心落盘 */
@@ -235,6 +236,28 @@ describe('updaterEngine 下载与安装', () => {
     expect(state.notice).toBeNull()
   })
 
+  it('「稍后」冷却期结束后横幅自动重新提示，无需等下一次状态变化', async () => {
+    vi.useFakeTimers()
+    try {
+      const memory = createMemory()
+      const backend = createBackend()
+      const engine = new UpdaterEngine({ backend, memory: memory.store })
+
+      await engine.check()
+      await settle(engine)
+      expect(engine.dismiss().notice).toBeNull()
+
+      await vi.advanceTimersByTimeAsync(NOTICE_SNOOZE_MS - 1)
+      expect(engine.getState().notice).toBeNull()
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(engine.getState().notice).toEqual({ version: '1.1.0', kind: 'ready' })
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('下载中再次 check 不会并发触发检查', async () => {
     let resolveDownload!: () => void
     const backend = createBackend({
@@ -312,7 +335,7 @@ describe('updaterEngine 启动安装', () => {
     expect(backend.install).not.toHaveBeenCalled()
   })
 
-  it('安装前检查失败时按普通启动继续', async () => {
+  it('安装前检查失败时按普通启动继续，不消耗 24h 安装重试冷却', async () => {
     const memory = createMemory({ downloadedVersion: '1.1.0' })
     const backend = createBackend({
       check: vi.fn(async () => {
@@ -324,6 +347,8 @@ describe('updaterEngine 启动安装', () => {
     await expect(engine.startPendingInstall()).resolves.toBe(false)
     expect(engine.getState().phase).toBe('idle')
     expect(backend.install).not.toHaveBeenCalled()
+    expect(memory.read().installAttempt).toBeNull()
+    expect(memory.read().downloadedVersion).toBe('1.1.0')
   })
 
   it('线上版本已超过磁盘包时跳过启动安装，清掉陈旧记录', async () => {

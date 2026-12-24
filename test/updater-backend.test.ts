@@ -8,30 +8,44 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({ app: { getVersion: () => '1.0.0' } }))
 
-const { autoUpdaterMock, cancelMock, listeners } = vi.hoisted(() => {
+const { autoUpdaterMock, cancelMock, listeners, updaterInstances } = vi.hoisted(() => {
   const listeners = new Map<string, (info: unknown) => void>()
+  const updaterInstances: Array<Record<string, unknown>> = []
+  const autoUpdaterMock = {
+    autoDownload: true,
+    autoInstallOnAppQuit: true,
+    setFeedURL: vi.fn(),
+    checkForUpdates: vi.fn(),
+    downloadUpdate: vi.fn(),
+    quitAndInstall: vi.fn(),
+    on: vi.fn((event: string, cb: (info: unknown) => void) => listeners.set(event, cb)),
+    off: vi.fn((event: string) => listeners.delete(event)),
+  }
   return {
     cancelMock: vi.fn(),
     listeners,
-    autoUpdaterMock: {
-      autoDownload: true,
-      autoInstallOnAppQuit: true,
-      setFeedURL: vi.fn(),
-      checkForUpdates: vi.fn(),
-      downloadUpdate: vi.fn(),
-      quitAndInstall: vi.fn(),
-      on: vi.fn((event: string, cb: (info: unknown) => void) => listeners.set(event, cb)),
-      off: vi.fn((event: string) => listeners.delete(event)),
-    },
+    updaterInstances,
+    autoUpdaterMock,
   }
 })
 
-vi.mock('electron-updater', () => ({
-  default: { autoUpdater: autoUpdaterMock },
-  CancellationToken: class {
-    cancel = cancelMock
-  },
-}))
+vi.mock('electron-updater', () => {
+  class MockUpdater {
+    constructor() {
+      // 每次 createConfiguredUpdater 都 new 一次；方法委托到共享 spy 便于断言
+      updaterInstances.push(autoUpdaterMock)
+      return autoUpdaterMock
+    }
+  }
+  return {
+    default: { autoUpdater: autoUpdaterMock },
+    NsisUpdater: MockUpdater,
+    AppImageUpdater: MockUpdater,
+    CancellationToken: class {
+      cancel = cancelMock
+    },
+  }
+})
 
 vi.mock('../src/main/ipc/send', () => ({ broadcastIpc: vi.fn(), sendIpc: vi.fn() }))
 
@@ -59,6 +73,7 @@ beforeEach(() => {
   autoUpdaterMock.downloadUpdate.mockReset()
   autoUpdaterMock.quitAndInstall.mockClear()
   listeners.clear()
+  updaterInstances.length = 0
 })
 
 afterEach(() => {
@@ -67,7 +82,7 @@ afterEach(() => {
 })
 
 function checkResult(version: string, releaseNotes?: unknown) {
-  return { updateInfo: { version, releaseNotes } }
+  return { isUpdateAvailable: true, updateInfo: { version, releaseNotes } }
 }
 
 describe('in-app 检查', () => {
@@ -97,7 +112,7 @@ describe('in-app 检查', () => {
     expect(autoUpdaterMock.setFeedURL).toHaveBeenLastCalledWith(expect.objectContaining({ provider: 'github' }))
   })
 
-  it('镜像挂起超过独立超时后，能自动切到 GitHub 兜底', async () => {
+  it('镜像挂起超过独立超时后，丢弃旧实例并切到 GitHub 兜底', async () => {
     vi.useFakeTimers()
     try {
       autoUpdaterMock.checkForUpdates
@@ -109,6 +124,8 @@ describe('in-app 检查', () => {
       await vi.advanceTimersByTimeAsync(MIRROR_CHECK_TIMEOUT_MS)
 
       await expect(pending).resolves.toMatchObject({ version: '1.2.0', source: 'github' })
+      // 镜像与 GitHub 各用一个新实例，避免旧 Promise 单飞占住后续检查
+      expect(updaterInstances).toHaveLength(2)
       expect(autoUpdaterMock.setFeedURL).toHaveBeenLastCalledWith(expect.objectContaining({ provider: 'github' }))
     }
     finally {
@@ -131,6 +148,16 @@ describe('in-app 检查', () => {
 
   it('版本不比当前新时按已是最新处理', async () => {
     autoUpdaterMock.checkForUpdates.mockResolvedValueOnce(checkResult('1.0.0'))
+    const backend = createInAppBackend()
+
+    await expect(backend.check()).resolves.toBeNull()
+  })
+
+  it('electron-updater 判定不可更新时（灰度/系统版本限制），即使远端版本号更大也不返回候选', async () => {
+    autoUpdaterMock.checkForUpdates.mockResolvedValueOnce({
+      isUpdateAvailable: false,
+      updateInfo: { version: '1.1.0' },
+    })
     const backend = createInAppBackend()
 
     await expect(backend.check()).resolves.toBeNull()
@@ -177,8 +204,17 @@ describe('in-app 检查', () => {
 })
 
 describe('in-app 下载', () => {
-  it('进度事件转成 onProgress，结束后摘掉监听', async () => {
+  const candidate: UpdateCandidate = { version: '1.1.0', releaseNotes: '', delivery: 'in-app', source: 'mirror' }
+
+  async function preparedBackend() {
+    autoUpdaterMock.checkForUpdates.mockResolvedValueOnce(checkResult('1.1.0', '- notes'))
     const backend = createInAppBackend()
+    await backend.check?.()
+    return backend
+  }
+
+  it('进度事件转成 onProgress，结束后摘掉监听', async () => {
+    const backend = await preparedBackend()
     const progress: number[] = []
 
     autoUpdaterMock.downloadUpdate.mockImplementationOnce(async () => {
@@ -186,7 +222,6 @@ describe('in-app 下载', () => {
       listeners.get('download-progress')?.({ percent: 100, bytesPerSecond: 1024, transferred: 1000, total: 1000 })
     })
 
-    const candidate: UpdateCandidate = { version: '1.1.0', releaseNotes: '', delivery: 'in-app', source: 'mirror' }
     await backend.download?.(candidate, p => progress.push(p.percent), new AbortController().signal)
 
     expect(progress).toEqual([40, 100])
@@ -194,7 +229,7 @@ describe('in-app 下载', () => {
   })
 
   it('取消信号触发 CancellationToken.cancel', async () => {
-    const backend = createInAppBackend()
+    const backend = await preparedBackend()
     const controller = new AbortController()
 
     autoUpdaterMock.downloadUpdate.mockImplementationOnce(async () => {
@@ -202,8 +237,7 @@ describe('in-app 下载', () => {
       expect(cancelMock).toHaveBeenCalled()
     })
 
-    const candidate: UpdateCandidate = { version: '1.1.0', releaseNotes: '', delivery: 'in-app', source: 'mirror' }
-    await backend.download?.(candidate, () => {}, controller.signal)
+    await expect(backend.download?.(candidate, () => {}, controller.signal)).rejects.toThrowError('下载已取消')
   })
 
   it('已取消的信号在开始前就被拒绝', async () => {
@@ -211,21 +245,38 @@ describe('in-app 下载', () => {
     const controller = new AbortController()
     controller.abort()
 
-    const candidate: UpdateCandidate = { version: '1.1.0', releaseNotes: '', delivery: 'in-app', source: 'mirror' }
     await expect(backend.download?.(candidate, () => {}, controller.signal)).rejects.toThrowError('下载已取消')
+    expect(autoUpdaterMock.downloadUpdate).not.toHaveBeenCalled()
+  })
+
+  it('没有通过检查得到的候选实例时拒绝下载，避免在错误实例上盲下', async () => {
+    const backend = createInAppBackend()
+
+    await expect(backend.download?.(candidate, () => {}, new AbortController().signal)).rejects.toThrowError('更新检查结果已失效，请重新检查更新')
     expect(autoUpdaterMock.downloadUpdate).not.toHaveBeenCalled()
   })
 })
 
 describe('in-app 安装', () => {
-  it('构造时关掉 electron-updater 自己的自动下载与退出安装，安装走静默重启', () => {
+  it('每次创建的 updater 关掉自动下载与退出安装，下载后安装走静默重启', async () => {
+    const candidate: UpdateCandidate = { version: '1.1.0', releaseNotes: '', delivery: 'in-app', source: 'mirror' }
+    autoUpdaterMock.checkForUpdates.mockResolvedValueOnce(checkResult('1.1.0', '- notes'))
+    autoUpdaterMock.downloadUpdate.mockResolvedValueOnce([])
     const backend = createInAppBackend()
 
+    await backend.check?.()
     expect(autoUpdaterMock.autoDownload).toBe(false)
     expect(autoUpdaterMock.autoInstallOnAppQuit).toBe(false)
 
+    await backend.download?.(candidate, () => {}, new AbortController().signal)
     backend.install?.()
     expect(autoUpdaterMock.quitAndInstall).toHaveBeenCalledWith(true, true)
+  })
+
+  it('没有下载完成的包时 install 不触发 quitAndInstall', () => {
+    const backend = createInAppBackend()
+    backend.install?.()
+    expect(autoUpdaterMock.quitAndInstall).not.toHaveBeenCalled()
   })
 })
 
