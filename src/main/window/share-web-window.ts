@@ -12,7 +12,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { SITE_USER_AGENT } from '@common/android-device'
-import { buildPocketShareBridgePayload, isHttpWebUrl, isPocketShareWebUrl } from '@common/share-web'
+import { buildPocketShareBridgePayload, buildShareWebPreloadSource, isHttpWebUrl, isPocketShareWebUrl } from '@common/share-web'
 import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { log } from '../logger'
 import { POCKET_CLIENT, pocketDeviceId } from '../pocket48/client-profile'
@@ -22,55 +22,6 @@ const SHARE_BRIDGE_PAYLOAD_CHANNEL = 'pocketShareWebBridgePayload'
 const SHARE_BRIDGE_NAV_CHANNEL = 'pocketShareWebBridgeNavigate'
 const SHARE_PRELOAD_FILE = 'pocket-share-web-preload.cjs'
 const SHARE_WINDOW_TITLE = '网页分享'
-
-/**
- * 注入页面主世界的 dsbridge 垫片（CJS preload）：
- * 页面通过 `window._dsbridge.call(method, argsJson)` 同步取数，返回 `{"data": ...}` 字符串。
- * `snhAppInfo` / `snhUserInfo` 的值本身也必须是 JSON 字符串（官方 H5 会再 JSON.parse 一次）。
- */
-const SHARE_PRELOAD_SOURCE = `'use strict'
-const { contextBridge, ipcRenderer } = require('electron')
-
-const payload = ipcRenderer.sendSync('${SHARE_BRIDGE_PAYLOAD_CHANNEL}') || {}
-const appInfoJson = JSON.stringify(payload.appInfo || {})
-const userInfoJson = JSON.stringify(payload.userInfo || { token: '', userInfo: {} })
-// 官方 common_v1.js 的 isFromMobile() 判断 'ontouchstart' in window；桌面 Electron 没有触摸事件，
-// 补一个同名属性让它把当前窗口识别为移动端 App WebView（UA 仍是正常 Android UA）
-contextBridge.exposeInMainWorld('ontouchstart', null)
-
-const wrap = data => JSON.stringify({ data })
-const unwrap = (raw) => {
-  try {
-    const parsed = JSON.parse(String(raw == null ? '{}' : raw))
-    return parsed && typeof parsed === 'object' ? parsed.data : undefined
-  } catch (error) {
-    return undefined
-  }
-}
-
-contextBridge.exposeInMainWorld('_dsbridge', {
-  call(method, argsJson) {
-    const name = String(method || '')
-    if (name === 'snhAppInfo')
-      return wrap(appInfoJson)
-    if (name === 'snhUserInfo')
-      return wrap(userInfoJson)
-    if (name === '_dsb.hasNativeMethod')
-      return wrap(false)
-    if (name === 'snhOpenWebUrl' || name === 'snhOpenRouterPage') {
-      const target = unwrap(argsJson)
-      if (typeof target === 'string' && target)
-        ipcRenderer.send('${SHARE_BRIDGE_NAV_CHANNEL}', target)
-      return wrap(true)
-    }
-    if (name === 'snhGoBack') {
-      ipcRenderer.send('${SHARE_BRIDGE_NAV_CHANNEL}', 'back')
-      return wrap(true)
-    }
-    return wrap(null)
-  },
-})
-`
 
 let shareWindow: BrowserWindow | null = null
 let bridgeInstalled = false
@@ -135,9 +86,10 @@ function ensureShareWebBridgeInstalled(): void {
 /** 把 preload 垫片写到 userData（内容变更时覆盖），返回绝对路径供 BrowserWindow.webPreferences.preload */
 function ensureShareWebPreload(): string {
   const file = path.join(app.getPath('userData'), SHARE_PRELOAD_FILE)
+  const source = buildShareWebPreloadSource(SHARE_BRIDGE_PAYLOAD_CHANNEL, SHARE_BRIDGE_NAV_CHANNEL)
   try {
-    if (!existsSync(file) || readFileSync(file, 'utf8') !== SHARE_PRELOAD_SOURCE)
-      writeFileSync(file, SHARE_PRELOAD_SOURCE, 'utf8')
+    if (!existsSync(file) || readFileSync(file, 'utf8') !== source)
+      writeFileSync(file, source, 'utf8')
   }
   catch (error) {
     log('[share-web] 写入 preload 失败:', error)
