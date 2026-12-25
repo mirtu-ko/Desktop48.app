@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { expectSourceContains, expectSourceMatch, expectSourceNotContains, expectSourceNotMatch } from './helpers/source'
 
 // 埋点口径的守卫测试。这些约定改一行就静默失效、看板要几周后才看得出来，运行时又无法断言
 // 运行时无法断言（组件测试没有 DOM 环境，见 vitest.config.ts 的 environment: 'node'），
@@ -38,10 +39,10 @@ const LIVE_SESSION = readSource('../src/renderer/src/composables/use-live-sessio
 
 describe('埋点脚本不得阻塞首屏', () => {
   it('源码默认不内置埋点脚本：未配置 VITE_UMAMI_* 时不会向任何服务器上报', () => {
-    expect(INDEX_HTML).not.toContain('log.v2ing.com')
-    expect(INDEX_HTML).not.toMatch(/data-website-id=/)
-    expect(INDEX_HTML).toContain('<!-- umami-script -->')
-    expect(INDEX_HTML).toMatch(/script-src 'self';/)
+    expectSourceNotContains(INDEX_HTML, 'log.v2ing.com')
+    expectSourceNotMatch(INDEX_HTML, /data-website-id=/)
+    expectSourceContains(INDEX_HTML, '<!-- umami-script -->')
+    expectSourceMatch(INDEX_HTML, /script-src 'self';/)
   })
 
   it('构建期注入的埋点脚本必须 async、无 defer，且关闭自动采集', () => {
@@ -67,28 +68,28 @@ describe('直播终态事件一次会话只报一条', () => {
   })
 
   it('重试耗尽不再单独上报：live:fail 与终态事件重复计数会让失败率无法按会话去重', () => {
-    expect(STREAM_RETRY).not.toMatch(/trackEvent\('live:fail'/)
-    expect(LIVE_PLAYER).not.toMatch(/trackEvent\('live:fail'/)
+    expectSourceNotMatch(STREAM_RETRY, /trackEvent\('live:fail'/)
+    expectSourceNotMatch(LIVE_PLAYER, /trackEvent\('live:fail'/)
   })
 })
 
 describe('首启门禁上报 FFmpeg 判定结果', () => {
   it('启动门禁上报判定结果与修复动作', () => {
-    expect(INITIALIZE).toContain('ffmpeg:check')
-    expect(INITIALIZE).toContain('ffmpeg:fix')
+    expectSourceContains(INITIALIZE, 'ffmpeg:check')
+    expectSourceContains(INITIALIZE, 'ffmpeg:fix')
     // 两处 ffmpeg:fix 必须带 at 区分阶段，否则首启与设置页的成功率会混成一个数
-    expect(INITIALIZE).toContain('at: \'init\'')
+    expectSourceContains(INITIALIZE, 'at: \'init\'')
   })
 
   it('设置页的修复动作复用同一事件，标 at=setting', () => {
-    expect(SETTING_MEDIA).toContain('trackEvent(\'ffmpeg:fix\', { action, result, at: \'setting\' })')
-    expect(SETTING_MEDIA).toContain('trackFfmpegFix(\'download\', \'ok\')')
-    expect(SETTING_MEDIA).toContain('trackFfmpegFix(\'download\', \'fail\')')
-    expect(SETTING_MEDIA).toContain('trackFfmpegFix(\'choose\'')
+    expectSourceContains(SETTING_MEDIA, 'trackEvent(\'ffmpeg:fix\', { action, result, at: \'setting\' })')
+    expectSourceContains(SETTING_MEDIA, 'trackFfmpegFix(\'download\', \'ok\')')
+    expectSourceContains(SETTING_MEDIA, 'trackFfmpegFix(\'download\', \'fail\')')
+    expectSourceContains(SETTING_MEDIA, 'trackFfmpegFix(\'choose\'')
   })
 
   it('开播被环境拦下时单独计数：否则连点开播与从未点击无法区分', () => {
-    expect(LIVE_GUARD).toContain('live:blocked')
+    expectSourceContains(LIVE_GUARD, 'live:blocked')
   })
 })
 
@@ -104,124 +105,124 @@ describe('房间入口与关注要能分清来源', () => {
 
   it('深链进房失败单独计数，且不占用每日去重额度', () => {
     // 顺序即语义：先上报失败、再提示；失败分支不能经过 trackRoomEnter（它会消耗当日去重）
-    expect(ROOMS).toMatch(/trackEvent\('rooms:enter', \{ from: 'query', result: 'fail' \}\)\r?\n[\t ]*ElMessage\.warning/)
+    expectSourceMatch(ROOMS, /trackEvent\('rooms:enter', \{ from: 'query', result: 'fail' \}\)\r?\n[\t ]*ElMessage\.warning/)
   })
 
   it('房间页关注/取关上报，并区分口袋关注与本机关注', () => {
-    expect(ROOMS).toContain('trackEvent(\'member:follow\', { action, from: \'room\', target, starName')
+    expectSourceContains(ROOMS, 'trackEvent(\'member:follow\', { action, from: \'room\', target, starName')
     // 两个开关各自的失败分支都要带 result；starName 由调用方传（取关会清空选中项）
-    expect(ROOMS).toContain('trackRoomFollow(willFollow ? \'follow\' : \'unfollow\', \'pocket\', room.nickname, true)')
-    expect(ROOMS).toMatch(/trackRoomFollow\('(?:follow|unfollow)', 'local', room\.nickname, !ok\)/)
+    expectSourceContains(ROOMS, 'trackRoomFollow(willFollow ? \'follow\' : \'unfollow\', \'pocket\', room.nickname, true)')
+    expectSourceMatch(ROOMS, /trackRoomFollow\('(?:follow|unfollow)', 'local', room\.nickname, !ok\)/)
   })
 
   it('置顶/取消置顶两个入口都上报，区分来源且带房主名 starName', () => {
-    expect(ROOMS).toContain('trackEvent(\'room:pin\', { action, from, starName })')
-    expect(ROOMS).toContain('onToggleRoomPin(target.room.userId, \'menu\')')
-    expect(ROOMS).toContain('onToggleRoomPin(selectedRoom.userId, \'header\')')
+    expectSourceContains(ROOMS, 'trackEvent(\'room:pin\', { action, from, starName })')
+    expectSourceContains(ROOMS, 'onToggleRoomPin(target.room.userId, \'menu\')')
+    expectSourceContains(ROOMS, 'onToggleRoomPin(selectedRoom.userId, \'header\')')
     // 页面内只允许经 handler 调 store：绕过它就是一条无埋点的置顶
     expect(ROOMS.match(/toggleRoomPin\(/g) ?? []).toHaveLength(1)
   })
 
   it('详情抽屉的关注/屏蔽带上页面维度：各处抽屉共用 from=detail', () => {
-    expect(MEMBER_DETAIL).toContain('detailPage.value')
-    expect(MEMBER_DETAIL).toContain('detailPage.value = from === \'playback\' ? \'playbacks\' : from === \'room\' ? \'rooms\' : \'lives\'')
-    expect(MEMBERS).toContain('toggleFollowMember(m, \'detail\', \'members\')')
-    expect(MEMBERS).toContain('toggleBlockMember(m, \'detail\', \'members\')')
+    expectSourceContains(MEMBER_DETAIL, 'detailPage.value')
+    expectSourceContains(MEMBER_DETAIL, 'detailPage.value = from === \'playback\' ? \'playbacks\' : from === \'room\' ? \'rooms\' : \'lives\'')
+    expectSourceContains(MEMBERS, 'toggleFollowMember(m, \'detail\', \'members\')')
+    expectSourceContains(MEMBERS, 'toggleBlockMember(m, \'detail\', \'members\')')
   })
 
   it('member:follow 带成员名 starName：成员页与房间页口径一致', () => {
-    expect(MEMBER_ACTIONS).toContain('trackEvent(\'member:follow\', { action: willFollow ? \'follow\' : \'unfollow\', from, starName')
-    expect(ROOMS).toContain('trackEvent(\'member:follow\', { action, from: \'room\', target, starName')
+    expectSourceContains(MEMBER_ACTIONS, 'trackEvent(\'member:follow\', { action: willFollow ? \'follow\' : \'unfollow\', from, starName')
+    expectSourceContains(ROOMS, 'trackEvent(\'member:follow\', { action, from: \'room\', target, starName')
   })
 
   it('详情打开事件带成员名：两个页面级入口都要带，否则看板上所有人混成一堆', () => {
-    expect(MEMBER_DETAIL).toMatch(/trackEvent\('member:detail_open', \{ starName: member\.realName \|\| member\.nickname, from \}\)/)
-    expect(MEMBERS).toMatch(/trackEvent\('member:detail_open', \{ starName: member\.realName \|\| member\.nickname, from: 'members' \}\)/)
+    expectSourceMatch(MEMBER_DETAIL, /trackEvent\('member:detail_open', \{ starName: member\.realName \|\| member\.nickname, from \}\)/)
+    expectSourceMatch(MEMBERS, /trackEvent\('member:detail_open', \{ starName: member\.realName \|\| member\.nickname, from: 'members' \}\)/)
   })
 })
 
 describe('弹幕上报要能看清成败与来源', () => {
   it('发弹幕带房主名与结果，且不再保留恒定的 source', () => {
-    expect(LIVE_PLAYER).toMatch(/trackEvent\('danmaku:send', \{ starName: realName\.value, result/)
-    expect(LIVE_PLAYER).not.toMatch(/trackEvent\('danmaku:send', \{ source:/)
+    expectSourceMatch(LIVE_PLAYER, /trackEvent\('danmaku:send', \{ starName: realName\.value, result/)
+    expectSourceNotMatch(LIVE_PLAYER, /trackEvent\('danmaku:send', \{ source:/)
     // 未连接与服务端拒绝两条失败路径都要上报
-    expect(LIVE_PLAYER).toContain('trackDanmakuSend(\'fail\', \'not-connected\')')
-    expect(LIVE_PLAYER).toContain('trackDanmakuSend(\'fail\', \'error\')')
+    expectSourceContains(LIVE_PLAYER, 'trackDanmakuSend(\'fail\', \'not-connected\')')
+    expectSourceContains(LIVE_PLAYER, 'trackDanmakuSend(\'fail\', \'error\')')
   })
 
   it('三个弹幕源的连接结果都有上报：B 站 / 口袋 / 回放', () => {
-    expect(LIVE_DANMAKU).toContain('trackDanmakuConnect(\'bili\', \'fail\')')
-    expect(LIVE_DANMAKU).toContain('trackDanmakuConnect(\'bili\', \'ok\')')
-    expect(LIVE_DANMAKU).toContain('trackDanmakuConnect(\'pocket\', \'fail\')')
-    expect(LIVE_DANMAKU).toContain('trackDanmakuConnect(\'pocket\', \'ok\')')
-    expect(PLAYBACK_DANMAKU).toContain('source: \'vod\', result: \'fail\'')
-    expect(PLAYBACK_DANMAKU).toContain('source: \'vod\', result: \'ok\'')
+    expectSourceContains(LIVE_DANMAKU, 'trackDanmakuConnect(\'bili\', \'fail\')')
+    expectSourceContains(LIVE_DANMAKU, 'trackDanmakuConnect(\'bili\', \'ok\')')
+    expectSourceContains(LIVE_DANMAKU, 'trackDanmakuConnect(\'pocket\', \'fail\')')
+    expectSourceContains(LIVE_DANMAKU, 'trackDanmakuConnect(\'pocket\', \'ok\')')
+    expectSourceContains(PLAYBACK_DANMAKU, 'source: \'vod\', result: \'fail\'')
+    expectSourceContains(PLAYBACK_DANMAKU, 'source: \'vod\', result: \'ok\'')
   })
 
   it('公演到 B 站直播间的匹配一场只报一条终态，四类结果各归其位', () => {
     // 四个终态共用一个上报口，中间的落空不上报
     expect(BILIBILI_ROOM.match(/trackEvent\('danmaku:room'/g) ?? []).toHaveLength(1)
-    expect(BILIBILI_ROOM).toContain('trackEvent(\'danmaku:room\', attempt === undefined ? { result } : { result, attempt })')
+    expectSourceContains(BILIBILI_ROOM, 'trackEvent(\'danmaku:room\', attempt === undefined ? { result } : { result, attempt })')
     // 命中带 attempt：标题改得慢是唯一的量化线索
-    expect(BILIBILI_ROOM).toMatch(/report\('ok', attempt\)\n\s*stop\(\)/)
+    expectSourceMatch(BILIBILI_ROOM, /report\('ok', attempt\)\n\s*stop\(\)/)
     // 耗尽要分清标题对不上与接口报错
-    expect(BILIBILI_ROOM).toContain('report(lastAttemptErrored ? \'error\' : \'none\')')
+    expectSourceContains(BILIBILI_ROOM, 'report(lastAttemptErrored ? \'error\' : \'none\')')
     // 中途关窗单独计，否则命中率分母偏高
-    expect(BILIBILI_ROOM).toMatch(/if \(started\)\n\s*report\('abort', attempt\)/)
+    expectSourceMatch(BILIBILI_ROOM, /if \(started\)\n\s*report\('abort', attempt\)/)
     // none / error 的 attempt 恒等于上限，是恒定属性
-    expect(BILIBILI_ROOM).not.toMatch(/report\('(?:none|error)', attempt\)/)
+    expectSourceNotMatch(BILIBILI_ROOM, /report\('(?:none|error)', attempt\)/)
   })
 })
 
 describe('看图事件带房主名', () => {
   it('两个图片入口都上报 starName，且由调用方把房主名透传进来', () => {
-    expect(PREVIEW_IMAGE).toContain('trackEvent(\'image:view\', { from, starName: ownerName })')
-    expect(ROOM_ALBUM).toContain('starName: props.ownerName')
+    expectSourceContains(PREVIEW_IMAGE, 'trackEvent(\'image:view\', { from, starName: ownerName })')
+    expectSourceContains(ROOM_ALBUM, 'starName: props.ownerName')
     // 透传链路：消息流 / 相册 / 精华弹层 / 按日期弹层都要传，否则退化成一个空维度
     expect(ROOMS.match(/:owner-name=/g) ?? []).toHaveLength(2)
-    expect(ROOMS).toContain(':room-name="selectedRoom?.nickname ?? \'\'"')
-    expect(ROOM_DATE_DIALOG).toContain(':owner-name="roomName"')
+    expectSourceContains(ROOMS, ':room-name="selectedRoom?.nickname ?? \'\'"')
+    expectSourceContains(ROOM_DATE_DIALOG, ':owner-name="roomName"')
   })
 })
 
 describe('设置页的四类操作都有上报', () => {
   it('下载目录变更走 setting:change，且不记路径', () => {
-    expect(APP_CONFIG).toContain('trackEvent(\'setting:change\', { key: \'downloadDir\', result: \'ok\' })')
-    expect(APP_CONFIG).toContain('trackEvent(\'setting:change\', { key: \'downloadDir\', result: \'fail\' })')
-    expect(APP_CONFIG).not.toContain('key: \'downloadDir\', path')
+    expectSourceContains(APP_CONFIG, 'trackEvent(\'setting:change\', { key: \'downloadDir\', result: \'ok\' })')
+    expectSourceContains(APP_CONFIG, 'trackEvent(\'setting:change\', { key: \'downloadDir\', result: \'fail\' })')
+    expectSourceNotContains(APP_CONFIG, 'key: \'downloadDir\', path')
   })
 
   it('播放窗置顶带具体取值与成败', () => {
-    expect(SETTING_MEDIA).toContain('key: \'floatTopmost\'')
-    expect(SETTING_MEDIA).toContain('result: floatTopmost.value === value ? \'ok\' : \'fail\'')
+    expectSourceContains(SETTING_MEDIA, 'key: \'floatTopmost\'')
+    expectSourceContains(SETTING_MEDIA, 'result: floatTopmost.value === value ? \'ok\' : \'fail\'')
   })
 
   it('设置页解除屏蔽 / 清空名单复用 member:block，并标 from=setting', () => {
-    expect(SETTING).toContain('action: \'unblock\', from: \'setting\'')
-    expect(SETTING).toContain('action: \'unblock_all\'')
+    expectSourceContains(SETTING, 'action: \'unblock\', from: \'setting\'')
+    expectSourceContains(SETTING, 'action: \'unblock_all\'')
     // 两个出口都必须走带埋点的 handler，不能直接绑 store 方法
-    expect(SETTING).toContain('@unblock="handleUnblock"')
-    expect(SETTING).toContain('@clear-all="handleClearBlocked"')
+    expectSourceContains(SETTING, '@unblock="handleUnblock"')
+    expectSourceContains(SETTING, '@clear-all="handleClearBlocked"')
   })
 
   it('退出登录有独立事件：登录有 pocket:login，登出不能没有', () => {
-    expect(POCKET_ACCOUNT).toContain('trackEvent(\'pocket:logout\', { result: \'ok\' })')
-    expect(POCKET_ACCOUNT).toContain('trackEvent(\'pocket:logout\', { result: \'fail\' })')
+    expectSourceContains(POCKET_ACCOUNT, 'trackEvent(\'pocket:logout\', { result: \'ok\' })')
+    expectSourceContains(POCKET_ACCOUNT, 'trackEvent(\'pocket:logout\', { result: \'fail\' })')
   })
 })
 
 describe('登录成功率按方式分开计', () => {
   it('三种登录方式口径一致：method + result，失败分支同样上报', () => {
     for (const method of ['sms', 'password', 'token']) {
-      expect(POCKET_ACCOUNT).toContain(`trackEvent('pocket:login', { method: '${method}', result: 'ok' })`)
-      expect(POCKET_ACCOUNT).toContain(`trackEvent('pocket:login', { method: '${method}', result: 'fail' })`)
+      expectSourceContains(POCKET_ACCOUNT, `trackEvent('pocket:login', { method: '${method}', result: 'ok' })`)
+      expectSourceContains(POCKET_ACCOUNT, `trackEvent('pocket:login', { method: '${method}', result: 'fail' })`)
     }
   })
 
   it('登录事件不带账号信息：手机号 / 密码长度只进 debug 日志', () => {
     // method 本身就叫 password / token，只禁具体字段
     for (const key of ['mobile', 'passwordLength', 'tokenLength'])
-      expect(POCKET_ACCOUNT).not.toMatch(new RegExp(`trackEvent\\('pocket:login', \\{[^}]*${key}`))
+      expectSourceNotMatch(POCKET_ACCOUNT, new RegExp(`trackEvent\\('pocket:login', \\{[^}]*${key}`))
   })
 })
 
@@ -241,7 +242,7 @@ describe('翻牌（付费提问）链路埋点', () => {
   })
 
   it('闸门拦截带 reason：实名墙 / 禁言 / 资料不全必须分开，否则不知道该先修哪一步', () => {
-    expect(FANPAI_COMPOSER).toContain('reason: permission.reason || \'unknown\'')
+    expectSourceContains(FANPAI_COMPOSER, 'reason: permission.reason || \'unknown\'')
   })
 
   it('提交事件只记成败与两个档位枚举，不带提问内容与鸡腿数额', () => {
@@ -259,36 +260,36 @@ describe('翻牌（付费提问）链路埋点', () => {
 
 describe('房间发言墙', () => {
   it('被墙的窗口到不了 room:send：拦截单独上报原因', () => {
-    expect(ROOMS).toContain('trackEvent(\'room:send_blocked\', { reason: block })')
+    expectSourceContains(ROOMS, 'trackEvent(\'room:send_blocked\', { reason: block })')
     // 不带房间 ID
     const call = ROOMS.match(/trackEvent\('room:send_blocked'[^)]*\)/)?.[0] ?? ''
     expect(call).not.toContain('roomId')
   })
 
   it('上报与 toast 共用一次节流：一次被拦下的发言意图算一条', () => {
-    expect(ROOMS).toMatch(/speakBlockToastAt = Date\.now\(\)[\s\S]{0,240}trackEvent\('room:send_blocked'/)
+    expectSourceMatch(ROOMS, /speakBlockToastAt = Date\.now\(\)[\s\S]{0,240}trackEvent\('room:send_blocked'/)
   })
 
   it('被墙状态下敲 Enter 也要走到拦截提示，不能静默丢弃', () => {
-    expect(ROOMS).toMatch(/if \(!composerUsable\.value\) \{[\s\S]{0,200}if \(speakBlock\.value\)\n\s+noticeSpeakBlock\(\)/)
+    expectSourceMatch(ROOMS, /if \(!composerUsable\.value\) \{[\s\S]{0,200}if \(speakBlock\.value\)\n\s+noticeSpeakBlock\(\)/)
   })
 })
 
 describe('房间发送埋点', () => {
   it('hasReply 在发送前取材：发送成功会清空回复态，await 后再读永远是 no', () => {
     // 取值早于 await：否则回复成功的样本全部落成 hasReply=no，只剩失败的带 yes
-    expect(ROOMS).toMatch(/const hasReply = replyTarget\.value \? 'yes' : 'no'[\s\S]{0,120}await sendMessage\(text\)/)
+    expectSourceMatch(ROOMS, /const hasReply = replyTarget\.value \? 'yes' : 'no'[\s\S]{0,120}await sendMessage\(text\)/)
     // 上报用的是快照变量，不是发送后的实时值
-    expect(ROOMS).toMatch(/trackEvent\('room:send', \{[\s\S]{0,160}hasReply,/)
+    expectSourceMatch(ROOMS, /trackEvent\('room:send', \{[\s\S]{0,160}hasReply,/)
   })
 })
 
 describe('b 站直播新增功能埋点', () => {
   it('关注直播入口、列表加载与打开卡片都有低基数上报', () => {
-    expect(LIVES_BILIBILI).toContain('trackEvent(\'bilibili:tab_open\')')
-    expect(LIVES_BILIBILI).toContain('trackEvent(\'bilibili:follow_open\')')
-    expect(LIVES_BILIBILI).toContain('trackEvent(\'bilibili:follow_load\', { result: \'ok\', count: countBucket(roomsList.length) })')
-    expect(LIVES_BILIBILI).toContain('trackEvent(\'bilibili:follow_load\', { result: \'fail\', reason: getBilibiliFollowFailReason(message) })')
+    expectSourceContains(LIVES_BILIBILI, 'trackEvent(\'bilibili:tab_open\')')
+    expectSourceContains(LIVES_BILIBILI, 'trackEvent(\'bilibili:follow_open\')')
+    expectSourceContains(LIVES_BILIBILI, 'trackEvent(\'bilibili:follow_load\', { result: \'ok\', count: countBucket(roomsList.length) })')
+    expectSourceContains(LIVES_BILIBILI, 'trackEvent(\'bilibili:follow_load\', { result: \'fail\', reason: getBilibiliFollowFailReason(message) })')
     const calls = LIVES_BILIBILI.match(/trackEvent\('bilibili:[^)]*\)/g) ?? []
     expect(calls).toHaveLength(4)
     for (const call of calls)
@@ -296,10 +297,10 @@ describe('b 站直播新增功能埋点', () => {
   })
 
   it('b 站直播源区分成功与回落原因，不携带房间号或地址', () => {
-    expect(LIVE_SESSION).toContain('trackEvent(\'bilibili:source\', { result: \'ok\' })')
+    expectSourceContains(LIVE_SESSION, 'trackEvent(\'bilibili:source\', { result: \'ok\' })')
     for (const reason of ['no_hint', 'no_room', 'stream_error', 'api_error'])
-      expect(LIVE_SESSION).toContain(`reason: '${reason}'`)
-    expect(LIVE_SESSION).toContain('code: err instanceof BilibiliStreamError ? err.code : \'unknown\'')
+      expectSourceContains(LIVE_SESSION, `reason: '${reason}'`)
+    expectSourceContains(LIVE_SESSION, 'code: err instanceof BilibiliStreamError ? err.code : \'unknown\'')
     const calls = LIVE_SESSION.match(/trackEvent\('bilibili:source', \{[^}]*\}\)/g) ?? []
     expect(calls.length).toBeGreaterThanOrEqual(4)
     for (const call of calls)
@@ -308,17 +309,17 @@ describe('b 站直播新增功能埋点', () => {
 
   it('画质切换上报目标/实际档位与成败，播放链路补充实际流来源', () => {
     expect(LIVE_PLAYER.match(/trackEvent\('live:quality'/g) ?? []).toHaveLength(2)
-    expect(LIVE_PLAYER).toContain('qn: qn ?? \'auto\'')
-    expect(LIVE_PLAYER).toContain('actual: activeBilibiliQn.value')
-    expect(LIVE_PLAYER).toMatch(/trackEvent\('live:play', \{[\s\S]{0,240}stream: activeStreamSource\.value/)
-    expect(LIVE_PLAYER).toContain('trackEvent(\'live:load-failed\', { by: resolved, source: props.source })')
-    expect(LIVE_PLAYER).toMatch(/trackEvent\('player:error', \{[\s\S]{0,240}source: props\.source,[\s\S]{0,80}stream: activeStreamSource\.value/)
-    expect(LIVE_PLAYER).toContain('trackEvent(\'live:end\', { by, auth: pocketAuthState.value.loggedIn ? \'in\' : \'guest\', source: props.source })')
+    expectSourceContains(LIVE_PLAYER, 'qn: qn ?? \'auto\'')
+    expectSourceContains(LIVE_PLAYER, 'actual: activeBilibiliQn.value')
+    expectSourceMatch(LIVE_PLAYER, /trackEvent\('live:play', \{[\s\S]{0,240}stream: activeStreamSource\.value/)
+    expectSourceContains(LIVE_PLAYER, 'trackEvent(\'live:load-failed\', { by: resolved, source: props.source })')
+    expectSourceMatch(LIVE_PLAYER, /trackEvent\('player:error', \{[\s\S]{0,240}source: props\.source,[\s\S]{0,80}stream: activeStreamSource\.value/)
+    expectSourceContains(LIVE_PLAYER, 'trackEvent(\'live:end\', { by, auth: pocketAuthState.value.loggedIn ? \'in\' : \'guest\', source: props.source })')
   })
 
   it('设置页 B 站 Cookie 清除失败与校验异常都有终态上报', () => {
-    expect(SETTING_MEDIA).toContain('trackEvent(\'setting:change\', { key: \'bilibiliCookie\', result: \'clear-fail\' })')
-    expect(SETTING_MEDIA).toContain('key: \'bilibiliCookie\', result: \'verify-fail\'')
-    expect(SETTING_MEDIA).toContain('? \'verify-ok\' : \'verify-fail\'')
+    expectSourceContains(SETTING_MEDIA, 'trackEvent(\'setting:change\', { key: \'bilibiliCookie\', result: \'clear-fail\' })')
+    expectSourceContains(SETTING_MEDIA, 'key: \'bilibiliCookie\', result: \'verify-fail\'')
+    expectSourceContains(SETTING_MEDIA, '? \'verify-ok\' : \'verify-fail\'')
   })
 })

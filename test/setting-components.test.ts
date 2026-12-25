@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { expectSourceContains, expectSourceMatch, expectSourceNotMatch, normalizeNewlines } from './helpers/source'
 
 /**
  * 设置页拆分后的两条结构性约束（typecheck 拦不住）：
@@ -12,7 +13,7 @@ import { describe, expect, it } from 'vitest'
 const SRC = new URL('../src/renderer/src/', import.meta.url)
 
 function read(relativePath: string): string {
-  return readFileSync(new URL(relativePath, SRC), 'utf8')
+  return normalizeNewlines(readFileSync(new URL(relativePath, SRC), 'utf8'))
 }
 
 /**
@@ -69,7 +70,7 @@ describe('设置页组件：composable 结果必须解构到 setup 顶层', () =
 
       expect(names.length).toBeGreaterThanOrEqual(item.minMembers)
       // 留着别名就等于又回到「嵌套 ref 不自动解包」的坑
-      expect(templateOf(component)).not.toMatch(new RegExp(`\\b${item.prop}\\.`))
+      expectSourceNotMatch(templateOf(component), new RegExp(`\\b${item.prop}\\.`))
     })
 
     it(`${item.component} 里 ${item.prop} 的 ref 成员在模板中不带 .value`, () => {
@@ -99,23 +100,23 @@ describe('设置页共享样式：必须从非 scoped 块引入', () => {
   it('组间留白挂在结构关系上，而不是「第一个子元素」这类位置假设', () => {
     const scss = read('components/setting/setting-shared.scss')
     // 5 个组件各渲染一组：顺序与前后节点都不该影响首组贴顶
-    expect(scss).toContain('.setting-card + .setting-group-label')
-    expect(scss).not.toMatch(/:first-child/)
+    expectSourceContains(scss, '.setting-card + .setting-group-label')
+    expectSourceNotMatch(scss, /:first-child/)
   })
 
   it('图标磁贴尺寸不限定在 .setting-row 下（关于组用 <summary> 承载图标）', () => {
     const scss = read('components/setting/setting-shared.scss')
-    expect(scss).not.toMatch(/\.setting-row\s+\.row-icon/)
+    expectSourceNotMatch(scss, /\.setting-row\s+\.row-icon/)
 
     const about = read('components/setting/SettingAbout.vue')
-    expect(templateOf(about)).toContain('class="row-icon')
+    expectSourceContains(templateOf(about), 'class="row-icon')
   })
 })
 
 describe('设置页账号刷新：游客重启后要能找回已保存账号', () => {
   it('挂载时除登录态外还刷新已保存账号列表', () => {
     const source = read('pages/Setting.vue')
-    expect(source).toContain('refreshPocketAccounts')
-    expect(source).toMatch(/onMounted\(async \(\) => \{[\s\S]*refreshPocketAccounts\(\)/)
+    expectSourceContains(source, 'refreshPocketAccounts')
+    expectSourceMatch(source, /onMounted\(async \(\) => \{[\s\S]*refreshPocketAccounts\(\)/)
   })
 })

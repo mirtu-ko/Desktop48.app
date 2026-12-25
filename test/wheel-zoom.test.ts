@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { createWheelZoomStepper, normalizeWheelDelta, WHEEL_ZOOM_DISCRETE_PX, WHEEL_ZOOM_STEP_PX } from '../src/renderer/src/utils/wheel-zoom'
+import { expectSourceContains } from './helpers/source'
 
 // 用例以 STEP 折算事件量，阈值调优（30 / 50…）不用改测试；单事件 ≤ 25px 保证走累计器
 const STEP = WHEEL_ZOOM_STEP_PX
@@ -112,14 +113,14 @@ describe('wheel-zoom / normalizeWheelDelta', () => {
 
 describe('预览工具条的 wheel 接线', () => {
   it('在 document 捕获阶段拦截 wheel 并吞掉 EP 自身的缩放', () => {
-    expect(TOOLBAR).toContain('useEventListener(document, \'wheel\', onWheel, { capture: true, passive: false })')
+    expectSourceContains(TOOLBAR, 'useEventListener(document, \'wheel\', onWheel, { capture: true, passive: false })')
     const handler = TOOLBAR.match(/function onWheel\(event: WheelEvent\) \{[\s\S]*?\n\}/)?.[0] ?? ''
     expect(handler).toContain('event.stopPropagation()')
     expect(handler).toContain('wheelZoom(event)')
   })
 
   it('折算出的步数落到 viewer 的 zoomIn / zoomOut 动作上', () => {
-    expect(TOOLBAR).toContain('createWheelZoomStepper(')
+    expectSourceContains(TOOLBAR, 'createWheelZoomStepper(')
     const handler = TOOLBAR.match(/function onWheel\(event: WheelEvent\) \{[\s\S]*?\n\}/)?.[0] ?? ''
     expect(handler).toContain('steps > 0 ? \'zoomIn\' : \'zoomOut\'')
     expect(handler).toContain('props.actions(action)')

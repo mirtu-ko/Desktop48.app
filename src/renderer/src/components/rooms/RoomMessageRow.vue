@@ -237,6 +237,7 @@ const liveHint = computed(() => {
                 :src="message.videoUrl"
                 :poster="message.videoPoster || undefined"
                 controls
+                playsinline
                 preload="metadata"
                 @loadedmetadata="emit('mediaLoad')"
               />
@@ -293,6 +294,7 @@ const liveHint = computed(() => {
               :src="message.videoUrl"
               :poster="message.videoPoster || undefined"
               controls
+              playsinline
               preload="metadata"
               @loadedmetadata="emit('mediaLoad')"
             />

@@ -9,6 +9,7 @@
  * 登录态变更（登出 / 换号）时由 `resetPocketDanmakuSessions` 断开旧会话，
  * 避免已删 token 的连接残留。
  */
+import type { PocketChatroomDevSession, PocketDanmakuDevInjectResult } from '@common/pocket-danmaku-dev'
 import type { PocketDanmakuStatus, PocketRawChatMessage } from '@preload/ipc-contract'
 import type { WebContents } from 'electron'
 import type { ChatroomSender, ChatroomSendResult } from './nim-chatroom'
@@ -21,6 +22,7 @@ import { getImCredentials, getPocketImKey, getRoomSenderProfile, IM_APP_KEY } fr
 interface PocketDanmakuSession {
   chatroomId: string
   liveId: string
+  status: PocketDanmakuStatus
   client: NimChatroomClient
   /** 订阅窗口 → destroyed 兜底钩子（显式退订须同步摘除，避免监听累积） */
   subscribers: Map<WebContents, () => void>
@@ -37,6 +39,7 @@ const MAX_PENDING_MESSAGES = 200
 const sessions = new Map<string, PocketDanmakuSession>()
 
 function pushStatus(session: PocketDanmakuSession, status: PocketDanmakuStatus, message?: string): void {
+  session.status = status
   for (const subscriber of session.subscribers.keys()) {
     if (!subscriber.isDestroyed())
       sendIpc(subscriber, 'pocketDanmakuBatch', { chatroomId: session.chatroomId, kind: 'status', status, message })
@@ -141,6 +144,7 @@ export async function handlePocketDanmakuStart(chatroomId: string, liveId: strin
   const session: PocketDanmakuSession = {
     chatroomId: roomKey,
     liveId: String(liveId || ''),
+    status: 'connecting',
     client: null as unknown as NimChatroomClient,
     subscribers: new Map(),
     pending: [],
@@ -220,6 +224,50 @@ export async function handlePocketDanmakuSend(chatroomId: string, liveId: string
     throw new Error('互动消息未连接，请稍后再试')
   const sender = await buildChatroomSender()
   return session.client.sendMessage({ text: content, liveId, sender, imKey: getPocketImKey() })
+}
+
+/**
+ * 开发调试：当前在册聊天室会话快照（供设置 → 开发「模拟口袋聊天室推送」使用）。
+ * 会话表归主进程持有，设置页经 dev-only IPC 调用这里，才能看到独立播放窗里的会话。
+ */
+export function listPocketDanmakuDevSessions(): PocketChatroomDevSession[] {
+  return [...sessions.values()].map((session) => {
+    let subscribers = 0
+    for (const subscriber of session.subscribers.keys()) {
+      if (!subscriber.isDestroyed())
+        subscribers++
+    }
+    return {
+      chatroomId: session.chatroomId,
+      liveId: session.liveId,
+      status: session.status,
+      subscribers,
+    }
+  })
+}
+
+/**
+ * 开发调试：向指定（缺省首个在册）聊天室注入伪造原始报文。
+ * 只入该会话的待发队列，由 150 ms 攒批链路推给订阅窗口（与真实推送同一归一 + fan-out），
+ * 不向服务端发送。
+ */
+export function injectPocketDanmakuRawForDev(raw: unknown, chatroomId?: string): PocketDanmakuDevInjectResult {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+    return { ok: false, message: '报文必须是 JSON 对象' }
+  const requested = typeof chatroomId === 'string' ? chatroomId.trim() : ''
+  const target = requested || sessions.keys().next().value || ''
+  const session = target ? sessions.get(target) : undefined
+  if (!session) {
+    return {
+      ok: false,
+      message: requested
+        ? `聊天室 ${requested} 不在册，或已失效`
+        : '当前没有在册的口袋聊天室会话，请先进入带口袋互动消息的直播间',
+    }
+  }
+  queueMessage(session, raw as PocketRawChatMessage)
+  debug(`[pocket-danmaku] 开发注入：${session.chatroomId}`)
+  return { ok: true, message: `已注入到聊天室 ${session.chatroomId}` }
 }
 
 /** 退订某聊天室；最后一个订阅者离开时断开连接 */

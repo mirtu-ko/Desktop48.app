@@ -7,6 +7,7 @@ import { DENSITY_BREAKPOINT, resolveDensity } from '../src/common/density'
 import { FLOAT_BAR_HEIGHT, FLOAT_BAR_HEIGHT_MIN } from '../src/common/float-window'
 import { computeWindowBounds, WINDOW_MAX_ASPECT } from '../src/main/window/window-bounds'
 import { applyDensity } from '../src/renderer/src/utils/apply-density'
+import { expectSourceContains, expectSourceMatch, expectSourceNotMatch } from './helpers/source'
 
 // 密度轴只有一处判据、一个写入口；宽度轴另立断点表，两轴不改写对方的量。
 
@@ -282,7 +283,7 @@ describe('密度信号', () => {
 
   it('入口在首次渲染前安装密度信号', () => {
     const main = read('main.ts')
-    expect(main).toContain('installDensitySignal()')
+    expectSourceContains(main, 'installDensitySignal()')
     expect(main.indexOf('installDensitySignal()')).toBeLessThan(main.indexOf('app.mount'))
   })
 
@@ -492,7 +493,7 @@ describe('独立播放窗浮层尺寸轴', () => {
   /* 栏高是唯一跨进程的尺寸：CSS 定条高、主进程 floatBarHeight() 定窗口总高，漂了不报错、只差几像素 */
   it('浮窗标题栏高度与主进程 floatBarHeight 同一条曲线', () => {
     const vue = read('components/floats/FloatWindowApp.vue')
-    expect(vue).toMatch(/height:\s*var\(--bar-h\)/)
+    expectSourceMatch(vue, /height:\s*var\(--bar-h\)/)
 
     // 第三参数 1 = 到 900 宽就封顶：栏高若跟着 $growth 续长，CSS 会比主进程算的高，
     // 多出来的部分只能压视频区，画面比例就走样了
@@ -517,7 +518,7 @@ describe('尺寸轴续长端点', () => {
     // 只有 _curve 里拼 clamp，两条轴各自只传轴变量
     expect([...FLUID.matchAll(/'clamp\(/g)]).toHaveLength(2)
     // 全局 unquote() 在 Dart Sass 3 会被移除，每次编译刷一屏弃用警告
-    expect(FLUID, '要用 string.unquote').not.toMatch(/(?<![\w.])unquote\(/)
+    expectSourceNotMatch(FLUID, /(?<![\w.])unquote\(/, '要用 string.unquote')
     expect([...FLUID.matchAll(/\* \$grow/g)]).toHaveLength(2)
   })
 

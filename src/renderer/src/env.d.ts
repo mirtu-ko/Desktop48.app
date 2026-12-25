@@ -1,9 +1,16 @@
 /// <reference types="vite/client" />
+import type { PocketChatroomDevSession, PocketDanmakuDevInjectResult } from '@common/pocket-danmaku-dev'
 
-interface Window {
-  /** 仅开发模式由 preload 注入的调试桥（生产构建不存在） */
-  __desktop48Dev?: {
-    pocketTokenShortcut: string
-    copyPocketToken: () => Promise<{ ok: boolean, reason?: string }>
+declare global {
+  interface Window {
+    /** 仅开发模式由 preload 注入的调试桥（生产构建不存在） */
+    __desktop48Dev?: {
+      pocketTokenShortcut: string
+      copyPocketToken: () => Promise<{ ok: boolean, reason?: string }>
+      /** 主进程在册的口袋聊天室会话快照（含独立播放窗里建立的会话） */
+      pocketDanmakuSessions: () => Promise<PocketChatroomDevSession[]>
+      /** 向在册会话注入伪造原始报文（只走本地归一与下发，不向服务端发送） */
+      injectPocketDanmakuRaw: (raw: Record<string, unknown>, chatroomId?: string) => Promise<PocketDanmakuDevInjectResult>
+    }
   }
 }

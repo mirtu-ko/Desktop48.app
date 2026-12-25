@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import type { PocketChatroomDevSession } from '@renderer/services/pocket-chatroom'
+import type { PocketChatroomDevSession } from '@common/pocket-danmaku-dev'
 import { ChatDotRound, Cpu, Tools } from '@element-plus/icons-vue'
-import { injectPocketRawForDev, listPocketChatroomDevSessions } from '@renderer/services/pocket-chatroom'
 import { pocketAuthState } from '@renderer/stores/pocket-auth'
+import { debugLog } from '@renderer/utils/debug'
 import { devFlags, setDevPerfSampler, setDevRoomMessageDump } from '@renderer/utils/dev-flags'
 import { copyDevPocketToken } from '@renderer/utils/dev-token'
 import { ElMessage } from 'element-plus'
@@ -74,8 +74,29 @@ const presetKey = ref<string>('closeLive')
 const rawJson = ref(JSON.stringify(PRESETS[0].raw, null, 2))
 const lastResult = ref<{ ok: boolean, message: string } | null>(null)
 
-function refreshSessions() {
-  sessions.value = listPocketChatroomDevSessions()
+let refreshSeq = 0
+
+/** 会话表在主进程（真实会话建在独立播放窗），经调试桥读取，而非本窗口渲染层状态 */
+async function refreshSessions(): Promise<void> {
+  const bridge = window.__desktop48Dev
+  if (!bridge) {
+    sessions.value = []
+    selectedChatroomId.value = ''
+    return
+  }
+  const seq = ++refreshSeq
+  try {
+    const list = await bridge.pocketDanmakuSessions()
+    if (seq !== refreshSeq)
+      return
+    sessions.value = list
+  }
+  catch (error) {
+    if (seq !== refreshSeq)
+      return
+    sessions.value = []
+    debugLog('live', '开发调试：读取在册聊天室会话失败', error)
+  }
   if (selectedChatroomId.value && !sessions.value.some(session => session.chatroomId === selectedChatroomId.value))
     selectedChatroomId.value = ''
 }
@@ -89,7 +110,7 @@ function onPresetChange(value: string | number | boolean | undefined) {
   lastResult.value = null
 }
 
-function onInjectRaw() {
+async function onInjectRaw(): Promise<void> {
   let parsed: unknown
   try {
     parsed = JSON.parse(rawJson.value)
@@ -102,13 +123,25 @@ function onInjectRaw() {
     ElMessage.error('报文必须是 JSON 对象')
     return
   }
-  const result = injectPocketRawForDev(parsed as Record<string, unknown>, selectedChatroomId.value || undefined)
-  lastResult.value = result
-  if (result.ok)
-    ElMessage.success(result.message)
-  else
-    ElMessage.warning(result.message)
-  refreshSessions()
+  const bridge = window.__desktop48Dev
+  if (!bridge) {
+    ElMessage.warning('仅开发模式可用')
+    return
+  }
+  try {
+    const result = await bridge.injectPocketDanmakuRaw(parsed as Record<string, unknown>, selectedChatroomId.value || undefined)
+    lastResult.value = result
+    if (result.ok)
+      ElMessage.success(result.message)
+    else
+      ElMessage.warning(result.message)
+  }
+  catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    lastResult.value = { ok: false, message }
+    ElMessage.error(`注入失败：${message}`)
+  }
+  await refreshSessions()
 }
 
 onMounted(refreshSessions)

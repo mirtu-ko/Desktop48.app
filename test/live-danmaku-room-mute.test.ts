@@ -4,6 +4,7 @@ import { parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
+import { expectSourceContains, expectSourceMatch, normalizeNewlines } from './helpers/source'
 
 /**
  * 直播弹幕的「成员房间禁言」检测：直播详情拿到房主 userId 后经 room-channel 解析成员大房间，
@@ -11,7 +12,7 @@ import { ref } from 'vue'
  * 这里既验证检测函数本身的判定口径（未知 / 接口失败均放行），也从源码守住发送入口与发送时的接线。
  */
 
-const source = readFileSync(new URL('../src/renderer/src/components/player/LivePlayer.vue', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+const source = normalizeNewlines(readFileSync(new URL('../src/renderer/src/components/player/LivePlayer.vue', import.meta.url), 'utf8'))
 const { descriptor } = parse(source)
 const script = ts.createSourceFile('LivePlayer.ts', descriptor.scriptSetup!.content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
 const detectCode = script.statements
@@ -233,16 +234,16 @@ describe('livePlayer 发送弹幕入口与发送时的禁言拦截接线', () =>
     expect(submit).toMatch(/if \(muted === null\)[\s\S]*?return/)
     expect(submit).toMatch(/if \(muted\) \{[\s\S]*?return/)
     expect(submit.indexOf('await detectMemberRoomMute()')).toBeLessThan(submit.indexOf('await sendBarrage(content)'))
-    expect(source).toContain('muted = permission?.hasMsgBoard !== false && permission?.sendText === false')
+    expectSourceContains(source, 'muted = permission?.hasMsgBoard !== false && permission?.sendText === false')
   })
 
   it('展开输入条前拦住禁言态并提示原因；检测到禁言时收起已展开输入条', () => {
     const toggle = source.match(/function toggleDanmakuCompose\(\)[\s\S]*?\n\}/)?.[0] ?? ''
     expect(toggle).toContain('if (roomMuted.value)')
     expect(toggle).toContain('notifyRoomMuted()')
-    expect(source).toContain('composing.value && !roomMuted.value')
-    expect(source).toMatch(/watch\(roomMuted,[\s\S]*?composing\.value = false[\s\S]*?notifyRoomMuted\(\)/)
-    expect(source).toContain('void detectMemberRoomMute()')
+    expectSourceContains(source, 'composing.value && !roomMuted.value')
+    expectSourceMatch(source, /watch\(roomMuted,[\s\S]*?composing\.value = false[\s\S]*?notifyRoomMuted\(\)/)
+    expectSourceContains(source, 'void detectMemberRoomMute()')
   })
 
   it('发送入口保持可见但标出禁言态（点击给原因），不直接消失让用户无解释可看', () => {
@@ -250,6 +251,6 @@ describe('livePlayer 发送弹幕入口与发送时的禁言拦截接线', () =>
     expect(button).toContain('\'is-disabled\': roomMuted')
     expect(button).toContain(':aria-disabled="roomMuted || undefined"')
     expect(button).toContain('你已被禁言，暂时不能发送弹幕')
-    expect(source).toMatch(/\.danmaku-send-toggle \{[\s\S]*?&\.is-disabled/)
+    expectSourceMatch(source, /\.danmaku-send-toggle \{[\s\S]*?&\.is-disabled/)
   })
 })

@@ -52,6 +52,7 @@ import { shouldTrackRoomEnter } from '@renderer/utils/room-enter-tracker'
 import { computeMessageDividers, EMPTY_IMAGE_LIST_STATE, syncMessageImageList } from '@renderer/utils/room-message-layout'
 import { unreadBadgeText, unreadShownText } from '@renderer/utils/room-unread'
 import { trackEvent } from '@renderer/utils/umami'
+import { claimVideoSolo, pauseAllVideos, pauseOffscreenVideos, releaseVideoSolo } from '@renderer/utils/video-solo'
 import { useDebounceFn, useDocumentVisibility, useEventListener, useIntersectionObserver, useResizeObserver } from '@vueuse/core'
 import { ElMessage } from 'element-plus'
 import { computed, h, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
@@ -145,6 +146,9 @@ const pageVisible = computed(() => pageActive.value && docVisibility.value === '
 // 房间页性能采样（仅开发模式）：FPS / long task / DOM / heap + 当前消息与房间规模
 let roomPerfSampler: ReturnType<typeof startPerfSampler> | null = null
 watch(pageVisible, (visible) => {
+  // 窗口隐藏 / KeepAlive 停用时没人看画面，在播视频一律暂停，别在后台继续响
+  if (!visible)
+    pauseAllVideos()
   if (visible && !roomPerfSampler) {
     roomPerfSampler = startPerfSampler('room-page', {
       extra: () => ({
@@ -751,6 +755,8 @@ async function submitSmallAnswer() {
 watch([selectedUserId, viewMode], () => {
   smallAnswer.value = ''
   smallAnswerError.value = ''
+  // 换房 / 换视图：上一间房的在播视频不能跨房继续响
+  pauseAllVideos()
 })
 
 /** 在直播的房间数：列表头部一句话说明 */
@@ -862,6 +868,17 @@ useUnreadSeenGuard({
   markRead: (userId, target) => void markRoomRead(userId, target),
 })
 
+/** 列表内原生 <video> 的事件委托：play / pause 不冒泡，捕获阶段在滚动容器上统一收到 */
+function onListVideoPlay(event: Event) {
+  if (event.target instanceof HTMLVideoElement)
+    claimVideoSolo(event.target)
+}
+
+function onListVideoPause(event: Event) {
+  if (event.target instanceof HTMLVideoElement)
+    releaseVideoSolo(event.target)
+}
+
 /** 待处理的滚动回调：一帧只算一次（滚动事件在触控板/滚轮下可达 100+ Hz） */
 let scrollRaf = 0
 
@@ -907,6 +924,8 @@ function evaluateListScroll() {
   // 离线 DOM（keep-alive 停用中）的布局属性全是 0，按它判定必然出错，直接跳过
   if (!el || !el.isConnected)
     return
+  // 在播视频滚出容器视口就暂停：消息行驻留窗口不卸载，视频不会自己停
+  pauseOffscreenVideos(el)
   // 还原在途：重新插回文档若补派「scrollTop 归零」的滚动事件，不能拿它退钉底、也不能触顶翻历史
   if (restoringScroll) {
     lastSeenScrollTop = el.scrollTop
@@ -1254,6 +1273,10 @@ watch(pageVisible, async (visible) => {
  * 都可能变）且仍贴底时补一次；用户已上翻（atBottom=false）则不打扰。
  */
 function onMediaLoad() {
+  // 媒体撑高 / 布局变化可能把在播视频挤出视口（无滚动事件），顺带检查一次
+  const el = listRef.value
+  if (el)
+    pauseOffscreenVideos(el)
   if (preservingScroll || !atBottom.value)
     return
   scrollToBottom()
@@ -2061,6 +2084,8 @@ function onRoomContextMenu(room: PocketRoom, event: MouseEvent) {
 // 页面切走（keep-alive 只停用不销毁）：右键菜单挂在 body 上，不关会盖住别的页面。
 // 顺带记下滚动位置与贴底状态——子树已被搬进离线容器时读不到布局（isConnected 为 false），退回上次滚动基线
 onDeactivated(() => {
+  // 视频不能跟着 keep-alive 停用留在后台响
+  pauseAllVideos()
   const el = listRef.value
   savedAtBottom = atBottom.value
   savedScrollTop = el && el.isConnected ? el.scrollTop : lastSeenScrollTop
@@ -2487,6 +2512,9 @@ watch([chatStatus, chatStatusText], () => {
                 class="msg-scroll detail-scroll"
                 :style="{ '--arrive-flash': `${ARRIVE_FLASH_MS}ms`, '--collapse-lines': COLLAPSE_LINES }"
                 @scroll="onListScroll"
+                @play.capture="onListVideoPlay"
+                @pause.capture="onListVideoPause"
+                @ended.capture="onListVideoPause"
               >
                 <div class="msg-more">
                   <span v-if="loadingMore" class="msg-more-text">
