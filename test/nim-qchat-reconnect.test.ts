@@ -18,6 +18,9 @@ vi.mock('../src/main/pocket48/client-profile', () => ({
 const ADDRESS_REQUEST = { serviceId: 24, commandId: 1 }
 /** 24/15：正式成员订阅频道（优先）；被拒才退 25/9 访客订阅 */
 const MEMBER_SUBSCRIBE = { serviceId: 24, commandId: 15 }
+/** 25/10 / 25/11：访客进入 / 退出 server（官方客户端流程） */
+const VISITOR_ENTER = { serviceId: 25, commandId: 10 }
+const VISITOR_LEAVE = { serviceId: 25, commandId: 11 }
 const VISITOR_SUBSCRIBE = { serviceId: 25, commandId: 9 }
 
 /** varint(数量) + N × (varint(len) + bytes)，对应 decodeQChatStringArray 的格式 */
@@ -45,12 +48,16 @@ class FakeSession implements NimSession {
   memberRejectCode: number | null = null
   /** 非空时：访客订阅 25/9 抛出带该业务码的拒绝，用来验证回退成员订阅 */
   visitorRejectCode: number | null = null
+  /** 非空时：访客进入 server 25/10 回包失败清单命中该 serverId（真实长度前缀 JSON） */
+  visitorEnterFailedServer: string | null = null
   /** 非空时：访客订阅 25/9 回包失败清单命中该 channelId（真实 df 格式） */
   visitorFailedChannel: string | null = null
   /** 非空时：成员订阅 24/15 回包失败清单命中该 channelId（真实 dg 格式） */
   memberFailedChannel: string | null = null
   /** 为 true 时：第一次成员订阅抛出超时（code 0），用来验证自动重发一次 */
   memberTimeoutOnce = false
+  /** 为 true 时：第一次访客进入 server 25/10 抛出超时（code 0），用来验证自动重发一次 */
+  visitorEnterTimeoutOnce = false
   requests: Array<{ serviceId: number, commandId: number }> = []
   sent: Array<{ serviceId: number, commandId: number, body: Buffer }> = []
 
@@ -85,6 +92,16 @@ class FakeSession implements NimSession {
       const error = new Error(`订阅房间频道失败（${this.visitorRejectCode}）`) as Error & { code?: number }
       error.code = this.visitorRejectCode
       throw error
+    }
+    if (serviceId === 25 && commandId === 10 && this.visitorEnterTimeoutOnce) {
+      this.visitorEnterTimeoutOnce = false
+      const error = new Error('进入访客房间失败：请求超时') as Error & { code?: number }
+      error.code = 0
+      throw error
+    }
+    if (serviceId === 25 && commandId === 10 && this.visitorEnterFailedServer !== null) {
+      const json = `[${this.visitorEnterFailedServer}]`
+      return packet(serviceId, commandId, Buffer.concat([encodeVarint(json.length), Buffer.from(json, 'utf8')]))
     }
     if (serviceId === 25 && commandId === 9 && this.visitorFailedChannel !== null) {
       const body = Buffer.concat([encodeVarint(1), encodeProperties({ 1: '1001', 2: this.visitorFailedChannel })])
@@ -212,7 +229,7 @@ describe('nim-qchat / 断线重连', () => {
     expect(sessions[1].requests.filter(item => item.serviceId === 24 && item.commandId === 15)).toHaveLength(2)
   })
 
-  it('preferVisitor=true：优先访客订阅 25/9，不先发成员订阅', async () => {
+  it('preferVisitor=true：先 25/10 进入 server，再访客订阅 25/9，不先发成员订阅', async () => {
     const client = createClient()
     await client.connect()
 
@@ -220,6 +237,83 @@ describe('nim-qchat / 断线重连', () => {
 
     expect(sessions[1].requests).toContainEqual(VISITOR_SUBSCRIBE)
     expect(sessions[1].requests).not.toContainEqual(MEMBER_SUBSCRIBE)
+    const enterAt = events.indexOf(`request:${VISITOR_ENTER.serviceId}/${VISITOR_ENTER.commandId}`)
+    const subscribeAt = events.indexOf(`request:${VISITOR_SUBSCRIBE.serviceId}/${VISITOR_SUBSCRIBE.commandId}`)
+    expect(enterAt).toBeGreaterThan(-1)
+    expect(subscribeAt).toBeGreaterThan(enterAt)
+  })
+
+  it('同连接同 server 的多个频道只进入访客态一次', async () => {
+    const client = createClient()
+    await client.connect()
+
+    await client.subscribeChannel('1001', '2002', true)
+    await client.subscribeChannel('1001', '2003', true)
+
+    expect(sessions[1].requests.filter(item => item.serviceId === 25 && item.commandId === 10)).toHaveLength(1)
+    expect(sessions[1].requests.filter(item => item.serviceId === 25 && item.commandId === 9)).toHaveLength(2)
+  })
+
+  it('成员订阅被拒回退访客时，也先 25/10 再 25/9', async () => {
+    const client = createClient()
+    await client.connect()
+    sessions[1].memberRejectCode = 403
+
+    await client.subscribeChannel('1001', '2002')
+
+    const enterAt = events.indexOf(`request:${VISITOR_ENTER.serviceId}/${VISITOR_ENTER.commandId}`)
+    const subscribeAt = events.indexOf(`request:${VISITOR_SUBSCRIBE.serviceId}/${VISITOR_SUBSCRIBE.commandId}`)
+    expect(enterAt).toBeGreaterThan(events.indexOf(`request:${MEMBER_SUBSCRIBE.serviceId}/${MEMBER_SUBSCRIBE.commandId}`))
+    expect(subscribeAt).toBeGreaterThan(enterAt)
+  })
+
+  it('25/10 拒绝清单命中 server：访客路径失败并回退成员订阅', async () => {
+    const client = createClient()
+    await client.connect()
+    sessions[1].visitorEnterFailedServer = '1001'
+
+    await client.subscribeChannel('1001', '2002', true)
+
+    expect(sessions[1].requests).toContainEqual(VISITOR_ENTER)
+    expect(sessions[1].requests).not.toContainEqual(VISITOR_SUBSCRIBE)
+    expect(sessions[1].requests).toContainEqual(MEMBER_SUBSCRIBE)
+  })
+
+  it('25/10 超时（code 0）：同一连接自动重发一次后继续 25/9', async () => {
+    const client = createClient()
+    await client.connect()
+    sessions[1].visitorEnterTimeoutOnce = true
+
+    await client.subscribeChannel('1001', '2002', true)
+
+    expect(sessions[1].requests.filter(item => item.serviceId === 25 && item.commandId === 10)).toHaveLength(2)
+    expect(sessions[1].requests).toContainEqual(VISITOR_SUBSCRIBE)
+  })
+
+  it('退订访客频道：仍有同 server 访客订阅时不退服，退掉最后一个时发 25/11', async () => {
+    const client = createClient()
+    await client.connect()
+    await client.subscribeChannel('1001', '2002', true)
+    await client.subscribeChannel('1001', '2003', true)
+
+    await client.unsubscribeChannel('1001', '2002')
+    expect(sessions[1].requests).not.toContainEqual(VISITOR_LEAVE)
+
+    await client.unsubscribeChannel('1001', '2003')
+    expect(sessions[1].requests).toContainEqual(VISITOR_LEAVE)
+  })
+
+  it('25/10 成功后若 25/9 仍被拒：立即发 25/11 释放游客名额', async () => {
+    const client = createClient()
+    await client.connect()
+    sessions[1].visitorFailedChannel = '2002'
+
+    await client.subscribeChannel('1001', '2002', true)
+
+    expect(sessions[1].requests).toContainEqual(VISITOR_ENTER)
+    expect(sessions[1].requests).toContainEqual(VISITOR_SUBSCRIBE)
+    expect(sessions[1].requests).toContainEqual(VISITOR_LEAVE)
+    expect(sessions[1].requests).toContainEqual(MEMBER_SUBSCRIBE)
   })
 
   it('preferVisitor=true 且访客订阅被业务拒绝时回退成员订阅', async () => {
@@ -255,7 +349,7 @@ describe('nim-qchat / 断线重连', () => {
     expect(sessions[1].requests).toContainEqual(VISITOR_SUBSCRIBE)
   })
 
-  it('重连后按上次成功的身份优先恢复订阅', async () => {
+  it('重连后按上次成功的身份优先恢复订阅（访客先重新进入 server）', async () => {
     const client = createClient()
     await client.connect()
     await client.subscribeChannel('1001', '2002', true)
@@ -267,6 +361,10 @@ describe('nim-qchat / 断线重连', () => {
     const reconnected = sessions.at(-1)!
     expect(reconnected.requests).toContainEqual(VISITOR_SUBSCRIBE)
     expect(reconnected.requests).not.toContainEqual(MEMBER_SUBSCRIBE)
+    const enterAt = events.indexOf(`request:${VISITOR_ENTER.serviceId}/${VISITOR_ENTER.commandId}`)
+    const subscribeAt = events.indexOf(`request:${VISITOR_SUBSCRIBE.serviceId}/${VISITOR_SUBSCRIBE.commandId}`)
+    expect(enterAt).toBeGreaterThan(-1)
+    expect(subscribeAt).toBeGreaterThan(enterAt)
   })
 
   it('重连时订阅恢复失败：不广播 connected，继续退避重连，恢复成功后补报', async () => {
