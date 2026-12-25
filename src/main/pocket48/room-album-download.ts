@@ -3,12 +3,14 @@ import type { IpcMainInvokeEvent, WebContents } from 'electron'
 import { Buffer } from 'node:buffer'
 import fs from 'node:fs'
 import path from 'node:path'
+import { SITE_USER_AGENT } from '@common/android-device'
 import { buildAlbumFileName, isSmallImage } from '@common/image-download'
 import { app, dialog, nativeImage, net } from 'electron'
 import { sendIpc } from '../ipc/send'
 import { handleTraced } from '../ipc/trace'
 import { log, warn } from '../logger'
 import { isAllowedUrl } from '../net/allowed-hosts'
+import { guardRedirects } from '../net/net-redirect-guard'
 
 /** 单张图片上限与请求超时：防止异常响应占内存 / 卡住整批 */
 const MAX_IMAGE_BYTES = 40 * 1024 * 1024
@@ -20,28 +22,96 @@ interface FetchedImage {
   contentType: string
 }
 
-async function fetchImage(url: string): Promise<FetchedImage> {
-  const response = await net.fetch(url, {
-    headers: { accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8' },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+function fetchImage(url: string): Promise<FetchedImage> {
+  if (!isAllowedUrl(url))
+    return Promise.reject(new Error(`图片地址不在白名单中: ${url}`))
+
+  return new Promise((resolve, reject) => {
+    const request = net.request({ url, method: 'GET' })
+    // 与站点图片请求保持一致 UA，避免部分 CDN 拒绝 Electron 默认标识
+    request.setHeader('User-Agent', SITE_USER_AGENT)
+    request.setHeader('accept', 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8')
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+
+    const cleanup = () => {
+      if (timer) {
+        clearTimeout(timer)
+        timer = null
+      }
+    }
+    const fail = (error: Error) => {
+      if (settled)
+        return
+      settled = true
+      cleanup()
+      request.abort()
+      reject(error)
+    }
+    const succeed = (image: FetchedImage) => {
+      if (settled)
+        return
+      settled = true
+      cleanup()
+      resolve(image)
+    }
+
+    timer = setTimeout(() => {
+      fail(new Error(`图片请求超时（${REQUEST_TIMEOUT_MS}ms）: ${url}`))
+    }, REQUEST_TIMEOUT_MS)
+
+    // 入口白名单之外还要守重定向：只校验初始 URL 挡不住 302 跳到内网/任意主机
+    guardRedirects(request, fail)
+    request.on('response', (response) => {
+      if (settled) {
+        request.abort()
+        return
+      }
+      const statusCode = response.statusCode ?? 0
+      if (statusCode < 200 || statusCode >= 300) {
+        fail(new Error(`HTTP ${statusCode}`))
+        return
+      }
+      const lengthHeader = response.headers['content-length']
+      const contentLength = Number((Array.isArray(lengthHeader) ? lengthHeader[0] : lengthHeader) || 0)
+      if (Number.isFinite(contentLength) && contentLength > MAX_IMAGE_BYTES) {
+        fail(new Error(`图片超过 ${MAX_IMAGE_BYTES / 1024 / 1024}MB 上限`))
+        return
+      }
+      const contentTypeHeader = response.headers['content-type']
+      const contentType = String((Array.isArray(contentTypeHeader) ? contentTypeHeader[0] : contentTypeHeader) || '')
+      if (contentType.startsWith('text/') || contentType.includes('json') || contentType.includes('html')) {
+        fail(new Error(`响应不是图片: ${contentType}`))
+        return
+      }
+      const chunks: Buffer[] = []
+      let received = 0
+      response.on('data', (chunk: Buffer) => {
+        if (settled)
+          return
+        received += chunk.length
+        if (received > MAX_IMAGE_BYTES) {
+          fail(new Error(`图片超过 ${MAX_IMAGE_BYTES / 1024 / 1024}MB 上限`))
+          return
+        }
+        chunks.push(chunk)
+      })
+      response.on('end', () => {
+        if (settled)
+          return
+        if (!received) {
+          fail(new Error('图片响应为空'))
+          return
+        }
+        succeed({ data: Buffer.concat(chunks), contentType })
+      })
+      response.on('aborted', () => fail(new Error('图片响应被中断')))
+      response.on('error', error => fail(error instanceof Error ? error : new Error(String(error))))
+    })
+    request.on('abort', () => fail(new Error('图片请求被中断')))
+    request.on('error', error => fail(error instanceof Error ? error : new Error(String(error))))
+    request.end()
   })
-  if (!response.ok)
-    throw new Error(`HTTP ${response.status}`)
-
-  const contentLength = Number(response.headers.get('content-length') || 0)
-  if (contentLength > MAX_IMAGE_BYTES)
-    throw new Error(`图片超过 ${MAX_IMAGE_BYTES / 1024 / 1024}MB 上限`)
-
-  const contentType = response.headers.get('content-type') || ''
-  if (contentType.startsWith('text/') || contentType.includes('json') || contentType.includes('html'))
-    throw new Error(`响应不是图片: ${contentType}`)
-
-  const data = Buffer.from(await response.arrayBuffer())
-  if (!data.length)
-    throw new Error('图片响应为空')
-  if (data.length > MAX_IMAGE_BYTES)
-    throw new Error(`图片超过 ${MAX_IMAGE_BYTES / 1024 / 1024}MB 上限`)
-  return { data, contentType }
 }
 
 /** 用 Electron 自带解码器读尺寸；格式不支持按未知处理，不误过滤 */

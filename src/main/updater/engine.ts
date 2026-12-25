@@ -3,13 +3,13 @@
  * 所有对外的可见变化都过 `publish()`：合并补丁、重算 notice、广播给所有窗口。
  */
 import type { MemoryStore } from './memory'
-import type { DownloadProgress, UpdateCandidate, UpdaterBackend, UpdaterState } from './types'
+import type { DownloadProgress, UpdateCandidate, UpdaterBackend, UpdaterMemory, UpdaterState } from './types'
 import { app } from 'electron'
 import { broadcastIpc } from '../ipc/send'
 import { log } from '../logger'
 import { humanizeError, withTimeout } from './errors'
 import { updaterMemoryStore } from './memory'
-import { reconcileMemory, resolveNotice, shouldInstallOnLaunch } from './policy'
+import { NOTICE_SNOOZE_MS, reconcileMemory, resolveNotice, shouldInstallOnLaunch } from './policy'
 
 /** 检查整体超时：electron-updater 自己的 timeout 不生效，只能外层兜。 */
 export const CHECK_TIMEOUT_MS = 20_000
@@ -43,6 +43,7 @@ export class UpdaterEngine {
   private state: UpdaterState
   private pendingCheck: Promise<UpdaterState> | null = null
   private pendingDownload: Promise<UpdaterState> | null = null
+  private noticeTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor(options: UpdaterEngineOptions) {
     this.backend = options.backend
@@ -239,21 +240,28 @@ export class UpdaterEngine {
 
     this.publish({ phase: 'installing', error: null })
 
+    let candidate: Awaited<ReturnType<UpdaterBackend['check']>>
     try {
       // 重走一次检查：确认版本还有效，也让 electron-updater 复用磁盘上的包
-      const candidate = await withTimeout(backend.check(controller.signal), STARTUP_INSTALL_TIMEOUT_MS, '启动安装前检查超时')
-      if (!candidate) {
-        this.memory.write({ downloadedVersion: null, installAttempt: null })
-        return this.abandonInstall()
-      }
+      candidate = await withTimeout(backend.check(controller.signal), STARTUP_INSTALL_TIMEOUT_MS, '启动安装前检查超时')
+    }
+    catch (error) {
+      // 检查失败多半是断网：不记 installAttempt，否则离线启动会白白冷却 24h
+      controller.abort()
+      log('[updater] 启动安装前检查更新失败，按普通启动继续：', errorText(error))
+      return this.abandonInstall()
+    }
 
-      // 线上出了更新的版本：磁盘包已被取代，新包该由启动后的后台流程去下
-      if (candidate.version !== pendingVersion) {
+    if (!candidate || candidate.version !== pendingVersion) {
+      if (candidate) {
+        // 线上出了更新的版本：磁盘包已被取代，新包该由启动后的后台流程去下
         log(`[updater] 磁盘包 v${pendingVersion} 已被 v${candidate.version} 取代，跳过启动安装`)
-        this.memory.write({ downloadedVersion: null, installAttempt: null })
-        return this.abandonInstall()
       }
+      this.memory.write({ downloadedVersion: null, installAttempt: null })
+      return this.abandonInstall()
+    }
 
+    try {
       await withTimeout(
         backend.download(candidate, () => {}, controller.signal),
         STARTUP_INSTALL_TIMEOUT_MS,
@@ -300,10 +308,40 @@ export class UpdaterEngine {
 
   /** 合并状态补丁、按当前记忆重算提示、广播。 */
   private publish(patch: Partial<UpdaterState> = {}): UpdaterState {
+    const memory = this.memory.read()
     const next: UpdaterState = { ...this.state, ...patch }
-    next.notice = resolveNotice(next, this.memory.read())
+    next.notice = resolveNotice(next, memory)
     this.state = next
+    this.scheduleNoticeRefresh(next, memory)
     broadcastIpc('updaterState', next)
     return next
+  }
+
+  /**
+   * 「稍后」只是 24h 冷却：应用一直开着时也要在冷却结束后重新提示，
+   * 否则要等下一次状态变化/重启才重算 notice。
+   */
+  private scheduleNoticeRefresh(state: UpdaterState, memory: UpdaterMemory): void {
+    if (this.noticeTimer) {
+      clearTimeout(this.noticeTimer)
+      this.noticeTimer = null
+    }
+    if (state.notice || (state.phase !== 'ready' && state.phase !== 'available'))
+      return
+
+    const version = state.candidate?.version ?? memory.downloadedVersion
+    if (!version || memory.dismissedVersion !== version || memory.dismissedAt == null)
+      return
+
+    const remaining = memory.dismissedAt + NOTICE_SNOOZE_MS - Date.now()
+    if (remaining <= 0)
+      return
+
+    const timer = setTimeout(() => {
+      this.noticeTimer = null
+      this.publish()
+    }, remaining)
+    timer.unref?.()
+    this.noticeTimer = timer
   }
 }

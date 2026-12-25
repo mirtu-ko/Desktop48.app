@@ -78,6 +78,7 @@ const api = {
   // ===== 文件系统与目录 =====
   // 对端：main/ipc/register-system-ipc.ts（相册下载在 main/pocket48/room-album-download.ts）
   openPath: (filePath: string) => invokeIpc('openPath', filePath),
+  openShareWeb: (url: string) => invokeIpc('openShareWeb', url),
   selectDirectory: () => invokeIpc('selectDirectory'),
   pathJoin: (...paths: string[]) => invokeIpc('pathJoin', ...paths),
   copyImageToClipboard: (dataUrl: string) => invokeIpc('copyImageToClipboard', dataUrl),
@@ -303,3 +304,11 @@ const api = {
 
 // 经 contextBridge 暴露给渲染进程（上下文隔离已启用）
 contextBridge.exposeInMainWorld('mainAPI', api)
+
+// 仅开发模式暴露调试桥：生产构建中整段被剔除，不进入生产页面 API
+if (import.meta.env.DEV) {
+  contextBridge.exposeInMainWorld('__desktop48Dev', {
+    pocketTokenShortcut: process.platform === 'darwin' ? '⌘⇧T' : 'Ctrl+Shift+T',
+    copyPocketToken: () => ipcRenderer.invoke('dev:pocket-token:copy') as Promise<{ ok: boolean, reason?: string }>,
+  })
+}

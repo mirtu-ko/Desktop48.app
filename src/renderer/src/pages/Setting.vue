@@ -15,17 +15,19 @@ import SettingAbout from '../components/setting/SettingAbout.vue'
 import SettingAccount from '../components/setting/SettingAccount.vue'
 import SettingApp from '../components/setting/SettingApp.vue'
 import SettingContent from '../components/setting/SettingContent.vue'
+import SettingDev from '../components/setting/SettingDev.vue'
 import SettingMedia from '../components/setting/SettingMedia.vue'
 import { usePocketAccount } from '../composables/use-pocket-account'
 import { usePocketCheckIn } from '../composables/use-pocket-checkin'
 
 /**
- * 设置页外壳：左侧分组导航 + 滚动联动，内容按 5 个分组拆成组件。
+ * 设置页外壳：左侧分组导航 + 滚动联动，内容按分组拆成组件。
  * 拆分组件的状态来源：
  * - SettingAccount  账号：use-pocket-account（登录态 / 登录 / 验证）
  * - SettingMedia    播放与文件：use-app-config、use-ffmpeg-setup、stores/float-topmost
  * - SettingContent  内容与可见性：stores/member-flags
  * - SettingApp      应用：use-updater、网络诊断、问题反馈、use-cache-cleanup
+ * - SettingDev      开发：仅开发模式挂载的调试能力统一入口
  * - SettingAbout    关于：data/setting-links 的静态清单
  *
  * 页面只持有跨分组共享的东西：分组标题（导航滚动锚点必须由页面渲染）、
@@ -136,11 +138,13 @@ onMounted(async () => {
  * 分组定义：id 对应内容区各组件的 `[data-setting-group]`，
  * label 需与组标题文案保持一致（标题由各组件渲染，这里只做导航）。
  */
+const isDev = import.meta.env.DEV
 const settingGroups = [
   { id: 'account', label: '账号' },
   { id: 'media', label: '播放与文件' },
   { id: 'content', label: '内容与可见性' },
   { id: 'app', label: '应用' },
+  ...(isDev ? [{ id: 'dev', label: '开发' }] : []),
   { id: 'about', label: '关于' },
 ]
 
@@ -274,6 +278,7 @@ onActivated(consumeUpdateFocus)
           @go-members="goMembers"
         />
         <SettingApp ref="appRef" :updater="updater" />
+        <SettingDev v-if="isDev" />
         <SettingAbout />
       </div>
     </div>

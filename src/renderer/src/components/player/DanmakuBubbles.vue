@@ -2,10 +2,12 @@
 import type { DanmakuOverlayItem } from '@renderer/composables/use-danmaku-overlay'
 import type { PropType } from 'vue'
 import { debugLog } from '@renderer/utils/debug'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
-defineProps({
+const props = defineProps({
   items: { type: Array as PropType<DanmakuOverlayItem[]>, default: () => [] },
+  /** 函数式取值：父组件传入稳定 getter，数组更新只在气泡层内部订阅，不重渲染播放器整页 */
+  getItems: { type: Function as PropType<() => DanmakuOverlayItem[]>, default: undefined },
   /** 紧凑模式：气泡内边距与圆角收紧，适配小尺寸独立播放窗 */
   compact: { type: Boolean, default: false },
   /** 「全部弹幕」面板展开时隐藏实时层（保留渲染树，见 .is-hidden 说明） */
@@ -13,6 +15,9 @@ defineProps({
   /** 左侧黑边模式：黑底上无画面要隔离，去掉卡片底色与描边，只留文字 */
   plain: { type: Boolean, default: false },
 })
+
+/** 列表：优先用函数式取值，兼容直接传数组的旧用法 */
+const list = computed(() => (props.getItems ? props.getItems() : props.items))
 
 /**
  * 离场气泡钉位：column-reverse 下脱流的绝对定位子元素会先坠到列表底部再淡出；
@@ -48,7 +53,7 @@ function onEmoteError(item: DanmakuOverlayItem, index: number) {
     @before-leave="onBeforeLeave"
   >
     <div
-      v-for="item in items"
+      v-for="item in list"
       :key="item.id"
       class="danmaku-bubble"
     >

@@ -40,48 +40,74 @@ const TRANSIENT_CODES = [
   'ERR_SOCKET_CONNECTION_TIMEOUT',
 ]
 
-const TRANSIENT_MESSAGE = /timed out|timeout|socket hang up|network|ECONN|ENOTFOUND|EAI_AGAIN/i
+const TRANSIENT_MESSAGE = /timed out|timeout|socket hang up|network|fetch failed|ECONN|ENOTFOUND|EAI_AGAIN/i
+
+/** Node fetch 把底层网络错误包在 cause 里（顶层只有 TypeError: fetch failed），逐层展开看 */
+function errorChain(error: unknown): CodedError[] {
+  const chain: CodedError[] = []
+  let current: unknown = error
+  for (let depth = 0; depth < 5; depth++) {
+    if (typeof current !== 'object' || current === null)
+      break
+    const link = current as CodedError
+    if (chain.includes(link))
+      break
+    chain.push(link)
+    current = (current as { cause?: unknown }).cause
+  }
+  return chain
+}
 
 export function isRetryableError(error: unknown): boolean {
-  const { code, statusCode } = asCodedError(error)
+  const chain = errorChain(error)
 
-  if (typeof code === 'string') {
+  for (const { code } of chain) {
+    if (typeof code !== 'string')
+      continue
     if (NON_RETRYABLE_CODES.includes(code) || code.startsWith('ERR_UPDATER_INVALID_'))
       return false
     if (TRANSIENT_CODES.includes(code))
       return true
   }
 
-  // 5xx 与 408/429 是服务端/限流，重试有意义
-  if (typeof statusCode === 'number') {
-    if (statusCode >= 500 || statusCode === 408 || statusCode === 429)
-      return true
+  // 5xx 与 408/429 是服务端/限流，重试有意义；其余明确的 HTTP 状态码是确定性失败
+  for (const { statusCode } of chain) {
+    if (typeof statusCode !== 'number')
+      continue
+    return statusCode >= 500 || statusCode === 408 || statusCode === 429
   }
 
-  return TRANSIENT_MESSAGE.test(errorMessage(error))
+  return chain.some(link => TRANSIENT_MESSAGE.test(errorMessage(link)))
 }
 
 /** 把错误翻成一句用户能懂的话，fallback 区分检查与下载（共用错误源，主语不同） */
 export function humanizeError(error: unknown, fallback = '检查更新失败'): string {
-  const { code, statusCode } = asCodedError(error)
+  const chain = errorChain(error)
   const message = errorMessage(error)
 
-  if (typeof code === 'string') {
+  for (const { code } of chain) {
+    if (typeof code !== 'string')
+      continue
     if (code === 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' || code === 'ERR_UPDATER_LATEST_VERSION_NOT_FOUND')
       return '未找到可用的更新包，请稍后重试或前往官网下载'
     if (code === 'ERR_UPDATER_INVALID_VERSION' || code.startsWith('ERR_UPDATER_INVALID_'))
       return '更新信息格式异常，请稍后重试或前往官网下载'
   }
 
-  if (statusCode === 403)
-    return '更新源访问受限或请求过于频繁；如仍失败可前往官网手动下载'
-  if (typeof statusCode === 'number' && statusCode >= 500)
-    return '更新服务器暂时不可用，请稍后重试'
+  for (const { statusCode } of chain) {
+    if (statusCode === 403)
+      return '更新源访问受限或请求过于频繁；如仍失败可前往官网手动下载'
+    if (typeof statusCode === 'number' && statusCode >= 500)
+      return '更新服务器暂时不可用，请稍后重试'
+  }
 
-  if (/timeout|timed out/i.test(message))
-    return '网络连接超时，请检查网络后重试'
-  if (/ENOTFOUND|EAI_AGAIN|ECONNREFUSED/.test(message))
-    return '无法连接到更新服务器，请检查网络后重试'
+  for (const link of chain) {
+    const text = errorMessage(link)
+    if (/timeout|timed out/i.test(text))
+      return '网络连接超时，请检查网络后重试'
+    if (/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET/i.test(text))
+      return '无法连接到更新服务器，请检查网络后重试'
+  }
 
   return message || fallback
 }

@@ -144,6 +144,14 @@ const {
   resetBarrageSource,
 } = danmaku
 
+/** 传给 MiniControls 的取值器：控制条自行读取 currentTime，PlaybackPlayer 模板不订阅进度 */
+const timeSource = () => currentTime.value
+
+/** 传给 DanmakuBubbles 的取值器：弹幕数组更新只重渲染气泡层，不带动整个播放器模板 */
+function getDanmakuItems() {
+  return danmakuOverlayItems.value
+}
+
 // 「全部」面板条目：无关键词直接引用全量数组，否则按内容 / 用户名过滤（忽略大小写）
 const displayEntries = computed(() => {
   const kw = trimmedKeyword.value
@@ -796,7 +804,7 @@ onUnmounted(() => {
             <!-- 实时层必须常驻：v-if 会重建 TransitionGroup 导致整摞堆叠重播入场动画，
                  v-show 的 display:none 又会让 CSS 动画停摆（详见 DanmakuBubbles 的 .is-hidden 说明） -->
             <DanmakuBubbles
-              :items="danmakuOverlayItems"
+              :get-items="getDanmakuItems"
               :compact="compact"
               :hidden="danmakuMode !== 'live'"
               :plain="danmakuFloating"
@@ -942,7 +950,7 @@ onUnmounted(() => {
             :visible="controlsVisible"
             :is-fullscreen="isFullscreen"
             :show-progress="true"
-            :current-time="currentTime"
+            :time-source="timeSource"
             :duration="mediaDuration"
             :compact="compact"
             :playback-rate="playbackRate"

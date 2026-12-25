@@ -126,7 +126,14 @@ export function usePlaybackCalendar(
   firstPlaybackDate?: Ref<Date | null>,
 ) {
   const panel = ref<Date | null>(null)
-  const pickerDate = ref<Date | null>(null)
+  // 关闭时保持定位月同步；Element Plus 的 default-value 挂在持久化面板上，
+  // 打开期间冻结可避免异步列表变化把用户正在看的月份顶走。
+  const pickerAnchor = ref(new Date())
+  const targetAnchor = () => firstPlaybackDate?.value ?? selected.value ?? new Date()
+  watch([firstPlaybackDate, selected], () => {
+    if (!panel.value)
+      pickerAnchor.value = new Date(targetAnchor())
+  }, { immediate: true })
   const current = computed(() => {
     const date = panel.value
     if (!date || !member.value)
@@ -210,9 +217,13 @@ export function usePlaybackCalendar(
   })
 
   function visibleChange(open: boolean) {
-    const anchor = open ? firstPlaybackDate?.value ?? selected.value ?? new Date() : null
-    panel.value = anchor ? new Date(anchor) : null
-    pickerDate.value = anchor ? new Date(anchor) : null
+    if (open) {
+      panel.value = new Date(pickerAnchor.value)
+      return
+    }
+    panel.value = null
+    // 换新引用，让隐藏中的面板重置内部月份（手动翻月后重开也能回到定位月）。
+    pickerAnchor.value = new Date(targetAnchor())
   }
   function panelChange(date: Date, _mode: string, view: string) {
     panel.value = view === 'date' ? date : null
@@ -224,5 +235,5 @@ export function usePlaybackCalendar(
       ? 'has-playback'
       : ''
   }
-  return { visibleChange, panelChange, cellClass, status, pickerDate }
+  return { visibleChange, panelChange, cellClass, status, pickerAnchor }
 }

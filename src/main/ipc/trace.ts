@@ -16,6 +16,16 @@ type InvokeHandler<Channel extends IpcInvokeChannel> = (
 
 const MAX_ARG_PREVIEW = 300
 
+/** 凭据类通道：参数含密码 / 验证码 / token / Cookie，verbose 下也不得写入日志 */
+const SENSITIVE_IPC_CHANNELS = new Set<IpcInvokeChannel>([
+  'saveBilibiliCookie',
+  'pocketSendSms',
+  'pocketLoginByCode',
+  'pocketLoginByPassword',
+  'pocketLoginBySigua',
+  'pocketLoginByToken',
+])
+
 /** 参数摘要：截断长字符串与大对象，避免 verbose 日志被 payload 淹没 */
 function summarizeArgs(args: unknown[]): string {
   if (args.length === 0)
@@ -37,6 +47,11 @@ function summarizeArgs(args: unknown[]): string {
     .join(', ')
 }
 
+/** 暴露给测试：敏感通道一律脱敏，其余通道保留参数摘要 */
+export function formatTracedArgs(channel: IpcInvokeChannel, args: unknown[]): string {
+  return SENSITIVE_IPC_CHANNELS.has(channel) ? '[已脱敏]' : summarizeArgs(args)
+}
+
 export function handleTraced<Channel extends IpcInvokeChannel>(channel: Channel, handler: InvokeHandler<Channel>): void {
   if (!isVerboseEnabled()) {
     ipcMain.handle(channel, handler)
@@ -45,8 +60,8 @@ export function handleTraced<Channel extends IpcInvokeChannel>(channel: Channel,
 
   ipcMain.handle(channel, async (event, ...args) => {
     const startedAt = performance.now()
-    // Cookie 等敏感参数不写日志（verbose 下也不允许）
-    debug(`[ipc] → ${channel}(${channel === 'saveBilibiliCookie' ? '[已脱敏]' : summarizeArgs(args)})`)
+    // Cookie / 登录凭据等敏感参数不写日志（verbose 下也不允许）
+    debug(`[ipc] → ${channel}(${formatTracedArgs(channel, args)})`)
     try {
       const result = await handler(event, ...args)
       debug(`[ipc] ← ${channel} ${(performance.now() - startedAt).toFixed(1)}ms`)

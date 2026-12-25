@@ -417,6 +417,8 @@ onUnmounted(() => {
         @click="toggleCollapsed"
       >
         <span class="bar-vinyl" :class="{ 'is-playing': playing }" :style="coverStyle" />
+        <!-- 呼吸光环：只动 transform / opacity（伪元素增绘不逐帧重画 box-shadow） -->
+        <span class="orb-pulse" aria-hidden="true" />
       </button>
       <button
         type="button"
@@ -471,7 +473,9 @@ onUnmounted(() => {
         title="收起为迷你黑胶"
         @click="toggleCollapsed"
         @keydown.enter.space.prevent="toggleCollapsed"
-      />
+      >
+        <span class="vinyl-pulse" aria-hidden="true" />
+      </span>
 
       <div
         class="bar-info"
@@ -801,10 +805,6 @@ onUnmounted(() => {
     pointer-events: none;
   }
 
-  &.is-playing {
-    animation: audio-orb-pulse 2.2s ease-in-out infinite;
-  }
-
   &:hover {
     transform: translateY(-2px);
   }
@@ -812,6 +812,26 @@ onUnmounted(() => {
   &:active {
     transform: scale(0.96);
   }
+}
+
+/* 黑胶 / 圆球的播放呼吸环：外扩光圈用独立 span 做 transform + opacity，
+ * 不再逐帧动画 box-shadow（盒阴影每帧都会触发 Paint / Layerize，带 backdrop-filter 的播放条上尤其重） */
+.vinyl-pulse,
+.orb-pulse {
+  position: absolute;
+  inset: 0;
+  border: 2px solid rgba(var(--brand-rgb), 0.3);
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.bar-vinyl.is-playing .vinyl-pulse {
+  animation: audio-pulse-ring 2.2s ease-in-out infinite;
+}
+
+.audio-orb.is-playing .orb-pulse {
+  animation: audio-pulse-ring 2.2s ease-in-out infinite;
 }
 
 /* ===== 迷你播放条 ===== */
@@ -1055,8 +1075,6 @@ onUnmounted(() => {
   }
 
   &.is-playing {
-    animation: audio-vinyl-pulse 2.2s ease-in-out infinite;
-
     &::before,
     &::after {
       animation-play-state: running;
@@ -1344,37 +1362,25 @@ onUnmounted(() => {
   }
 }
 
-@keyframes audio-vinyl-pulse {
-  0%,
-  100% {
-    box-shadow:
-      var(--shadow-sm),
-      0 0 0 0 rgba(var(--brand-rgb), 0.42),
-      inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+/* 呼吸刷新环：单向外扩涟漪（外扩淡出后停顿），只驱动 transform / opacity（合成器线程） */
+@keyframes audio-pulse-ring {
+  0% {
+    opacity: 0;
+    transform: scale(1);
+  }
+
+  20% {
+    opacity: 1;
   }
 
   50% {
-    box-shadow:
-      var(--shadow-sm),
-      0 0 0 6px rgba(var(--brand-rgb), 0),
-      inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+    opacity: 0;
+    transform: scale(1.14);
   }
-}
 
-@keyframes audio-orb-pulse {
-  0%,
   100% {
-    box-shadow:
-      0 10px 26px -6px rgba(var(--brand-rgb), 0.34),
-      0 0 0 0 rgba(var(--brand-rgb), 0.36),
-      var(--glass-lip);
-  }
-
-  50% {
-    box-shadow:
-      0 10px 26px -6px rgba(var(--brand-rgb), 0.34),
-      0 0 0 8px rgba(var(--brand-rgb), 0),
-      var(--glass-lip);
+    opacity: 0;
+    transform: scale(1.14);
   }
 }
 
@@ -1391,6 +1397,8 @@ onUnmounted(() => {
 @media (prefers-reduced-motion: reduce) {
   .bar-vinyl.is-playing,
   .audio-orb.is-playing,
+  .bar-vinyl.is-playing .vinyl-pulse,
+  .audio-orb.is-playing .orb-pulse,
   .bar-progress-fill.is-playing::after {
     animation: none;
   }

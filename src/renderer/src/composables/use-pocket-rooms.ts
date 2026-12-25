@@ -29,7 +29,7 @@ import { latestUnreadTimeOf, unreadCountOf, usePocketUnreadStore } from '@render
 import { useRoomPinsStore } from '@renderer/stores/room-pins'
 import { debugLog, perfLog } from '@renderer/utils/debug'
 import { pocketAvatarUrl } from '@renderer/utils/pocket-avatar'
-import { isPlaceholderText, liveShareTitle, normalizePocketRoomMessage, normalizePocketRoomPreview, normalizePocketRoomQChatMessage } from '@renderer/utils/pocket-room-message'
+import { canDeleteRoomMessage, canReplyRoomMessage, liveShareTitle, normalizePocketRoomMessage, normalizePocketRoomPreview, normalizePocketRoomQChatMessage } from '@renderer/utils/pocket-room-message'
 import { parseRoomListSnapshot, ROOM_LIST_SNAPSHOT_KEY, serializeRoomListSnapshot } from '@renderer/utils/room-list-snapshot'
 import { advanceRoomHistoryState, mergeRoomMessageStream, resetHistoryStateAfterTrim, resolveMessageQueryCursor } from '@renderer/utils/room-message-stream'
 import { isRoomServerIconCacheFresh, parseRoomServerIconCache, ROOM_SERVER_ICON_CACHE_KEY, serializeRoomServerIconCache } from '@renderer/utils/room-server-icon-cache'
@@ -1142,6 +1142,12 @@ export function usePocketRooms() {
     clearSendCooldown()
   }
 
+  /** 门禁生效后立即丢弃已加载消息（门禁结果异步到达，不能把先前加载的内容留在状态里继续轮询/标已读） */
+  watch(smallLocked, (locked) => {
+    if (locked)
+      clearChat()
+  })
+
   /**
    * 并入归一后的消息（规则集中在 utils/room-message-stream.ts）：replace = 首屏升序；
    * prepend = 翻更早历史；append = 轮询增量并按贴底状态裁剪窗口。返回新并入条数。
@@ -1198,19 +1204,14 @@ export function usePocketRooms() {
     return !!myId && !!message.userId && message.userId === myId
   }
 
-  /**
-   * 可回复的消息：有 msgIdClient 的文本 / 回复 / 礼物，且正文非占位
-   * （媒体消息没有可引用的文字，引用块会只剩空壳）。
-   */
+  /** 可回复的消息：规则与行组件共用 utils/pocket-room-message 的纯函数 */
   function canReplyMessage(message: PocketRoomMessageView): boolean {
-    return !!message.msgIdClient
-      && (message.kind === 'text' || message.kind === 'reply' || message.kind === 'gift')
-      && !isPlaceholderText(message.text)
+    return canReplyRoomMessage(message)
   }
 
   /** 可删除的消息：自己发的，且 ID 与时刻齐全（删除接口三者都要） */
   function canDeleteMessage(message: PocketRoomMessageView): boolean {
-    return isOwnMessage(message) && !!message.msgIdClient && message.msgTime > 0
+    return canDeleteRoomMessage(message, pocketAuthState.value.userId)
   }
 
   /** 进入回复态：登记被回复消息摘要（msgIdClient 服务端据此关联原消息） */

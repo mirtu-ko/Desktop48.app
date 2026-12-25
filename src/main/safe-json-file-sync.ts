@@ -28,9 +28,9 @@ export class SafeJSONFileSync<T> {
     if (existsSync(this.filePath)) {
       try {
         const parsed = JSON.parse(readFileSync(this.filePath, 'utf-8'))
-        if (parsed && typeof parsed === 'object') {
-          return parsed as T
-        }
+        if (!parsed || typeof parsed !== 'object')
+          throw new Error('主文件内容不是 JSON 对象')
+        return parsed as T
       }
       catch (error) {
         log('[safe-json-file-sync] 主文件解析失败，隔离并尝试回退 .bak', this.filePath, error)
@@ -41,10 +41,10 @@ export class SafeJSONFileSync<T> {
     if (existsSync(this.bakFile)) {
       try {
         const parsed = JSON.parse(readFileSync(this.bakFile, 'utf-8'))
-        if (parsed && typeof parsed === 'object') {
-          log('[safe-json-file-sync] 从 .bak 恢复数据库', this.bakFile)
-          return parsed as T
-        }
+        if (!parsed || typeof parsed !== 'object')
+          throw new Error('.bak 内容不是 JSON 对象')
+        log('[safe-json-file-sync] 从 .bak 恢复数据库', this.bakFile)
+        return parsed as T
       }
       catch (error) {
         log('[safe-json-file-sync] .bak 也无法解析', this.bakFile, error)

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
  * QChat 推送改写成 HTTP 链路原始形状后复用同一套归一。
  */
 
-import { isPlaceholderText, liveShareTitle, normalizePocketRoomMessage, normalizePocketRoomPreview, normalizePocketRoomQChatMessage, pocketRoomCopyTargets, resolvePocketRoomQuoteTone } from '../src/renderer/src/utils/pocket-room-message'
+import { canDeleteRoomMessage, canReplyRoomMessage, isPlaceholderText, liveShareTitle, normalizePocketRoomMessage, normalizePocketRoomPreview, normalizePocketRoomQChatMessage, POCKET_ROOM_COPY_LABELS, pocketRoomCopyTargets, resolvePocketRoomQuoteTone, webShareTitle } from '../src/renderer/src/utils/pocket-room-message'
 
 /** 构造一条房间消息：bodys 可传对象（自动 JSON 化），extInfo 随 user 一并拼成 JSON 串 */
 function roomMessage(msgType: string, options: {
@@ -371,6 +371,46 @@ describe('pocket-room-message / 分享、礼物与系统通知', () => {
     expect(view.liveStartTime).toBe(0)
   })
 
+  it('shareWeb 展示 [分享] 标题并提取封面/摘要/http(s) 链接（真实年度报告报文）', () => {
+    const view = normalizePocketRoomMessage(roomMessage('SHARE_WEB', {
+      bodys: {
+        messageType: 'SHARE_WEB',
+        shareInfo: {
+          shareTitle: '杨心渝的年度星光报告',
+          shareDesc: '营业劳模',
+          sharePic: '/backstage/2026/1215/e9el0wz3zlf37r56r7yuzo7.png',
+          jumpType: 'APP_WEB',
+          jumpPath: 'https://h5.48.cn/2026apppage/christmas/report_star.html?starId=103679171',
+        },
+      },
+    }))!
+    expect(view.kind).toBe('share')
+    expect(view.text).toBe('[分享] 杨心渝的年度星光报告')
+    expect(webShareTitle(view.text)).toBe('杨心渝的年度星光报告')
+    expect(view.shareCover).toBe('https://source.48.cn/backstage/2026/1215/e9el0wz3zlf37r56r7yuzo7.png')
+    expect(view.shareDesc).toBe('营业劳模')
+    expect(view.shareUrl).toBe('https://h5.48.cn/2026apppage/christmas/report_star.html?starId=103679171')
+  })
+
+  it('shareWeb 缺字段降级只读：无标题兜底 [分享]，非 http(s) 链接不落入 shareUrl', () => {
+    const bare = normalizePocketRoomMessage(roomMessage('SHARE_WEB', {
+      bodys: { messageType: 'SHARE_WEB', shareInfo: {} },
+    }))!
+    expect(bare.kind).toBe('share')
+    expect(bare.text).toBe('[分享]')
+    expect(bare.shareCover).toBe('')
+    expect(bare.shareDesc).toBe('')
+    expect(bare.shareUrl).toBe('')
+
+    const unsafe = normalizePocketRoomMessage(roomMessage('SHARE_WEB', {
+      bodys: { shareInfo: { shareTitle: '本地文件', jumpPath: 'file:///etc/passwd' } },
+    }))!
+    expect(unsafe.shareUrl).toBe('')
+    expect(normalizePocketRoomMessage(roomMessage('SHARE_WEB', {
+      bodys: { shareInfo: { jumpPath: 'javascript:alert(1)' } },
+    }))!.shareUrl).toBe('')
+  })
+
   it('liveShareTitle 剥掉 [直播分享] 前缀；无标题返回空串', () => {
     expect(liveShareTitle('[直播分享] 小猫咪来了')).toBe('小猫咪来了')
     expect(liveShareTitle('[直播分享]')).toBe('')
@@ -498,6 +538,10 @@ describe('pocket-room-message / 左列最新消息预览', () => {
       messageType: 'SHARE_LIVE',
       shareInfo: { shareTitle: '深夜电台' },
     }))).toBe('[直播分享] 深夜电台')
+    expect(normalizePocketRoomPreview(JSON.stringify({
+      messageType: 'SHARE_WEB',
+      shareInfo: { shareTitle: '杨心渝的年度星光报告' },
+    }))).toBe('[分享] 杨心渝的年度星光报告')
     expect(normalizePocketRoomPreview(JSON.stringify({ messageType: 'FLIPCARD', flipCardInfo: { answer: '答好了' } }))).toBe('答好了')
   })
 
@@ -596,6 +640,7 @@ describe('pocket-room-message / 表情占位符还原', () => {
 describe('pocket-room-message / 可复制内容', () => {
   it('占位文案判定：拼出来的类型文案算占位，空串同判', () => {
     expect(isPlaceholderText('[图片消息]')).toBe(true)
+    expect(isPlaceholderText('[分享]')).toBe(true)
     expect(isPlaceholderText('[语音回复消息]')).toBe(true)
     expect(isPlaceholderText('[新消息]')).toBe(true)
     expect(isPlaceholderText('')).toBe(true)
@@ -617,6 +662,21 @@ describe('pocket-room-message / 可复制内容', () => {
     expect(pocketRoomCopyTargets(view)).toEqual([{ key: 'image', text: view.imageUrl }])
   })
 
+  it('网页分享卡：可复制目标链接，标题只是归一层拼的展示文案不进清单', () => {
+    const view = normalizePocketRoomMessage(roomMessage('SHARE_WEB', {
+      bodys: { shareInfo: { shareTitle: '年度报告', jumpPath: 'https://h5.48.cn/report' } },
+    }))!
+    expect(view.kind).toBe('share')
+    expect(pocketRoomCopyTargets(view)).toEqual([{ key: 'link', text: 'https://h5.48.cn/report' }])
+    expect(canReplyRoomMessage(view)).toBe(false)
+
+    // 缺链接的只读分享卡没有可复制内容
+    const bare = normalizePocketRoomMessage(roomMessage('SHARE_WEB', {
+      bodys: { shareInfo: { shareTitle: '没有链接' } },
+    }))!
+    expect(pocketRoomCopyTargets(bare)).toEqual([])
+  })
+
   it('语音回复：正文与语音直链都给（语音条下的真实回复语同样可复制）', () => {
     const view = normalizePocketRoomMessage(roomMessage('AUDIO_REPLY', {
       bodys: {
@@ -636,6 +696,53 @@ describe('pocket-room-message / 可复制内容', () => {
 
     const system = normalizePocketRoomMessage(roomMessage('DISABLE_SPEAK'))!
     expect(pocketRoomCopyTargets(system)).toEqual([])
+  })
+})
+
+/**
+ * 消息操作资格（canReplyRoomMessage / canDeleteRoomMessage）与复制文案（POCKET_ROOM_COPY_LABELS）：
+ * 行组件、编排层与页面共用同一份规则 / 常量，避免三处各写一套后漂移。
+ */
+describe('pocket-room-message / 消息操作资格与复制文案', () => {
+  it('可回复：有客户端 ID 且正文非占位的文本 / 回复 / 礼物才可回复', () => {
+    const text = normalizePocketRoomMessage(roomMessage('TEXT', { bodys: '你好' }))!
+    expect(canReplyRoomMessage(text)).toBe(true)
+    const reply = normalizePocketRoomMessage(roomMessage('REPLY', {
+      bodys: { replyInfo: { replyName: '甲', replyText: '原话', text: '回复正文' } },
+    }))!
+    expect(canReplyRoomMessage(reply)).toBe(true)
+    const gift = normalizePocketRoomMessage(roomMessage('GIFT_TEXT', {
+      bodys: { giftInfo: { giftName: '荧光棒', giftNum: 1 } },
+    }))!
+    expect(canReplyRoomMessage(gift)).toBe(true)
+
+    const noClient = normalizePocketRoomMessage(roomMessage('TEXT', { bodys: '你好', msgIdClient: '' }))!
+    expect(canReplyRoomMessage(noClient)).toBe(false)
+    const image = normalizePocketRoomMessage(roomMessage('IMAGE', { bodys: { url: '/img/a.jpg' } }))!
+    expect(canReplyRoomMessage(image)).toBe(false)
+    expect(canReplyRoomMessage({ msgIdClient: 'c-1', kind: 'text', text: '[图片消息]' })).toBe(false)
+  })
+
+  it('可删除：只有自己发的、带客户端 ID 且时刻有效的消息可删除', () => {
+    const mine = normalizePocketRoomMessage(roomMessage('TEXT', { bodys: '你好', msgIdClient: 'c-9' }))!
+    expect(canDeleteRoomMessage(mine, '42')).toBe(true)
+    expect(canDeleteRoomMessage(mine, '99')).toBe(false)
+    expect(canDeleteRoomMessage(mine, '')).toBe(false)
+
+    const noClient = normalizePocketRoomMessage(roomMessage('TEXT', { bodys: '你好', msgIdClient: '' }))!
+    expect(canDeleteRoomMessage(noClient, '42')).toBe(false)
+    const noTime = normalizePocketRoomMessage(roomMessage('TEXT', { bodys: '你好', msgIdClient: 'c-10', msgTime: 0 }))!
+    expect(canDeleteRoomMessage(noTime, '42')).toBe(false)
+  })
+
+  it('复制文案：全部 key 与页面右键菜单 / 行内快捷条共用同一份', () => {
+    expect(POCKET_ROOM_COPY_LABELS).toEqual({
+      text: '复制文字',
+      image: '复制图片链接',
+      audio: '复制语音链接',
+      video: '复制视频链接',
+      link: '复制链接',
+    })
   })
 })
 
@@ -715,6 +822,24 @@ describe('pocket-room-message / QChat 实时推送（24/11）', () => {
     expect(view.kind).toBe('reply')
     expect(view.text).toBe('收到小心心')
     expect(view.quote).toEqual({ nick: '成员丙', text: '[礼物] 小心心 x3', isGift: true, messageId: '' })
+  })
+
+  it('线路类型 100 = 网页分享：SHARE_WEB 走同一套分享卡归一', () => {
+    const view = normalizePocketRoomQChatMessage(qchatMessage({
+      type: 100,
+      attachment: JSON.stringify({
+        messageType: 'SHARE_WEB',
+        shareInfo: {
+          shareTitle: '杨心渝的年度星光报告',
+          shareDesc: '营业劳模',
+          sharePic: '/backstage/2026/1215/e9el0wz3zlf37r56r7yuzo7.png',
+          jumpPath: 'https://h5.48.cn/2026apppage/christmas/report_star.html?starId=103679171',
+        },
+      }),
+    }))!
+    expect(view.kind).toBe('share')
+    expect(view.text).toBe('[分享] 杨心渝的年度星光报告')
+    expect(view.shareUrl).toContain('report_star.html')
   })
 
   it('线路类型 1/2/3 = 图片/语音/视频：正文在 attachment，媒体直链照常提取', () => {

@@ -18,7 +18,7 @@ import { sendIpc } from '../ipc/send'
 import { debug } from '../logger'
 import { nimIdentity } from './client-profile'
 import { isFatalAuthError, NimQChatClient } from './nim-qchat'
-import { expireStoredAuth, getImCredentials, getRoomPermissions, getRoomSenderProfile, IM_APP_KEY } from './pocket-auth'
+import { expireStoredAuth, getImCredentials, getRoomPermissions, getRoomSenderProfile, getSessionGeneration, IM_APP_KEY } from './pocket-auth'
 import { buildRoomSendInput } from './room-message-payload'
 
 /** 冷却下限；实际取 max(本值, 服务端房间级 cdTime)——cdTime 才是真限流窗口（常规房间 10s） */
@@ -154,10 +154,13 @@ export async function handleRoomQChatEnter(
   let connectAuthExpired = false
   let session: RoomSession | null = null
   try {
+    const authGeneration = getSessionGeneration()
     const credentials = await getImCredentials()
-    // 等凭据期间窗口可能已关闭
+    // 等凭据期间窗口可能已关闭 / 账号已切换：旧凭据不得再建连接
     if (sender.isDestroyed())
       return { ok: false, message: '窗口已关闭' }
+    if (getSessionGeneration() !== authGeneration)
+      return { ok: false, message: '登录状态已变更，请重试' }
     if (forceReconnect) {
       const existing = sessions.get(credentials.accid)
       if (existing)
@@ -177,13 +180,16 @@ export async function handleRoomQChatEnter(
         onReconnecting: attempt => pushBatch(session!, { kind: 'status', status: 'reconnecting', message: `第 ${attempt} 次重连` }),
         onDisconnected: () => pushBatch(session!, { kind: 'status', status: 'disconnected' }),
         onFatalAuthError: () => {
-          pushBatch(session!, {
+          // 旧账号 / 已销毁会话迟到的认证错误不能清除当前账号凭证，也不能发给已切走会话的窗口
+          if (!session || sessions.get(credentials.accid) !== session)
+            return
+          const target = session
+          pushBatch(target, {
             kind: 'status',
             status: 'disconnected',
             message: '登录已过期，请重新登录口袋48账号',
           })
-          if (sessions.get(session!.accid) === session)
-            sessions.delete(session!.accid)
+          discardSession(target, undefined, '')
           expireStoredAuth()
         },
         // 建连途中的错误不是「已断开」：此时推 disconnected 会让指示闪一下再跳回，与 ok=false 自相矛盾
@@ -226,6 +232,9 @@ export async function handleRoomQChatEnter(
       session.establishing = true
       try {
         await client.connect()
+        // 建连在途期间可能已登出 / 换号 / 强重置：旧会话不得继续订阅
+        if (sessions.get(credentials.accid) !== session || !client.connected)
+          throw new Error('房间连接已变更，请重试')
       }
       catch (error) {
         connectAuthExpired = isFatalAuthError(error)
@@ -258,6 +267,8 @@ export async function handleRoomQChatEnter(
     return { ok: true }
   }
   catch (error) {
+    // 进入 catch 时先判定本次会话是否仍是账号当前会话：后续清理可能移除它，迟到的认证错误不能误清已切新账号的凭证
+    const wasCurrentSession = !!session && sessions.get(session.accid) === session
     // 摘除本次登记：订阅者撤掉（连同 destroyed 钩子）、空频道条目删掉、
     // 刚建且已无频道的会话连同连接一并销毁
     if (session && addedSubscriber && enteredChannel) {
@@ -274,6 +285,8 @@ export async function handleRoomQChatEnter(
     }
     const message = error instanceof Error ? error.message : String(error)
     if (connectAuthExpired) {
+      if (!wasCurrentSession)
+        return { ok: false, message: '房间连接已变更，请重试' }
       expireStoredAuth()
       return { ok: false, message: '登录已过期，请重新登录口袋48账号' }
     }

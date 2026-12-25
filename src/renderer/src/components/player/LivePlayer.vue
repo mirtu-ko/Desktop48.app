@@ -519,6 +519,11 @@ const { danmakuItems, stop: stopDanmaku, sendBarrage, pocketStatus } = useLiveDa
   onLiveRestream: handleLiveRestream,
 })
 
+/** 传给 DanmakuBubbles 的取值器：弹幕更新只重渲染气泡层，不带动 LivePlayer 模板整体重渲染 */
+function getDanmakuItems() {
+  return danmakuItems.value
+}
+
 // ── 弹幕发送 ────────────────────────────────────────────────────
 // 发送走播放器已建立的同一条聊天室会话（13/6），因此入口只在「个人直播 + 已登录 +
 // 已拿到聊天室 ID」时出现；公演用的是 B 站弹幕，没有可写通道。隐藏消息不影响发送
@@ -1388,7 +1393,7 @@ onUnmounted(() => {
         :class="{ 'is-compact': compact }"
         :style="{ fontSize: `${danmakuFontSize}px`, ...danmakuPosition }"
       >
-        <DanmakuBubbles :items="danmakuItems" :compact="compact" :plain="danmakuFloating" />
+        <DanmakuBubbles :get-items="getDanmakuItems" :compact="compact" :plain="danmakuFloating" />
       </div>
 
       <!-- 弹幕输入条：展开时压在控制条上方，气泡层随之抬起（useDanmakuLayer 的 extraBottom）。

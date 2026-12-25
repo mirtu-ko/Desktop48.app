@@ -35,6 +35,9 @@ function packet(serviceId: number, commandId: number, body: WirePacket['body'] =
 }
 
 /** 假会话：记录请求；simulateClose 走真实的 onClose 分支触发重连 */
+let connectGate: Promise<void> | null = null
+let failSubscriptions = false
+
 class FakeSession implements NimSession {
   connected = false
   destroyed = false
@@ -54,12 +57,19 @@ class FakeSession implements NimSession {
   constructor(private options: SessionOptions, private events: string[]) {}
 
   async connect(): Promise<void> {
+    if (connectGate)
+      await connectGate
     this.connected = true
   }
 
   async request(serviceId: number, commandId: number, _body: Buffer, _failureMessage: string): Promise<WirePacket> {
     this.requests.push({ serviceId, commandId })
     this.events.push(`request:${serviceId}/${commandId}`)
+    if (failSubscriptions && ((serviceId === 24 && commandId === 15) || (serviceId === 25 && commandId === 9))) {
+      const error = new Error('订阅房间频道失败（403）') as Error & { code?: number }
+      error.code = 403
+      throw error
+    }
     if (serviceId === 24 && commandId === 15 && this.memberTimeoutOnce) {
       this.memberTimeoutOnce = false
       const error = new Error('订阅房间频道失败：请求超时') as Error & { code?: number }
@@ -115,6 +125,8 @@ let events: string[]
 beforeEach(() => {
   sessions = []
   events = []
+  connectGate = null
+  failSubscriptions = false
   vi.useFakeTimers()
   // LBS 取地址：establish 的第一步，假会话接管之前唯一的外部依赖
   vi.stubGlobal('fetch', vi.fn(async () => ({
@@ -255,5 +267,46 @@ describe('nim-qchat / 断线重连', () => {
     const reconnected = sessions.at(-1)!
     expect(reconnected.requests).toContainEqual(VISITOR_SUBSCRIBE)
     expect(reconnected.requests).not.toContainEqual(MEMBER_SUBSCRIBE)
+  })
+
+  it('重连时订阅恢复失败：不广播 connected，继续退避重连，恢复成功后补报', async () => {
+    const client = createClient()
+    await client.connect()
+    await client.subscribeChannel('1001', '2002')
+
+    events.length = 0
+    failSubscriptions = true
+    sessions[1].simulateClose()
+    await vi.advanceTimersByTimeAsync(2000)
+
+    expect(client.connected).toBe(false)
+    expect(events).not.toContain('connected')
+    expect(events).toContain('reconnecting:2')
+
+    failSubscriptions = false
+    await vi.advanceTimersByTimeAsync(4000)
+
+    expect(client.connected).toBe(true)
+    expect(events).toContain('connected')
+  })
+})
+
+describe('nim-qchat / 销毁竞态', () => {
+  it('建连在途 destroy：迟到结果不发布 connected 且会话被销毁', async () => {
+    let releaseConnect!: () => void
+    connectGate = new Promise<void>((resolve) => {
+      releaseConnect = resolve
+    })
+    const client = createClient()
+    const connecting = client.connect()
+    await vi.waitFor(() => expect(sessions.length).toBeGreaterThan(0))
+
+    client.destroy()
+    releaseConnect()
+    await connecting
+
+    expect(client.connected).toBe(false)
+    expect(events).not.toContain('connected')
+    expect(sessions.every(session => session.destroyed)).toBe(true)
   })
 })

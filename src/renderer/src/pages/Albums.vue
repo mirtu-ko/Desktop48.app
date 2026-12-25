@@ -12,6 +12,7 @@ import { useAlbumFavorites } from '@renderer/composables/use-album-favorites'
 import { useAlbumPlayer } from '@renderer/composables/use-album-player'
 import Apis from '@renderer/services/apis'
 import { RANDOM_PICK_COUNT, tagClass, tagLabel, totalTime, trackKey } from '@renderer/utils/album'
+import { useDebounceFn } from '@vueuse/core'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -92,7 +93,23 @@ const songIndex = computed<SongSearchEntry[]>(() =>
 )
 
 const keyword = ref('')
-const trimmedKeyword = computed(() => keyword.value.trim().toLowerCase())
+/** 防抖后的搜索词（120 ms）：输入即时回显，过滤/高亮与结果列表合并成一次重算；清空立即生效 */
+const debouncedKeyword = ref('')
+const syncDebouncedKeyword = useDebounceFn((value: string) => {
+  // 防抖窗口内输入已被改写或清空时丢弃过期写入（清空路径直接赋值 debouncedKeyword，不会取消已排队定时器）
+  if (keyword.value !== value)
+    return
+  debouncedKeyword.value = value
+}, 120)
+watch(keyword, (value) => {
+  if (!value) {
+    debouncedKeyword.value = ''
+    return
+  }
+  syncDebouncedKeyword(value)
+})
+const trimmedKeyword = computed(() => debouncedKeyword.value.trim().toLowerCase())
+const searchPending = computed(() => keyword.value.trim().toLowerCase() !== trimmedKeyword.value)
 const searchOpen = ref(false)
 const searchInputRef = ref<HTMLInputElement>()
 /** 与 Shows 页同型：el-scrollbar 实例 ref，关键词变化/开搜索时回顶（同 Shows 的 any 写法） */
@@ -150,6 +167,7 @@ async function openSearch() {
 function closeSearch() {
   searchOpen.value = false
   keyword.value = ''
+  debouncedKeyword.value = ''
 }
 
 function toggleSearch() {
@@ -161,6 +179,7 @@ function toggleSearch() {
 
 function clearKeyword() {
   keyword.value = ''
+  debouncedKeyword.value = ''
   searchInputRef.value?.focus()
 }
 
@@ -198,6 +217,9 @@ function onSongResultClick(entry: SongSearchEntry) {
 function onSearchEnter(event: KeyboardEvent) {
   if (event.isComposing)
     return
+  // 回车早于防抖窗口时先落定当前输入，避免播到上一次结果
+  if (debouncedKeyword.value !== keyword.value)
+    debouncedKeyword.value = keyword.value
   const first = songSearch.value.items[0]
   if (first)
     onSongResultClick(first)
@@ -213,6 +235,14 @@ const currentAlbum = ref<MusicAlbum | null>(null)
 
 function openDetail(album: MusicAlbum) {
   currentAlbum.value = album
+}
+
+/** 盘标悬停背景：url() 用双引号包裹并转义引号/换行，空封面不写 CSS 变量 */
+function vinylCoverStyle(image: string) {
+  if (!image)
+    return undefined
+  const escaped = image.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]/g, '')
+  return { '--album-cover-url': `url("${escaped}")` }
 }
 
 /** 收藏面板的「打开专辑」深链：/albums?album=<sid> 打开详情后清掉 query（不 immediate，等曲库落定） */
@@ -300,22 +330,22 @@ onBeforeUnmount(() => {
       <!-- 单曲搜索结果：全曲库范围，与年份筛选无关；未打开时走下方专辑网格 -->
       <div v-if="searchOpen" class="song-results">
         <div v-if="trimmedKeyword" class="song-results__head">
-          <span>「{{ keyword.trim() }}」共 {{ songSearch.total }} 首<template v-if="songSearch.total > songSearch.items.length">（显示前 {{ songSearch.items.length }} 首）</template></span>
+          <span>「{{ debouncedKeyword.trim() }}」共 {{ songSearch.total }} 首<template v-if="songSearch.total > songSearch.items.length">（显示前 {{ songSearch.items.length }} 首）</template></span>
           <span class="song-results__scope">曲名 / 专辑 / 歌手</span>
         </div>
         <el-empty
-          v-if="!trimmedKeyword"
+          v-if="!keyword.trim()"
           class="page-empty"
           :image-size="120"
           description="输入曲名、专辑名或歌手名开始搜索"
         />
         <el-empty
-          v-else-if="!songSearch.total"
+          v-else-if="!searchPending && !songSearch.total"
           class="page-empty"
           :image-size="120"
           description="没有匹配的单曲，试试其他关键词"
         />
-        <div v-else class="song-result-list">
+        <div v-else-if="songSearch.items.length" class="song-result-list">
           <div
             v-for="entry in songSearch.items"
             :key="`${entry.album.sid}:${entry.song.songs_id}`"
@@ -379,13 +409,13 @@ onBeforeUnmount(() => {
             v-for="album in filteredAlbums"
             :key="album.sid"
             class="album-card glass-card"
+            :style="vinylCoverStyle(album.image)"
             @click="openDetail(album)"
           >
             <div class="album-cover">
               <div class="vinyl">
-                <span class="vinyl-label">
-                  <CoverImage class="media-fill" :src="album.image" loading="lazy" />
-                </span>
+                <!-- 盘标复用封面图（悬停时才应用 background，和封面共享缓存，不再额外挂一份 img / CoverImage） -->
+                <span class="vinyl-label" />
               </div>
               <!-- 原生懒加载：视口外不请求，滚动接近时浏览器提前预取，比 el-image 的滚动节流更早就位 -->
               <div class="cover-img">
@@ -412,37 +442,38 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <!-- 悬浮快捷操作列：播放 / 概念 / 购买（hover 滑入，阻止冒泡不打开详情） -->
-            <div class="card-actions">
-              <el-tooltip content="播放专辑" placement="left" :show-after="300">
-                <button
-                  type="button"
-                  class="quick-btn quick-btn--play"
-                  @click.stop="playWholeAlbum(album)"
-                >
-                  <el-icon><VideoPlay /></el-icon>
-                </button>
-              </el-tooltip>
-              <el-tooltip content="专辑概念" placement="left" :show-after="300">
-                <button
-                  type="button"
-                  class="quick-btn"
-                  :class="{ 'is-disabled': !album.link }"
-                  @click.stop="openAlbumConcept(album)"
-                >
-                  <el-icon><Link /></el-icon>
-                </button>
-              </el-tooltip>
-              <el-tooltip content="购买专辑" placement="left" :show-after="300">
-                <button
-                  type="button"
-                  class="quick-btn"
-                  :class="{ 'is-disabled': !album.href }"
-                  @click.stop="openAlbumShop(album)"
-                >
-                  <el-icon><ShoppingCart /></el-icon>
-                </button>
-              </el-tooltip>
+            <!-- 悬浮快捷操作列：播放 / 概念 / 购买（hover 滑入，阻止冒泡不打开详情）
+                 用全局 title 浮层（data-title-delay 保持 300ms），避免 83 张卡挂载 249 个 el-tooltip 组件树 -->
+            <div class="card-actions" data-title-delay="300">
+              <button
+                type="button"
+                class="quick-btn quick-btn--play"
+                title="播放专辑"
+                aria-label="播放专辑"
+                @click.stop="playWholeAlbum(album)"
+              >
+                <el-icon><VideoPlay /></el-icon>
+              </button>
+              <button
+                type="button"
+                class="quick-btn"
+                :class="{ 'is-disabled': !album.link }"
+                title="专辑概念"
+                aria-label="专辑概念"
+                @click.stop="openAlbumConcept(album)"
+              >
+                <el-icon><Link /></el-icon>
+              </button>
+              <button
+                type="button"
+                class="quick-btn"
+                :class="{ 'is-disabled': !album.href }"
+                title="购买专辑"
+                aria-label="购买专辑"
+                @click.stop="openAlbumShop(album)"
+              >
+                <el-icon><ShoppingCart /></el-icon>
+              </button>
             </div>
           </div>
         </div>
@@ -663,6 +694,11 @@ onBeforeUnmount(() => {
   padding: 8px 12px;
   border-radius: var(--radius-md);
   cursor: pointer;
+  /* 单曲搜索最多渲染 300 行：跳过视口外行的布局与绘制。
+   * contain-intrinsic-size 指定的是内容盒：40px + 上下 padding 16px = 实际行高 56px；
+   * 若写 56px 会把被跳过行撑成 72px，长列表滚动条会跳动 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 40px;
   transition: background-color 0.2s ease;
 
   &.is-current {
@@ -911,6 +947,11 @@ onBeforeUnmount(() => {
   height: var(--album-label);
   margin: calc(var(--album-label) / -2) 0 0 calc(var(--album-label) / -2);
   animation-play-state: paused;
+}
+
+/* 盘标封面只在悬停滑出时取用（和封面 img 共享已加载缓存）：不额外占一份 img，也不提前请求视口外封面 */
+.album-card:hover .vinyl-label {
+  background-image: var(--album-cover-url);
 }
 
 .cover-img {

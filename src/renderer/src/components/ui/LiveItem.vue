@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import type { LiveListItemView } from '@renderer/services/api-types'
 import { StarFilled, UserFilled, VideoCameraFilled } from '@element-plus/icons-vue'
+import CoverImage from '@renderer/components/ui/CoverImage.vue'
 import { useMemberTeamPromotionStore } from '@renderer/stores/member-team-promotion'
 import { formatRelativeDate } from '@renderer/utils/relative-date'
 import Tools from '@renderer/utils/tools'
 import { formatViewNum } from '@renderer/utils/view-num'
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 
 const props = defineProps<{
   item: LiveListItemView
@@ -27,12 +28,6 @@ const dateText = computed(() =>
     : props.item.date,
 )
 
-/** 封面地址：只有加载失败过才追加 version 重试 */
-const coverFailed = ref(false)
-const coverSrc = computed(() =>
-  Tools.retryImageUrl(props.item.cover?.[0] ?? '', coverFailed.value ? Number(props.imageVersion) || 0 : 0),
-)
-
 /** 展示用队伍：预备生的本地升格只在直播 / 录播卡片生效 */
 const { displayTeamOf } = useMemberTeamPromotionStore()
 const team = computed(() =>
@@ -52,25 +47,21 @@ const liveBadge = computed(() => {
 <template>
   <div class="live-card lift-card clickable" :class="{ 'live-card--followed': followed }">
     <div class="cover-container">
-      <el-image
-        :key="coverSrc"
+      <!-- 原生 img 懒加载 + CoverImage 失败占位：不用 el-image，避免每张卡片各挂一个
+           IntersectionObserver（长回放列表滚到几百张时相交计算会成为主线程热点） -->
+      <CoverImage
         class="cover"
-        :src="coverSrc"
-        fit="cover"
-        lazy
-        @error="coverFailed = true"
+        :src="item.cover?.[0] ?? ''"
+        :alt="item.title || item.userInfo.nickname"
+        :version="imageVersion"
+        loading="lazy"
       >
-        <template #placeholder>
-          <div class="media-ph" />
-        </template>
-        <template #error>
-          <div class="media-ph">
-            <el-icon :size="28">
-              <VideoCameraFilled />
-            </el-icon>
-          </div>
-        </template>
-      </el-image>
+        <div class="media-ph">
+          <el-icon :size="28">
+            <VideoCameraFilled />
+          </el-icon>
+        </div>
+      </CoverImage>
       <span class="live-badge" :class="`live-badge--${liveBadge.type}`">{{ liveBadge.text }}</span>
       <!-- 在线人数：列表接口 onlineUserNum 快照，零额外请求；回放条目无此字段 -->
       <span
@@ -180,8 +171,12 @@ const liveBadge = computed(() => {
       position: absolute;
       top: 0;
       left: 0;
+      display: block;
       width: 100%;
       height: 100%;
+      object-fit: cover;
+      /* 加载中占位：与 el-image placeholder 的 .media-ph 同底色，加载完成前不闪白 */
+      background: var(--el-fill-color-light);
       transition: transform 0.3s ease;
     }
   }

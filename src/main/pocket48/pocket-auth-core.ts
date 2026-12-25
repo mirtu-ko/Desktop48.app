@@ -88,7 +88,8 @@ export const credentials = new AccountVault(
     else
       log(message, error)
   },
-  token => debug('[pocket-auth] 解密后的 token：', token),
+  // 不打印 token（包括长度等派生信息），避免凭据进入日志
+  () => {},
   {
     read: () => legacyAuthStore().read(),
     remove: () => {

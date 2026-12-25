@@ -160,10 +160,20 @@ function filterMethod(node: any, keyword: string) {
   return memberOptionMatches(node, keyword)
 }
 
+/**
+ * 手动刷新 / 双击 Dock / 列表仍可见时的软刷新：保留旧卡片到第一页回包，避免清空整列、
+ * 闪一屏骨架（几百张回放时还要多一次卸载 + 重建骨架）；失败时恢复原游标并提示。
+ */
+async function onRefresh() {
+  const ok = await refreshFromTop({ keepList: true })
+  if (!ok && loadFailed.value)
+    ElMessage.error(LOAD_FAILED_TEXT)
+}
+
 // 只刷新当前可见列表
 function onLivesRefresh() {
   if (route.path === '/lives/playbacks')
-    refreshFromTop()
+    void onRefresh()
 }
 
 onMounted(async () => {
@@ -321,7 +331,7 @@ watch([selectedFilter, playbackDate], () => {
     <!-- 页首工具行：左 tab 栏独占一侧；关注条与筛选/刷新成组贴右，二者是同一件事的两个入口
          （挑人 → 看她的录播），所以挨在一起。关注条窄时先压缩自己，不挤右侧控件 -->
     <div class="page-toolbar">
-      <LiveTabBar :floating="false" @refresh="refreshFromTop" />
+      <LiveTabBar :floating="false" @refresh="onRefresh" />
 
       <div class="page-toolbar__trail">
         <!-- 关注成员快速筛选条：只在有关注成员时出现，点头像只看她，再点一次取消；
@@ -336,7 +346,7 @@ watch([selectedFilter, playbackDate], () => {
 
         <FloatingRefreshDock
           :floating="false"
-          :loading="loading" title="刷新" @refresh="refreshFromTop"
+          :loading="loading" title="刷新" @refresh="onRefresh"
         >
           <el-date-picker
             v-model="playbackDate"
@@ -348,7 +358,7 @@ watch([selectedFilter, playbackDate], () => {
             :editable="false"
             :disabled-date="isPlaybackDateDisabled"
             :cell-class-name="calendar.cellClass"
-            :default-value="calendar.pickerDate.value ?? firstPlaybackDate ?? undefined"
+            :default-value="calendar.pickerAnchor.value"
             @visible-change="calendar.visibleChange"
             @panel-change="calendar.panelChange"
           >
@@ -539,21 +549,32 @@ watch([selectedFilter, playbackDate], () => {
 
 /* 空态：样式见全局 .empty-block */
 
-/* 日期面板仅提供侧栏插槽，将它排在日期网格下方。 */
-:global(.playback-calendar .el-date-picker.has-sidebar) {
+/* 状态栏借 #sidebar 插槽注入，排在日期网格下方并随内容自适应高度。 */
+:global(.playback-calendar .el-date-picker.el-picker-panel) {
   width: 322px;
 }
 
 :global(.playback-calendar .el-picker-panel__body-wrapper) {
   display: flex;
-  flex-direction: column-reverse;
+  flex-direction: column;
+}
+
+:global(.playback-calendar .el-picker-panel__body-wrapper::after) {
+  display: none;
+}
+
+:global(.playback-calendar .el-picker-panel__body) {
+  order: 1;
 }
 
 .calendar-status {
-  padding: 4px 12px;
+  order: 2;
+  flex: none;
+  padding: 6px 12px;
   border-top: 1px solid var(--el-border-color-lighter);
   color: var(--el-text-color-regular);
   font-size: 13px;
+  line-height: 18px;
   text-align: center;
 }
 

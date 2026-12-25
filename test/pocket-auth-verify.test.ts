@@ -971,7 +971,7 @@ describe('pocket-auth 客户端身份', () => {
  * 明文 token 只在载入 / 保存时产生，读取不解密也不打日志；磁盘快照仍按原口径每次读盘。
  */
 describe('pocket-auth 凭证载入', () => {
-  const tokenLogs = () => loggerMock.debug.mock.calls.filter(([message]) => String(message).includes('解密后的 token'))
+  const tokenLogs = () => loggerMock.debug.mock.calls.filter(([message]) => String(message).includes('token'))
 
   it('载入后频繁读取不再解密也不再打 token 日志', () => {
     expect(getAuthState().loggedIn).toBe(true)
@@ -980,11 +980,12 @@ describe('pocket-auth 凭证载入', () => {
     expect(tokenLogs()).toHaveLength(0)
   })
 
-  it('重新载入会同步磁盘上的新凭证', async () => {
+  it('重新载入会同步磁盘上的新凭证，且日志不输出明文 token', async () => {
     seedAccount({ ...STORED, tokenPlain: 'another-token' })
     await ensureAuthLoaded()
     expect(getAuthState().loggedIn).toBe(true)
-    expect(tokenLogs().map(call => call[1])).toEqual(['another-token'])
+    expect(tokenLogs()).toHaveLength(0)
+    expect(JSON.stringify(loggerMock.debug.mock.calls)).not.toContain('another-token')
   })
 
   it('退出登录立即清空明文，登录态同步复位', () => {

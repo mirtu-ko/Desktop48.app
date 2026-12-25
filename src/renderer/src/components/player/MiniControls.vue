@@ -12,7 +12,11 @@ const props = defineProps({
   isFullscreen: { type: Boolean, default: false },
   /** 录播必须可 seek，直播隐藏进度条 */
   showProgress: { type: Boolean, default: false },
-  currentTime: { type: Number, default: 0 },
+  /**
+   * 当前播放时刻取值器（而非 number prop）：取值放在本组件 computed/渲染里，
+   * timeupdate 只重渲染控制条自身，不会带着整个播放器模板一起重渲染。
+   */
+  timeSource: { type: Function as PropType<() => number>, default: undefined },
   duration: { type: Number, default: 0 },
   /** 紧凑模式：时间串只显示当前进度，总时长让位给进度条 */
   compact: { type: Boolean, default: false },
@@ -174,7 +178,7 @@ function onVolumeWheel(event: WheelEvent) {
 // 进度条：拖拽过程仅更新本地预览位置，松手（change）再真正 seek 媒体，避免长 HLS 反复切片卡顿
 const dragging = ref(false)
 const dragTime = ref(0)
-const displayTime = computed(() => (dragging.value ? dragTime.value : props.currentTime))
+const displayTime = computed(() => (dragging.value ? dragTime.value : props.timeSource?.() ?? 0))
 
 const hoverTime = ref(0)
 const hoverPercent = ref(0)
