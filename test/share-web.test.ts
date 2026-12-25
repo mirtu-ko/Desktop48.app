@@ -1,5 +1,6 @@
+import { runInNewContext, Script } from 'node:vm'
 import { describe, expect, it } from 'vitest'
-import { buildPocketShareBridgePayload, isHttpWebUrl, isPocketShareWebUrl } from '../src/common/share-web'
+import { buildPocketShareBridgePayload, buildShareWebPreloadSource, isHttpWebUrl, isPocketShareWebUrl } from '../src/common/share-web'
 
 describe('share-web / 受信任 H5 与桥接载荷', () => {
   it('仅 https 的 h5.48.cn 走应用内分享窗；其他站点 / 协议不进桥接', () => {
@@ -34,5 +35,46 @@ describe('share-web / 受信任 H5 与桥接载荷', () => {
       roleId: 1,
     })
     expect(payload.userInfo.userInfo.bigSmallInfo.bigUserInfo.userId).toBe('8694792232')
+  })
+
+  it('preload 源码可解析，并带桌面滚轮 / 鼠标拖动转滚动与触摸事件兼容', () => {
+    const source = buildShareWebPreloadSource('payload-channel', 'nav-channel')
+
+    expect(() => new Script(source)).not.toThrow()
+    expect(source).toContain('ipcRenderer.sendSync(\'payload-channel\')')
+    expect(source).toContain('ipcRenderer.send(\'nav-channel\', target)')
+    expect(source).toContain('addEventListener(\'wheel\'')
+    expect(source).toContain('addEventListener(\'mousedown\'')
+    expect(source).toContain('dispatchTouch(\'touchstart\'')
+    expect(source).toContain('dispatchTouch(\'touchmove\'')
+    expect(source).toContain('dispatchTouch(\'touchend\'')
+  })
+
+  it('preload 可在最小 electron / DOM 环境执行（IIFE 不会被上一句调用吞掉）', () => {
+    const source = buildShareWebPreloadSource('payload-channel', 'nav-channel')
+    const exposed: Record<string, unknown> = {}
+    const sandbox = {
+      require: (name: string) => {
+        if (name !== 'electron')
+          throw new Error(`unexpected require: ${name}`)
+        return {
+          contextBridge: {
+            exposeInMainWorld: (key: string, value: unknown) => {
+              exposed[key] = value
+            },
+          },
+          ipcRenderer: { sendSync: () => null, send: () => {} },
+        }
+      },
+      window: { addEventListener: () => {} },
+      document: {},
+      setTimeout,
+      clearTimeout,
+    }
+
+    expect(() => runInNewContext(source, sandbox)).not.toThrow()
+    expect(exposed.ontouchstart).toBeNull()
+    const bridge = exposed._dsbridge as { call: (method: string, args: string) => string }
+    expect(JSON.parse(bridge.call('snhAppInfo', '{}'))).toEqual({ data: JSON.stringify({}) })
   })
 })

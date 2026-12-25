@@ -54,7 +54,7 @@
   - 翻牌（`FLIPCARD*`）兼容 `flipCard*` / `filpCard*` 拼写，独立渲染为问答卡（不复用引用块）。
   - 网页分享（`SHARE_WEB`）归一为 `share` 卡：`shareInfo.shareTitle` → `[分享] 标题`、`shareDesc` 摘要、`sharePic` 换 `source.48.cn` 封面；`jumpPath` 仅接受 `http(s)` 才写入 `shareUrl`，缺字段时降级只读卡，不再落 `[新消息]` 兜底。
   - 网页分享卡的 `shareUrl` 进复制清单（`key: 'link'`，文案「复制链接」）：hover 快捷条与右键菜单都走 `pocketRoomCopyTargets`，缺链接的只读卡无复制项。
-  - 网页分享点击走 `main/window/share-web-window.ts`：`h5.48.cn` 官方 H5 在 Chrome 里缺 App 的 dsbridge token（接口报「token解密失败」），故用独立窗口 + 仅受信任域生效的 preload 注入 `snhAppInfo` / `snhUserInfo`（当前账号 token 只经受信任 sender 的同步 IPC 传入），并补 `ontouchstart` 让 `common_v1.js` 识别为 App WebView；其他外链仍交系统浏览器，切换账号 / 登出会关闭旧分享窗。
+  - 网页分享点击走 `main/window/share-web-window.ts`：`h5.48.cn` 官方 H5 在 Chrome 里缺 App 的 dsbridge token（接口报「token解密失败」），故用独立窗口 + 仅受信任域生效的 preload 注入 `snhAppInfo` / `snhUserInfo`（当前账号 token 只经受信任 sender 的同步 IPC 传入），并补 `ontouchstart` 让 `common_v1.js` 识别为 App WebView；其他外链仍交系统浏览器，切换账号 / 登出会关闭旧分享窗。preload 同时兼容桌面鼠标输入：滚轮/按住拖动优先滚动页面内可滚动容器，没有可滚动容器时合成 touch 事件，供官方 H5 的移动端手势翻页/自定义触摸滚动使用。
   - 表情占位符（`[爱心]`）仅在用户原文处映射为 emoji，不对 `[图片消息]` / `[礼物]` 等业务前缀替换。
 
 ## 5. 未读检测与已读水位（主进程唯一真相）

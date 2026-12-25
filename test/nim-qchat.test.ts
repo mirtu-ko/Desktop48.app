@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest'
 import { decodePacket, decodeProperties, encodeProperties, encodeVarint } from '../src/main/pocket48/nim-common'
 import {
   buildNimLoginPacket,
+  buildQChatEnterVisitorBody,
   buildQChatLoginPacket,
   buildQChatMessageProperties,
   buildQChatSubscriptionBody,
+  decodeQChatEnterVisitorFailures,
   decodeQChatStringArray,
   FATAL_AUTH_CODES,
   isFatalAuthError,
@@ -186,6 +188,28 @@ describe('nim-qchat / 订阅 body（25/9 访客 / 24/15 成员）', () => {
     expect(() => buildQChatSubscriptionBody('', '222', true, true)).toThrow('缺少有效的云信订阅房间 ID')
     expect(() => buildQChatSubscriptionBody('srv-1', '222', true, true)).toThrow('缺少有效的云信订阅房间 ID')
     expect(() => buildQChatSubscriptionBody('111', 'ch-2', true, true)).toThrow('缺少有效的云信订阅房间 ID')
+  })
+
+  it('访客进入 server（25/10）：属性 {1:"[serverId]"}，回包按长度前缀 JSON 数组解失败清单', () => {
+    const body = buildQChatEnterVisitorBody('5948569')
+    const parsed = parsePropsAt(body, 0)
+    expect(parsed.props.get(1)).toBe('[5948569]')
+    expect(parsed.size).toBe(body.length)
+    expect(() => buildQChatEnterVisitorBody('srv-1')).toThrow('缺少有效的云信订阅房间 ID')
+
+    const json = '[5948569]'
+    expect(decodeQChatEnterVisitorFailures(Buffer.concat([
+      encodeVarint(json.length),
+      Buffer.from(json, 'utf8'),
+    ]))).toEqual(['5948569'])
+    // 空回包 / 失败清单为空 / 非 JSON：都不当失败
+    expect(decodeQChatEnterVisitorFailures(Buffer.alloc(0))).toEqual([])
+    expect(decodeQChatEnterVisitorFailures(Buffer.concat([
+      encodeVarint(2),
+      Buffer.from('[]', 'utf8'),
+    ]))).toEqual([])
+    expect(decodeQChatEnterVisitorFailures(Buffer.from('[5948569]', 'utf8'))).toEqual(['5948569'])
+    expect(decodeQChatEnterVisitorFailures(Buffer.from('oops', 'utf8'))).toEqual([])
   })
 })
 

@@ -4,7 +4,7 @@
  * 与聊天室同源不同族，且需要**两条 TCP**：
  * 1. NIM 会话（2/2 登录）：LBS `conf.jsp` 取地址 → 在其上发 24/1 索取 QChat 接入地址；
  * 2. QChat 会话（24/2 登录）：用该地址另建连接 → 订阅频道（正式成员 24/15 优先，
- *    被业务拒绝才退访客 25/9）→ 收发 24/10 / 24/11。
+ *    被业务拒绝才退访客：先 25/10 进入 server 再 25/9）→ 收发 24/10 / 24/11。
  * 任一条断开即整体重连（QChat 地址需重新索取）。
  *
  * 身份取自 client-profile.ts 的 `nimIdentity()`，终端类型（属性 3）恒为 AOS。
@@ -40,8 +40,10 @@ const CMD_QCHAT_ADDRESS = 1
 const CMD_QCHAT_LOGIN = 2
 const CMD_QCHAT_SEND = 10
 const CMD_QCHAT_MESSAGE = 11
-/** 访客订阅 25/9，正式成员订阅 24/15（服务号与指令号都不同） */
+/** 访客进入/离开 server 25/10 / 25/11、访客订阅 25/9，正式成员订阅 24/15（服务号与指令号都不同） */
 const SERVICE_QCHAT_VISITOR = 25
+const CMD_ENTER_VISITOR = 10
+const CMD_LEAVE_VISITOR = 11
 const CMD_SUBSCRIBE_VISITOR = 9
 const CMD_SUBSCRIBE_MEMBER = 15
 
@@ -224,6 +226,41 @@ export function buildQChatSubscriptionBody(serverId: string, channelId: string, 
   ])
 }
 
+/**
+ * 访客进入 server（25/10）body：属性 {1: "[serverId]"}。
+ * 官方客户端非好友房间先发 25/10 再发 25/9；直接 25/9 会被部分 server 拒掉。
+ */
+export function buildQChatEnterVisitorBody(serverId: string): Buffer {
+  if (!/^\d{1,32}$/.test(String(serverId || '')))
+    throw new Error('缺少有效的云信订阅房间 ID')
+  return encodeProperties({ 1: `[${String(serverId)}]` })
+}
+
+/**
+ * 25/10 回包：长度前缀 UTF-8 字符串（JSON 数组，未进入的 serverId 列表）。
+ * 空回包 / 解析失败按无失败处理，由后续 25/9 的失败清单兜底。
+ */
+export function decodeQChatEnterVisitorFailures(body: Buffer): string[] {
+  if (!body.length)
+    return []
+  let payload = body.toString('utf8')
+  const length = readVarint(body)
+  if (length && length.size + length.value <= body.length) {
+    const decoded = body.subarray(length.size, length.size + length.value).toString('utf8')
+    if (decoded.trimStart().startsWith('['))
+      payload = decoded
+  }
+  try {
+    const parsed: unknown = JSON.parse(payload)
+    if (!Array.isArray(parsed))
+      return []
+    return parsed.map(item => String(item).trim()).filter(Boolean)
+  }
+  catch {
+    return []
+  }
+}
+
 /** 24/1 回包解析：varint(数量) + N × (varint(len) + bytes) 的字符串数组 */
 export function decodeQChatStringArray(body: Buffer): string[] {
   const count = readVarint(body)
@@ -359,6 +396,8 @@ export class NimQChatClient {
   private qchatSession: NimSession | null = null
   /** 已订阅频道：断线重连后按此表恢复 */
   private subscriptions = new Map<string, ChannelSubscription>()
+  /** 当前 QChat 连接上已 25/10 进入访客态的 serverId（连接重建即清空） */
+  private visitorServers = new Set<string>()
   private stopped = true
   private everConnected = false
   private connectPromise: Promise<void> | null = null
@@ -416,15 +455,18 @@ export class NimQChatClient {
     debug(`[nim-qchat] 订阅成功：${key}（${fallbackVisitor ? '访客' : '成员'}）`)
   }
 
-  /** 退订频道：失败不抛（连接断开时退订本无意义），仅从订阅表摘除 */
+  /** 退订频道：失败不抛（连接断开时退订本无意义），仅从订阅表摘除；同 server 无剩余访客订阅时顺带 25/11 释放游客名额 */
   async unsubscribeChannel(serverId: string, channelId: string): Promise<void> {
     const key = channelKey(serverId, channelId)
     const subscription = this.subscriptions.get(key)
     this.subscriptions.delete(key)
     if (!subscription || !this.connected || !this.qchatSession)
       return
+    const session = this.qchatSession
+    const shouldLeaveServer = subscription.visitor
+      && ![...this.subscriptions.values()].some(other => other.visitor && other.serverId === serverId)
     try {
-      await this.qchatSession.request(
+      await session.request(
         subscription.visitor ? SERVICE_QCHAT_VISITOR : SERVICE_QCHAT,
         subscription.visitor ? CMD_SUBSCRIBE_VISITOR : CMD_SUBSCRIBE_MEMBER,
         buildQChatSubscriptionBody(serverId, channelId, subscription.visitor, false),
@@ -434,6 +476,8 @@ export class NimQChatClient {
     catch (error) {
       debug(`[nim-qchat] 退订失败（忽略）：${key} ${error instanceof Error ? error.message : error}`)
     }
+    if (shouldLeaveServer && this.visitorServers.has(serverId))
+      await this.leaveServerAsVisitor(serverId, session)
   }
 
   /** 发送消息（24/10）；ACK 里带回服务端消息 ID 与时刻 */
@@ -613,6 +657,7 @@ export class NimQChatClient {
   /** 静默作废两条会话：不走 onClose，因此不会触发重连（建立失败与显式销毁共用） */
   private destroySessions(): void {
     this.connected = false
+    this.visitorServers.clear()
     this.nimSession?.destroy()
     this.qchatSession?.destroy()
     this.nimSession = null
@@ -671,6 +716,7 @@ export class NimQChatClient {
     const session = this.qchatSession
     if (!session)
       throw new Error('房间连接已断开')
+    const enteredVisitor = visitor ? await this.enterServerAsVisitor(serverId, session) : false
     const body = buildQChatSubscriptionBody(serverId, channelId, visitor, true)
     const send = () => session.request(
       visitor ? SERVICE_QCHAT_VISITOR : SERVICE_QCHAT,
@@ -681,17 +727,80 @@ export class NimQChatClient {
     )
     let response: WirePacket
     try {
+      try {
+        response = await send()
+      }
+      catch (error) {
+        // 订阅请求超时（code 0）多为服务端漏回包：同一连接重发一次即可恢复，不当作订阅被拒
+        if ((error as { code?: number } | null)?.code !== 0)
+          throw error
+        debug(`[nim-qchat] 订阅请求超时，自动重试一次：${channelKey(serverId, channelId)}（${visitor ? '访客' : '成员'}）`)
+        response = await send()
+      }
+      if (readSubscribeFailures(response.body, visitor).includes(String(channelId)))
+        throw protocolError('订阅房间频道被拒', 403)
+    }
+    catch (error) {
+      // 本次刚通过 25/10 进入 server 但 25/9 未成功：立即 25/11 退出，避免占用 10 个游客名额
+      if (enteredVisitor)
+        await this.leaveServerAsVisitor(serverId, session)
+      throw error
+    }
+  }
+
+  /**
+   * 访客订阅前先进入 server（25/10，按 APK 官方流程）。同连接同 server 只进一次；
+   * 返回本次是否新进入了该 server（供 25/9 失败时回滚 25/11）。
+   * 回包失败清单命中该 server 视为拒绝，交给 subscribeChannel 回退成员订阅。
+   */
+  private async enterServerAsVisitor(serverId: string, session: NimSession): Promise<boolean> {
+    if (this.visitorServers.has(serverId))
+      return false
+    const body = buildQChatEnterVisitorBody(serverId)
+    const send = () => session.request(
+      SERVICE_QCHAT_VISITOR,
+      CMD_ENTER_VISITOR,
+      body,
+      '进入访客房间失败',
+      SUBSCRIBE_TIMEOUT_MS,
+    )
+    let response: WirePacket
+    try {
       response = await send()
     }
     catch (error) {
-      // 订阅请求超时（code 0）多为服务端漏回包：同一连接重发一次即可恢复，不当作订阅被拒
       if ((error as { code?: number } | null)?.code !== 0)
         throw error
-      debug(`[nim-qchat] 订阅请求超时，自动重试一次：${channelKey(serverId, channelId)}（${visitor ? '访客' : '成员'}）`)
+      debug(`[nim-qchat] 访客进入 server 超时，自动重试一次：${serverId}`)
       response = await send()
     }
-    if (readSubscribeFailures(response.body, visitor).includes(String(channelId)))
+    const failed = decodeQChatEnterVisitorFailures(response.body)
+    if (failed.includes(String(serverId))) {
+      debug(`[nim-qchat] 访客进入 server 被拒：${serverId} failed=${JSON.stringify(failed)}`)
       throw protocolError('订阅房间频道被拒', 403)
+    }
+    this.visitorServers.add(serverId)
+    debug(`[nim-qchat] 访客进入 server 成功：${serverId}`)
+    return true
+  }
+
+  /** 退出访客 server（25/11）：释放单个用户最多同时进入 10 个访客 server 的名额，失败静默忽略 */
+  private async leaveServerAsVisitor(serverId: string, session: NimSession): Promise<void> {
+    if (!this.visitorServers.delete(serverId))
+      return
+    try {
+      await session.request(
+        SERVICE_QCHAT_VISITOR,
+        CMD_LEAVE_VISITOR,
+        buildQChatEnterVisitorBody(serverId),
+        '退出访客房间失败',
+        SUBSCRIBE_TIMEOUT_MS,
+      )
+      debug(`[nim-qchat] 访客退出 server 成功：${serverId}`)
+    }
+    catch (error) {
+      debug(`[nim-qchat] 访客退出 server 失败（忽略）：${serverId} ${error instanceof Error ? error.message : error}`)
+    }
   }
 
   private reportError(error: Error): void {
