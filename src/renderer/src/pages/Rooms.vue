@@ -42,6 +42,7 @@ import { useRoomPinsStore } from '@renderer/stores/room-pins'
 import { copyText } from '@renderer/utils/clipboard'
 import { confirmDanger } from '@renderer/utils/confirm'
 import { debugLog } from '@renderer/utils/debug'
+import { isDevRoomMessageDumpEnabled } from '@renderer/utils/dev-flags'
 import { startPerfSampler } from '@renderer/utils/perf-sampler'
 import { pocketAvatarUrl } from '@renderer/utils/pocket-avatar'
 import { POCKET_ROOM_COPY_LABELS, pocketRoomCopyTargets, resolvePocketRoomQuoteTone } from '@renderer/utils/pocket-room-message'
@@ -797,11 +798,11 @@ watch([selectedUserId, chatStatus], ([userId, status]) => {
   })
 }, { immediate: true })
 
-/** dev 调试：进入房间后看消息规模；需要完整消息体时显式开 VITE_ROOM_MESSAGE_DUMP=1 */
+/** dev 调试：进入房间后看消息规模；完整消息体由设置 → 开发 → 输出完整房间消息控制（兼容 VITE_ROOM_MESSAGE_DUMP=1） */
 watch(chatStatus, (status) => {
   if (status !== 'ready' || !import.meta.env.DEV)
     return
-  if (import.meta.env.VITE_ROOM_MESSAGE_DUMP === '1')
+  if (isDevRoomMessageDumpEnabled())
     debugLog('rooms-page', '进入房间获取的消息列表', JSON.parse(JSON.stringify(messages.value)))
   else
     debugLog('rooms-page', `进入房间消息列表就绪：${messages.value.length} 条`)

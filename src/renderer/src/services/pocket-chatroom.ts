@@ -144,22 +144,48 @@ function dispatchRawMessage(chatroomId: string, raw: Record<string, unknown>): b
   return delivered
 }
 
+/** 开发调试：当前在册聊天室会话快照（供设置 → 开发分组使用） */
+export interface PocketChatroomDevSession {
+  chatroomId: string
+  liveId: string
+  status: PocketChatStatus
+  subscribers: number
+}
+
+/** 开发调试：列出当前在册聊天室（仅开发模式；生产返回空数组） */
+export function listPocketChatroomDevSessions(): PocketChatroomDevSession[] {
+  if (!import.meta.env.DEV)
+    return []
+  return [...entries.values()]
+    .filter(entry => !entry.dead)
+    .map(entry => ({
+      chatroomId: entry.chatroomId,
+      liveId: entry.liveId,
+      status: entry.status,
+      subscribers: entry.subscribers.size,
+    }))
+}
+
+/** 开发调试：向指定（或首个在册）聊天室注入一条伪造原始报文，走与真实推送相同的归一 + fan-out */
+export function injectPocketRawForDev(raw: Record<string, unknown>, chatroomId?: string): { ok: boolean, message: string } {
+  if (!import.meta.env.DEV)
+    return { ok: false, message: '仅开发模式可用' }
+  const target = chatroomId || [...entries.values()].find(entry => !entry.dead)?.chatroomId || ''
+  if (!target)
+    return { ok: false, message: '当前没有在册的口袋聊天室会话，请先进入带口袋互动消息的直播间' }
+  const delivered = dispatchRawMessage(target, raw)
+  const message = delivered
+    ? `已注入到聊天室 ${target}`
+    : `注入未送达：聊天室 ${target} 可能已失效，或报文未被识别`
+  debugLog('live', `开发注入：${message}`, raw)
+  return { ok: delivered, message }
+}
+
 /**
  * 建立聊天室会话（订阅）。任何一步失败都走 onStatus('disconnected')，不抛错——调用方无需 try/catch。
  * 同房间已有活跃/在途会话时直接复用（fan-out 给新订阅者，不重连、不双订阅）。
  */
 export function connectPocketChatroom(options: PocketChatSessionOptions): PocketChatSession {
-  // dev 测试注入：伪造主进程原始报文走真实链路（CLOSELIVE / DISABLE_SPEAK 等免等实测）；
-  // 挂这里而非模块顶层——测试环境 stubGlobal 在此之前，顶层访问 window 会炸
-  if (import.meta.env.DEV && !window.__injectPocketRaw) {
-    window.__injectPocketRaw = (raw, chatroomId) => {
-      const target = chatroomId ?? [...entries.keys()][0] ?? ''
-      const delivered = !!target && dispatchRawMessage(target, raw)
-      debugLog('live', delivered ? `测试注入成功（chatroomId=${target}）` : `测试注入未送达（在册会话：${[...entries.keys()].join(', ') || '无'}）`, raw)
-      return delivered
-    }
-  }
-
   let entry = entries.get(options.chatroomId)
   // 墓碑不复用：顶替旧记录重起新会话（主进程按 chatroomId 去重，不会双连接）
   if (!entry || entry.dead) {
@@ -229,14 +255,4 @@ export function disconnectPocketChatroom(chatroomId: string): void {
   // 拷贝后再遍历：removeSubscriber 会改 subscribers
   for (const subscriber of [...entry.subscribers])
     removeSubscriber(entry, subscriber)
-}
-
-declare global {
-  interface Window {
-    /**
-     * dev 测试注入（dev 下由 connectPocketChatroom 挂载）：伪造一条主进程原始报文，
-     * 走与真实推送相同的归一 + fan-out；单会话时可省 chatroomId，返回是否送达。
-     */
-    __injectPocketRaw?: (raw: Record<string, unknown>, chatroomId?: string) => boolean
-  }
 }
