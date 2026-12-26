@@ -183,6 +183,112 @@ describe('pocket-chat-message.normalizePocketChatMessage', () => {
     expect(result?.rankUsers).toEqual([])
   })
 
+  it('microphoneConnectionScore 归一为 cohost 消息，按贡献值降序并解析全部成员字段', () => {
+    const msg = {
+      type: 'text',
+      custom: JSON.stringify({
+        messageType: 'MICROPHONE_CONNECTION_SCORE',
+        module: 'LIVE',
+        sourceId: '1343707191875276800',
+        multiMicUserInfoList: [
+          {
+            avatar: 'https://img.example/tan.png',
+            nickname: '谭思慧',
+            userId: 89653513,
+            liveId: '1343707191875276800',
+            scoreSwitch: 1,
+            score: 53235,
+            multiMicId: '7211',
+          },
+          {
+            avatar: '',
+            nickname: '曾昕妍',
+            userId: 161808452,
+            liveId: '1343707191875277000',
+            scoreSwitch: 0,
+            score: 160683,
+            multiMicId: '7211',
+          },
+          {
+            avatar: '',
+            nickname: '康楚翊',
+            userId: 149356883,
+            liveId: '1343707191875278000',
+            scoreSwitch: 0,
+            score: 63547,
+            multiMicId: '7211',
+          },
+          { nickname: '', userId: '' },
+        ],
+      }),
+    }
+    expect(normalizePocketChatMessage(msg, '1343707191875276800')).toEqual({
+      kind: 'cohost',
+      text: '',
+      nick: '',
+      userId: '',
+      cohostUsers: [
+        {
+          userId: '161808452',
+          userName: '曾昕妍',
+          avatar: '',
+          score: 160683,
+          scoreSwitch: 0,
+          liveId: '1343707191875277000',
+          multiMicId: '7211',
+        },
+        {
+          userId: '149356883',
+          userName: '康楚翊',
+          avatar: '',
+          score: 63547,
+          scoreSwitch: 0,
+          liveId: '1343707191875278000',
+          multiMicId: '7211',
+        },
+        {
+          userId: '89653513',
+          userName: '谭思慧',
+          avatar: 'https://img.example/tan.png',
+          score: 53235,
+          scoreSwitch: 1,
+          liveId: '1343707191875276800',
+          multiMicId: '7211',
+        },
+      ],
+    })
+  })
+
+  it('microphoneConnectionScore 空成员列表仍下发（用于清空连麦榜）', () => {
+    const msg = {
+      type: 'custom',
+      custom: JSON.stringify({
+        messageType: 'MICROPHONE_CONNECTION_SCORE',
+        sourceId: '100',
+        multiMicUserInfoList: [],
+      }),
+    }
+    expect(normalizePocketChatMessage(msg, '100')).toEqual({
+      kind: 'cohost',
+      text: '',
+      nick: '',
+      userId: '',
+      cohostUsers: [],
+    })
+  })
+
+  it('microphoneConnectionScore 的 sourceId 不匹配当前 liveId 时丢弃', () => {
+    const msg = {
+      type: 'custom',
+      custom: JSON.stringify({
+        messageType: 'MICROPHONE_CONNECTION_SCORE',
+        sourceId: '100',
+        multiMicUserInfoList: [{ userId: '1', nickname: '甲', score: 1 }],
+      }),
+    }
+    expect(normalizePocketChatMessage(msg, '200')).toBeNull()
+  })
+
   it('liveUpdate 实时字段为数字字符串时也能解析', () => {
     const msg = {
       type: 'custom',

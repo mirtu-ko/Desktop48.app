@@ -258,13 +258,10 @@ const connectionTag = computed(() => {
       animation: media-flag-breathe 2s ease-in-out infinite;
     }
 
-    /* 连麦：串门 / 嘉宾语义色；PK：玫红掺琥珀，与连麦拉开色相 */
-    &.media-flag--mic {
-      --tb-color: var(--color-member-guest);
-    }
-
+    /* 连麦 / PK 状态标统一使用品牌紫主题色 */
+    &.media-flag--mic,
     &.media-flag--pk {
-      --tb-color: color-mix(in srgb, var(--color-lives) 60%, var(--color-shows));
+      --tb-color: var(--brand-primary);
     }
   }
 
