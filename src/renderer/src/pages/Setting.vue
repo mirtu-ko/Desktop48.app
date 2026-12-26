@@ -9,13 +9,12 @@ import { useUpdater } from '@renderer/stores/use-updater'
 import Constants from '@renderer/utils/constants'
 import { countBucket, trackEvent } from '@renderer/utils/umami'
 import { ElMessage } from 'element-plus'
-import { nextTick, onActivated, onMounted, ref } from 'vue'
+import { defineAsyncComponent, nextTick, onActivated, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import SettingAbout from '../components/setting/SettingAbout.vue'
 import SettingAccount from '../components/setting/SettingAccount.vue'
 import SettingApp from '../components/setting/SettingApp.vue'
 import SettingContent from '../components/setting/SettingContent.vue'
-import SettingDev from '../components/setting/SettingDev.vue'
 import SettingMedia from '../components/setting/SettingMedia.vue'
 import { usePocketAccount } from '../composables/use-pocket-account'
 import { usePocketCheckIn } from '../composables/use-pocket-checkin'
@@ -139,6 +138,10 @@ onMounted(async () => {
  * label 需与组标题文案保持一致（标题由各组件渲染，这里只做导航）。
  */
 const isDev = import.meta.env.DEV
+/** 开发分组组件仅开发模式加载，生产构建不会打入该分包 */
+const SettingDev = isDev
+  ? defineAsyncComponent(() => import('../components/setting/SettingDev.vue'))
+  : null
 const settingGroups = [
   { id: 'account', label: '账号' },
   { id: 'media', label: '播放与文件' },
@@ -278,7 +281,7 @@ onActivated(consumeUpdateFocus)
           @go-members="goMembers"
         />
         <SettingApp ref="appRef" :updater="updater" />
-        <SettingDev v-if="isDev" />
+        <SettingDev v-if="SettingDev" />
         <SettingAbout />
       </div>
     </div>

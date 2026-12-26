@@ -1,14 +1,7 @@
 import type { WebContents } from 'electron'
 import { Buffer } from 'node:buffer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  cleanupPocketDanmakuSessions,
-  getPocketDanmakuCaptureDevState,
-  handlePocketDanmakuStart,
-  injectPocketDanmakuRawForDev,
-  listPocketDanmakuDevSessions,
-  setPocketDanmakuCaptureEnabled,
-} from '../src/main/pocket48/pocket-danmaku'
+import { cleanupPocketDanmakuSessions, handlePocketDanmakuStart } from '../src/main/pocket48/pocket-danmaku'
 
 /**
  * 口袋聊天室调试（设置 → 开发「模拟口袋聊天室推送」）：会话枚举与报文注入由主进程持有。
@@ -94,7 +87,11 @@ const {
   DEV_POCKET_DANMAKU_CAPTURE_SET_CHANNEL,
   DEV_POCKET_DANMAKU_INJECT_CHANNEL,
   DEV_POCKET_DANMAKU_SESSIONS_CHANNEL,
+  getPocketDanmakuCaptureDevState,
+  injectPocketDanmakuRawForDev,
+  listPocketDanmakuDevSessions,
   registerDevPocketDanmakuIPC,
+  setPocketDanmakuCaptureEnabled,
 } = await import('../src/main/dev/pocket-danmaku-debug')
 
 /** 假 WebContents：只实现 destroyed 事件三件套，另暴露监听计数与触发 */
@@ -185,6 +182,7 @@ describe('pocket-danmaku 调试能力', () => {
   })
 
   it('聊天报文抓包开关实时控制主进程落盘', async () => {
+    registerDevPocketDanmakuIPC()
     const sender = fakeSender()
     await handlePocketDanmakuStart('111', 'live-1', sender)
     const onTrace = clientMock.instances[0].options.onMessageTrace as (trace: unknown) => void
