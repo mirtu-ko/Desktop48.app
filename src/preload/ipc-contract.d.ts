@@ -896,10 +896,10 @@ interface StaticIpcInvokeMap {
   pocketInvalidateSmallChannel: InvokeSpec<[userId: number], void>
   /** 重新发现小房间（枚举 server 频道列表）；force 绕过发现间隔，用于旧频道刚失效 */
   pocketRefreshSmallChannel: InvokeSpec<[userId: number, force?: boolean], PocketRoomChannel | null>
-  /** 拉取小房间的暗号问题；null = 无门禁（room/info 未被拦），其余错误 reject */
-  pocketGetRoomQuestion: InvokeSpec<[channelId: string], PocketRoomQuestion | null>
-  /** 小房间门禁（含赠送/贡献/守护）；null = 无门禁；与 pocketGetRoomQuestion 同一接口，失败返回定性结果 */
-  pocketGetRoomGate: InvokeSpec<[channelId: string], PocketRoomGate | null>
+  /** 拉取小房间的暗号问题；null = 无门禁（room/info 未被拦）；force=true 跳过 room/info 短缓存 */
+  pocketGetRoomQuestion: InvokeSpec<[channelId: string, force?: boolean], PocketRoomQuestion | null>
+  /** 小房间门禁（含赠送/贡献/守护）；null = 无门禁；force=true 跳过 room/info 短缓存 */
+  pocketGetRoomGate: InvokeSpec<[channelId: string, force?: boolean], PocketRoomGate | null>
   /** 提交小房间暗号：ok 即解锁，失败 reason=wrong（服务端判错）/ unverified（接口不可达） */
   pocketCheckRoomAnswer: InvokeSpec<[channelId: string, questionId: string, answer: string], PocketRoomAnswerResult>
   /** 标记房间已读：返回**清零前**水位（未解析/未锚定为 null），再清零目标频道并广播；不要拆成两次调用 */

@@ -21,6 +21,11 @@ export function markSmallRoomUnlocked(channelId: string): void {
   unlockedChannels.add(channelId)
 }
 
+/** 作废单个频道的解锁态：服务端返回无权限时重新上锁 */
+export function unmarkSmallRoomUnlocked(channelId: string): void {
+  unlockedChannels.delete(channelId)
+}
+
 /** 作废全部解锁态：账号变化时由 stores/pocket-auth.ts 调用 */
 export function clearSmallRoomUnlocks(): void {
   unlockedChannels.clear()

@@ -219,6 +219,12 @@ interface SetupOptions {
   roomGates?: Record<string, PocketRoomGate | null>
   /** channelId → 正确暗号；不设置则该频道的提交一律判错 */
   roomAnswers?: Record<string, string>
+  /** 答题通过后 room/info 的返回；未设置 = 通过后门禁立即解除（null） */
+  gateAfterAnswer?: Record<string, PocketRoomGate | null>
+  /** 答题通过后连续 force 查询门禁的回包序列（模拟延迟生效）；优先于 gateAfterAnswer */
+  gateAfterAnswerSequence?: Record<string, Array<PocketRoomGate | null>>
+  /** 消息接口 403 文案（按 channelId）；设置后 oracle 可模拟无权限重锁 */
+  messageAccessDenied?: Record<string, string>
   /** channelId → room/info 报错文案（关闭中的旧频道 / 已删除频道） */
   roomPermissionErrors?: Record<string, string>
   /** channelId → 发言权限；未设置 = 未知（null，不禁用输入） */
@@ -248,6 +254,8 @@ async function setup(options: SetupOptions = {}) {
     smallChannelRefreshed: [] as Array<{ userId: number, force: boolean }>,
     roomQuestionsFetched: [] as string[],
     roomGatesFetched: [] as string[],
+    roomGatesForced: [] as string[],
+    roomQuestionsForced: [] as string[],
     openFloatWindow: [] as Array<[FloatPlayerKind, FloatPlayerPayload]>,
     /** QChat 进房订阅（切房先订新房再退旧房，顺序即断言） */
     qchatEntered: [] as Array<{ serverId: string, channelId: string }>,
@@ -258,8 +266,19 @@ async function setup(options: SetupOptions = {}) {
   roomMock.messageFail = new Set()
   roomMock.channelMissing = new Set()
   roomBatchHandlers.length = 0
+  const answeredChannels = new Set<string>()
+  const answeredGateCalls = new Map<string, number>()
+  const windowListeners = new Map<string, Set<(...args: unknown[]) => void>>()
 
   vi.stubGlobal('window', {
+    addEventListener: vi.fn((type: string, listener: (...args: unknown[]) => void) => {
+      const listeners = windowListeners.get(type) ?? new Set()
+      listeners.add(listener)
+      windowListeners.set(type, listeners)
+    }),
+    removeEventListener: vi.fn((type: string, listener: (...args: unknown[]) => void) => {
+      windowListeners.get(type)?.delete(listener)
+    }),
     mainAPI: {
       getAllMembers: vi.fn(async () => ({
         allmembers: [],
@@ -316,6 +335,8 @@ async function setup(options: SetupOptions = {}) {
         calls.messageFetched.push({ channelId, nextTime, scope })
         if (roomMock.channelMissing.has(channelId))
           throw new Error('频道不存在')
+        if (options.messageAccessDenied?.[channelId])
+          throw new Error(options.messageAccessDenied[channelId])
         if (roomMock.messageFail.has(channelId) || options.messageFailScope === scope)
           throw new Error('消息拉取失败')
         const page = options.roomPagesByScope?.[scope]?.[channelId]?.[nextTime]
@@ -364,12 +385,27 @@ async function setup(options: SetupOptions = {}) {
         return options.smallChannels?.[userId] ?? null
       }),
       // 默认无门禁（room/info 未被拦）；给了问题即视为被暗号拦下
-      pocketGetRoomQuestion: vi.fn(async (channelId: string) => {
+      pocketGetRoomQuestion: vi.fn(async (channelId: string, force = false) => {
         calls.roomQuestionsFetched.push(channelId)
+        if (force)
+          calls.roomQuestionsForced.push(channelId)
         return options.roomQuestions?.[channelId] ?? null
       }),
-      pocketGetRoomGate: vi.fn(async (channelId: string) => {
+      pocketGetRoomGate: vi.fn(async (channelId: string, force = false) => {
         calls.roomGatesFetched.push(channelId)
+        if (force)
+          calls.roomGatesForced.push(channelId)
+        if (answeredChannels.has(channelId)) {
+          const sequence = options.gateAfterAnswerSequence?.[channelId]
+          if (sequence?.length) {
+            const index = answeredGateCalls.get(channelId) ?? 0
+            answeredGateCalls.set(channelId, index + 1)
+            return sequence[Math.min(index, sequence.length - 1)]
+          }
+          if (options.gateAfterAnswer && channelId in options.gateAfterAnswer)
+            return options.gateAfterAnswer[channelId]
+          return null
+        }
         if (options.roomGates && channelId in options.roomGates)
           return options.roomGates[channelId]
         if (options.roomQuestions?.[channelId])
@@ -378,9 +414,11 @@ async function setup(options: SetupOptions = {}) {
       }),
       pocketCheckRoomAnswer: vi.fn(async (channelId: string, _questionId: string, answer: string) => {
         calls.answerChecks.push({ channelId, answer })
-        return options.roomAnswers?.[channelId] === answer
-          ? { ok: true, via: 'server' as const }
-          : { ok: false, reason: 'wrong' as const, message: '暗号不正确' }
+        if (options.roomAnswers?.[channelId] === answer) {
+          answeredChannels.add(channelId)
+          return { ok: true, via: 'server' as const }
+        }
+        return { ok: false, reason: 'wrong' as const, message: '暗号不正确' }
       }),
       openFloatWindow: vi.fn(async (kind: FloatPlayerKind, payload: FloatPlayerPayload) => {
         calls.openFloatWindow.push([kind, payload])
@@ -525,6 +563,11 @@ async function setup(options: SetupOptions = {}) {
     emitRoomBatch: (batch: PocketRoomBatch) => {
       for (const handler of roomBatchHandlers)
         handler(batch)
+    },
+    /** 模拟窗口聚焦事件 */
+    emitWindowFocus: () => {
+      for (const listener of windowListeners.get('focus') ?? [])
+        listener()
     },
   }
 }
@@ -2212,6 +2255,146 @@ describe('use-pocket-rooms / 选中连房与消息流', () => {
       .toEqual([['粉丝甲', '小房间密语', 300]])
     // 全程只有第一次那一声校验
     expect(calls.answerChecks.map(item => item.answer)).toEqual(['open-sesame'])
+  })
+
+  it('答题通过后短轮询确认门禁解除：延迟生效时等确认后才解锁', async () => {
+    const { api, calls, digest } = await setup({
+      ...smallRoomAnswerFixture(),
+      gateAfterAnswerSequence: {
+        'ch-10001-small': [
+          { kind: 'question', status: 2001, message: '回答后尚未生效' },
+          null,
+        ],
+      },
+    })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    await api.setViewMode('small')
+    expect(api.smallLocked.value).toBe(true)
+
+    const pending = api.unlockSmall('open-sesame')
+    await vi.advanceTimersByTimeAsync(0)
+    // 第一次 force 查询仍被拦：还没确认，不提前放行
+    expect(api.smallLocked.value).toBe(true)
+    expect(digest()).toEqual([])
+
+    await vi.advanceTimersByTimeAsync(750)
+    await expect(pending).resolves.toMatchObject({ ok: true })
+    expect(api.smallLocked.value).toBe(false)
+    expect(digest()).toEqual([['粉丝甲', '小房间密语', 300]])
+    expect(calls.roomGatesForced.filter(id => id === 'ch-10001-small')).toHaveLength(2)
+  })
+
+  it('轮询结束门禁仍未解除：返回失败且不放行，不拉小房间消息', async () => {
+    const { api, calls } = await setup({
+      ...smallRoomAnswerFixture(),
+      gateAfterAnswer: {
+        'ch-10001-small': { kind: 'question', status: 2001, message: '回答后尚未生效' },
+      },
+    })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    await api.setViewMode('small')
+
+    const pending = api.unlockSmall('open-sesame')
+    await vi.advanceTimersByTimeAsync(2000)
+    await expect(pending).resolves.toMatchObject({ ok: false, message: '回答后尚未生效' })
+    expect(api.smallLocked.value).toBe(true)
+    expect(calls.roomGatesForced.filter(id => id === 'ch-10001-small')).toHaveLength(3)
+    expect(calls.messageFetched.some(item => item.channelId === 'ch-10001-small')).toBe(false)
+    const { isSmallRoomUnlocked } = await import('@renderer/utils/small-room-unlock')
+    expect(isSmallRoomUnlocked('ch-10001-small')).toBe(false)
+  })
+
+  it('消息接口 403：作废解锁、清空消息并停掉轮询，重新上锁', async () => {
+    const options: SetupOptions = smallRoomAnswerFixture()
+    const { api, calls } = await setup(options)
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    await api.setViewMode('small')
+    expect((await api.unlockSmall('open-sesame')).ok).toBe(true)
+    expect(api.smallLocked.value).toBe(false)
+    const { isSmallRoomUnlocked } = await import('@renderer/utils/small-room-unlock')
+    expect(isSmallRoomUnlocked('ch-10001-small')).toBe(true)
+
+    options.messageAccessDenied = { 'ch-10001-small': '暂无权限访问该频道' }
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(api.smallLocked.value).toBe(true)
+    expect(api.smallGateNotice.value).toMatchObject({ kind: 'unknown', status: 403 })
+    expect(api.smallGateNotice.value?.message).toContain('暂无权限访问该频道')
+    expect(api.messages.value).toEqual([])
+    expect(isSmallRoomUnlocked('ch-10001-small')).toBe(false)
+
+    // 403 后按普通 5s 失败重试会继续打消息接口；这里必须停掉轮询
+    const afterDenied = calls.messageFetched.length
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(calls.messageFetched.length).toBe(afterDenied)
+    expect(api.smallLocked.value).toBe(true)
+  })
+
+  it('不可作答门禁在页面可见时每 60s 重查：门槛解除后自动放行', async () => {
+    const options: SetupOptions = {
+      pocketIds: [10001],
+      smallChannels: { 10001: { serverId: 'srv-10001', channelId: 'ch-10001-small' } },
+      roomGates: {
+        'ch-10001-small': { kind: 'chicken-leg', status: 2002, message: '最近30天内赠送过鸡腿礼物可访问频道' },
+      },
+      roomPages: {
+        'ch-10001': { 0: { nextTime: 0, messages: [roomMsg('a', 100, '大房间留言')] } },
+        'ch-10001-small': { 0: { nextTime: 0, messages: [roomMsg('s', 300, '小房间密语')] } },
+      },
+    }
+    const { api, calls } = await setup(options)
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    await api.setViewMode('small')
+    expect(api.smallLocked.value).toBe(true)
+
+    // 未解除：60s 重查一次，但仍锁定、不拉消息
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(api.smallLocked.value).toBe(true)
+    expect(calls.roomGatesForced.filter(id => id === 'ch-10001-small').length).toBeGreaterThanOrEqual(1)
+    expect(calls.messageFetched.some(item => item.channelId === 'ch-10001-small')).toBe(false)
+
+    // 门槛解除（服务端 room/info 恢复 200）：下一轮自动清门禁并加载消息
+    delete options.roomGates!['ch-10001-small']
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(api.smallLocked.value).toBe(false)
+    expect(api.smallGateNotice.value).toBeNull()
+    expect(api.messages.value.map(item => [item.nick, item.text, item.msgTime]))
+      .toEqual([['粉丝甲', '小房间密语', 300]])
+  })
+
+  it('不可作答门禁在窗口聚焦时立即重查，解除后自动放行', async () => {
+    const options: SetupOptions = {
+      pocketIds: [10001],
+      smallChannels: { 10001: { serverId: 'srv-10001', channelId: 'ch-10001-small' } },
+      roomGates: {
+        'ch-10001-small': { kind: 'chicken-leg', status: 2002, message: '最近30天内赠送过鸡腿礼物可访问频道' },
+      },
+      roomPages: {
+        'ch-10001': { 0: { nextTime: 0, messages: [roomMsg('a', 100, '大房间留言')] } },
+        'ch-10001-small': { 0: { nextTime: 0, messages: [roomMsg('s', 300, '小房间密语')] } },
+      },
+    }
+    const { api, calls, emitWindowFocus } = await setup(options)
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    await api.setViewMode('small')
+    expect(api.smallLocked.value).toBe(true)
+
+    delete options.roomGates!['ch-10001-small']
+    emitWindowFocus()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.roomGatesForced).toContain('ch-10001-small')
+    expect(api.smallLocked.value).toBe(false)
+    expect(api.messages.value.map(item => [item.nick, item.text, item.msgTime]))
+      .toEqual([['粉丝甲', '小房间密语', 300]])
   })
 })
 

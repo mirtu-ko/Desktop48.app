@@ -776,6 +776,29 @@ describe('pocket-unread（房间未读检测）', () => {
     expect(persisted.smallChannels['1']?.gate).toBeUndefined()
   })
 
+  it('syncSmallChannelGate：主进程门禁真相源清除 / 写入门禁并持久化', async () => {
+    writeUnread({
+      smallChannels: { 1: { serverId: 's1', channelId: 'cX', resolvedAt: Date.now(), gate: 'question' } },
+    })
+    const { mod } = await freshModule()
+
+    mod.syncSmallChannelGate('cX', null)
+    let persisted = JSON.parse(fs.readFileSync(unreadFile(), 'utf8')) as {
+      smallChannels: Record<string, { channelId: string, gate?: string }>
+    }
+    expect(persisted.smallChannels['1']?.channelId).toBe('cX')
+    expect(persisted.smallChannels['1']?.gate).toBeUndefined()
+
+    mod.syncSmallChannelGate('cX', 'chicken-leg')
+    persisted = JSON.parse(fs.readFileSync(unreadFile(), 'utf8'))
+    expect(persisted.smallChannels['1']?.gate).toBe('chicken-leg')
+
+    // 不存在的频道不新增条目
+    mod.syncSmallChannelGate('cMissing', 'question')
+    persisted = JSON.parse(fs.readFileSync(unreadFile(), 'utf8'))
+    expect(Object.keys(persisted.smallChannels)).toEqual(['1'])
+  })
+
   it('旧小房间门禁解除（room/info 正常回包）：作废旧归属，不再当小房间', async () => {
     writeUnread({
       channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() } },

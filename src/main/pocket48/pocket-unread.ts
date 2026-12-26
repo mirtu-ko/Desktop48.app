@@ -19,6 +19,7 @@ import { existsSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { mapWithConcurrency } from '@common/concurrency'
 import { toMessageId } from '@common/pocket-ids'
+import { isRoomAccessDeniedMessage } from '@common/pocket-room-access'
 import { mergeFollowedIds, OFFICIAL_POCKET_USER_ID, ROOM_MESSAGE_LIMIT } from '@common/pocket-rooms'
 import { app } from 'electron'
 import { Database } from '../database'
@@ -1386,7 +1387,7 @@ function isAccessGate(error: unknown): boolean {
 
 /** 频道活着只是本账号无权访问：不计入连续失败作废，改走冷却重试（ACCESS_DENIED_COOLDOWN_MS） */
 function isPermissionDenied(error: unknown): boolean {
-  return isAccessGate(error) || (error instanceof Error && /暂无权限|无权限|没有权限/.test(error.message))
+  return isAccessGate(error) || (error instanceof Error && isRoomAccessDeniedMessage(error.message))
 }
 
 /** 按 channelId 作废小房间归属（房主更新后旧频道失效），返回是否命中；大房间的失效另属一摊 */
@@ -2221,6 +2222,45 @@ function clearChannelRuntimeState(channelId: string): void {
   accessDeniedUntil.delete(channelId)
   alignPending.delete(channelId)
   markEpoch.delete(channelId)
+}
+
+/**
+ * 同步小房间门禁的单一真相源：room/info 正常回包（null）清门禁并解除 403 冷却，
+ * 拦截回包按 kind 落盘；变更时重算聚合、落盘并广播。只更新已登记的小房间，不动未读水位。
+ */
+export function syncSmallChannelGate(channelId: string, gate: ChannelAccessGateKind | null): void {
+  if (!channelId)
+    return
+  const data = store()
+  let changed = false
+  for (const channel of Object.values(data.smallChannels)) {
+    if (channel.channelId !== channelId)
+      continue
+    if (gate === null) {
+      if (channel.gate !== undefined) {
+        delete channel.gate
+        changed = true
+      }
+    }
+    else if (channel.gate !== gate) {
+      channel.gate = gate
+      changed = true
+    }
+  }
+  if (gate === null)
+    accessDeniedUntil.delete(channelId)
+  if (!changed)
+    return
+  data.unread = aggregate()
+  persist()
+  publish()
+}
+
+/** 消息接口返回 403 时同步主进程检测冷却：不要再按普通失败轮询探测该频道 */
+export function markSmallChannelAccessDenied(channelId: string): void {
+  if (!channelId)
+    return
+  accessDeniedUntil.set(channelId, Date.now() + ACCESS_DENIED_COOLDOWN_MS)
 }
 
 /** 作废小房间归属：清该频道的未读 / 水位 / 触发锚，并让下一轮检测立即重枚举该 server（不占间隔） */

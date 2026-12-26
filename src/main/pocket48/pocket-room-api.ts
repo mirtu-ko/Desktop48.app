@@ -19,6 +19,7 @@ import {
  * 对外入口统一是 `./pocket-auth`（barrel），消费方不要直接引用本文件。
  */
 import { toApiId, toMessageId } from '@common/pocket-ids'
+import { isRoomAccessDeniedMessage, ROOM_ACCESS_DENIED_CODE } from '@common/pocket-room-access'
 import { ROOM_MESSAGE_LIMIT } from '@common/pocket-rooms'
 import { isRecord } from '@common/type-guards'
 import { debug, log } from '../logger'
@@ -283,13 +284,19 @@ function debugRoomInfoEnvelope(channelId: string, caller: string, envelope: unkn
  * room/info 统一出口：5s 短缓存 + 同频道在途合并。token 失效不缓存并上抛；网络异常不缓存。
  * 失败业务回包也缓存（门禁 / 频道不存在等），避免权限、门禁、题面三条链路对同一频道重复探测。
  */
-async function postRoomInfo(channelId: string, caller: string): Promise<PocketEnvelope<Record<string, unknown>>> {
-  const cached = roomInfoCache.get(channelId)
-  if (cached && Date.now() - cached.at < ROOM_INFO_TTL)
-    return cached.envelope
-  const pending = roomInfoInflight.get(channelId)
-  if (pending)
-    return pending
+async function postRoomInfo(channelId: string, caller: string, force = false): Promise<PocketEnvelope<Record<string, unknown>>> {
+  if (!force) {
+    const cached = roomInfoCache.get(channelId)
+    if (cached && Date.now() - cached.at < ROOM_INFO_TTL)
+      return cached.envelope
+    const pending = roomInfoInflight.get(channelId)
+    if (pending)
+      return pending
+  }
+  else {
+    // 强制刷新：旧缓存立即作废，旧的在途请求不得写回；新请求成为在途共享项
+    roomInfoCache.delete(channelId)
+  }
   const token = getToken()
   if (!token)
     throw new Error('未登录口袋48账号')
@@ -631,7 +638,8 @@ async function fetchRoomPermissions(channelId: string): Promise<PocketRoomPermis
   const envelope = await postRoomInfo(channelId, 'permissions')
   if (!envelope.success) {
     log('[pocket-auth] room/info 业务失败', channelId, envelope.status, envelope.message)
-    throw new Error(envelope.message || '获取房间发言权限失败')
+    // 原因挂在 cause 上：IPC 侧据此同步小房间门禁缓存
+    throw new Error(envelope.message || '获取房间发言权限失败', { cause: classifyChannelGate(envelope) })
   }
   const content = (envelope.content || {}) as Record<string, unknown>
   const userFunction = (content.userFunction || {}) as Record<string, unknown>
@@ -896,12 +904,12 @@ export function classifyChannelGate(envelope: { status?: number, message?: strin
   return { kind: 'unknown', status, message: raw }
 }
 
-/** 拉取小房间门禁（渲染层的锁态与提示文案都靠它）；正常回包 = null */
-export async function getRoomGate(channelId: string): Promise<ChannelAccessGate | null> {
+/** 拉取小房间门禁（渲染层的锁态与提示文案都靠它）；正常回包 = null；force 绕过 5s 缓存 */
+export async function getRoomGate(channelId: string, force = false): Promise<ChannelAccessGate | null> {
   const token = getToken()
   if (!token || !channelId)
     return null
-  const envelope = await postRoomInfo(channelId, 'gate')
+  const envelope = await postRoomInfo(channelId, 'gate', force)
   if (envelope.success)
     return null
   const gate = classifyChannelGate(envelope)
@@ -939,11 +947,11 @@ function parseQuestionEnvelope(message: string): PocketRoomQuestion | null {
  * 被暗号拦下返回问题；其余业务拒绝抛错，原因挂在 `cause` 上——
  * 「最近30天内赠送过鸡腿礼物」这类非暗号门禁就是从这里区分出来的，不当作网络异常。
  */
-export async function getRoomQuestion(channelId: string): Promise<PocketRoomQuestion | null> {
+export async function getRoomQuestion(channelId: string, force = false): Promise<PocketRoomQuestion | null> {
   const token = getToken()
   if (!token || !channelId)
     return null
-  const envelope = await postRoomInfo(channelId, 'question')
+  const envelope = await postRoomInfo(channelId, 'question', force)
   if (envelope.success)
     return null
   const question = parseQuestionEnvelope(envelope.message || '')
@@ -1073,6 +1081,16 @@ function toRoomMessages(list: unknown): PocketRoomMessage[] {
     })
 }
 
+/** 房间消息接口失败：403「暂无权限访问该频道」挂结构化 code，渲染层据此重锁而不是按普通错误重试 */
+function roomMessageError(message: string | undefined, status: number | undefined, fallback: string): Error {
+  const error = new Error(message || fallback) as Error & { code?: string, status?: number }
+  if (status === 403 || isRoomAccessDeniedMessage(message)) {
+    error.code = ROOM_ACCESS_DENIED_CODE
+    error.status = 403
+  }
+  return error
+}
+
 /**
  * 拉取房间频道消息（按 msgTime 倒序，最新在前；nextTime 为更早历史的游标）。
  * nextTime 传 0 拉最近一页——轮询新消息同样传 0，由调用方按 msgTime 增量过滤。
@@ -1101,7 +1119,7 @@ export async function getRoomMessages(
   if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
     throwAuthExpired()
   if (!envelope.success)
-    throw new Error(envelope.message || '获取房间消息失败')
+    throw roomMessageError(envelope.message, envelope.status, '获取房间消息失败')
   const content = (envelope.content || {}) as Record<string, unknown>
   const list = content.message ?? content.messageList
   const messages = toRoomMessages(list)
@@ -1136,7 +1154,7 @@ export async function getRoomEssenceMessages(
   if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
     throwAuthExpired()
   if (!envelope.success)
-    throw new Error(envelope.message || '获取精华消息失败')
+    throw roomMessageError(envelope.message, envelope.status, '获取精华消息失败')
   const content = (envelope.content || {}) as Record<string, unknown>
   // `essenceMessageList` 是已确认的字段名，message / messageList 防服务端换壳
   const list = content.essenceMessageList ?? content.message ?? content.messageList

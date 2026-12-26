@@ -1090,6 +1090,36 @@ describe('pocket-auth room/info 短缓存', () => {
     })
     expect(env.requests.filter(r => r.url.includes('room/info'))).toHaveLength(1)
   })
+
+  it('force 绕过 5s 缓存：答题后立刻确认门禁是否真的解除', async () => {
+    invalidateRoomInfoCache()
+    env.replies['room/info'] = {
+      status: 200,
+      body: { status: 200, success: false, message: '最近30天内赠送过鸡腿礼物可访问频道' },
+    }
+    await expect(getRoomGate('40948216')).resolves.toMatchObject({ kind: 'chicken-leg' })
+
+    env.replies['room/info'] = {
+      status: 200,
+      body: { status: 200, success: true, content: {} },
+    }
+    // 普通读取仍吃 5s 缓存；force 才重新打 room/info
+    await expect(getRoomGate('40948216')).resolves.toMatchObject({ kind: 'chicken-leg' })
+    await expect(getRoomGate('40948216', true)).resolves.toBeNull()
+    expect(env.requests.filter(r => r.url.includes('room/info'))).toHaveLength(2)
+    await expect(getRoomQuestion('40948216', true)).resolves.toBeNull()
+    expect(env.requests.filter(r => r.url.includes('room/info'))).toHaveLength(3)
+  })
+
+  it('getRoomMessages 403 挂结构化 code，供渲染层重锁而非按普通错误重试', async () => {
+    env.replies['team/message/list/homeowner'] = {
+      status: 200,
+      body: { status: 403, success: false, message: '暂无权限访问该频道' },
+    }
+    await expect(getRoomMessages('40948216', 's1'))
+      .rejects
+      .toMatchObject({ message: '暂无权限访问该频道', code: 'ROOM_ACCESS_DENIED', status: 403 })
+  })
 })
 
 describe('pocket-auth verifyLogin 发言闸门', () => {

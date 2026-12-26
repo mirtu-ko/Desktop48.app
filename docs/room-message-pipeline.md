@@ -79,7 +79,11 @@
 - **发现与缓存**：主进程通过 `seine/server/detail` 枚举同 server 下非大房间频道并试探 `room/info`，被 `question`（暗号）或 `chicken-leg`（赠送鸡腿）门禁拦下即记入 `smallChannels`（按 server 30 分钟节流，频道失效时 `invalidateSmallChannel` 立即作废、下一轮强制重枚举）。已解锁时，若无门禁命中，仅将房主匹配且唯一的额外 `CHAT_CHANNEL` 认作小房间；`channelPocketType=1` 且 `serverType≠2`（排除官方 server 频道）是判据，缺失时回退 `functionType + 唯一性`。共享 server 上缺少频道归属时跳过。**例外**：`serverType=2` 的额外频道若房主本身是官方账号（如袋王的公告频道 `1590786`），允许作为官方账号的第二个频道展示；官方频道的 `hasMsgBoard=0` 表示禁言/只读公告，不按成员小房间判成已关闭。小房间记录同时缓存 `channelPocketType` / `pocketAccessMode` / `hasMsgBoard` / `closed`；`hasMsgBoard=0` 的已关闭小房间跳过常规未读探测与门禁查询，等发现轮复核是否重开。临时房间（未关注成员）由 `refreshSmallChannel` 临时解析一次大房间频道参与本轮枚举，不写入关注频道缓存。
 - **门禁定性（`classifyChannelGate`）**：按「暗号信封 → 文案关键字（鸡腿）→ 业务码（2002/2003 贡献/守护）→ `unknown`」顺序判定；门禁拒绝在 `probeChannels` 中不计 `failCount`。
 - **界面与解锁**：选中房间后页签栏始终渲染（至少有大房间页签，小房间未发现时也不隐藏）。暗号门禁提供输入框并通过 `question/answer/verify` 校验（解锁态存渲染层内存）；鸡腿与贡献/守护等不可作答门禁只展示服务端原文与说明，不给输入框。页签锁图标覆盖暗号与不可作答门禁两类，关闭的频道在页签上标「已关闭」。
-- **`room/info` 请求复用**：主进程对 `room/info` 原始回包做 5 秒短缓存并合并同频道在途请求（权限 / 门禁 / 题面 / 房主反查共用；暗号校验通过与换号时失效），避免进房链路对同一频道重复探测。
+- **解锁确认**：verify 成功不代表 `room/info` 立刻放行，渲染层按 `[0, 750, 2000]ms` 强制重查 `room/info` 门禁；只有门禁真正解除（返回无门禁）才写解锁表并打开小房间，仍未解除则返回失败、保持锁定，提示服务端原文。
+- **403 重锁**：消息接口返回「暂无权限访问该频道」（`getRoomMessages` 挂 `ROOM_ACCESS_DENIED` 结构化 code）时，渲染层立刻作废该频道解锁态、清空消息、停止消息轮询并展示 403 提示等待门禁重查；主进程同时失效该频道 `room/info` 短缓存并同步未读探测冷却，避免按普通失败每 5 秒重试。
+- **门禁单一真相源**：主进程未读缓存中的 `smallChannels[].gate` 与渲染层缓存双向失效——`pocketGetRoomGate` / `pocketGetRoomQuestion` / `pocketGetRoomPermissions` 的成功或门禁错误回包经 `syncSmallChannelGate` 写入/清除主进程门禁并持久化；渲染层权限请求成功（即使返回空权限）或门禁变化也会清掉本地 `smallGate` / `smallQuestion` 缓存，防止旧缓存把已解锁房间一直挡在门外。
+- **门禁自动重查**：不可作答门禁锁定期间，页面可见时每 60 秒、窗口聚焦时立即强制重查 `room/info`（绕过 5 秒缓存）；若门槛解除且当前仍停留在该小房间视图，自动清门禁并加载消息。
+- **`room/info` 请求复用**：主进程对 `room/info` 原始回包做 5 秒短缓存并合并同频道在途请求（权限 / 门禁 / 题面 / 房主反查共用；暗号校验通过与换号时失效），避免进房链路对同一频道重复探测。门禁确认与自动重查传 `force` 绕过该缓存，且旧的在途请求不得把新结果覆盖回旧回包。
 - **频道元数据统一解析**：`channelInfo` 与 `userChatConfig` 由同一套解析器收口（房主反查与发言权限共用），所有频道统一获得 `channelName` / `ownerId` / `ownerName` / `bgImg` / `userChatConfigBgImg` / `bubbleId` / `channelPocketType` / `pocketAccessMode` / `hasMsgBoard` / `functionType` / `serverType`。`channelName` 作为页签 / 头部频道名在 `server/detail` 缺失时的兜底；`channelPocketType` / `functionType` / `serverType` 同时约束未归属频道自愈，防止小房间或非聊天频道被补成大房间。
 
 ### 6.1 `room/info` 回包字段速查
