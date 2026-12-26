@@ -1,7 +1,8 @@
 /**
  * 全站直播状态共享 store（模块级单例）。Lives 与 Rooms 都要「当前有哪些人在播」，
- * 这里统一负责分页拉取、120s 轮询、并发去重与新鲜度判断，避免两页各自轮询重复请求 getLiveList。
+ * 这里统一负责分页拉取、180s 轮询、并发去重与新鲜度判断，避免两页各自轮询重复请求 getLiveList。
  * Rooms 用它匹配房间 LIVE 状态与分享消息的直播/回放选路；Lives 列表与空态检测也读它（一次拉全量，最多 10 页）。
+ * 轮询按「最近一次实际刷新完成时刻」重排：任何来源触发的刷新（手动/自动/页面恢复）都会把下一次自动刷新延后 180s。
  */
 import type { LiveListItem } from '@renderer/services/api-types'
 import Apis from '@renderer/services/apis'
@@ -9,8 +10,8 @@ import { debugLog } from '@renderer/utils/debug'
 import Tools from '@renderer/utils/tools'
 import { computed, ref } from 'vue'
 
-/** 轮询间隔 */
-export const LIVE_STATUS_POLL_MS = 120_000
+/** 轮询/新鲜期间隔：每次实际刷新落定后，至少间隔 180s 才会自动刷新 */
+export const LIVE_STATUS_POLL_MS = 180_000
 /** 分页上限：防接口异常时无限翻页 */
 const MAX_LIVE_PAGES = 10
 
@@ -31,7 +32,9 @@ let inflight: Promise<LiveListItem[]> | null = null
 let inflightSilent = true
 /** 轮询消费者引用计数：没人需要时停定时器 */
 let pollConsumers = 0
-let pollTimer: ReturnType<typeof setInterval> | null = null
+let pollTimer: ReturnType<typeof setTimeout> | null = null
+/** 最近一次实际刷新尝试（含失败）完成时刻：自动轮询据此延后 LIVE_STATUS_POLL_MS */
+let lastRefreshAt = 0
 
 /** userId → 当前直播；用于 Rooms 按成员匹配。 */
 const liveByUserId = computed(() => {
@@ -72,8 +75,9 @@ async function fetchAllLiveItems(silent = true): Promise<LiveListItem[]> {
 }
 
 /**
- * 刷新共享直播状态。force=true 用于手动刷新；否则在 120s 新鲜期内直接复用缓存。
+ * 刷新共享直播状态。force=true 用于手动刷新或到点自动轮询；否则在 180s 新鲜期内直接复用缓存。
  * silent 默认 true（后台轮询不弹窗）；前景列表显式加载/手动刷新可传 false。
+ * 每次实际发出并落定的刷新都会重置自动轮询计时（成功或失败都从完成时刻顺延 180s）。
  */
 async function refreshLiveStatus(force = false, options?: { silent?: boolean }): Promise<LiveListItem[]> {
   if (!force && loaded.value && Date.now() - lastFetchedAt.value < LIVE_STATUS_POLL_MS)
@@ -109,6 +113,8 @@ async function refreshLiveStatus(force = false, options?: { silent?: boolean }):
     }
     finally {
       refreshing.value = false
+      lastRefreshAt = Date.now()
+      schedulePollTimer()
     }
   })()
 
@@ -138,25 +144,35 @@ function removeLive(liveId: string): void {
 function stopPollTimer(): void {
   if (!pollTimer)
     return
-  clearInterval(pollTimer)
+  clearTimeout(pollTimer)
   pollTimer = null
 }
 
-function startPollTimer(): void {
-  if (pollTimer)
+/**
+ * 按最近一次实际刷新完成时刻重排下一次自动刷新：
+ * 任何来源的实际刷新落定都会把下一次自动刷新顺延 LIVE_STATUS_POLL_MS；无消费者时不启动。
+ */
+function schedulePollTimer(): void {
+  stopPollTimer()
+  if (pollConsumers === 0)
     return
-  pollTimer = setInterval(() => {
-    void refreshLiveStatus().catch(error => debugLog('live-status', '轮询失败', error))
-  }, LIVE_STATUS_POLL_MS)
+  const elapsed = lastRefreshAt ? Date.now() - lastRefreshAt : 0
+  const delay = lastRefreshAt ? Math.max(0, LIVE_STATUS_POLL_MS - elapsed) : LIVE_STATUS_POLL_MS
+  pollTimer = setTimeout(() => {
+    pollTimer = null
+    // 用 force 发起：到点即真实刷新，避免时钟回拨/定时器提前触发时命中缓存直接返回、导致定时器断档
+    void refreshLiveStatus(true).catch(error => debugLog('live-status', '轮询失败', error))
+  }, delay)
 }
 
 /**
- * 订阅共享轮询；返回释放函数。第一个消费者会立即检查一次新鲜度并启动 120s 定时器，最后一个释放时停止。
+ * 订阅共享轮询；返回释放函数。第一个消费者会立即检查一次新鲜度并按最近刷新重排 180s 定时器，
+ * 最后一个释放时停止。
  */
 function acquireLiveStatusPolling(): () => void {
   pollConsumers++
   if (pollConsumers === 1) {
-    startPollTimer()
+    schedulePollTimer()
     void ensureLiveStatusFresh().catch(error => debugLog('live-status', '首次刷新失败', error))
   }
 

@@ -36,11 +36,11 @@ describe('live-status 共享 store', () => {
     vi.useRealTimers()
   })
 
-  it('非强刷在 120 秒新鲜期内复用缓存，过期后重拉', async () => {
+  it('非强刷在 180 秒新鲜期内复用缓存，过期后重拉', async () => {
     await store.useLiveStatusStore().ensureLiveStatusFresh()
     expect(apisMock.lives).toHaveBeenCalledTimes(1)
 
-    await vi.advanceTimersByTimeAsync(119_999)
+    await vi.advanceTimersByTimeAsync(179_999)
     await store.useLiveStatusStore().ensureLiveStatusFresh()
     expect(apisMock.lives).toHaveBeenCalledTimes(1)
 
@@ -131,12 +131,51 @@ describe('live-status 共享 store', () => {
     const release2 = api.acquireLiveStatusPolling()
     release1()
 
-    await vi.advanceTimersByTimeAsync(120_000)
+    await vi.advanceTimersByTimeAsync(180_000)
     expect(apisMock.lives).toHaveBeenCalledTimes(2)
 
     release2()
-    await vi.advanceTimersByTimeAsync(120_000)
+    await vi.advanceTimersByTimeAsync(180_000)
     expect(apisMock.lives).toHaveBeenCalledTimes(2)
+  })
+
+  it('任何原因触发刷新后，自动刷新从完成时刻顺延 180 秒', async () => {
+    const api = store.useLiveStatusStore()
+    const release = api.acquireLiveStatusPolling()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(apisMock.lives).toHaveBeenCalledTimes(1)
+
+    // 自动轮询尚未到点（100s），此时手动强刷：下一次自动刷新应延后到 100s + 180s
+    await vi.advanceTimersByTimeAsync(100_000)
+    await api.refreshLiveStatus(true)
+    expect(apisMock.lives).toHaveBeenCalledTimes(2)
+
+    await vi.advanceTimersByTimeAsync(179_999)
+    expect(apisMock.lives).toHaveBeenCalledTimes(2)
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(apisMock.lives).toHaveBeenCalledTimes(3)
+
+    release()
+  })
+
+  it('自动刷新失败后同样顺延 180 秒再重试', async () => {
+    const api = store.useLiveStatusStore()
+    const release = api.acquireLiveStatusPolling()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(apisMock.lives).toHaveBeenCalledTimes(1)
+
+    apisMock.lives.mockRejectedValueOnce(new Error('network error'))
+    await vi.advanceTimersByTimeAsync(180_000)
+    expect(apisMock.lives).toHaveBeenCalledTimes(2)
+
+    await vi.advanceTimersByTimeAsync(179_999)
+    expect(apisMock.lives).toHaveBeenCalledTimes(2)
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(apisMock.lives).toHaveBeenCalledTimes(3)
+
+    release()
   })
 
   it('后台静默刷新在途失败时，前台非静默手动刷新自动补拉一次以给出错误提示', async () => {

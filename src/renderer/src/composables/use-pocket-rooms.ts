@@ -561,7 +561,7 @@ export function usePocketRooms() {
     return mergeFollowedIds(pocketIds, localEntries.map(entry => entry.userId), isBlocked)
   }
 
-  /** 共享 store 的全站直播索引；force=true 用于手动刷新并绕过 120s 新鲜缓存。 */
+  /** 共享 store 的全站直播索引；force=true 用于手动刷新并绕过 180s 新鲜缓存。 */
   async function fetchLiveMap(force = false): Promise<Map<number, LiveListItem>> {
     await (force ? refreshLiveStatus(true) : ensureLiveStatusFresh())
     return liveByUserId.value
@@ -1124,7 +1124,7 @@ export function usePocketRooms() {
   }
 
   /**
-   * 刷新直播状态 + 预览，不重建列表（保留选中与消息流）。force=false 复用 120s 直播缓存；
+   * 刷新直播状态 + 预览，不重建列表（保留选中与消息流）。force=false 复用 180s 直播缓存；
    * 预览走 refreshRoomPreviews（日常更新由主进程镜像广播，见 applyMirrorPreviews）。
    */
   async function refreshRoomStatus(force = true) {
@@ -2747,7 +2747,7 @@ export function usePocketRooms() {
 
   /**
    * 分享消息指向的直播是否在播：true = 在播，false = 不在播（按回放处理），null = 直播列表还没拉过。
-   * 数据来自共享 live-status store：120s 轮询 / 页面恢复 / 手动刷新都会更新。
+   * 数据来自共享 live-status store：180s 轮询 / 页面恢复 / 手动刷新都会更新。
    */
   function isSharedLiveOnAir(liveId: string): boolean | null {
     if (!liveId || liveIdSet.value === null)

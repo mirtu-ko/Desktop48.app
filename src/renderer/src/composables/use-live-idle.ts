@@ -23,7 +23,7 @@ const MAX_PREVIEW_BILIBILI_ROOMS = 5
 const MAX_FOLLOWED_PLAYBACK_PAGES = 5
 
 export interface UseLiveIdleOptions {
-  /** 列表是否处于空态（已加载完且无数据）：只有空态才需要轮询与公演预告 */
+  /** 列表是否处于空态（已加载完且无数据）：只有空态才需要开播检测与公演预告 */
   isEmpty: () => boolean
   /** 轮询发现新直播时回调：由页面刷新列表接管展示 */
   onLiveFound: () => void
@@ -32,13 +32,14 @@ export interface UseLiveIdleOptions {
 }
 
 /**
- * 直播页空态：静默轮询开播 + 公演/回放预告；仅页面可见且空态时运行，由 keep-alive 生命周期启停。
+ * 直播页空态：开播检测 + 公演/回放预告；仅页面可见且空态时运行，由 keep-alive 生命周期启停。
+ * 共享直播轮询由 Lives 页面持续持有（列表/空态同一套 180s 定时），本 composable 只在空态监听其结果。
  * B 站关注直播预览在空态与「列表态在播较少」时共用同一份加载/校验逻辑。
  */
 export function useLiveIdle({ isEmpty, onLiveFound, wantBilibiliRooms }: UseLiveIdleOptions) {
   const { followedMembers, ensureFollowedLoaded, isFollowed } = useActiveFollows()
   const { ensureBlockedLoaded, isBlocked } = useBlockedMembersStore()
-  const { liveItems, lastFetchedAt, refreshLiveStatus, acquireLiveStatusPolling } = useLiveStatusStore()
+  const { liveItems, lastFetchedAt, refreshLiveStatus } = useLiveStatusStore()
   const { bilibiliEnabled, refreshBilibiliAccess } = useBilibiliAccess()
 
   /** 首轮加载完成标记：防加载中闪现「暂无公演」 */
@@ -63,8 +64,6 @@ export function useLiveIdle({ isEmpty, onLiveFound, wantBilibiliRooms }: UseLive
   const waitingSince = ref(0)
   const lastCheckAt = ref(0)
   const clock = ref(Date.now())
-
-  let releaseLiveStatusPolling: (() => void) | null = null
 
   const lastCheckText = computed(() => (lastCheckAt.value ? dayjs(lastCheckAt.value).format('HH:mm') : '—'))
 
@@ -258,10 +257,15 @@ export function useLiveIdle({ isEmpty, onLiveFound, wantBilibiliRooms }: UseLive
     }
   }
 
+  // 灵动岛时钟：每 30 秒推进「已等待 N 分钟」，避免文案冻结
+  const { pause: pauseClock, resume: resumeClock } = useIntervalFn(() => {
+    clock.value = Date.now()
+  }, 30_000, { immediate: false })
+
   function handleLiveFound(): void {
     debugLog('list', '空态轮询：检测到新直播 → 交回列表刷新')
-    stopPolling()
     waitingSince.value = 0
+    pauseClock()
     onLiveFound()
   }
 
@@ -277,7 +281,7 @@ export function useLiveIdle({ isEmpty, onLiveFound, wantBilibiliRooms }: UseLive
     try {
       await ensureBlockedLoaded()
       const items = await refreshLiveStatus()
-      if (releaseLiveStatusPolling && pageActive.value && isEmpty() && hasVisibleLive(items))
+      if (pageActive.value && isEmpty() && hasVisibleLive(items))
         handleLiveFound()
     }
     catch (e: any) {
@@ -285,21 +289,14 @@ export function useLiveIdle({ isEmpty, onLiveFound, wantBilibiliRooms }: UseLive
     }
   }
 
-  // 灵动岛时钟：每 30 秒推进「已等待 N 分钟」，避免文案冻结
-  const { pause: pauseClock, resume: resumeClock } = useIntervalFn(() => {
-    clock.value = Date.now()
-  }, 30_000, { immediate: false })
-
-  // B 站关注直播刷新节拍：空态 / 列表态在播较少时都生效；沿用 120 秒新鲜期，
+  // B 站关注直播刷新节拍：空态 / 列表态在播较少时都生效；沿用 180 秒新鲜期，
   // 主进程对关注列表有 60 秒缓存与 15 秒强制刷新冷却，未过期 / 冷却中会直接回缓存
   const { pause: pauseBilibiliRefresh, resume: resumeBilibiliRefresh } = useIntervalFn(() => {
     if (Date.now() - lastBilibiliLoadAt >= LIVE_STATUS_POLL_MS)
       void loadBilibiliRooms()
   }, 30_000, { immediate: false })
 
-  function startPolling(): void {
-    if (releaseLiveStatusPolling)
-      return
+  function startIdle(): void {
     // 离开页面再回来沿用原等待周期；只有发现直播后重置，下一轮空态才重新计时
     if (!waitingSince.value) {
       waitingSince.value = Date.now()
@@ -307,16 +304,13 @@ export function useLiveIdle({ isEmpty, onLiveFound, wantBilibiliRooms }: UseLive
     }
     clock.value = Date.now()
     resumeClock()
-    releaseLiveStatusPolling = acquireLiveStatusPolling()
     void checkLiveOnce()
     void loadShows()
     void loadPlaybacks()
   }
 
-  function stopPolling(): void {
+  function stopIdle(): void {
     pauseClock()
-    releaseLiveStatusPolling?.()
-    releaseLiveStatusPolling = null
   }
 
   function stopBilibiliRooms(): void {
@@ -343,7 +337,7 @@ export function useLiveIdle({ isEmpty, onLiveFound, wantBilibiliRooms }: UseLive
     { immediate: true },
   )
 
-  // 同步共享 store 120s 轮询的最近检查时刻（即便本轮仍无直播，灵动岛的「上次检查」也跟着更新）
+  // 同步共享 store 180s 轮询的最近检查时刻（即便本轮仍无直播，灵动岛的「上次检查」也跟着更新）
   watch(lastFetchedAt, (at) => {
     if (!pageActive.value || !isEmpty() || !at)
       return
@@ -351,36 +345,33 @@ export function useLiveIdle({ isEmpty, onLiveFound, wantBilibiliRooms }: UseLive
     clock.value = Math.max(clock.value, at)
   })
 
-  // 共享轮询发现有效开播后立即交回列表；以 releaseLiveStatusPolling 防双重唤醒
+  // 共享轮询（页面持有）发现有效开播后立即交回列表；空态只由本 composable 监听
   watch(liveItems, async (items) => {
-    if (!releaseLiveStatusPolling || !pageActive.value || !items.length || !isEmpty())
+    if (!pageActive.value || !items.length || !isEmpty())
       return
     await ensureBlockedLoaded()
-    if (!releaseLiveStatusPolling || !pageActive.value || !isEmpty() || !hasVisibleLive(items))
+    if (!pageActive.value || !isEmpty() || !hasVisibleLive(items))
       return
     lastCheckAt.value = Date.now()
     clock.value = lastCheckAt.value
     handleLiveFound()
   })
 
-  // 「可见 + 空态」才轮询：任一条件变化都重新判定
+  // 「可见 + 空态」才跑等待位时钟与检查：任一条件变化都重新判定
   watch(
     () => pageActive.value && isEmpty(),
-    (shouldPoll) => {
-      if (shouldPoll)
-        startPolling()
+    (shouldIdle) => {
+      if (shouldIdle)
+        startIdle()
       else
-        stopPolling()
+        stopIdle()
     },
     { immediate: true },
   )
 
-  /** 页面可见：离开后回来若仍在等待则立即补查一次（不必等下一个 120s 节拍） */
+  // 共享直播轮询由 Lives 页面持有并贯穿列表/空态，这里只跟踪页面可见性
   function activate(): void {
-    const wasActive = pageActive.value
     pageActive.value = true
-    if (!wasActive && waitingSince.value > 0 && isEmpty())
-      void checkLiveOnce()
   }
 
   function deactivate(): void {

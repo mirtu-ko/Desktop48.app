@@ -724,9 +724,9 @@ const roomHeadSubtitle = computed(() => {
 const smallGateHint = computed(() => {
   const kind = smallGateNotice.value?.kind
   if (kind === 'chicken-leg')
-    return '这是成员给小房间设的赠送门槛，本应用无法代为解锁；条件满足后重新进入即可查看'
+    return '这是成员给小房间设的赠送门槛，条件满足后重新进入即可查看'
   if (kind === 'contribution')
-    return '这是成员给小房间设的贡献 / 守护门槛（服务端只用同一个业务码回，分不出是哪一种），本应用无法代为解锁；条件满足后重新进入即可查看'
+    return '这是成员给小房间设的贡献 / 守护门槛；条件满足后重新进入即可查看'
   return '当前账号未通过该小房间的准入条件，本应用无法代为解锁'
 })
 

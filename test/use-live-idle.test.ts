@@ -22,7 +22,6 @@ const { lifecycleHooks, storeMock, apisMock, blockedIds, bilibiliAccess, bilibil
     liveItems: null as any,
     lastFetchedAt: null as any,
     refreshLiveStatus: vi.fn(async () => [] as any[]),
-    releasePolling: vi.fn(),
   },
   apisMock: {
     openLives: vi.fn(async () => ({ liveList: [] as any[] })),
@@ -50,12 +49,11 @@ vi.mock('vue', async (importOriginal) => {
 })
 
 vi.mock('@renderer/stores/live-status', () => ({
-  LIVE_STATUS_POLL_MS: 120_000,
+  LIVE_STATUS_POLL_MS: 180_000,
   useLiveStatusStore: () => ({
     liveItems: storeMock.liveItems,
     lastFetchedAt: storeMock.lastFetchedAt,
     refreshLiveStatus: storeMock.refreshLiveStatus,
-    acquireLiveStatusPolling: () => storeMock.releasePolling,
   }),
 }))
 
@@ -125,7 +123,6 @@ beforeEach(() => {
   storeMock.liveItems = ref([])
   storeMock.lastFetchedAt = ref(0)
   storeMock.refreshLiveStatus.mockClear()
-  storeMock.releasePolling.mockClear()
   apisMock.openLives.mockClear()
   apisMock.openLives.mockImplementation(async () => ({ liveList: [] }))
   apisMock.playbackList.mockClear()
@@ -178,14 +175,13 @@ describe('useLiveIdle（空态时钟与上次检查同步）', () => {
     dispose()
   })
 
-  it('离开空态后暂停 30 秒时钟并释放共享轮询', async () => {
+  it('离开空态后暂停 30 秒时钟', async () => {
     const { idle, isEmpty, dispose } = await setupIdle(true)
 
     isEmpty.value = false
     await nextTick()
-    expect(storeMock.releasePolling).toHaveBeenCalledTimes(1)
 
-    await vi.advanceTimersByTimeAsync(120_000)
+    await vi.advanceTimersByTimeAsync(180_000)
     expect(idle.waitedText.value).toBe('刚刚开始等待')
 
     dispose()
@@ -232,7 +228,7 @@ describe('useLiveIdle（空态时钟与上次检查同步）', () => {
     dispose()
   })
 
-  it('refreshShows 在 120 秒新鲜期内复用缓存，过期或 force=true 重新拉取；removeShow 同步摘除', async () => {
+  it('refreshShows 在 180 秒新鲜期内复用缓存，过期或 force=true 重新拉取；removeShow 同步摘除', async () => {
     const makeShow = (liveId: string, status: number, stime: string): OpenLive => ({
       liveId,
       title: `公演 ${liveId}`,
@@ -255,7 +251,7 @@ describe('useLiveIdle（空态时钟与上次检查同步）', () => {
     expect(idle.ongoingShows.value.map(s => s.liveId)).toEqual(['s-live'])
 
     // 新鲜期内不重复打接口
-    await vi.advanceTimersByTimeAsync(119_999)
+    await vi.advanceTimersByTimeAsync(179_999)
     await idle.refreshShows(false)
     expect(apisMock.openLives).toHaveBeenCalledTimes(1)
 
@@ -413,14 +409,14 @@ describe('useLiveIdle（空态附加 B 站关注直播）', () => {
     dispose()
   })
 
-  it('空态停留期间每 120 秒顺带刷新一次（30 秒节拍判断）', async () => {
+  it('空态停留期间每 180 秒顺带刷新一次（30 秒节拍判断）', async () => {
     bilibiliAccess.enabled.value = true
     bilibiliApi.getBilibiliFollowedLiveRooms.mockResolvedValue([makeRoom(1)])
     const { dispose } = await setupIdle(true)
     await vi.advanceTimersByTimeAsync(0)
     expect(bilibiliApi.getBilibiliFollowedLiveRooms).toHaveBeenCalledTimes(1)
 
-    await vi.advanceTimersByTimeAsync(90_000)
+    await vi.advanceTimersByTimeAsync(150_000)
     expect(bilibiliApi.getBilibiliFollowedLiveRooms).toHaveBeenCalledTimes(1)
 
     await vi.advanceTimersByTimeAsync(30_000)
@@ -470,7 +466,7 @@ describe('useLiveIdle（空态附加 B 站关注直播）', () => {
     dispose()
   })
 
-  it('列表态停留期间同样每 120 秒刷新一次', async () => {
+  it('列表态停留期间同样每 180 秒刷新一次', async () => {
     bilibiliAccess.enabled.value = true
     bilibiliApi.getBilibiliFollowedLiveRooms.mockResolvedValue([makeRoom(1)])
     const want = ref(true)
@@ -478,7 +474,7 @@ describe('useLiveIdle（空态附加 B 站关注直播）', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(bilibiliApi.getBilibiliFollowedLiveRooms).toHaveBeenCalledTimes(1)
 
-    await vi.advanceTimersByTimeAsync(90_000)
+    await vi.advanceTimersByTimeAsync(150_000)
     expect(bilibiliApi.getBilibiliFollowedLiveRooms).toHaveBeenCalledTimes(1)
 
     await vi.advanceTimersByTimeAsync(30_000)
