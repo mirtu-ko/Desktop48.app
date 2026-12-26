@@ -265,10 +265,19 @@ function stripHtmlText(html: string): string {
     .trim()
 }
 
-/** 弹幕正文：扩展 text 优先，礼物附言（attachData.text）与 SDK 的 msg.text 兜底 */
+/** 弹幕正文：扩展 text/content 优先，礼物附言、SDK 文本与纯文本 attach 兜底 */
 function extractBarrageText(msg: Record<string, unknown>, extension: Record<string, unknown>): string {
   const giftInfo = parseJson(extension.giftInfo) || {}
-  const candidates = [extension.text, parseJson(extension.attachData)?.text, parseJson(giftInfo.attachData)?.text, msg.text]
+  // custom 帧的正文可能只在属性 3（attach）；JSON 附件不按正文处理。
+  const attach = typeof msg.attach === 'string' && !parseJson(msg.attach) ? msg.attach : undefined
+  const candidates = [
+    extension.text,
+    extension.content,
+    parseJson(extension.attachData)?.text,
+    parseJson(giftInfo.attachData)?.text,
+    msg.text,
+    attach,
+  ]
   for (const value of candidates) {
     const text = typeof value === 'number' && Number.isFinite(value) ? String(value) : str(value)
     if (text)
@@ -355,6 +364,7 @@ function normalizePocketMessage(
   const intoDescribe = str(extension.liveIntoPromptDescribe)
   const legacyEntry = !messageType && intoDescribe && !hasGiftPayload && !extractBarrageText(msg, extension)
   if (ENTRY_TYPES.has(messageType) || legacyEntry) {
+    // 官方进场视图在无特效资源/文案时仍展示默认「进入了房间」，不能因字段缺失丢弃。
     return {
       kind: 'system',
       text: intoDescribe || '进入了房间',

@@ -19,3 +19,9 @@ export interface PocketDanmakuDevInjectResult {
   ok: boolean
   message: string
 }
+
+/** 口袋聊天室原始报文抓包状态（主进程写入系统临时目录的 ndjson） */
+export interface PocketDanmakuCaptureDevState {
+  enabled: boolean
+  file: string
+}

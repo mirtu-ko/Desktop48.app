@@ -7,10 +7,12 @@
  */
 import { ipcMain } from 'electron'
 import { isDev } from '../electron-platform'
-import { injectPocketDanmakuRawForDev, listPocketDanmakuDevSessions } from '../pocket48/pocket-danmaku'
+import { getPocketDanmakuCaptureDevState, injectPocketDanmakuRawForDev, listPocketDanmakuDevSessions, setPocketDanmakuCaptureEnabled } from '../pocket48/pocket-danmaku'
 
 export const DEV_POCKET_DANMAKU_SESSIONS_CHANNEL = 'dev:pocket-danmaku:sessions'
 export const DEV_POCKET_DANMAKU_INJECT_CHANNEL = 'dev:pocket-danmaku:inject'
+export const DEV_POCKET_DANMAKU_CAPTURE_CHANNEL = 'dev:pocket-danmaku:capture'
+export const DEV_POCKET_DANMAKU_CAPTURE_SET_CHANNEL = 'dev:pocket-danmaku:capture-set'
 
 export function registerDevPocketDanmakuIPC(): void {
   if (!isDev)
@@ -18,4 +20,7 @@ export function registerDevPocketDanmakuIPC(): void {
   ipcMain.handle(DEV_POCKET_DANMAKU_SESSIONS_CHANNEL, () => listPocketDanmakuDevSessions())
   ipcMain.handle(DEV_POCKET_DANMAKU_INJECT_CHANNEL, (_event, raw: unknown, chatroomId?: string) =>
     injectPocketDanmakuRawForDev(raw, chatroomId))
+  ipcMain.handle(DEV_POCKET_DANMAKU_CAPTURE_CHANNEL, () => getPocketDanmakuCaptureDevState())
+  ipcMain.handle(DEV_POCKET_DANMAKU_CAPTURE_SET_CHANNEL, (_event, enabled: unknown) =>
+    setPocketDanmakuCaptureEnabled(enabled === true))
 }

@@ -1,10 +1,13 @@
 import type { WebContents } from 'electron'
+import { Buffer } from 'node:buffer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   cleanupPocketDanmakuSessions,
+  getPocketDanmakuCaptureDevState,
   handlePocketDanmakuStart,
   injectPocketDanmakuRawForDev,
   listPocketDanmakuDevSessions,
+  setPocketDanmakuCaptureEnabled,
 } from '../src/main/pocket48/pocket-danmaku'
 
 /**
@@ -12,9 +15,12 @@ import {
  * 真实会话建在独立播放窗的 WebContents 下，故验证主进程会话表 + dev-only IPC 注册两者。
  */
 
-const { electronMock, state, clientMock, authMock, sendMock } = vi.hoisted(() => ({
+const { electronMock, state, clientMock, authMock, sendMock, fsMock } = vi.hoisted(() => ({
   electronMock: {
     ipcMain: { handle: vi.fn() },
+  },
+  fsMock: {
+    appendFileSync: vi.fn(),
   },
   state: {
     isDev: true,
@@ -34,6 +40,7 @@ const { electronMock, state, clientMock, authMock, sendMock } = vi.hoisted(() =>
 }))
 
 vi.mock('electron', () => electronMock)
+vi.mock('node:fs', () => ({ appendFileSync: fsMock.appendFileSync }))
 vi.mock('../src/main/electron-platform', () => ({
   get isDev() {
     return state.isDev
@@ -83,6 +90,8 @@ vi.mock('../src/main/ipc/send', () => ({
 }))
 
 const {
+  DEV_POCKET_DANMAKU_CAPTURE_CHANNEL,
+  DEV_POCKET_DANMAKU_CAPTURE_SET_CHANNEL,
   DEV_POCKET_DANMAKU_INJECT_CHANNEL,
   DEV_POCKET_DANMAKU_SESSIONS_CHANNEL,
   registerDevPocketDanmakuIPC,
@@ -125,8 +134,10 @@ beforeEach(() => {
   state.isDev = true
   clientMock.instances = []
   sendMock.calls = []
+  fsMock.appendFileSync.mockClear()
   electronMock.ipcMain.handle.mockClear()
   cleanupPocketDanmakuSessions()
+  setPocketDanmakuCaptureEnabled(false)
   vi.useFakeTimers()
 })
 
@@ -173,6 +184,42 @@ describe('pocket-danmaku 调试能力', () => {
     ])
   })
 
+  it('聊天报文抓包开关实时控制主进程落盘', async () => {
+    const sender = fakeSender()
+    await handlePocketDanmakuStart('111', 'live-1', sender)
+    const onTrace = clientMock.instances[0].options.onMessageTrace as (trace: unknown) => void
+    const trace = {
+      serviceId: 13,
+      commandId: 7,
+      serial: 1,
+      resultCode: 0,
+      body: Buffer.from('raw-body'),
+      status: 'accepted' as const,
+      message: { uuid: 'u-1', type: 'text' as const, msgType: 0, attach: '你好', text: '你好' },
+    }
+
+    expect(getPocketDanmakuCaptureDevState()).toMatchObject({ enabled: false })
+    onTrace(trace)
+    expect(fsMock.appendFileSync).not.toHaveBeenCalled()
+
+    expect(setPocketDanmakuCaptureEnabled(true)).toMatchObject({ enabled: true })
+    onTrace(trace)
+    expect(fsMock.appendFileSync).toHaveBeenCalledTimes(1)
+    const [file, line] = fsMock.appendFileSync.mock.calls[0] as [string, string]
+    expect(file).toContain('desktop48-pocket-raw.ndjson')
+    expect(JSON.parse(line)).toMatchObject({
+      chatroomId: '111',
+      liveId: 'live-1',
+      status: 'accepted',
+      message: { uuid: 'u-1' },
+      frame: { serviceId: 13, commandId: 7, bodyText: 'raw-body' },
+    })
+
+    setPocketDanmakuCaptureEnabled(false)
+    onTrace(trace)
+    expect(fsMock.appendFileSync).toHaveBeenCalledTimes(1)
+  })
+
   it('无在册会话或目标失效时返回明确失败，不抛错', () => {
     expect(listPocketDanmakuDevSessions()).toEqual([])
     expect(injectPocketDanmakuRawForDev({ type: 'custom' })).toEqual({
@@ -205,6 +252,8 @@ describe('dev pocket-danmaku IPC', () => {
     registerDevPocketDanmakuIPC()
     expect(electronMock.ipcMain.handle).toHaveBeenCalledWith(DEV_POCKET_DANMAKU_SESSIONS_CHANNEL, expect.any(Function))
     expect(electronMock.ipcMain.handle).toHaveBeenCalledWith(DEV_POCKET_DANMAKU_INJECT_CHANNEL, expect.any(Function))
+    expect(electronMock.ipcMain.handle).toHaveBeenCalledWith(DEV_POCKET_DANMAKU_CAPTURE_CHANNEL, expect.any(Function))
+    expect(electronMock.ipcMain.handle).toHaveBeenCalledWith(DEV_POCKET_DANMAKU_CAPTURE_SET_CHANNEL, expect.any(Function))
 
     const listHandler = electronMock.ipcMain.handle.mock.calls
       .find(([channel]) => channel === DEV_POCKET_DANMAKU_SESSIONS_CHANNEL)![1] as () => unknown
@@ -224,5 +273,18 @@ describe('dev pocket-danmaku IPC', () => {
     })
     vi.advanceTimersByTime(150)
     expect(messageBatches()).toHaveLength(1)
+
+    const captureHandler = electronMock.ipcMain.handle.mock.calls
+      .find(([channel]) => channel === DEV_POCKET_DANMAKU_CAPTURE_CHANNEL)![1] as () => unknown
+    expect(captureHandler()).toMatchObject({ enabled: false, file: expect.stringContaining('desktop48-pocket-raw.ndjson') })
+
+    const captureSetHandler = electronMock.ipcMain.handle.mock.calls
+      .find(([channel]) => channel === DEV_POCKET_DANMAKU_CAPTURE_SET_CHANNEL)![1] as (
+      event: unknown,
+      enabled: unknown,
+    ) => unknown
+    expect(captureSetHandler({}, true)).toMatchObject({ enabled: true })
+    expect(captureHandler()).toMatchObject({ enabled: true })
+    expect(captureSetHandler({}, false)).toMatchObject({ enabled: false })
   })
 })

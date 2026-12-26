@@ -452,18 +452,21 @@ const endTopUsers = computed(() => liveResult.value?.topUsers.slice(0, 3) ?? [])
 /**
  * 被禁言/拉黑/踢出（DISABLE_SPEAK，官方 LiveStreamV2Fragment 同构）：
  * 踢出（官方消息版唯一动作）——targetId==本人才关播，非本人（含自己 ID 缺失）不动；
- * 禁言/拉黑（官方通知版语义，服务端若双发则经消息版到达）——门控后提示，
- * 禁言重取详情（刷新失败静默，不影响播放），拉黑关浮窗（不重取）
+ * 禁言/拉黑（官方通知版语义，服务端若双发则经消息版到达）——带 targetId 时必须指向本人，
+ * 门控后提示；禁言立即置 roomMuted 收起输入条并重取详情（刷新失败静默，不影响播放），拉黑关浮窗。
  */
 async function handleDisableSpeak(notice: PocketDisableNotice) {
+  const myId = pocketAuthState.value.userId
   if (notice.op === 3) {
-    const myId = pocketAuthState.value.userId
     if (!myId || !notice.targetId || notice.targetId !== myId)
       return
     ElMessage.warning('你已经被踢出直播间')
     emit('close')
     return
   }
+  // 消息版若把别人的禁言/拉黑广播出来：targetId 明确不是本人时忽略，避免误报/误关窗。
+  if (notice.targetId && (!myId || notice.targetId !== myId))
+    return
   // 门控：成员操作直接放行，管理员须是房主本人，其余不放行
   if (notice.operatorType === 2) {
     if (!ownerUserId.value || notice.operatorId !== ownerUserId.value)
@@ -477,6 +480,9 @@ async function handleDisableSpeak(notice: PocketDisableNotice) {
     emit('close')
     return
   }
+  // 先收起输入条再置禁言态：避免 watch(roomMuted) 再弹一遍同义提示
+  composing.value = false
+  roomMuted.value = true
   ElMessage.warning('你已被禁言')
   try {
     const data = await session.fetchLiveDetail()

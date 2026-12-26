@@ -9,6 +9,8 @@ export interface DevFlags {
   roomMessageDump: boolean
   /** 房间页 / 直播播放器 / 弹幕链每 5s 输出 [PERF] 采样日志 */
   perfSampler: boolean
+  /** 口袋聊天室 13/7 原始报文落盘抓包（主进程写入临时目录） */
+  pocketDanmakuCapture: boolean
 }
 
 const STORAGE_KEY = 'desktop48:dev-flags:v1'
@@ -24,18 +26,16 @@ function storage(): Storage | null {
   }
 }
 
-function readStored(): Partial<DevFlags> {
-  const store = storage()
-  if (!store)
-    return {}
+function parseStored(raw: string | null): Partial<DevFlags> {
   try {
-    const parsed: unknown = JSON.parse(store.getItem(STORAGE_KEY) || 'null')
+    const parsed: unknown = JSON.parse(raw || 'null')
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
       return {}
     const value = parsed as Record<string, unknown>
     return {
       roomMessageDump: typeof value.roomMessageDump === 'boolean' ? value.roomMessageDump : undefined,
       perfSampler: typeof value.perfSampler === 'boolean' ? value.perfSampler : undefined,
+      pocketDanmakuCapture: typeof value.pocketDanmakuCapture === 'boolean' ? value.pocketDanmakuCapture : undefined,
     }
   }
   catch {
@@ -43,17 +43,27 @@ function readStored(): Partial<DevFlags> {
   }
 }
 
+function readStored(): Partial<DevFlags> {
+  const store = storage()
+  if (!store)
+    return {}
+  return parseStored(store.getItem(STORAGE_KEY))
+}
+
 const stored = readStored()
+let hasStoredPocketDanmakuCapture = stored.pocketDanmakuCapture !== undefined
 
 /** 模块级响应式状态：设置页切换后，主窗口内已挂载的页面/播放器立即生效 */
 export const devFlags = {
   roomMessageDump: ref(stored.roomMessageDump ?? import.meta.env.VITE_ROOM_MESSAGE_DUMP === '1'),
   perfSampler: ref(stored.perfSampler ?? true),
+  pocketDanmakuCapture: ref(stored.pocketDanmakuCapture ?? false),
 }
 
 interface DevFlagsSnapshot {
   roomMessageDump: boolean
   perfSampler: boolean
+  pocketDanmakuCapture: boolean
 }
 
 const listeners = new Set<(flags: DevFlagsSnapshot) => void>()
@@ -66,6 +76,7 @@ function persist(): void {
     store.setItem(STORAGE_KEY, JSON.stringify({
       roomMessageDump: devFlags.roomMessageDump.value,
       perfSampler: devFlags.perfSampler.value,
+      pocketDanmakuCapture: devFlags.pocketDanmakuCapture.value,
     }))
   }
   catch {
@@ -77,6 +88,7 @@ function notify(): void {
   const snapshot: DevFlagsSnapshot = {
     roomMessageDump: devFlags.roomMessageDump.value,
     perfSampler: devFlags.perfSampler.value,
+    pocketDanmakuCapture: devFlags.pocketDanmakuCapture.value,
   }
   for (const listener of [...listeners])
     listener(snapshot)
@@ -104,6 +116,37 @@ export function isDevRoomMessageDumpEnabled(): boolean {
   return import.meta.env.DEV && devFlags.roomMessageDump.value
 }
 
+export function setDevPocketDanmakuCapture(enabled: boolean): void {
+  devFlags.pocketDanmakuCapture.value = enabled
+  hasStoredPocketDanmakuCapture = true
+  persist()
+  notify()
+}
+
+/** 设置页初始化时区分「用户保存过开关」与「主进程环境变量初始值」，避免默认值覆盖 POCKET_DANMAKU_CAPTURE=1 */
+export function hasStoredDevPocketDanmakuCapture(): boolean {
+  return hasStoredPocketDanmakuCapture
+}
+
 export function isDevPerfSamplerEnabled(): boolean {
   return import.meta.env.DEV && devFlags.perfSampler.value
 }
+
+export function isDevPocketDanmakuCaptureEnabled(): boolean {
+  return import.meta.env.DEV && devFlags.pocketDanmakuCapture.value
+}
+
+/** 其他窗口（如独立播放窗）写入 localStorage 后，同步本窗口内存态并通知采样器等订阅者 */
+function onStorage(event: StorageEvent): void {
+  if (event.key !== STORAGE_KEY)
+    return
+  const next = parseStored(event.newValue)
+  devFlags.roomMessageDump.value = next.roomMessageDump ?? import.meta.env.VITE_ROOM_MESSAGE_DUMP === '1'
+  devFlags.perfSampler.value = next.perfSampler ?? true
+  devFlags.pocketDanmakuCapture.value = next.pocketDanmakuCapture ?? false
+  hasStoredPocketDanmakuCapture = next.pocketDanmakuCapture !== undefined
+  notify()
+}
+
+if (import.meta.env.DEV && typeof window !== 'undefined' && typeof window.addEventListener === 'function')
+  window.addEventListener('storage', onStorage)

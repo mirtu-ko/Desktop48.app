@@ -246,11 +246,34 @@ describe('livePlayer 发送弹幕入口与发送时的禁言拦截接线', () =>
     expectSourceContains(source, 'void detectMemberRoomMute()')
   })
 
-  it('发送入口保持可见但标出禁言态（点击给原因），不直接消失让用户无解释可看', () => {
+  it('发送入口保持可见但标出禁言态（点击给原因），不直接消失让无解释可看', () => {
     const button = source.match(/<button\s+v-if="canSendDanmaku"[\s\S]*?<\/button>/)?.[0] ?? ''
     expect(button).toContain('\'is-disabled\': roomMuted')
     expect(button).toContain(':aria-disabled="roomMuted || undefined"')
     expect(button).toContain('你已被禁言，暂时不能发送弹幕')
     expectSourceMatch(source, /\.danmaku-send-toggle \{[\s\S]*?&\.is-disabled/)
+  })
+})
+
+describe('livePlayer DISABLE_SPEAK 处理', () => {
+  const handler = source.match(/async function handleDisableSpeak\(notice: PocketDisableNotice\)[\s\S]*?\n\}/)?.[0] ?? ''
+
+  it('踢出只处理 targetId 等于本人的事件', () => {
+    expect(handler).toContain('const myId = pocketAuthState.value.userId')
+    expect(handler).toMatch(/notice\.op === 3\)[\s\S]*?!myId \|\| !notice\.targetId \|\| notice\.targetId !== myId[\s\S]*?return/)
+  })
+
+  it('禁言/拉黑带 targetId 且不是本人时忽略，避免误报或误关窗', () => {
+    expect(handler).toMatch(/notice\.targetId && \(!myId \|\| notice\.targetId !== myId\)[\s\S]*?return/)
+    expect(handler.indexOf('notice.targetId &&')).toBeGreaterThan(handler.indexOf('notice.op === 3'))
+    expect(handler.indexOf('notice.targetId &&')).toBeLessThan(handler.indexOf('notice.op === 2'))
+  })
+
+  it('本人被禁言后立即置 roomMuted 并收起输入条，再重取详情', () => {
+    const muteBranch = handler.slice(handler.indexOf('你已被禁言') - 200)
+    expect(muteBranch).toContain('composing.value = false')
+    expect(muteBranch).toContain('roomMuted.value = true')
+    expect(muteBranch).toContain('session.fetchLiveDetail()')
+    expect(handler.indexOf('roomMuted.value = true')).toBeLessThan(handler.indexOf('session.fetchLiveDetail()'))
   })
 })

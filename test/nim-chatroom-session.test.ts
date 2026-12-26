@@ -1,3 +1,4 @@
+import type { NimChatroomMessageTrace } from '../src/main/pocket48/nim-chatroom'
 import type { WirePacket } from '../src/main/pocket48/nim-common'
 import type { NimSession, SessionOptions } from '../src/main/pocket48/nim-session'
 import type { PocketRawChatMessage } from '../src/preload/ipc-contract'
@@ -98,7 +99,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function createClient(firstSessionFails = false, onMessage?: (message: PocketRawChatMessage) => void, connectGate?: Promise<void>): NimChatroomClient {
+function createClient(firstSessionFails = false, onMessage?: (message: PocketRawChatMessage) => void, connectGate?: Promise<void>, onMessageTrace?: (trace: NimChatroomMessageTrace) => void): NimChatroomClient {
   return new NimChatroomClient({
     appKey: 'app-key',
     account: 'acc-1',
@@ -116,6 +117,7 @@ function createClient(firstSessionFails = false, onMessage?: (message: PocketRaw
     onDisconnected: () => events.push('disconnected'),
     onReconnecting: attempt => events.push(`reconnecting:${attempt}`),
     onMessage: onMessage ?? (message => events.push(`message:${message.uuid}:${message.text}`)),
+    onMessageTrace,
     onError: error => events.push(`error:${error.message}`),
   })
 }
@@ -140,6 +142,46 @@ describe('nim-chatroom / 会话消费', () => {
     sessions[0].deliver(messageBody('u1', '大家好'))
     sessions[0].deliver(messageBody('u1', '大家好'))
     expect(events.filter(item => item.startsWith('message:'))).toEqual(['message:u1:大家好'])
+  })
+
+  it('msgType=10（tip）与文本帧一样从属性 3 取正文', async () => {
+    const received: PocketRawChatMessage[] = []
+    const client = createClient(false, msg => received.push(msg))
+    await client.connect()
+    sessions[0].deliver(encodeProperties({
+      1: 'tip-1',
+      2: '10',
+      3: '提示正文',
+      4: JSON.stringify({ messageType: 'BARRAGE_NORMAL', sourceId: '12345', text: '提示正文' }),
+      7: '用户',
+      20: '1728000000000',
+      21: '10001',
+    }))
+    expect(received).toHaveLength(1)
+    expect(received[0]).toMatchObject({ type: 'text', msgType: 10, attach: '提示正文', text: '提示正文' })
+    expect(normalizePocketChatMessage({ ...received[0] }, '12345')).toMatchObject({ kind: 'barrage', text: '提示正文' })
+  })
+
+  it('收包轨迹覆盖解析失败、正常与重复帧，且保留原始 body', async () => {
+    const traces: NimChatroomMessageTrace[] = []
+    const received: PocketRawChatMessage[] = []
+    const client = createClient(false, msg => received.push(msg), undefined, trace => traces.push(trace))
+    await client.connect()
+
+    const badBody = Buffer.from([0xFF, 0x00])
+    const body = messageBody('u1', '大家好')
+    sessions[0].deliver(badBody)
+    sessions[0].deliver(body)
+    sessions[0].deliver(body)
+
+    expect(traces.map(trace => trace.status)).toEqual(['decode-error', 'accepted', 'duplicate'])
+    expect(traces[0]).toMatchObject({ serviceId: 13, commandId: 7 })
+    expect(traces[0].body.equals(badBody)).toBe(true)
+    expect(traces[0].error).toBeTruthy()
+    expect(traces[1].body.equals(body)).toBe(true)
+    expect(traces[1].message?.text).toBe('大家好')
+    expect(traces[2].message?.text).toBe('大家好')
+    expect(received.map(message => message.text)).toEqual(['大家好'])
   })
 
   it('属性 38=1 的消息回执 13/35：body 带 uuid 与房间号', async () => {

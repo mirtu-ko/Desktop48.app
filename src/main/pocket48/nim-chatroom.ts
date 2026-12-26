@@ -11,6 +11,7 @@
  */
 import type { PocketRawChatMessage } from '@preload/ipc-contract'
 import type { NimClientIdentity } from './client-profile'
+import type { WirePacket } from './nim-common'
 import type { NimSession, SessionFactory, SessionOptions, TcpAddress } from './nim-session'
 import { Buffer } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
@@ -174,6 +175,18 @@ export interface ChatroomSendResult {
 
 // ===== 客户端 =====
 
+/** 13/7 收包轨迹：在属性解析与 uuid 去重之前记录，供抓包定位「消息没上屏」 */
+export interface NimChatroomMessageTrace {
+  serviceId: number
+  commandId: number
+  serial: number
+  resultCode: number
+  body: Buffer
+  status: 'decode-error' | 'duplicate' | 'accepted'
+  error?: string
+  message?: PocketRawChatMessage
+}
+
 export interface NimChatroomClientOptions {
   appKey: string
   account: string
@@ -188,6 +201,8 @@ export interface NimChatroomClientOptions {
   onReconnecting?: (attempt: number) => void
   onDisconnected?: () => void
   onMessage?: (message: PocketRawChatMessage) => void
+  /** 诊断：每个 13/7 收包在解析/去重节点都会回调一次；回调异常不影响消息链路 */
+  onMessageTrace?: (trace: NimChatroomMessageTrace) => void
   onError?: (error: Error) => void
 }
 
@@ -330,7 +345,7 @@ export class NimChatroomClient {
       loginLabel: '聊天室',
       onPacket: (packet) => {
         if (packet.serviceId === SERVICE_CHATROOM && packet.commandId === CMD_CHATROOM_MESSAGE) {
-          this.handleMessage(packet.body)
+          this.handleMessage(packet)
           return
         }
         // 诊断：记录未处理的帧（心跳应答 / 服务端推送 / 未知指令）
@@ -370,19 +385,39 @@ export class NimChatroomClient {
     this.options.onConnected?.()
   }
 
-  private handleMessage(body: Buffer): void {
+  private reportTrace(trace: NimChatroomMessageTrace): void {
+    try {
+      this.options.onMessageTrace?.(trace)
+    }
+    catch {
+      // 诊断回调异常不影响消息链路
+    }
+  }
+
+  private handleMessage(packet: WirePacket): void {
+    const { body } = packet
+    const frame = {
+      serviceId: packet.serviceId,
+      commandId: packet.commandId,
+      serial: packet.serial,
+      resultCode: packet.resultCode,
+      body,
+    }
     let properties: Map<number, Buffer>
     try {
       properties = decodeProperties(body)
     }
     catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      this.reportTrace({ ...frame, status: 'decode-error', error: message })
       // 属性表解析失败不能静默：会表现为「已进入但永远收不到消息」
-      debug(`[nim-chatroom] 消息属性表解析失败（body ${body.length}B）:`, error instanceof Error ? error.message : error)
+      debug(`[nim-chatroom] 消息属性表解析失败（body ${body.length}B）:`, message)
       return
     }
     const uuid = text(properties.get(1))
     const msgType = Number(text(properties.get(2)) || -1)
-    const isText = msgType === 0
+    // 云信 0=文本、10=tip：正文都在属性 3；其他类型才从属性 13 取正文。
+    const isText = msgType === 0 || msgType === 10
     const attach = text(properties.get(3))
     const bodyKey = isText ? 3 : 13
     const message: PocketRawChatMessage = {
@@ -419,8 +454,10 @@ export class NimChatroomClient {
     }
 
     if (message.uuid) {
-      if (this.seenMessageIds.has(message.uuid))
+      if (this.seenMessageIds.has(message.uuid)) {
+        this.reportTrace({ ...frame, status: 'duplicate', message })
         return
+      }
       this.seenMessageIds.add(message.uuid)
       if (this.seenMessageIds.size > SEEN_MESSAGE_LIMIT) {
         const oldest = this.seenMessageIds.values().next().value
@@ -428,6 +465,7 @@ export class NimChatroomClient {
           this.seenMessageIds.delete(oldest)
       }
     }
+    this.reportTrace({ ...frame, status: 'accepted', message })
     this.options.onMessage?.(message)
 
     // 服务端要求回执的消息（属性 38='1'）：fire-and-forget，未连接时 send 内部静默丢弃

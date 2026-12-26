@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import type { PocketChatroomDevSession, PocketDanmakuDevInjectResult } from '@common/pocket-danmaku-dev'
+import type { PocketChatroomDevSession, PocketDanmakuCaptureDevState, PocketDanmakuDevInjectResult } from '@common/pocket-danmaku-dev'
 
 declare global {
   interface Window {
@@ -11,6 +11,10 @@ declare global {
       pocketDanmakuSessions: () => Promise<PocketChatroomDevSession[]>
       /** 向在册会话注入伪造原始报文（只走本地归一与下发，不向服务端发送） */
       injectPocketDanmakuRaw: (raw: Record<string, unknown>, chatroomId?: string) => Promise<PocketDanmakuDevInjectResult>
+      /** 读取主进程当前的口袋聊天室原始报文抓包状态 */
+      pocketDanmakuCapture: () => Promise<PocketDanmakuCaptureDevState>
+      /** 运行时开关口袋聊天室原始报文落盘抓包 */
+      setPocketDanmakuCapture: (enabled: boolean) => Promise<PocketDanmakuCaptureDevState>
     }
   }
 }

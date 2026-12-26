@@ -231,8 +231,26 @@ describe('pocket-chat-message.normalizePocketChatMessage', () => {
     }
   })
 
-  it.each(['EVENT_VIP_ENTER', 'EVENT_NOHEAD_ENTER', 'EVENT_HAVEHEAD_ENTER'])('%s 没有文案时显示默认进场提示，有专属文案则保留', (messageType) => {
-    const base = { messageType, sourceId: '123', user: { userName: '小河', userId: '42' } }
+  it('成员/星WOO 弹幕只有 giftInfo.attachData.text 时仍显示正文', () => {
+    for (const messageType of ['BARRAGE_MEMBER', 'BARRAGE_STARTWO']) {
+      const attach = JSON.stringify({ messageType, sourceId: '123', giftInfo: { attachData: { text: '成员弹幕' } } })
+      expect(normalizePocketChatMessage({ type: 'custom', attach }, '123')).toMatchObject({ kind: 'barrage', text: '成员弹幕' })
+    }
+    const memberText = JSON.stringify({ messageType: 'BARRAGE_MEMBER', text: '顶层正文' })
+    expect(normalizePocketChatMessage({ type: 'custom', custom: memberText })).toMatchObject({ kind: 'barrage', text: '顶层正文' })
+  })
+
+  it('custom 帧正文只在 attach 或 content 时仍能取到', () => {
+    const custom = JSON.stringify({ messageType: 'BARRAGE_NORMAL', sourceId: '123', liveIntoPromptDescribe: '进入了房间' })
+    expect(normalizePocketChatMessage({ type: 'custom', attach: '晚安', custom }, '123')).toMatchObject({ kind: 'barrage', text: '晚安' })
+    const content = JSON.stringify({ messageType: 'BARRAGE_NORMAL', sourceId: '123', content: '早安' })
+    expect(normalizePocketChatMessage({ type: 'custom', custom: content }, '123')).toMatchObject({ kind: 'barrage', text: '早安' })
+    const noType = JSON.stringify({ sourceId: '123', liveIntoPromptDescribe: '进入了房间' })
+    expect(normalizePocketChatMessage({ type: 'custom', attach: '午安', custom: noType }, '123')).toMatchObject({ kind: 'barrage', text: '午安' })
+  })
+
+  it.each(['EVENT_VIP_ENTER', 'EVENT_NOHEAD_ENTER', 'EVENT_HAVEHEAD_ENTER'])('%s 有特效 ID 时没有文案显示默认进场提示，有专属文案则保留', (messageType) => {
+    const base = { messageType, sourceId: '123', liveIntoPromptId: 'effect-1', user: { userName: '小河', userId: '42' } }
     const msg = { type: 'custom', attach: JSON.stringify(base) }
     expect(normalizePocketChatMessage(msg, '123')).toMatchObject({
       kind: 'system',
@@ -242,6 +260,16 @@ describe('pocket-chat-message.normalizePocketChatMessage', () => {
     expect(normalizePocketChatMessage(msg, '456')).toBeNull()
     const attach = JSON.stringify({ ...base, liveIntoPromptDescribe: '总督降临' })
     expect(normalizePocketChatMessage({ type: 'custom', attach })).toMatchObject({ kind: 'system', text: '总督降临' })
+  })
+
+  it.each(['EVENT_VIP_ENTER', 'EVENT_NOHEAD_ENTER', 'EVENT_HAVEHEAD_ENTER'])('%s 既无文案也无特效 ID 时仍展示默认进场提示', (messageType) => {
+    const custom = JSON.stringify({ messageType, sourceId: '123', user: { userName: '小河', userId: '42' } })
+    expect(normalizePocketChatMessage({ type: 'custom', custom }, '123')).toMatchObject({
+      kind: 'system',
+      nick: '小河',
+      userId: '42',
+      text: '进入了房间',
+    })
   })
 
   it('礼物和分享消息不会被发送者的进场描述替换', () => {
