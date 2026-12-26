@@ -11,6 +11,8 @@ export interface DevFlags {
   perfSampler: boolean
   /** 口袋聊天室 13/7 原始报文落盘抓包（主进程写入临时目录） */
   pocketDanmakuCapture: boolean
+  /** 小房间 QChat 历史直读：绕过答题/贡献门禁直接拉 24/16 历史消息 */
+  smallRoomQChatBypass: boolean
 }
 
 const STORAGE_KEY = 'desktop48:dev-flags:v1'
@@ -36,6 +38,7 @@ function parseStored(raw: string | null): Partial<DevFlags> {
       roomMessageDump: typeof value.roomMessageDump === 'boolean' ? value.roomMessageDump : undefined,
       perfSampler: typeof value.perfSampler === 'boolean' ? value.perfSampler : undefined,
       pocketDanmakuCapture: typeof value.pocketDanmakuCapture === 'boolean' ? value.pocketDanmakuCapture : undefined,
+      smallRoomQChatBypass: typeof value.smallRoomQChatBypass === 'boolean' ? value.smallRoomQChatBypass : undefined,
     }
   }
   catch {
@@ -58,12 +61,14 @@ export const devFlags = {
   roomMessageDump: ref(stored.roomMessageDump ?? import.meta.env.VITE_ROOM_MESSAGE_DUMP === '1'),
   perfSampler: ref(stored.perfSampler ?? true),
   pocketDanmakuCapture: ref(stored.pocketDanmakuCapture ?? false),
+  smallRoomQChatBypass: ref(stored.smallRoomQChatBypass ?? false),
 }
 
 interface DevFlagsSnapshot {
   roomMessageDump: boolean
   perfSampler: boolean
   pocketDanmakuCapture: boolean
+  smallRoomQChatBypass: boolean
 }
 
 const listeners = new Set<(flags: DevFlagsSnapshot) => void>()
@@ -77,6 +82,7 @@ function persist(): void {
       roomMessageDump: devFlags.roomMessageDump.value,
       perfSampler: devFlags.perfSampler.value,
       pocketDanmakuCapture: devFlags.pocketDanmakuCapture.value,
+      smallRoomQChatBypass: devFlags.smallRoomQChatBypass.value,
     }))
   }
   catch {
@@ -89,6 +95,7 @@ function notify(): void {
     roomMessageDump: devFlags.roomMessageDump.value,
     perfSampler: devFlags.perfSampler.value,
     pocketDanmakuCapture: devFlags.pocketDanmakuCapture.value,
+    smallRoomQChatBypass: devFlags.smallRoomQChatBypass.value,
   }
   for (const listener of [...listeners])
     listener(snapshot)
@@ -136,6 +143,17 @@ export function isDevPocketDanmakuCaptureEnabled(): boolean {
   return import.meta.env.DEV && devFlags.pocketDanmakuCapture.value
 }
 
+export function setDevSmallRoomQChatBypass(enabled: boolean): void {
+  devFlags.smallRoomQChatBypass.value = enabled
+  persist()
+  notify()
+}
+
+/** 小房间 QChat 直读开关：仅开发模式且默认关闭，生产构建恒为 false */
+export function isDevSmallRoomQChatBypassEnabled(): boolean {
+  return import.meta.env.DEV && devFlags.smallRoomQChatBypass.value
+}
+
 /** 其他窗口（如独立播放窗）写入 localStorage 后，同步本窗口内存态并通知采样器等订阅者 */
 function onStorage(event: StorageEvent): void {
   if (event.key !== STORAGE_KEY)
@@ -144,6 +162,7 @@ function onStorage(event: StorageEvent): void {
   devFlags.roomMessageDump.value = next.roomMessageDump ?? import.meta.env.VITE_ROOM_MESSAGE_DUMP === '1'
   devFlags.perfSampler.value = next.perfSampler ?? true
   devFlags.pocketDanmakuCapture.value = next.pocketDanmakuCapture ?? false
+  devFlags.smallRoomQChatBypass.value = next.smallRoomQChatBypass ?? false
   hasStoredPocketDanmakuCapture = next.pocketDanmakuCapture !== undefined
   notify()
 }

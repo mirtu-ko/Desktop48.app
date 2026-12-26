@@ -3,6 +3,7 @@ import type { AppConfig, ConfigKey, FloatTopmost } from '@common/app-config'
 import type { FeedbackInput } from '@common/feedback'
 import type { PocketAccountEntry } from '@common/pocket-accounts'
 import type { PocketChatroomDevSession, PocketDanmakuCaptureDevState, PocketDanmakuDevInjectResult } from '@common/pocket-danmaku-dev'
+import type { RoomQChatHistoryPage, RoomQChatHistoryQuery } from '@common/room-qchat-history-dev'
 import type { DanmakuBatch, FfmpegDownloadProgress, FloatPlayerKind, FloatPlayerPayload, IpcEventArgs, IpcEventChannel, IpcInvokeArgs, IpcInvokeChannel, IpcInvokeReturn, mainAPI, MemberDataContent, MemberFlagKind, MemberTeamPromotion, NetRequestOptions, PocketAuthState, PocketDanmakuBatch, PocketFanpaiCost, PocketFanpaiQuestionInput, PocketRoomBatch, PocketRoomReplyTarget, PocketUnreadBatch, RoomAlbumDownloadProgress, RoomAlbumDownloadSource, TaskSnapshot, UpdaterState } from './ipc-contract'
 import { describeUncloneableIpcArgs } from '@common/ipc-clone-guard'
 import { contextBridge, ipcRenderer } from 'electron'
@@ -320,5 +321,8 @@ if (import.meta.env.DEV) {
       ipcRenderer.invoke('dev:pocket-danmaku:capture') as Promise<PocketDanmakuCaptureDevState>,
     setPocketDanmakuCapture: (enabled: boolean) =>
       ipcRenderer.invoke('dev:pocket-danmaku:capture-set', enabled) as Promise<PocketDanmakuCaptureDevState>,
+    // 小房间 QChat 历史直读：仅开发模式注册对应主进程通道
+    roomQChatHistory: (query: RoomQChatHistoryQuery) =>
+      ipcRenderer.invoke('dev:pocket-room-qchat-history', query) as Promise<RoomQChatHistoryPage>,
   })
 }

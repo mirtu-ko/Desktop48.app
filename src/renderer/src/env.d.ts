@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import type { PocketChatroomDevSession, PocketDanmakuCaptureDevState, PocketDanmakuDevInjectResult } from '@common/pocket-danmaku-dev'
+import type { RoomQChatHistoryPage, RoomQChatHistoryQuery } from '@common/room-qchat-history-dev'
 
 declare global {
   interface Window {
@@ -15,6 +16,8 @@ declare global {
       pocketDanmakuCapture: () => Promise<PocketDanmakuCaptureDevState>
       /** 运行时开关口袋聊天室原始报文落盘抓包 */
       setPocketDanmakuCapture: (enabled: boolean) => Promise<PocketDanmakuCaptureDevState>
+      /** 开发调试：小房间 QChat 24/16 历史消息直读（绕过暗号/贡献门禁） */
+      roomQChatHistory: (query: RoomQChatHistoryQuery) => Promise<RoomQChatHistoryPage>
     }
   }
 }

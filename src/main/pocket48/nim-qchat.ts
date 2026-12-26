@@ -281,9 +281,8 @@ export function decodeQChatStringArray(body: Buffer): string[] {
   return list.filter(item => item.trim())
 }
 
-/** 消息属性表 → 传输层消息（推送 24/11 与发送 ACK 共用） */
-export function normalizeQChatMessage(body: Buffer): QChatRawMessage {
-  const properties = decodeProperties(body)
+/** 消息属性表 → 传输层消息（推送 24/11、发送 ACK 与调试历史 24/16 共用） */
+export function qchatMessageFromProperties(properties: Map<number, Buffer>): QChatRawMessage {
   return {
     serverId: text(properties.get(1)),
     channelId: text(properties.get(2)),
@@ -298,6 +297,10 @@ export function normalizeQChatMessage(body: Buffer): QChatRawMessage {
     msgIdClient: text(properties.get(13)),
     msgIdServer: text(properties.get(14)),
   }
+}
+
+export function normalizeQChatMessage(body: Buffer): QChatRawMessage {
+  return qchatMessageFromProperties(decodeProperties(body))
 }
 
 /**
@@ -478,6 +481,26 @@ export class NimQChatClient {
     }
     if (shouldLeaveServer && this.visitorServers.has(serverId))
       await this.leaveServerAsVisitor(serverId, session)
+  }
+
+  /** 通用属性表请求：按指定 service/command 发送属性表，返回原始回包体（业务语义由调用方解码） */
+  async requestService(
+    serviceId: number,
+    commandId: number,
+    properties: Record<number, string | number>,
+    failureMessage: string,
+    timeoutMs?: number,
+  ): Promise<Buffer> {
+    if (!this.connected || !this.qchatSession)
+      throw new Error('房间连接已断开')
+    const response = await this.qchatSession.request(
+      serviceId,
+      commandId,
+      encodeProperties(properties),
+      failureMessage,
+      timeoutMs,
+    )
+    return response.body
   }
 
   /** 发送消息（24/10）；ACK 里带回服务端消息 ID 与时刻 */

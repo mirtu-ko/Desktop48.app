@@ -83,6 +83,7 @@
 - **403 重锁**：消息接口返回「暂无权限访问该频道」（`getRoomMessages` 挂 `ROOM_ACCESS_DENIED` 结构化 code）时，渲染层立刻作废该频道解锁态、清空消息、停止消息轮询并展示 403 提示等待门禁重查；主进程同时失效该频道 `room/info` 短缓存并同步未读探测冷却，避免按普通失败每 5 秒重试。
 - **门禁单一真相源**：主进程未读缓存中的 `smallChannels[].gate` 与渲染层缓存双向失效——`pocketGetRoomGate` / `pocketGetRoomQuestion` / `pocketGetRoomPermissions` 的成功或门禁错误回包经 `syncSmallChannelGate` 写入/清除主进程门禁并持久化；渲染层权限请求成功（即使返回空权限）或门禁变化也会清掉本地 `smallGate` / `smallQuestion` 缓存，防止旧缓存把已解锁房间一直挡在门外。
 - **门禁自动重查**：不可作答门禁锁定期间，页面可见时每 60 秒、窗口聚焦时立即强制重查 `room/info`（绕过 5 秒缓存）；若门槛解除且当前仍停留在该小房间视图，自动清门禁并加载消息。
+- **开发调试直读（仅开发模式）**：设置 → 开发 → 「小房间 QChat 直读（绕过门禁）」默认关闭，存储于 `dev-flags` localStorage，生产构建恒不可用。开启后渲染层跳过暗号/门禁题面查询与锁定（权限、精华仍走官方接口并静默降级），小房间消息改由 dev-only IPC `dev:pocket-room-qchat-history` 调主进程 QChat `24/16` 历史接口直读（`serverId` + `channelId` 毫秒时间窗，最新在前分页；「只看房主」在本地过滤，最多连翻 4 页凑 12 条）；主进程与进房订阅共用账号 QChat 会话，纯历史会话空闲 60 秒自动回收。关闭开关立即恢复官方 HTTP 链路并重新按门禁上锁。
 - **`room/info` 请求复用**：主进程对 `room/info` 原始回包做 5 秒短缓存并合并同频道在途请求（权限 / 门禁 / 题面 / 房主反查共用；暗号校验通过与换号时失效），避免进房链路对同一频道重复探测。门禁确认与自动重查传 `force` 绕过该缓存，且旧的在途请求不得把新结果覆盖回旧回包。
 - **频道元数据统一解析**：`channelInfo` 与 `userChatConfig` 由同一套解析器收口（房主反查与发言权限共用），所有频道统一获得 `channelName` / `ownerId` / `ownerName` / `bgImg` / `userChatConfigBgImg` / `bubbleId` / `channelPocketType` / `pocketAccessMode` / `hasMsgBoard` / `functionType` / `serverType`。`channelName` 作为页签 / 头部频道名在 `server/detail` 缺失时的兜底；`channelPocketType` / `functionType` / `serverType` 同时约束未归属频道自愈，防止小房间或非聊天频道被补成大房间。
 

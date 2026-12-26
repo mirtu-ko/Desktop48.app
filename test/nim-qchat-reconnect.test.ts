@@ -2,7 +2,7 @@ import type { WirePacket } from '../src/main/pocket48/nim-common'
 import type { NimSession, SessionOptions } from '../src/main/pocket48/nim-session'
 import { Buffer } from 'node:buffer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { encodeProperties, encodeVarint } from '../src/main/pocket48/nim-common'
+import { decodeProperties, encodeProperties, encodeVarint } from '../src/main/pocket48/nim-common'
 import { NimQChatClient } from '../src/main/pocket48/nim-qchat'
 
 /**
@@ -59,6 +59,8 @@ class FakeSession implements NimSession {
   /** 为 true 时：第一次访客进入 server 25/10 抛出超时（code 0），用来验证自动重发一次 */
   visitorEnterTimeoutOnce = false
   requests: Array<{ serviceId: number, commandId: number }> = []
+  /** 含 body 的请求记录（仅新用例断言编码内容用；requests 保持旧结构兼容既有断言） */
+  requestBodies: Array<{ serviceId: number, commandId: number, body: Buffer }> = []
   sent: Array<{ serviceId: number, commandId: number, body: Buffer }> = []
 
   constructor(private options: SessionOptions, private events: string[]) {}
@@ -69,8 +71,9 @@ class FakeSession implements NimSession {
     this.connected = true
   }
 
-  async request(serviceId: number, commandId: number, _body: Buffer, _failureMessage: string): Promise<WirePacket> {
+  async request(serviceId: number, commandId: number, body: Buffer, _failureMessage: string): Promise<WirePacket> {
     this.requests.push({ serviceId, commandId })
+    this.requestBodies.push({ serviceId, commandId, body })
     this.events.push(`request:${serviceId}/${commandId}`)
     if (failSubscriptions && ((serviceId === 24 && commandId === 15) || (serviceId === 25 && commandId === 9))) {
       const error = new Error('订阅房间频道失败（403）') as Error & { code?: number }
@@ -406,5 +409,24 @@ describe('nim-qchat / 销毁竞态', () => {
     expect(client.connected).toBe(false)
     expect(events).not.toContain('connected')
     expect(sessions.every(session => session.destroyed)).toBe(true)
+  })
+})
+
+describe('nim-qchat / requestService 通用协议请求', () => {
+  it('将属性表编码进指定 24/x 请求，并返回原始回包体', async () => {
+    const client = createClient()
+    await expect(client.requestService(24, 16, { 1: '1001' }, '读取失败')).rejects.toThrow('房间连接已断开')
+    await client.connect()
+
+    const body = await client.requestService(24, 16, { 1: '1001', 2: '2002', 3: 0, 6: 30, 7: 1 }, '读取失败', 12_000)
+
+    expect(body.length).toBe(0)
+    const request = sessions[1].requestBodies.at(-1)
+    expect(request).toMatchObject({ serviceId: 24, commandId: 16 })
+    const properties = decodeProperties(request!.body)
+    expect(properties.get(1)?.toString()).toBe('1001')
+    expect(properties.get(2)?.toString()).toBe('2002')
+    expect(properties.get(6)?.toString()).toBe('30')
+    expect(properties.get(7)?.toString()).toBe('1')
   })
 })

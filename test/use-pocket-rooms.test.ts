@@ -4,6 +4,7 @@ import type { RoomSnapshotRow } from '../src/renderer/src/utils/room-list-snapsh
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick } from 'vue'
 import { pocketAccountKey } from '../src/common/pocket-accounts'
+import { setDevSmallRoomQChatBypass } from '../src/renderer/src/utils/dev-flags'
 import { normalizePocketRoomMessage } from '../src/renderer/src/utils/pocket-room-message'
 import { parseRoomListSnapshot, ROOM_LIST_SNAPSHOT_KEY, serializeRoomListSnapshot } from '../src/renderer/src/utils/room-list-snapshot'
 import { ROOM_SERVER_ICON_CACHE_KEY } from '../src/renderer/src/utils/room-server-icon-cache'
@@ -229,6 +230,8 @@ interface SetupOptions {
   roomPermissionErrors?: Record<string, string>
   /** channelId → 发言权限；未设置 = 未知（null，不禁用输入） */
   roomPermissions?: Record<string, PocketRoomPermission>
+  /** 开发调试：小房间 QChat 历史直读回包（query → page）；用于验证门禁绕过 */
+  qchatHistory?: (query: { serverId: string, channelId: string, beginTime?: number, endTime?: number, limit?: number }) => { messages: PocketRoomQChatMessage[], hasMore: boolean, nextTime: number }
 }
 
 async function setup(options: SetupOptions = {}) {
@@ -261,6 +264,8 @@ async function setup(options: SetupOptions = {}) {
     qchatEntered: [] as Array<{ serverId: string, channelId: string }>,
     /** QChat 退订 */
     qchatLeft: [] as Array<{ serverId: string, channelId: string }>,
+    /** 开发调试：小房间 QChat 历史直读请求 */
+    qchatHistoryFetched: [] as Array<{ serverId: string, channelId: string, beginTime?: number, endTime?: number, limit?: number }>,
   }
   roomMock.channelFail = new Set()
   roomMock.messageFail = new Set()
@@ -279,6 +284,13 @@ async function setup(options: SetupOptions = {}) {
     removeEventListener: vi.fn((type: string, listener: (...args: unknown[]) => void) => {
       windowListeners.get(type)?.delete(listener)
     }),
+    // 开发调试桥（preload 仅在 DEV 注入）：小房间 QChat 历史直读入口
+    __desktop48Dev: {
+      roomQChatHistory: vi.fn(async (query: { serverId: string, channelId: string, beginTime?: number, endTime?: number, limit?: number }) => {
+        calls.qchatHistoryFetched.push(query)
+        return options.qchatHistory?.(query) ?? { messages: [], hasMore: false, nextTime: 0 }
+      }),
+    },
     mainAPI: {
       getAllMembers: vi.fn(async () => ({
         allmembers: [],
@@ -597,6 +609,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  setDevSmallRoomQChatBypass(false)
   vi.useRealTimers()
   activeScope?.stop()
   activeScope = null
@@ -4450,5 +4463,140 @@ describe('use-pocket-rooms / 同房重选的小房间校正门槛', () => {
 
     expect(api.smallChannelName.value).toBe('新小房间名')
     expect(calls.serverDetailFetched.filter(item => item.serverId === 'srv-10001')).toHaveLength(2)
+  })
+})
+
+describe('use-pocket-rooms / 开发调试：小房间 QChat 直读', () => {
+  function smallQChatMessage(id: string, timeMs: number, text: string, userId: number, nick: string): PocketRoomQChatMessage {
+    return {
+      serverId: 'srv-10001',
+      channelId: 'ch-10001-small',
+      fromAccount: `acc-${userId}`,
+      fromClientType: 0,
+      fromNick: nick,
+      time: timeMs,
+      type: 0,
+      body: text,
+      attachment: '',
+      ext: JSON.stringify({ user: { userId: String(userId), nickName: nick, level: 5 } }),
+      msgIdClient: id,
+      msgIdServer: `srv-${id}`,
+    }
+  }
+
+  function bypassFixture() {
+    return {
+      pocketIds: [10001],
+      smallChannels: { 10001: { serverId: 'srv-10001', channelId: 'ch-10001-small' } },
+      roomQuestions: { 'ch-10001-small': { questionId: 'q1', question: '暗号是什么？' } },
+      roomPages: {
+        'ch-10001': { 0: { nextTime: 0, messages: [roomMsg('a', 100, '大房间留言')] } },
+        'ch-10001-small': { 0: { nextTime: 0, messages: [roomMsg('s', 300, 'HTTP 小房间')] } },
+      },
+      qchatHistory: () => ({
+        messages: [
+          smallQChatMessage('h1', 1728000009000, '成员甲的小房间留言', 10001, '成员甲'),
+          smallQChatMessage('f1', 1728000008000, '粉丝留言', 1, '粉丝甲'),
+        ],
+        hasMore: false,
+        nextTime: 0,
+      }),
+    } satisfies SetupOptions
+  }
+
+  it('默认关闭：不影响普通用户，小房间仍被暗号门禁拦下，不触发 QChat 直读', async () => {
+    const { api, calls } = await setup(bypassFixture())
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(50)
+
+    await api.setViewMode('small')
+    await vi.advanceTimersByTimeAsync(50)
+
+    expect(api.smallLocked.value).toBe(true)
+    expect(calls.qchatHistoryFetched).toHaveLength(0)
+    expect(calls.messageFetched.some(item => item.channelId === 'ch-10001-small')).toBe(false)
+  })
+
+  it('开启后：绕过暗号门禁，走 QChat 24/16 历史直读并按「只看房主」过滤', async () => {
+    setDevSmallRoomQChatBypass(true)
+    const { api, calls } = await setup(bypassFixture())
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(50)
+
+    await api.setViewMode('small')
+    await vi.advanceTimersByTimeAsync(50)
+
+    expect(api.smallLocked.value).toBe(false)
+    expect(api.smallRequiresAnswer.value).toBe(false)
+    expect(calls.roomGatesFetched).not.toContain('ch-10001-small')
+    expect(calls.messageFetched.some(item => item.channelId === 'ch-10001-small')).toBe(false)
+    expect(calls.qchatHistoryFetched.length).toBeGreaterThan(0)
+    expect(calls.qchatHistoryFetched[0]).toMatchObject({
+      serverId: 'srv-10001',
+      channelId: 'ch-10001-small',
+      beginTime: 0,
+      endTime: 0,
+    })
+    // 只看房主：仅房主本人发言，粉丝留言被过滤（与实时推送 visibleInScope 同口径）
+    expect(api.messages.value.map(item => item.text)).toEqual(['成员甲的小房间留言'])
+
+    // 切换全部消息：同一 QChat 直读通道，粉丝留言也进来
+    api.messageScope.value = 'all'
+    await vi.advanceTimersByTimeAsync(50)
+    expect(api.messages.value.map(item => item.text)).toEqual(['粉丝留言', '成员甲的小房间留言'])
+  })
+
+  it('小房间锁定期间打开开关：立即清门禁并加载 QChat 直读消息', async () => {
+    const { api, calls } = await setup(bypassFixture())
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(50)
+    await api.setViewMode('small')
+    await vi.advanceTimersByTimeAsync(50)
+    expect(api.smallLocked.value).toBe(true)
+
+    setDevSmallRoomQChatBypass(true)
+    await vi.advanceTimersByTimeAsync(50)
+
+    expect(api.smallLocked.value).toBe(false)
+    expect(calls.qchatHistoryFetched.length).toBeGreaterThan(0)
+    expect(api.messages.value.map(item => item.text)).toEqual(['成员甲的小房间留言'])
+  })
+
+  it('关闭开关：恢复门禁查询并重新上锁、清空消息', async () => {
+    setDevSmallRoomQChatBypass(true)
+    const { api, calls } = await setup(bypassFixture())
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(50)
+    await api.setViewMode('small')
+    await vi.advanceTimersByTimeAsync(50)
+    expect(api.smallLocked.value).toBe(false)
+
+    setDevSmallRoomQChatBypass(false)
+    await vi.advanceTimersByTimeAsync(50)
+
+    expect(api.smallLocked.value).toBe(true)
+    expect(api.smallRequiresAnswer.value).toBe(true)
+    expect(api.messages.value).toEqual([])
+    expect(calls.roomGatesFetched).toContain('ch-10001-small')
+  })
+
+  it('大房间视图下关闭开关：重查门禁并恢复页签锁状态', async () => {
+    setDevSmallRoomQChatBypass(true)
+    const { api, calls } = await setup(bypassFixture())
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(50)
+    expect(api.smallRequiresAnswer.value).toBe(false)
+    expect(calls.roomGatesFetched).not.toContain('ch-10001-small')
+
+    setDevSmallRoomQChatBypass(false)
+    await vi.advanceTimersByTimeAsync(50)
+
+    expect(calls.roomGatesFetched).toContain('ch-10001-small')
+    expect(api.smallRequiresAnswer.value).toBe(true)
   })
 })

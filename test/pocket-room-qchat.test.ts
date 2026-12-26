@@ -1,5 +1,7 @@
 import type { WebContents } from 'electron'
+import { Buffer } from 'node:buffer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fetchRoomQChatHistory } from '../src/main/dev/room-qchat-history'
 import {
   cleanupRoomQChatSessions,
   handleRoomQChatEnter,
@@ -7,6 +9,9 @@ import {
   resetRoomQChatSessions,
   sendRoomMessage,
 } from '../src/main/pocket48/pocket-room-qchat'
+
+vi.mock('electron', () => ({ ipcMain: { handle: vi.fn() } }))
+vi.mock('../src/main/electron-platform', () => ({ isDev: true }))
 
 /**
  * 房间发言会话层（pocket-room-qchat.ts）：订阅登记与失败摘除、发送冷却、
@@ -24,6 +29,7 @@ const { clientMock, authMock, sendMock, expireAuthMock } = vi.hoisted(() => ({
       subscribeCalls: Array<{ serverId: string, channelId: string, preferVisitor: boolean }>
       unsubscribeCalls: Array<{ serverId: string, channelId: string }>
       sendCalls: unknown[]
+      historyCalls: Array<Record<string, unknown>>
       destroyCalls: number
     }>,
     /** connect 行为覆写：抛错即模拟连接失败 */
@@ -34,6 +40,8 @@ const { clientMock, authMock, sendMock, expireAuthMock } = vi.hoisted(() => ({
     unsubscribeImpl: null as null | (() => Promise<void>),
     /** sendMessage 覆写；默认回成功 ACK */
     sendImpl: null as null | (() => Promise<{ msgIdClient: string, msgIdServer: string, time: number }>),
+    /** getHistoryMessages 覆写；默认回空历史 */
+    historyImpl: null as null | ((query: Record<string, unknown>) => Promise<Array<Record<string, unknown>>>),
   },
   authMock: {
     credentials: { accid: 'acc-me', token: 'im-token' } as { accid: string, token: string },
@@ -70,58 +78,107 @@ const { clientMock, authMock, sendMock, expireAuthMock } = vi.hoisted(() => ({
   expireAuthMock: vi.fn(),
 }))
 
-vi.mock('../src/main/pocket48/nim-qchat', () => ({
-  isFatalAuthError: (error: unknown) => {
-    const code = (error as { code?: number } | null)?.code
-    return code === 302 || code === 403 || code === 422
-  },
-  NimQChatClient: class {
-    connected = false
-    options: Record<string, unknown>
-    connectCalls = 0
-    subscribeCalls: Array<{ serverId: string, channelId: string, preferVisitor: boolean }> = []
-    unsubscribeCalls: Array<{ serverId: string, channelId: string }> = []
-    sendCalls: unknown[] = []
-    destroyCalls = 0
+vi.mock('../src/main/pocket48/nim-qchat', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/main/pocket48/nim-qchat')>()
+  return {
+    ...actual,
+    isFatalAuthError: (error: unknown) => {
+      const code = (error as { code?: number } | null)?.code
+      return code === 302 || code === 403 || code === 422
+    },
+    NimQChatClient: class {
+      connected = false
+      options: Record<string, unknown>
+      connectCalls = 0
+      subscribeCalls: Array<{ serverId: string, channelId: string, preferVisitor: boolean }> = []
+      unsubscribeCalls: Array<{ serverId: string, channelId: string }> = []
+      sendCalls: unknown[] = []
+      historyCalls: Array<Record<string, unknown>> = []
+      destroyCalls = 0
 
-    constructor(options: Record<string, unknown>) {
-      this.options = options
-      clientMock.instances.push(this)
-    }
+      constructor(options: Record<string, unknown>) {
+        this.options = options
+        clientMock.instances.push(this)
+      }
 
-    async connect(): Promise<void> {
-      this.connectCalls++
-      if (clientMock.connectImpl)
-        await clientMock.connectImpl()
-      this.connected = true
-      ;(this.options.onConnected as (() => void) | undefined)?.()
-    }
+      async connect(): Promise<void> {
+        this.connectCalls++
+        if (clientMock.connectImpl)
+          await clientMock.connectImpl()
+        this.connected = true
+        ;(this.options.onConnected as (() => void) | undefined)?.()
+      }
 
-    async subscribeChannel(serverId: string, channelId: string, preferVisitor = false): Promise<void> {
-      if (clientMock.subscribeImpl)
-        await clientMock.subscribeImpl()
-      this.subscribeCalls.push({ serverId, channelId, preferVisitor })
-    }
+      async subscribeChannel(serverId: string, channelId: string, preferVisitor = false): Promise<void> {
+        if (clientMock.subscribeImpl)
+          await clientMock.subscribeImpl()
+        this.subscribeCalls.push({ serverId, channelId, preferVisitor })
+      }
 
-    async unsubscribeChannel(serverId: string, channelId: string): Promise<void> {
-      if (clientMock.unsubscribeImpl)
-        await clientMock.unsubscribeImpl()
-      this.unsubscribeCalls.push({ serverId, channelId })
-    }
+      async unsubscribeChannel(serverId: string, channelId: string): Promise<void> {
+        if (clientMock.unsubscribeImpl)
+          await clientMock.unsubscribeImpl()
+        this.unsubscribeCalls.push({ serverId, channelId })
+      }
 
-    async sendMessage(input: unknown): Promise<{ msgIdClient: string, msgIdServer: string, time: number }> {
-      this.sendCalls.push(input)
-      if (clientMock.sendImpl)
-        return clientMock.sendImpl()
-      return { msgIdClient: 'ack-client-1', msgIdServer: 'ack-server-1', time: 1728000009 }
-    }
+      async sendMessage(input: unknown): Promise<{ msgIdClient: string, msgIdServer: string, time: number }> {
+        this.sendCalls.push(input)
+        if (clientMock.sendImpl)
+          return clientMock.sendImpl()
+        return { msgIdClient: 'ack-client-1', msgIdServer: 'ack-server-1', time: 1728000009 }
+      }
 
-    destroy(): void {
-      this.destroyCalls++
-      this.connected = false
-    }
-  },
-}))
+      async requestService(
+        serviceId: number,
+        commandId: number,
+        properties: Record<number, string | number>,
+        _failureMessage: string,
+        _timeoutMs?: number,
+      ): Promise<Buffer> {
+        if (serviceId !== 24 || commandId !== 16)
+          throw new Error(`unexpected requestService ${serviceId}/${commandId}`)
+        const query = {
+          serverId: String(properties[1] ?? ''),
+          channelId: String(properties[2] ?? ''),
+          beginTime: Number(properties[3] ?? 0),
+          endTime: Number(properties[4] ?? 0),
+          excludeMsgId: properties[5] === undefined ? undefined : String(properties[5]),
+          limit: Number(properties[6] ?? 0),
+          reverse: properties[7] === 1,
+        }
+        this.historyCalls.push(query)
+        const messages = clientMock.historyImpl ? await clientMock.historyImpl(query) : []
+        const { encodeProperties, encodeVarint } = await import('../src/main/pocket48/nim-common')
+        const toProperties = (message: Record<string, unknown>) => {
+          const props: Record<number, string | number> = {}
+          const put = (key: number, value: unknown) => {
+            if (value !== undefined && value !== null)
+              props[key] = typeof value === 'number' ? value : String(value)
+          }
+          put(1, message.serverId)
+          put(2, message.channelId)
+          put(3, message.fromAccount)
+          put(4, message.fromClientType)
+          put(6, message.fromNick)
+          put(7, message.time)
+          put(9, message.type)
+          put(10, message.body)
+          put(11, message.attachment)
+          put(12, message.ext)
+          put(13, message.msgIdClient)
+          put(14, message.msgIdServer)
+          return encodeProperties(props)
+        }
+        return Buffer.concat([encodeVarint(messages.length), ...messages.map(toProperties)])
+      }
+
+      destroy(): void {
+        this.destroyCalls++
+        this.connected = false
+      }
+    },
+  }
+})
 
 vi.mock('../src/main/pocket48/pocket-auth', () => ({
   IM_APP_KEY: 'fixed-app-key',
@@ -182,6 +239,7 @@ beforeEach(() => {
   clientMock.subscribeImpl = null
   clientMock.unsubscribeImpl = null
   clientMock.sendImpl = null
+  clientMock.historyImpl = null
   authMock.credentialsImpl = null
   authMock.profileImpl = null
   authMock.credentials = { accid: 'acc-me', token: 'im-token' }
@@ -665,5 +723,93 @@ describe('pocket-room-qchat / 广播去重与并发订阅', () => {
     await expect(enterB).resolves.toEqual({ ok: true })
     expect(enterBDone).toBe(true)
     expect(clientMock.instances[0].subscribeCalls).toHaveLength(1)
+  })
+})
+
+describe('pocket-room-qchat / dev 历史直读（24/16）', () => {
+  it('独立查询：建会话并连接，latest-first 排序并给出游标', async () => {
+    clientMock.historyImpl = async () => [
+      { serverId: '111', channelId: '222', time: 1000, msgIdServer: 's1', body: '旧' },
+      { serverId: '111', channelId: '222', time: 2000, msgIdServer: 's2', body: '新' },
+    ]
+
+    const page = await fetchRoomQChatHistory({
+      serverId: '111',
+      channelId: '222',
+      beginTime: 0,
+      endTime: 0,
+      limit: 2,
+    })
+
+    expect(page.messages.map(item => item.msgIdServer)).toEqual(['s2', 's1'])
+    expect(page.hasMore).toBe(true)
+    expect(page.nextTime).toBe(1000)
+    expect(clientMock.instances).toHaveLength(1)
+    expect(clientMock.instances[0].connectCalls).toBe(1)
+    expect(clientMock.instances[0].historyCalls).toEqual([
+      { serverId: '111', channelId: '222', beginTime: 0, endTime: 0, excludeMsgId: undefined, limit: 2, reverse: false },
+    ])
+  })
+
+  it('未满页：hasMore=false 且 nextTime=0；空回包同口径', async () => {
+    clientMock.historyImpl = async () => [
+      { serverId: '111', channelId: '222', time: 3000, msgIdServer: 's3', body: 'only' },
+    ]
+    const page = await fetchRoomQChatHistory({ serverId: '111', channelId: '222', limit: 100 })
+    expect(page.hasMore).toBe(false)
+    expect(page.nextTime).toBe(0)
+
+    clientMock.historyImpl = async () => []
+    const empty = await fetchRoomQChatHistory({ serverId: '111', channelId: '222', limit: 100 })
+    expect(empty).toEqual({ messages: [], hasMore: false, nextTime: 0 })
+  })
+
+  it('与进房订阅共用账号会话（不新建第二条 QChat 连接）', async () => {
+    const sender = fakeSender()
+    await handleRoomQChatEnter('111', '222', sender)
+    clientMock.historyImpl = async () => []
+
+    await fetchRoomQChatHistory({ serverId: '111', channelId: '222' })
+
+    expect(clientMock.instances).toHaveLength(1)
+    expect(clientMock.instances[0].connectCalls).toBe(1)
+    expect(clientMock.instances[0].historyCalls).toHaveLength(1)
+  })
+
+  it('连接被认证拒绝：清登录态并抛可读错误', async () => {
+    clientMock.connectImpl = async () => {
+      throw codedError('禁止访问', 403)
+    }
+
+    await expect(fetchRoomQChatHistory({ serverId: '111', channelId: '222' }))
+      .rejects
+      .toThrow('登录已过期，请重新登录口袋48账号')
+    expect(expireAuthMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('历史请求返回致命认证码：同样清登录态并抛可读错误', async () => {
+    clientMock.historyImpl = async () => {
+      throw codedError('Token失效', 302)
+    }
+
+    await expect(fetchRoomQChatHistory({ serverId: '111', channelId: '222' }))
+      .rejects
+      .toThrow('登录已过期，请重新登录口袋48账号')
+    expect(expireAuthMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('纯历史会话空闲 60s 自动销毁，不常驻连接', async () => {
+    clientMock.historyImpl = async () => []
+    await fetchRoomQChatHistory({ serverId: '111', channelId: '222' })
+
+    expect(clientMock.instances[0].destroyCalls).toBe(0)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(clientMock.instances[0].destroyCalls).toBe(1)
+  })
+
+  it('参数非法直接拒绝，不建会话', async () => {
+    await expect(fetchRoomQChatHistory({ serverId: '0', channelId: '222' })).rejects.toThrow('缺少有效的房间')
+    await expect(fetchRoomQChatHistory({ serverId: '111', channelId: 'abc' })).rejects.toThrow('缺少有效的房间')
+    expect(clientMock.instances).toHaveLength(0)
   })
 })

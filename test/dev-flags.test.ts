@@ -24,13 +24,15 @@ beforeEach(async () => {
 })
 
 describe('dev-flags', () => {
-  it('默认开启性能采样、关闭完整消息 dump 与聊天报文抓包', () => {
+  it('默认开启性能采样、关闭完整消息 dump / 聊天报文抓包 / 小房间 QChat 直读', () => {
     expect(devFlags.devFlags.perfSampler.value).toBe(true)
     expect(devFlags.devFlags.roomMessageDump.value).toBe(false)
     expect(devFlags.devFlags.pocketDanmakuCapture.value).toBe(false)
+    expect(devFlags.devFlags.smallRoomQChatBypass.value).toBe(false)
     expect(devFlags.isDevPerfSamplerEnabled()).toBe(true)
     expect(devFlags.isDevRoomMessageDumpEnabled()).toBe(false)
     expect(devFlags.isDevPocketDanmakuCaptureEnabled()).toBe(false)
+    expect(devFlags.isDevSmallRoomQChatBypassEnabled()).toBe(false)
     expect(devFlags.hasStoredDevPocketDanmakuCapture()).toBe(false)
   })
 
@@ -38,26 +40,30 @@ describe('dev-flags', () => {
     devFlags.setDevRoomMessageDump(true)
     devFlags.setDevPerfSampler(false)
     devFlags.setDevPocketDanmakuCapture(true)
+    devFlags.setDevSmallRoomQChatBypass(true)
 
     expect(devFlags.isDevRoomMessageDumpEnabled()).toBe(true)
     expect(devFlags.isDevPerfSamplerEnabled()).toBe(false)
     expect(devFlags.isDevPocketDanmakuCaptureEnabled()).toBe(true)
+    expect(devFlags.isDevSmallRoomQChatBypassEnabled()).toBe(true)
     expect(devFlags.hasStoredDevPocketDanmakuCapture()).toBe(true)
     expect(JSON.parse(store.get(STORAGE_KEY) || '{}')).toEqual({
       roomMessageDump: true,
       perfSampler: false,
       pocketDanmakuCapture: true,
+      smallRoomQChatBypass: true,
     })
   })
 
   it('重新加载后恢复已保存的开关值', async () => {
-    store.set(STORAGE_KEY, JSON.stringify({ roomMessageDump: true, perfSampler: false, pocketDanmakuCapture: true }))
+    store.set(STORAGE_KEY, JSON.stringify({ roomMessageDump: true, perfSampler: false, pocketDanmakuCapture: true, smallRoomQChatBypass: true }))
     vi.resetModules()
     const reloaded = await import('../src/renderer/src/utils/dev-flags')
 
     expect(reloaded.devFlags.roomMessageDump.value).toBe(true)
     expect(reloaded.devFlags.perfSampler.value).toBe(false)
     expect(reloaded.devFlags.pocketDanmakuCapture.value).toBe(true)
+    expect(reloaded.devFlags.smallRoomQChatBypass.value).toBe(true)
     expect(reloaded.hasStoredDevPocketDanmakuCapture()).toBe(true)
   })
 
@@ -78,6 +84,7 @@ describe('dev-flags', () => {
     expect(reloaded.devFlags.roomMessageDump.value).toBe(false)
     expect(reloaded.devFlags.perfSampler.value).toBe(true)
     expect(reloaded.devFlags.pocketDanmakuCapture.value).toBe(false)
+    expect(reloaded.devFlags.smallRoomQChatBypass.value).toBe(false)
     expect(reloaded.hasStoredDevPocketDanmakuCapture()).toBe(false)
   })
 
@@ -96,7 +103,7 @@ describe('dev-flags', () => {
   it('收到其他窗口的 storage 事件后同步状态并通知订阅者', () => {
     const seen: boolean[] = []
     const unsubscribe = devFlags.onDevFlagsChange(flags => seen.push(flags.perfSampler))
-    const raw = JSON.stringify({ roomMessageDump: true, perfSampler: false, pocketDanmakuCapture: true })
+    const raw = JSON.stringify({ roomMessageDump: true, perfSampler: false, pocketDanmakuCapture: true, smallRoomQChatBypass: true })
     store.set(STORAGE_KEY, raw)
     for (const listener of storageListeners)
       listener({ key: STORAGE_KEY, newValue: raw })
@@ -104,6 +111,7 @@ describe('dev-flags', () => {
     expect(devFlags.isDevRoomMessageDumpEnabled()).toBe(true)
     expect(devFlags.isDevPerfSamplerEnabled()).toBe(false)
     expect(devFlags.isDevPocketDanmakuCaptureEnabled()).toBe(true)
+    expect(devFlags.isDevSmallRoomQChatBypassEnabled()).toBe(true)
     expect(devFlags.hasStoredDevPocketDanmakuCapture()).toBe(true)
     expect(seen).toEqual([false])
 
