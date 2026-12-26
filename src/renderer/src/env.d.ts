@@ -16,7 +16,7 @@ declare global {
       pocketDanmakuCapture: () => Promise<PocketDanmakuCaptureDevState>
       /** 运行时开关口袋聊天室原始报文落盘抓包 */
       setPocketDanmakuCapture: (enabled: boolean) => Promise<PocketDanmakuCaptureDevState>
-      /** 开发调试：小房间 QChat 24/16 历史消息直读（绕过暗号/贡献门禁） */
+      /** 开发调试：小房间 QChat 24/16 历史只读预览（不解除门禁、不允许写入） */
       roomQChatHistory: (query: RoomQChatHistoryQuery) => Promise<RoomQChatHistoryPage>
     }
   }

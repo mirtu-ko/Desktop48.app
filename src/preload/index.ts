@@ -270,8 +270,8 @@ const api = {
     onIpc('pocketAccountsChanged', callback),
 
   // 房间消息发送（QChat 圈组长连接）：对端 main/pocket48/pocket-room-qchat.ts
-  pocketRoomQChatEnter: (serverId: string, channelId: string, forceReconnect = false, preferVisitor = false) =>
-    invokeIpc('pocketRoomQChatEnter', serverId, channelId, forceReconnect, preferVisitor),
+  pocketRoomQChatEnter: (serverId: string, channelId: string, forceReconnect = false, preferVisitor = false, readOnly = false) =>
+    invokeIpc('pocketRoomQChatEnter', serverId, channelId, forceReconnect, preferVisitor, readOnly),
   pocketRoomQChatLeave: (serverId: string, channelId: string) => invokeIpc('pocketRoomQChatLeave', serverId, channelId),
   pocketSendRoomMessage: (serverId: string, channelId: string, text: string, reply?: PocketRoomReplyTarget) =>
     invokeIpc('pocketSendRoomMessage', serverId, channelId, text, reply),
@@ -321,7 +321,7 @@ if (import.meta.env.DEV) {
       ipcRenderer.invoke('dev:pocket-danmaku:capture') as Promise<PocketDanmakuCaptureDevState>,
     setPocketDanmakuCapture: (enabled: boolean) =>
       ipcRenderer.invoke('dev:pocket-danmaku:capture-set', enabled) as Promise<PocketDanmakuCaptureDevState>,
-    // 小房间 QChat 历史直读：仅开发模式注册对应主进程通道
+    // 小房间 QChat 只读历史预览：仅开发模式注册对应主进程通道
     roomQChatHistory: (query: RoomQChatHistoryQuery) =>
       ipcRenderer.invoke('dev:pocket-room-qchat-history', query) as Promise<RoomQChatHistoryPage>,
   })

@@ -14,6 +14,7 @@ import {
   resetPocketDanmakuSessions,
 } from '../pocket48/pocket-danmaku'
 import {
+  assertRoomWriteAllowed,
   handleRoomQChatEnter,
   handleRoomQChatLeave,
   resetRoomQChatSessions,
@@ -165,7 +166,14 @@ export function registerPocketIPC(): void {
   handleTraced('pocketSendLiveGift', (_event, order) => pocketAuth.sendLiveGift(order))
   handleTraced('pocketGetRoomGifts', (_event, channelId) => pocketAuth.getRoomGifts(channelId))
   handleTraced('pocketGetRoomGiftQuantities', (_event, giftId) => pocketAuth.getRoomGiftQuantities(giftId))
-  handleTraced('pocketSendRoomGift', (_event, order) => pocketAuth.sendRoomGift(order))
+  handleTraced('pocketSendRoomGift', (event, order) => {
+    // order 来自渲染层：只读守卫先安全取 channelId，避免非法入参在解引用处抛 TypeError
+    const channelId = order !== null && typeof order === 'object'
+      ? (order as { channelId?: unknown }).channelId
+      : undefined
+    assertRoomWriteAllowed(event.sender, channelId)
+    return pocketAuth.sendRoomGift(order)
+  })
   handleTraced('pocketCheckGiftConsumeReminder', (_event, account) => pocketAuth.getGiftConsumeReminder(account))
   handleTraced('pocketRememberGiftConsumeReminder', (_event, account) => pocketAuth.rememberGiftConsumeReminder(account))
   handleTraced('pocketGetLiveGiftReview', (_event, account) => pocketAuth.getLiveGiftReview(account))
@@ -317,23 +325,29 @@ export function registerPocketIPC(): void {
     pocketAuth.checkRoomAnswer(channelId, questionId, answer))
   // 房间消息发送（QChat 长连接，见 pocket-room-qchat.ts）：进房订阅 / 离房退订 / 发言 /
   // 删自己消息；删除走 HTTP，其余走 QChat 24/10
-  handleTraced('pocketRoomQChatEnter', (event: IpcMainInvokeEvent, serverId: string, channelId: string, forceReconnect = false, preferVisitor = false) =>
-    handleRoomQChatEnter(serverId, channelId, event.sender, forceReconnect, preferVisitor))
+  handleTraced('pocketRoomQChatEnter', (event: IpcMainInvokeEvent, serverId: string, channelId: string, forceReconnect = false, preferVisitor = false, readOnly = false) =>
+    handleRoomQChatEnter(serverId, channelId, event.sender, forceReconnect, preferVisitor, readOnly))
   handleTraced('pocketRoomQChatLeave', (event: IpcMainInvokeEvent, serverId: string, channelId: string) =>
     handleRoomQChatLeave(serverId, channelId, event.sender))
   handleTraced('pocketSendRoomMessage', (
-    _event: IpcMainInvokeEvent,
+    event: IpcMainInvokeEvent,
     serverId: string,
     channelId: string,
     text: string,
     reply?: PocketRoomReplyTarget,
-  ) => sendRoomMessage(serverId, channelId, text, reply))
+  ) => {
+    assertRoomWriteAllowed(event.sender, channelId)
+    return sendRoomMessage(serverId, channelId, text, reply)
+  })
   handleTraced('pocketDeleteRoomMessage', (
-    _event: IpcMainInvokeEvent,
+    event: IpcMainInvokeEvent,
     channelId: string,
     msgIdClient: string,
     msgTime: number,
-  ) => pocketAuth.deleteRoomMessage(channelId, msgIdClient, msgTime))
+  ) => {
+    assertRoomWriteAllowed(event.sender, channelId)
+    return pocketAuth.deleteRoomMessage(channelId, msgIdClient, msgTime)
+  })
   // 标记已读并带回清零前的水位（分割线锚点，见 pocket-unread.markRead）
   handleTraced('pocketMarkRead', (_event: IpcMainInvokeEvent, userId: number, target?: 'room' | 'small') =>
     pocketUnread.markRead(userId, target))

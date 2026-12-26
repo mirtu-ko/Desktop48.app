@@ -35,6 +35,8 @@ const props = defineProps<{
   clamped: boolean
   /** 当前登录账号 userId：判断能否删除自己发的消息 */
   ownUserId: string
+  /** 只读预览：禁用回复 / 删除入口（复制仍可用） */
+  readOnly?: boolean
   previewList: string[]
   previewIndex: number
   previewMetas: MessageImageMeta[]
@@ -69,8 +71,8 @@ function compactTime(msgTime: number) {
 }
 
 /** 可回复 / 可删除 / 复制文案：与页面及编排层共用 utils/pocket-room-message 的同一份规则与常量 */
-const canReply = computed(() => canReplyRoomMessage(props.message))
-const canDelete = computed(() => canDeleteRoomMessage(props.message, props.ownUserId))
+const canReply = computed(() => !props.readOnly && canReplyRoomMessage(props.message))
+const canDelete = computed(() => !props.readOnly && canDeleteRoomMessage(props.message, props.ownUserId))
 const copyLabel = computed(() => {
   const first = pocketRoomCopyTargets(props.message)[0]
   return first ? POCKET_ROOM_COPY_LABELS[first.key] : ''

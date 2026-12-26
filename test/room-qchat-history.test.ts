@@ -56,10 +56,16 @@ describe('room-qchat-history-dev / 历史回包解码', () => {
     expect(list[1]).toMatchObject({ fromAccount: 'acc-2', type: 100, attachment: '{"messageType":"REPLY"}' })
   })
 
-  it('空回包 / 截断数据不抛异常', () => {
+  it('空回包 / 零条正常返回空数组', () => {
     expect(decodeRoomQChatHistory(Buffer.alloc(0))).toEqual([])
     expect(decodeRoomQChatHistory(encodeVarint(0))).toEqual([])
+  })
+
+  it('条数超限 / 截断 / 空属性表明确拒绝，不再静默返回残缺数据', () => {
+    expect(() => decodeRoomQChatHistory(encodeVarint(1001))).toThrow('云信历史消息条数无效')
     const truncated = Buffer.concat([encodeVarint(1), encodeProperties({ 1: 'srv-1' }).subarray(0, 3)])
-    expect(decodeRoomQChatHistory(truncated)).toEqual([])
+    expect(() => decodeRoomQChatHistory(truncated)).toThrow('云信历史消息属性不完整')
+    const emptyProperties = Buffer.concat([encodeVarint(1), encodeVarint(0)])
+    expect(() => decodeRoomQChatHistory(emptyProperties)).toThrow('云信历史消息属性无效')
   })
 })

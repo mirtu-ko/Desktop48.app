@@ -3,7 +3,7 @@ import type { PocketChatroomDevSession } from '@common/pocket-danmaku-dev'
 import { ChatDotRound, Cpu, Tools } from '@element-plus/icons-vue'
 import { pocketAuthState } from '@renderer/stores/pocket-auth'
 import { debugLog } from '@renderer/utils/debug'
-import { devFlags, hasStoredDevPocketDanmakuCapture, setDevPerfSampler, setDevPocketDanmakuCapture, setDevRoomMessageDump, setDevSmallRoomQChatBypass } from '@renderer/utils/dev-flags'
+import { devFlags, hasStoredDevPocketDanmakuCapture, setDevPerfSampler, setDevPocketDanmakuCapture, setDevRoomMessageDump, setDevSmallRoomQChatPreview } from '@renderer/utils/dev-flags'
 import { copyDevPocketToken } from '@renderer/utils/dev-token'
 import { ElMessage } from 'element-plus'
 import { computed, onActivated, onMounted, ref } from 'vue'
@@ -33,9 +33,9 @@ const perfSampler = computed({
   set: (value: boolean) => setDevPerfSampler(value),
 })
 
-const smallRoomQChatBypass = computed({
-  get: () => devFlags.smallRoomQChatBypass.value,
-  set: (value: boolean) => setDevSmallRoomQChatBypass(value),
+const smallRoomQChatPreview = computed({
+  get: () => devFlags.smallRoomQChatPreview.value,
+  set: (value: boolean) => setDevSmallRoomQChatPreview(value),
 })
 
 const pocketDanmakuCapture = computed({
@@ -426,13 +426,13 @@ onActivated(refreshSessions)
       <div class="dev-switch-row">
         <div class="dev-switch-text">
           <div class="dev-switch-title">
-            小房间 QChat 直读（绕过门禁）
+            小房间 QChat 只读预览
           </div>
           <div class="dev-switch-desc">
-            开发测试：小房间消息改走 QChat 24/16 历史直读，跳过暗号/贡献门禁校验；关闭恢复官方 HTTP 链路。仅开发模式生效，默认关闭，请勿发布上线
+            开发测试：小房间门禁未通过（暗号 / 鸡腿 / 贡献等）时改由 QChat 24/16 历史直读展示消息，不解除门禁、不接收实时推送，禁止发言/回复/删除/送礼；关闭恢复原门禁界面。仅开发模式生效，默认关闭，请勿发布上线
           </div>
         </div>
-        <el-switch v-model="smallRoomQChatBypass" />
+        <el-switch v-model="smallRoomQChatPreview" />
       </div>
       <div class="dev-switch-row">
         <div class="dev-switch-text">

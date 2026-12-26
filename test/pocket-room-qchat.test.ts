@@ -3,9 +3,11 @@ import { Buffer } from 'node:buffer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchRoomQChatHistory } from '../src/main/dev/room-qchat-history'
 import {
+  assertRoomWriteAllowed,
   cleanupRoomQChatSessions,
   handleRoomQChatEnter,
   handleRoomQChatLeave,
+  hasRoomQChatSubscription,
   resetRoomQChatSessions,
   sendRoomMessage,
 } from '../src/main/pocket48/pocket-room-qchat'
@@ -787,15 +789,15 @@ describe('pocket-room-qchat / dev 历史直读（24/16）', () => {
     expect(expireAuthMock).toHaveBeenCalledTimes(1)
   })
 
-  it('历史请求返回致命认证码：同样清登录态并抛可读错误', async () => {
+  it('历史请求业务失败（含 403/302）只回失败，不清登录态', async () => {
     clientMock.historyImpl = async () => {
-      throw codedError('Token失效', 302)
+      throw codedError('读取房间历史消息失败（403）', 403)
     }
 
     await expect(fetchRoomQChatHistory({ serverId: '111', channelId: '222' }))
       .rejects
-      .toThrow('登录已过期，请重新登录口袋48账号')
-    expect(expireAuthMock).toHaveBeenCalledTimes(1)
+      .toThrow('读取房间历史消息失败（403）')
+    expect(expireAuthMock).not.toHaveBeenCalled()
   })
 
   it('纯历史会话空闲 60s 自动销毁，不常驻连接', async () => {
@@ -811,5 +813,126 @@ describe('pocket-room-qchat / dev 历史直读（24/16）', () => {
     await expect(fetchRoomQChatHistory({ serverId: '0', channelId: '222' })).rejects.toThrow('缺少有效的房间')
     await expect(fetchRoomQChatHistory({ serverId: '111', channelId: 'abc' })).rejects.toThrow('缺少有效的房间')
     expect(clientMock.instances).toHaveLength(0)
+  })
+
+  it('回包逐条校验 serverId / channelId，串房直接拒绝', async () => {
+    clientMock.historyImpl = async () => [
+      { serverId: '111', channelId: '999', time: 1000, msgIdServer: 's1', body: '别房消息' },
+    ]
+    await expect(fetchRoomQChatHistory({ serverId: '111', channelId: '222' }))
+      .rejects
+      .toThrow('云信历史消息与当前频道不一致')
+  })
+
+  it('只读订阅前置：未订阅窗口不能读历史；只读订阅拒绝写入，切回普通订阅/退订后恢复', async () => {
+    const sender = fakeSender()
+    const other = fakeSender()
+    clientMock.historyImpl = async () => [
+      { serverId: '111', channelId: '222', time: 1000, msgIdServer: 's1', body: '历史' },
+    ]
+
+    // 未建立只读订阅：带 sender 的 dev 读取被拒绝
+    await expect(fetchRoomQChatHistory({ serverId: '111', channelId: '222' }, sender))
+      .rejects
+      .toThrow('房间历史预览尚未订阅')
+
+    expect(await handleRoomQChatEnter('111', '222', sender, false, false, true)).toEqual({ ok: true })
+    expect(hasRoomQChatSubscription('111', '222', sender, true)).toBe(true)
+    expect(hasRoomQChatSubscription('111', '222', sender, false)).toBe(false)
+
+    const page = await fetchRoomQChatHistory({ serverId: '111', channelId: '222' }, sender)
+    expect(page.messages).toHaveLength(1)
+    // 只读订阅窗口被禁止写操作；其他频道 / 其他普通订阅窗口不受影响
+    expect(() => assertRoomWriteAllowed(sender, '222')).toThrow('只读预览不允许此操作')
+    expect(() => assertRoomWriteAllowed(sender, '333')).not.toThrow()
+    expect(await handleRoomQChatEnter('111', '222', other)).toEqual({ ok: true })
+    expect(() => assertRoomWriteAllowed(other, '222')).not.toThrow()
+
+    // 同窗口同频道切回普通订阅：写保护解除
+    expect(await handleRoomQChatEnter('111', '222', sender)).toEqual({ ok: true })
+    expect(hasRoomQChatSubscription('111', '222', sender, true)).toBe(false)
+    expect(hasRoomQChatSubscription('111', '222', sender, false)).toBe(true)
+    expect(() => assertRoomWriteAllowed(sender, '222')).not.toThrow()
+
+    // 退订 / 窗口销毁后不再有只读订阅残留
+    await handleRoomQChatLeave('111', '222', sender)
+    expect(hasRoomQChatSubscription('111', '222', sender, true)).toBe(false)
+  })
+
+  it('只读订阅不接收实时消息推送', async () => {
+    const sender = fakeSender()
+    await handleRoomQChatEnter('111', '222', sender, false, false, true)
+    sendMock.calls = []
+
+    const onMessage = clientMock.instances[0].options.onMessage as (message: Record<string, unknown>) => void
+    onMessage({
+      serverId: '111',
+      channelId: '222',
+      fromAccount: 'acc-1',
+      fromClientType: 0,
+      fromNick: '甲',
+      type: 0,
+      body: '实时消息',
+      attachment: '',
+      ext: '',
+      msgIdClient: 'c1',
+      msgIdServer: 's1',
+      time: 1000,
+    })
+
+    expect(sendMock.calls.some(([, channel]) => channel === 'pocketRoomBatch')).toBe(false)
+  })
+
+  it('写保护守卫对空 / 非字符串 channelId 抛出可读错误而非 TypeError', () => {
+    const sender = fakeSender()
+    expect(() => assertRoomWriteAllowed(sender, undefined)).toThrow('房间频道 ID 无效')
+    expect(() => assertRoomWriteAllowed(sender, null)).toThrow('房间频道 ID 无效')
+    expect(() => assertRoomWriteAllowed(sender, '')).toThrow('房间频道 ID 无效')
+    expect(() => assertRoomWriteAllowed(sender, { channelId: '222' })).toThrow('房间频道 ID 无效')
+  })
+})
+
+describe('pocket-room-qchat / 重进失败回滚', () => {
+  it('同频道同模式重进失败：保留调用前已有的订阅与 destroyed 钩子', async () => {
+    const sender = fakeSender()
+    await handleRoomQChatEnter('111', '222', sender)
+    const client = clientMock.instances[0]
+    client.connected = false
+    clientMock.connectImpl = async () => {
+      throw new Error('连接超时')
+    }
+
+    const result = await handleRoomQChatEnter('111', '222', sender)
+
+    expect(result).toEqual({ ok: false, message: '连接超时' })
+    // 原有订阅不能被 catch 误摘，窗口仍保有该频道订阅与 destroyed 钩子
+    expect(hasRoomQChatSubscription('111', '222', sender, false)).toBe(true)
+    expect(sender.listenerCount()).toBe(1)
+    expect(() => assertRoomWriteAllowed(sender, '222')).not.toThrow()
+  })
+
+  it('同频道只读 ↔ 普通模式切换失败：恢复旧只读订阅并保持写保护', async () => {
+    const sender = fakeSender()
+    await handleRoomQChatEnter('111', '222', sender, false, false, true)
+    const client = clientMock.instances[0]
+    client.connected = false
+    clientMock.connectImpl = async () => {
+      throw new Error('连接超时')
+    }
+
+    const result = await handleRoomQChatEnter('111', '222', sender, false, false, false)
+
+    expect(result).toEqual({ ok: false, message: '连接超时' })
+    expect(hasRoomQChatSubscription('111', '222', sender, true)).toBe(true)
+    expect(hasRoomQChatSubscription('111', '222', sender, false)).toBe(false)
+    expect(() => assertRoomWriteAllowed(sender, '222')).toThrow('只读预览不允许此操作')
+    expect(sender.listenerCount()).toBe(1)
+
+    // 恢复连接后再次切换普通模式成功，写保护解除
+    clientMock.connectImpl = null
+    expect(await handleRoomQChatEnter('111', '222', sender)).toEqual({ ok: true })
+    expect(hasRoomQChatSubscription('111', '222', sender, false)).toBe(true)
+    expect(() => assertRoomWriteAllowed(sender, '222')).not.toThrow()
+    expect(sender.listenerCount()).toBe(1)
   })
 })
