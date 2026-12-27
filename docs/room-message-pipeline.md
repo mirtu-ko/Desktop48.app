@@ -8,11 +8,12 @@
 
 | 层级     | 模块                                                                 | 职责                                                    |
 | -------- | -------------------------------------------------------------------- | ------------------------------------------------------- |
-| 页面层   | `src/renderer/src/pages/Rooms.vue`                                   | 双栏展示、滚动钉底、未读分割线、草稿暂存、门禁与右键菜单 |
-| 编排层   | `src/renderer/src/composables/use-pocket-rooms.ts`                   | 名单合并、排序、首屏水合、消息分页/轮询、QChat 订阅同步 |
+| 页面层   | `src/renderer/src/pages/Rooms.vue` / `components/rooms/{AuthenticatedRoomsPane,GuestRoomsPane,RoomSmallGateCard,RoomDialogMessageList}.vue` | 按登录态分流挂载、置顶/菜单共享壳、双栏展示、门禁卡片与弹层共用列表 |
+| 视口交互 | `src/renderer/src/composables/rooms/{use-room-viewport-scroll,use-room-unread-divider,use-room-long-text,use-room-arrivals}.ts` | 滚动钉底与 KeepAlive 视口还原、未读分割线补页、长文折叠与到达高亮 |
+| 编排层   | `src/renderer/src/composables/use-pocket-rooms.ts` / `composables/rooms/{types,use-room-directory,use-small-room-gate,use-room-message-session,use-room-qchat}.ts` | 薄门面组装名单排序、小房间门禁、一等 `ChannelSession` 分页轮询与 QChat 订阅 |
 | 协议归一 | `src/renderer/src/utils/pocket-room-message.ts`                      | HTTP 与 QChat 消息统一归一为 `PocketRoomMessageView`    |
 | 预加载桥 | `src/preload/ipc-contract.d.ts` / `src/preload/index.ts`             | 强类型 IPC 契约（与 `register-pocket-ipc.ts` 三处同步） |
-| 主进程   | `pocket-auth.ts` / `pocket-room-api.ts` / `pocket-unread.ts` / `pocket-room-qchat.ts` | 接口请求、未读检测唯一真相、QChat 长连接会话与消息推送  |
+| 主进程   | `pocket-auth.ts` / `pocket-room-api.ts` / `pocket-unread-store.ts` / `pocket-room-registry.ts` / `pocket-unread.ts` / `pocket-room-qchat.ts` | 接口请求、未读持久化与广播、频道拓扑与小房间发现、未读水位引擎、QChat 长连接 |
 
 ## 2. 核心接口（`pocketapi.48.cn`）
 
@@ -79,7 +80,15 @@
 - **发现与缓存**：主进程通过 `seine/server/detail` 枚举同 server 下非大房间频道并试探 `room/info`，被 `question`（暗号）或 `chicken-leg`（赠送鸡腿）门禁拦下即记入 `smallChannels`（按 server 30 分钟节流，频道失效时 `invalidateSmallChannel` 立即作废、下一轮强制重枚举）。已解锁时，若无门禁命中，仅将房主匹配且唯一的额外 `CHAT_CHANNEL` 认作小房间；`channelPocketType=1` 且 `serverType≠2`（排除官方 server 频道）是判据，缺失时回退 `functionType + 唯一性`。共享 server 上缺少频道归属时跳过。**例外**：`serverType=2` 的额外频道若房主本身是官方账号（如袋王的公告频道 `1590786`），允许作为官方账号的第二个频道展示；官方频道的 `hasMsgBoard=0` 表示禁言/只读公告，不按成员小房间判成已关闭。小房间记录同时缓存 `channelPocketType` / `pocketAccessMode` / `hasMsgBoard` / `closed`；`hasMsgBoard=0` 的已关闭小房间跳过常规未读探测与门禁查询，等发现轮复核是否重开。临时房间（未关注成员）由 `refreshSmallChannel` 临时解析一次大房间频道参与本轮枚举，不写入关注频道缓存。
 - **门禁定性（`classifyChannelGate`）**：按「暗号信封 → 文案关键字（鸡腿）→ 业务码（2002/2003 贡献/守护）→ `unknown`」顺序判定；门禁拒绝在 `probeChannels` 中不计 `failCount`。
 - **界面与解锁**：选中房间后页签栏始终渲染（至少有大房间页签，小房间未发现时也不隐藏）。暗号门禁提供输入框并通过 `question/answer/verify` 校验（解锁态存渲染层内存）；鸡腿与贡献/守护等不可作答门禁只展示服务端原文与说明，不给输入框。页签锁图标覆盖暗号与不可作答门禁两类，关闭的频道在页签上标「已关闭」。
-- **`room/info` 请求复用**：主进程对 `room/info` 原始回包做 5 秒短缓存并合并同频道在途请求（权限 / 门禁 / 题面 / 房主反查共用；暗号校验通过与换号时失效），避免进房链路对同一频道重复探测。
+- **解锁确认**：verify 成功不代表 `room/info` 立刻放行，渲染层按 `[0, 750, 2000]ms` 强制重查 `room/info` 门禁；只有门禁真正解除（返回无门禁）才写解锁表并打开小房间，仍未解除则返回失败、保持锁定，提示服务端原文。
+- **403 重锁**：消息接口返回「暂无权限访问该频道」（`getRoomMessages` 挂 `ROOM_ACCESS_DENIED` 结构化 code）时，渲染层立刻作废该频道解锁态、清空消息、停止消息轮询并展示 403 提示等待门禁重查；主进程同时失效该频道 `room/info` 短缓存并同步未读探测冷却，避免按普通失败每 5 秒重试。
+- **门禁单一真相源**：主进程未读缓存中的 `smallChannels[].gate` 与渲染层缓存双向失效——`inspectRoomChannel`（经 IPC `pocketInspectRoomChannel` 或主进程内部调用）作为单一出口，在每次收到 `room/info` 回包后通过 `setRoomChannelInspectListener` 通知 `syncSmallChannelGate` 写入/清除主进程门禁并持久化；渲染层探测返回 `ok`（即使权限受限）或门禁变化也会清掉本地 `smallGate` / `smallQuestion` 缓存，防止旧缓存把已解锁房间一直挡在门外。
+- **门禁自动重查**：不可作答门禁锁定期间，页面可见时每 60 秒、窗口聚焦时立即强制重查 `room/info`（绕过 5 秒缓存）；若门槛解除且当前仍停留在该小房间视图，自动清门禁并加载消息。
+- **开发调试只读预览（仅开发模式）**：设置 → 开发 → 「小房间 QChat 只读预览」默认关闭，存储于 `dev-flags` localStorage，生产构建恒不可用（`registerDevRoomQChatHistoryIPC` 由 `isDev` 守卫，`window.__desktop48Dev` 仅 DEV 注入）。开启后**不解除门禁、不跳过门禁查询**：小房间处于任意门禁锁定态（暗号 / 鸡腿 / 贡献 / 守护等）时，渲染层以 `pocketRoomQChatEnter(..., readOnly=true)` 只读订阅频道（复用同一账号 QChat 会话；主进程不向只读订阅投递实时 `24/11` 推送，`assertRoomWriteAllowed` 拒绝该窗口发言/删除/送礼），再经 dev-only IPC `dev:pocket-room-qchat-history` 调主进程 QChat `24/16` 历史接口分页读取（`serverId` + `channelId` 毫秒时间窗，最新在前；「只看房主」本地过滤，最多连翻 4 页凑 12 条）。预览不启动 HTTP 消息轮询，丢弃实时推送与写操作；历史请求自身的 403 等业务失败只回错误、**不会清除登录态**（只有 QChat 建连认证失败才按凭证过期处理）。纯历史会话空闲 60 秒自动回收。鸡腿/贡献/守护等无输入框门禁同样进入只读预览，底部保留原说明层（无输入框）；服务端答题通过（仅暗号门禁）或门槛解除后同一频道订阅切回普通模式（解除写保护），恢复官方 HTTP 首屏、轮询与实时链路；关闭开关立即清空预览、退订只读频道并恢复原门禁界面。
+- **门禁快照与频道发现**：门禁与题面按频道作为同一 `GateSnapshot { gate, question, closed, at }` 原子缓存（`shallowReactive`），避免两个缓存 TTL 不同步；`smallGateClosed` 统一处理服务端直接回报已关闭（不再进房/拉消息/订阅）；频道发现带 `smallDiscoveryId` 请求序号，快速重选不会让旧回包覆盖新的频道校正结果；门禁与题面在途请求合并，加载中不允许提前普通进房，确认受限后才清空消息并退订 QChat。
+- **订阅归属与写操作权限复核**：`NimQChatClient.confirmedConnection` 把订阅确认绑定到当前连接（重连恢复期间 / 旧连接订阅不算有效）；主进程发送/历史读取只认调用窗口自己的有效订阅（`findSubscription` + `assertCurrent`）；发送与删除消息前均通过 `inspectRoomChannel(channelId, { force: true })` 实时复核 `room/info` 权限（与账号代际）；只读预览订阅继续由 `assertRoomWriteAllowed` 拦截写入。
+- **推送权限复核与补拉**：收到 `24/11` 推送先确认当前连接订阅与 `room/info` 权限（复用 5 秒短缓存与在途合并，避免高活跃房间打爆接口）；明确门禁拒绝直接丢弃，网络/未知异常发送 `sync-needed`（不携带消息内容），渲染层标记 `roomSyncPending` 并在下一轮轮询先复核权限再 HTTP 补拉（回到 30s 最坏 5s 重试节奏）。
+- **`room/info` 请求复用**：主进程将 `room/info` 收敛为单一可辨识联合入口 `inspectRoomChannel(channelId, { force })`（返回 `ok | gated | missing`），对原始回包做 5 秒短缓存并合并同频道在途请求（权限 / 门禁 / 题面 / 房主反查 / 送礼上下文共用；暗号校验通过、403 重锁与换号时失效），不再另设独立权限缓存。门禁确认、送礼前复核与自动重查传 `force: true` 绕过该缓存，且旧的在途请求不得把新结果覆盖回旧回包。
 - **频道元数据统一解析**：`channelInfo` 与 `userChatConfig` 由同一套解析器收口（房主反查与发言权限共用），所有频道统一获得 `channelName` / `ownerId` / `ownerName` / `bgImg` / `userChatConfigBgImg` / `bubbleId` / `channelPocketType` / `pocketAccessMode` / `hasMsgBoard` / `functionType` / `serverType`。`channelName` 作为页签 / 头部频道名在 `server/detail` 缺失时的兜底；`channelPocketType` / `functionType` / `serverType` 同时约束未归属频道自愈，防止小房间或非聊天频道被补成大房间。
 
 ### 6.1 `room/info` 回包字段速查

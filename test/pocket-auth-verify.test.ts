@@ -10,15 +10,12 @@ import {
   getFollowedIds,
   getLinkedAccounts,
   getRoomChannel,
-  getRoomChannelOwner,
-  getRoomGate,
   getRoomLastMessages,
   getRoomMessages,
-  getRoomPermissions,
-  getRoomQuestion,
   getRoomSenderProfile,
   getServerChannels,
   getStarServerMap,
+  inspectRoomChannel,
   invalidateRoomInfoCache,
   loginByCode,
   loginByPassword,
@@ -27,6 +24,7 @@ import {
   logout,
   resetRoomSenderProfile,
   sendSms,
+  setRoomChannelInspectListener,
   switchLinkedAccount,
   unfollowMember,
   verifyLogin,
@@ -43,7 +41,7 @@ interface Env {
   files: Map<string, Record<string, unknown>>
   stored: Record<string, unknown> | null
   written: Record<string, unknown> | null
-  replies: Record<string, { status?: number, body?: unknown, networkError?: boolean }>
+  replies: Record<string, { status?: number, body?: unknown, networkError?: boolean, delay?: number }>
 }
 
 const ACCOUNTS_PATH = join('/tmp/pocket-auth-verify-test', 'pocket48-accounts.json')
@@ -53,7 +51,7 @@ const env = vi.hoisted(() => ({
   files: new Map<string, Record<string, unknown>>(),
   stored: null as Record<string, unknown> | null,
   written: null as Record<string, unknown> | null,
-  replies: {} as Record<string, { status?: number, body?: unknown, networkError?: boolean }>,
+  replies: {} as Record<string, { status?: number, body?: unknown, networkError?: boolean, delay?: number }>,
 }) satisfies Env)
 
 // env.stored 兼容旧用例：映射到多账号文件槽；其它 JSON 文件（如设备 id）各走各的路径
@@ -115,7 +113,7 @@ vi.mock('electron', () => {
           }
           for (const callback of endHandlers)
             callback()
-        }, 0)
+        }, reply.delay ?? 0)
       },
     }
   }
@@ -1053,42 +1051,141 @@ describe('pocket-auth room/info 短缓存', () => {
         },
       },
     }
-    const [permission, gate, question, owner] = await Promise.all([
-      getRoomPermissions('7079270'),
-      getRoomGate('7079270'),
-      getRoomQuestion('7079270'),
-      getRoomChannelOwner('7079270'),
+    const [first, second, third] = await Promise.all([
+      inspectRoomChannel('7079270'),
+      inspectRoomChannel('7079270'),
+      inspectRoomChannel('7079270'),
     ])
-    expect(permission).toMatchObject({
-      channelId: '7079270',
-      channelName: '汗蒸房🧖',
-      serverId: 's1',
-      ownerId: 1,
-      ownerName: '成员甲',
-      bgImg: '/channel-bg.png',
-      userChatConfigBgImg: '/user-bg.png',
-      bubbleId: '12',
-      hasMsgBoard: false,
-      channelPocketType: 1,
-      pocketAccessMode: 2,
-      functionType: 'CHAT_CHANNEL',
-      serverType: 1,
-    })
-    expect(gate).toBeNull()
-    expect(question).toBeNull()
-    expect(owner).toMatchObject({
-      ownerId: 1,
-      channelName: '汗蒸房🧖',
-      ownerName: '成员甲',
-      bgImg: '/channel-bg.png',
-      userChatConfigBgImg: '/user-bg.png',
-      bubbleId: '12',
-      channelPocketType: 1,
-      pocketAccessMode: 2,
-      hasMsgBoard: false,
-      serverType: 1,
+    expect(first).toEqual(second)
+    expect(first).toEqual(third)
+    expect(first).toMatchObject({
+      status: 'ok',
+      closed: true,
+      meta: {
+        channelId: '7079270',
+        channelName: '汗蒸房🧖',
+        serverId: 's1',
+        ownerId: 1,
+        ownerName: '成员甲',
+        bgImg: '/channel-bg.png',
+        userChatConfigBgImg: '/user-bg.png',
+        bubbleId: '12',
+        hasMsgBoard: false,
+        channelPocketType: 1,
+        pocketAccessMode: 2,
+        functionType: 'CHAT_CHANNEL',
+        serverType: 1,
+      },
+      permission: {
+        channelId: '7079270',
+        channelName: '汗蒸房🧖',
+        serverId: 's1',
+        ownerId: 1,
+        ownerName: '成员甲',
+        bgImg: '/channel-bg.png',
+        userChatConfigBgImg: '/user-bg.png',
+        bubbleId: '12',
+        hasMsgBoard: false,
+        channelPocketType: 1,
+        pocketAccessMode: 2,
+        functionType: 'CHAT_CHANNEL',
+        serverType: 1,
+        sendText: true,
+        sendGift: false,
+        cdTime: 10,
+      },
     })
     expect(env.requests.filter(r => r.url.includes('room/info'))).toHaveLength(1)
+  })
+
+  it('force 绕过 5s 缓存：答题后立刻确认门禁是否真的解除', async () => {
+    invalidateRoomInfoCache()
+    env.replies['room/info'] = {
+      status: 200,
+      body: { status: 200, success: false, message: '最近30天内赠送过鸡腿礼物可访问频道' },
+    }
+    await expect(inspectRoomChannel('40948216')).resolves.toMatchObject({
+      status: 'gated',
+      gate: { kind: 'chicken-leg' },
+      question: null,
+    })
+
+    env.replies['room/info'] = {
+      status: 200,
+      body: { status: 200, success: true, content: {} },
+    }
+    // 普通读取仍吃 5s 缓存；force 才重新打 room/info
+    await expect(inspectRoomChannel('40948216')).resolves.toMatchObject({
+      status: 'gated',
+      gate: { kind: 'chicken-leg' },
+    })
+    await expect(inspectRoomChannel('40948216', { force: true })).resolves.toMatchObject({ status: 'ok' })
+    expect(env.requests.filter(r => r.url.includes('room/info'))).toHaveLength(2)
+    await expect(inspectRoomChannel('40948216', { force: true })).resolves.toMatchObject({ status: 'ok' })
+    expect(env.requests.filter(r => r.url.includes('room/info'))).toHaveLength(3)
+  })
+
+  it('force 刷新 room/info 作废旧在途请求，旧结果不得回写 5s 缓存', async () => {
+    invalidateRoomInfoCache()
+    // 旧请求：延迟返回旧权限 sendText: true
+    env.replies['room/info'] = {
+      status: 200,
+      delay: 30,
+      body: {
+        status: 200,
+        success: true,
+        content: {
+          channelInfo: { channelId: '7079270', serverId: 's1', hasMsgBoard: 1 },
+          userFunction: { sendText: true, sendGift: true, cdTime: 0 },
+        },
+      },
+    }
+    const listener = vi.fn()
+    setRoomChannelInspectListener(listener)
+    const stale = inspectRoomChannel('7079270')
+    // force 请求先返回：新的 room/info 已收回发言权限
+    env.replies['room/info'] = {
+      status: 200,
+      body: {
+        status: 200,
+        success: true,
+        content: {
+          channelInfo: { channelId: '7079270', serverId: 's1', hasMsgBoard: 1 },
+          userFunction: { sendText: false, sendGift: false, cdTime: 0 },
+        },
+      },
+    }
+    await expect(inspectRoomChannel('7079270', { force: true })).resolves.toMatchObject({
+      status: 'ok',
+      permission: { sendText: false, sendGift: false },
+    })
+    await expect(stale).resolves.toMatchObject({
+      status: 'ok',
+      permission: { sendText: true },
+    })
+    // 旧在途回包不得再通知门禁真相源：只有新请求的回包允许触发同步
+    const notifyCalls = [...listener.mock.calls]
+    setRoomChannelInspectListener(null)
+    expect(notifyCalls).toHaveLength(1)
+    expect(notifyCalls[0]).toEqual(['7079270', expect.objectContaining({
+      status: 'ok',
+      permission: expect.objectContaining({ sendText: false, sendGift: false }),
+    })])
+    // 旧请求返回后不得覆盖缓存：重新读取必须命中新回包
+    await expect(inspectRoomChannel('7079270')).resolves.toMatchObject({
+      status: 'ok',
+      permission: { sendText: false, sendGift: false },
+    })
+  })
+
+  it('getRoomMessages 403 挂结构化 code，供渲染层重锁而非按普通错误重试', async () => {
+    env.replies['team/message/list/homeowner'] = {
+      status: 200,
+      body: { status: 403, success: false, message: '暂无权限访问该频道' },
+    }
+    await expect(getRoomMessages('40948216', 's1'))
+      .rejects
+      .toMatchObject({ message: '暂无权限访问该频道', code: 'ROOM_ACCESS_DENIED', status: 403 })
   })
 })
 

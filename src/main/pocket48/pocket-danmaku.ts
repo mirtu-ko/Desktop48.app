@@ -11,7 +11,7 @@
  */
 import type { PocketDanmakuStatus, PocketRawChatMessage } from '@preload/ipc-contract'
 import type { WebContents } from 'electron'
-import type { ChatroomSender, ChatroomSendResult } from './nim-chatroom'
+import type { ChatroomSender, ChatroomSendResult, NimChatroomMessageTrace } from './nim-chatroom'
 import { sendIpc } from '../ipc/send'
 import { debug, error } from '../logger'
 import { nimIdentity, POCKET_CLIENT, pocketDeviceId } from './client-profile'
@@ -21,6 +21,7 @@ import { getImCredentials, getPocketImKey, getRoomSenderProfile, IM_APP_KEY } fr
 interface PocketDanmakuSession {
   chatroomId: string
   liveId: string
+  status: PocketDanmakuStatus
   client: NimChatroomClient
   /** 订阅窗口 → destroyed 兜底钩子（显式退订须同步摘除，避免监听累积） */
   subscribers: Map<WebContents, () => void>
@@ -36,7 +37,28 @@ const MAX_PENDING_MESSAGES = 200
 
 const sessions = new Map<string, PocketDanmakuSession>()
 
+export interface PocketDanmakuSessionSummary {
+  chatroomId: string
+  liveId: string
+  status: PocketDanmakuStatus
+  subscribers: number
+}
+
+export interface PocketDanmakuTraceEvent {
+  chatroomId: string
+  liveId: string
+  trace: NimChatroomMessageTrace
+}
+
+let pocketDanmakuTraceObserver: ((event: PocketDanmakuTraceEvent) => void) | null = null
+
+/** 通用观测缝隙：注册后转发 13/7 原始收包轨迹，生产默认未注册 */
+export function setPocketDanmakuTraceObserver(observer: ((event: PocketDanmakuTraceEvent) => void) | null): void {
+  pocketDanmakuTraceObserver = observer
+}
+
 function pushStatus(session: PocketDanmakuSession, status: PocketDanmakuStatus, message?: string): void {
+  session.status = status
   for (const subscriber of session.subscribers.keys()) {
     if (!subscriber.isDestroyed())
       sendIpc(subscriber, 'pocketDanmakuBatch', { chatroomId: session.chatroomId, kind: 'status', status, message })
@@ -141,6 +163,7 @@ export async function handlePocketDanmakuStart(chatroomId: string, liveId: strin
   const session: PocketDanmakuSession = {
     chatroomId: roomKey,
     liveId: String(liveId || ''),
+    status: 'connecting',
     client: null as unknown as NimChatroomClient,
     subscribers: new Map(),
     pending: [],
@@ -161,6 +184,7 @@ export async function handlePocketDanmakuStart(chatroomId: string, liveId: strin
     },
     onReconnecting: attempt => pushStatus(session, 'reconnecting', `第 ${attempt} 次重连`),
     onDisconnected: () => pushStatus(session, 'reconnecting'),
+    onMessageTrace: trace => pocketDanmakuTraceObserver?.({ chatroomId: session.chatroomId, liveId: session.liveId, trace }),
     onMessage: message => queueMessage(session, message),
     onError: err => debug(`[pocket-danmaku] 聊天室 ${roomKey} 异常: ${err.message}`),
   })
@@ -220,6 +244,41 @@ export async function handlePocketDanmakuSend(chatroomId: string, liveId: string
     throw new Error('互动消息未连接，请稍后再试')
   const sender = await buildChatroomSender()
   return session.client.sendMessage({ text: content, liveId, sender, imKey: getPocketImKey() })
+}
+
+/** 当前在册聊天室会话快照（供外部观察/调试模块读取，不暴露内部会话对象） */
+export function getPocketDanmakuSessionSummaries(): PocketDanmakuSessionSummary[] {
+  return [...sessions.values()].map((session) => {
+    let subscribers = 0
+    for (const subscriber of session.subscribers.keys()) {
+      if (!subscriber.isDestroyed())
+        subscribers++
+    }
+    return {
+      chatroomId: session.chatroomId,
+      liveId: session.liveId,
+      status: session.status,
+      subscribers,
+    }
+  })
+}
+
+export interface PocketDanmakuRawEnqueueResult {
+  chatroomId: string
+}
+
+/**
+ * 向指定（缺省首个在册）聊天室排入一条原始报文，走正常攒批链路；
+ * 仅入本地下发队列，不向服务端发送。找不到会话返回 null。
+ */
+export function enqueuePocketDanmakuRawMessage(raw: PocketRawChatMessage, chatroomId?: string): PocketDanmakuRawEnqueueResult | null {
+  const requested = typeof chatroomId === 'string' ? chatroomId.trim() : ''
+  const target = requested || sessions.keys().next().value || ''
+  const session = target ? sessions.get(target) : undefined
+  if (!session)
+    return null
+  queueMessage(session, raw)
+  return { chatroomId: session.chatroomId }
 }
 
 /** 退订某聊天室；最后一个订阅者离开时断开连接 */

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { expectSourceContains, expectSourceMatch, expectSourceNotContains } from './helpers/source'
 
 // 浮窗「复制播放地址」的接线守卫。测试环境是 node（见 vitest.config.ts），没有 DOM，
 // 组件挂载测试需要 @vue/test-utils + happy-dom，且 LivePlayer 会连带拉起 video / Element Plus /
@@ -27,8 +28,8 @@ function componentTag(source: string, tag: string): string {
 
 describe('子播放器上报原始播放地址', () => {
   it('直播会话声明 source 事件，且上报 activeRtmpUrl（不是本机 127.0.0.1 转流地址）', () => {
-    expect(LIVE_PLAYER).toMatch(/defineEmits\(\[[^\]]*'source'[^\]]*\]\)/)
-    expect(LIVE_PLAYER).toContain('const { localPlaybackUrl, coverImage, realName, carousels, carouselTime, chatroomId, ownerUserId, activeRtmpUrl } = session')
+    expectSourceMatch(LIVE_PLAYER, /defineEmits\(\[[^\]]*'source'[^\]]*\]\)/)
+    expectSourceContains(LIVE_PLAYER, 'const { localPlaybackUrl, coverImage, realName, carousels, carouselTime, chatroomId, ownerUserId, activeRtmpUrl } = session')
     // 下播后 RTMP 已失效：结束态必须上报空串，否则按钮可复制出打不开的地址
     const watchBlock = LIVE_PLAYER.match(/watch\(\s*\[activeRtmpUrl, liveEnded\][\s\S]*?\n\)/)?.[0] ?? ''
     expect(watchBlock).toContain('emit(\'source\', ended ? \'\' : url)')
@@ -36,7 +37,7 @@ describe('子播放器上报原始播放地址', () => {
   })
 
   it('回放会话声明 source 事件，并在详情解析出 playStreamPath 后立即上报', () => {
-    expect(PLAYBACK_PLAYER).toMatch(/defineEmits\(\[[^\]]*'source'[^\]]*\]\)/)
+    expectSourceMatch(PLAYBACK_PLAYER, /defineEmits\(\[[^\]]*'source'[^\]]*\]\)/)
     const watchBlock = PLAYBACK_PLAYER.match(/watch\(playStreamPath[^\n]*\n/)?.[0] ?? ''
     expect(watchBlock).toContain('emit(\'source\', url)')
     expect(watchBlock).toContain('immediate: true')
@@ -60,7 +61,7 @@ describe('浮窗父组件接住地址并提供复制入口', () => {
     expect(badge).toContain('fw-kind-label')
     expect(badge).toContain('<MediaIcon name="link" class="fw-kind-icon" />')
     // 标题栏不得再出现独立的复制按钮（那正是被挪走的旧入口）
-    expect(FLOAT_WINDOW).not.toContain('class="fw-link"')
+    expectSourceNotContains(FLOAT_WINDOW, 'class="fw-link"')
   })
 
   it('复制动作走 copyText(streamUrl)，反馈用链环图标而非图钉', () => {
@@ -68,12 +69,12 @@ describe('浮窗父组件接住地址并提供复制入口', () => {
     expect(copyFn).toContain('copyText(streamUrl.value)')
     expect(copyFn).toContain('showHint(')
     // 直播与回放共用一个地址源：若误接成本机 localPlaybackUrl，这里会立刻失配
-    expect(FLOAT_WINDOW).not.toContain('localPlaybackUrl')
-    expect(FLOAT_WINDOW).toContain('const hintIcon = ref<\'pushpinFilled\' | \'link\'>')
-    expect(FLOAT_WINDOW).toContain('<MediaIcon :name="hintIcon" />')
+    expectSourceNotContains(FLOAT_WINDOW, 'localPlaybackUrl')
+    expectSourceContains(FLOAT_WINDOW, 'const hintIcon = ref<\'pushpinFilled\' | \'link\'>')
+    expectSourceContains(FLOAT_WINDOW, '<MediaIcon :name="hintIcon" />')
   })
 
   it('图标集提供 link 图标，按钮渲染不会落到未知名字', () => {
-    expect(MEDIA_ICON).toMatch(/^\s*link: 'M10 13/m)
+    expectSourceMatch(MEDIA_ICON, /^\s*link: 'M10 13/m)
   })
 })

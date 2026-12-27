@@ -12,8 +12,8 @@
 | `src/main/pocket48/nim-qchat.ts`          | QChat 协议客户端：LBS、NIM 登录、QChat 登录、订阅、收发、重连        |
 | `src/main/pocket48/pocket-room-qchat.ts`  | 账号级会话复用、频道引用计数、发言冷却（`cdTime`）、精准投递与回显合成 |
 | `src/main/pocket48/room-message-payload.ts` | 构造文本 / 回复报文与 `ext.user` 发言者资料快照                    |
-| `src/renderer/src/composables/use-pocket-rooms.ts` | 串行同步订阅（`syncQChatChannel`）、发送/删除编排、冷却倒数镜像 |
-| `src/renderer/src/pages/Rooms.vue`        | 输入条、发言阻断提示、按频道草稿暂存、右键回复/删除入口              |
+| `src/renderer/src/composables/rooms/use-room-qchat.ts` | 串行同步订阅（`syncQChatChannel`）、发送/删除编排、冷却倒数镜像（由 `use-pocket-rooms.ts` 门面挂载） |
+| `src/renderer/src/components/rooms/AuthenticatedRoomsPane.vue` | 输入条、发言阻断提示、按频道草稿暂存、右键回复/删除入口 |
 
 ## 2. 会话生命周期与连接策略
 
@@ -71,13 +71,15 @@
 - **发言阻断（`speakBlock`）**：
   - `unfollowed`：成员仅在本地关注或为临时房间（未在口袋账号关注），服务端不接受发言。
   - `muted`：`im/team/room/info` 的 `userFunction.sendText === false`（房间级或个人禁言），输入框直接展示禁言态并拦截点击。
-- **发言冷却**：主进程进房时异步预热服务端 `cdTime`（常规房间 10s / 禁言房 30s），实际冷却取 `max(1500ms, cdTime)`；冷却起点在拉取发言资料完成后记录，发送失败即清零冷却。渲染层同步镜像倒数与禁用态。
+- **发言冷却与写前复核**：主进程进房时异步预热服务端 `cdTime`（常规房间 10s / 禁言房 30s），实际冷却取 `max(1500ms, cdTime)`；冷却起点在拉取发言资料完成后记录，发送失败即清零冷却。渲染层同步镜像倒数与禁用态。发送只允许发起窗口自己的普通订阅（非只读、当前连接已确认），并在发出前复核 `room/info` 的 `sendText`；删除自己消息前后复核访问权限与登录账号代际，防止等待期间切房/换号/重锁。
 - **IPC 通道**（`ipc-contract.d.ts` ↔ `preload/index.ts` ↔ `register-pocket-ipc.ts`）：
-  - `pocketRoomQChatEnter(serverId, channelId, forceReconnect?, preferVisitor?)`
+  - `pocketRoomQChatEnter(serverId, channelId, forceReconnect?, preferVisitor?, readOnly?)`：`readOnly=true` 用于 dev 只读历史预览（沿用普通订阅的频道进入流程，但主进程不投递实时消息、写操作统一拒绝）
   - `pocketRoomQChatLeave(serverId, channelId)`
   - `pocketSendRoomMessage(serverId, channelId, text, reply?)`
   - `pocketDeleteRoomMessage(channelId, msgIdClient, msgTime)`
-  - 推送事件：`pocketRoomBatch`（`status` | `message`）
+  - 推送事件：`pocketRoomBatch`（`status` | `sync-needed` | `message`）：`message` 推送前主进程确认当前连接订阅并复核 `room/info` 权限，明确拒绝丢弃、网络异常改发 `sync-needed` 让渲染层先复核权限再轮询补拉
+  - dev-only（仅 `isDev` 注册，preload DEV 桥）：`dev:pocket-room-qchat-history`（校验当前窗口已有只读订阅后按 24/16 读取历史）
+- **开发调试只读预览（仅开发模式）**：设置 → 开发 → 「小房间 QChat 只读预览」开启后，任意门禁未通过的小房间（暗号 / 鸡腿 / 贡献等）可在不解除门禁的前提下，以 `readOnly=true` 订阅频道后经 dev-only IPC 调 QChat `24/16` 历史接口分页直读（不启动 HTTP 轮询、不接收实时推送、不走 HTTP 消息接口）。主进程在 `pocketSendRoomMessage` / `pocketDeleteRoomMessage` / `pocketSendRoomGift` 入口以 `assertRoomWriteAllowed` 按窗口校验只读订阅者并拒绝写操作；历史请求业务错误（含 403）只回失败，不清登录态，仅 QChat 建连认证失败才按凭证过期处理。服务端答题通过后同一频道订阅切回普通模式并恢复官方链路；关闭开关立即清空预览并退订只读频道。生产构建不注册该 dev 通道，开关恒不可用。
 
 ## 5. 关键常量与端点速查
 

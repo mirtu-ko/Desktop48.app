@@ -4,10 +4,7 @@ import { Close, StarFilled } from '@element-plus/icons-vue'
 // 房间精华消息弹层：置顶消息完整列表（msgTime 倒序；数据与翻页在父级 use-pocket-rooms）。
 // 外壳 / 标题头 / 滚动列复用 app.scss 的「详情卡片共用」；图片预览与下载走 PreviewImage（与消息流同一套工具条）。
 // 本组件只做展示与「加载更早」上抛。
-import PreviewImage from '@renderer/components/ui/PreviewImage.vue'
-import { pocketAvatarUrl } from '@renderer/utils/pocket-avatar'
-import { isPlaceholderText } from '@renderer/utils/pocket-room-message'
-import dayjs from 'dayjs'
+import RoomDialogMessageList from '@renderer/components/rooms/RoomDialogMessageList.vue'
 import { computed } from 'vue'
 
 const props = defineProps<{
@@ -18,6 +15,8 @@ const props = defineProps<{
   exhausted: boolean
   /** 房主名：仅透传给 PreviewImage 做埋点，不参与展示 */
   roomName?: string
+  /** 当前房间房主 userId：传给列表组件以区分「房主」与串门「成员」 */
+  ownerUserId?: number | null
 }>()
 
 const emit = defineEmits<{
@@ -29,26 +28,6 @@ const visible = computed({
   get: () => props.modelValue,
   set: (value: boolean) => emit('update:modelValue', value),
 })
-
-/** 头像 URL：口袋扩展给的是相对/完整路径混杂，统一过 sourceUrl */
-/** 条目时刻（MM-DD HH:mm） */
-function shortTime(msgTime: number) {
-  return msgTime ? dayjs(msgTime).format('MM-DD HH:mm') : ''
-}
-
-/** 精华图片列表（保持列表序）：点开任一张后可在精华图片范围内左右切换 */
-const essenceImageUrls = computed(() =>
-  props.messages
-    .filter(item => item.imageUrl)
-    .map(item => item.imageUrl as string),
-)
-
-/** 与 essenceImageUrls 严格同序，供预览左右切换时按 activeIndex 取名（下载命名用） */
-const essenceImageMetas = computed(() =>
-  props.messages
-    .filter(item => item.imageUrl)
-    .map(item => ({ nickname: item.nick, timestamp: item.msgTime })),
-)
 </script>
 
 <template>
@@ -69,51 +48,12 @@ const essenceImageMetas = computed(() =>
         </div>
 
         <div v-if="messages.length" class="essence-list detail-scroll">
-          <article
-            v-for="(item, index) in messages"
-            :key="item.id"
-            class="essence-item detail-pane-row"
-            :style="{ '--i': index }"
-          >
-            <img
-              v-if="item.avatar"
-              class="essence-avatar"
-              :src="pocketAvatarUrl(item.avatar)"
-              :alt="item.nick"
-              referrerpolicy="no-referrer"
-            >
-            <span v-else class="essence-avatar essence-avatar--fallback">{{ item.nick.slice(0, 1) }}</span>
-
-            <div class="essence-body">
-              <div class="essence-meta">
-                <span class="essence-nick" :class="{ 'is-member': item.isMember }">{{ item.nick }}</span>
-                <span v-if="item.isMember" class="essence-owner">房主</span>
-                <span class="essence-time">
-                  {{ shortTime(item.msgTime) }}
-                </span>
-              </div>
-
-              <!-- 媒体消息的正文只是「[图片消息]」这类占位，有图时不再重复一行 -->
-              <p v-if="!isPlaceholderText(item.text)" class="essence-text">
-                {{ item.text }}
-              </p>
-
-              <PreviewImage
-                v-if="item.imageUrl"
-                class="essence-image"
-                from="essence"
-                :src="item.imageUrl"
-                :image-width="item.imageWidth"
-                :image-height="item.imageHeight"
-                :preview-list="essenceImageUrls"
-                :initial-index="essenceImageUrls.indexOf(item.imageUrl)"
-                :name-metas="essenceImageMetas"
-                :owner-name="roomName ?? ''"
-                :max-width="300"
-                :max-height="260"
-              />
-            </div>
-          </article>
+          <RoomDialogMessageList
+            :messages="messages"
+            variant="essence"
+            :owner-name="roomName ?? ''"
+            :owner-user-id="ownerUserId ?? null"
+          />
         </div>
 
         <div v-else class="essence-empty">
@@ -168,18 +108,6 @@ const essenceImageMetas = computed(() =>
 .essence-list {
   flex: 1;
   padding: 6px 10px 14px;
-}
-
-/* 图片可点开全屏预览（PreviewImage 内置 viewer），与消息流一样给 zoom-in 光标 */
-.essence-image {
-  display: block;
-  max-width: min(300px, 100%);
-  max-height: 260px;
-  margin-top: 8px;
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  background: var(--el-fill-color-light);
-  cursor: zoom-in;
 }
 
 /* 底部翻页条：固定在栏底，列表再长也不用来回滚到底找按钮 */

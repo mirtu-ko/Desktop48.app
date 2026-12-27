@@ -2,6 +2,8 @@ import type { FavoriteTrack } from '@common/album-favorites'
 import type { AppConfig, ConfigKey, FloatTopmost } from '@common/app-config'
 import type { FeedbackInput } from '@common/feedback'
 import type { PocketAccountEntry } from '@common/pocket-accounts'
+import type { PocketChatroomDevSession, PocketDanmakuCaptureDevState, PocketDanmakuDevInjectResult } from '@common/pocket-danmaku-dev'
+import type { RoomQChatHistoryPage, RoomQChatHistoryQuery } from '@common/room-qchat-history-dev'
 import type { DanmakuBatch, FfmpegDownloadProgress, FloatPlayerKind, FloatPlayerPayload, IpcEventArgs, IpcEventChannel, IpcInvokeArgs, IpcInvokeChannel, IpcInvokeReturn, mainAPI, MemberDataContent, MemberFlagKind, MemberTeamPromotion, NetRequestOptions, PocketAuthState, PocketDanmakuBatch, PocketFanpaiCost, PocketFanpaiQuestionInput, PocketRoomBatch, PocketRoomReplyTarget, PocketUnreadBatch, RoomAlbumDownloadProgress, RoomAlbumDownloadSource, TaskSnapshot, UpdaterState } from './ipc-contract'
 import { describeUncloneableIpcArgs } from '@common/ipc-clone-guard'
 import { contextBridge, ipcRenderer } from 'electron'
@@ -243,13 +245,12 @@ const api = {
   pocketUnfollowMember: (userId: number, account: string) => invokeIpc('pocketUnfollowMember', userId, account),
   pocketGetRoomChannel: (userId: number) => invokeIpc('pocketGetRoomChannel', userId),
   pocketGetRoomChannels: (userIds: number[]) => invokeIpc('pocketGetRoomChannels', userIds),
-  pocketGetRoomPermissions: (channelId: string) => invokeIpc('pocketGetRoomPermissions', channelId),
+  pocketInspectRoomChannel: (channelId: string, force = false) => invokeIpc('pocketInspectRoomChannel', channelId, force),
   pocketGetRoomMessages: (channelId: string, serverId: string, nextTime?: number, scope?: 'member' | 'all') =>
     invokeIpc('pocketGetRoomMessages', channelId, serverId, nextTime, scope),
   pocketGetRoomEssenceMessages: (channelId: string, serverId: string, nextTime?: number) =>
     invokeIpc('pocketGetRoomEssenceMessages', channelId, serverId, nextTime),
   pocketGetRoomLastMessages: (serverIds: string[]) => invokeIpc('pocketGetRoomLastMessages', serverIds),
-  pocketGetServerChannels: (serverId: string) => invokeIpc('pocketGetServerChannels', serverId),
   pocketGetServerDetail: (serverId: string, force = false) => invokeIpc('pocketGetServerDetail', serverId, force),
   pocketGetRoomServerIcons: (serverIds: string[]) => invokeIpc('pocketGetRoomServerIcons', serverIds),
   pocketDanmakuStart: (chatroomId: string, liveId: string) => invokeIpc('pocketDanmakuStart', chatroomId, liveId),
@@ -268,8 +269,8 @@ const api = {
     onIpc('pocketAccountsChanged', callback),
 
   // 房间消息发送（QChat 圈组长连接）：对端 main/pocket48/pocket-room-qchat.ts
-  pocketRoomQChatEnter: (serverId: string, channelId: string, forceReconnect = false, preferVisitor = false) =>
-    invokeIpc('pocketRoomQChatEnter', serverId, channelId, forceReconnect, preferVisitor),
+  pocketRoomQChatEnter: (serverId: string, channelId: string, forceReconnect = false, preferVisitor = false, readOnly = false) =>
+    invokeIpc('pocketRoomQChatEnter', serverId, channelId, forceReconnect, preferVisitor, readOnly),
   pocketRoomQChatLeave: (serverId: string, channelId: string) => invokeIpc('pocketRoomQChatLeave', serverId, channelId),
   pocketSendRoomMessage: (serverId: string, channelId: string, text: string, reply?: PocketRoomReplyTarget) =>
     invokeIpc('pocketSendRoomMessage', serverId, channelId, text, reply),
@@ -284,8 +285,6 @@ const api = {
   pocketUnreadState: () => invokeIpc('pocketUnreadState'),
   pocketInvalidateSmallChannel: (userId: number) => invokeIpc('pocketInvalidateSmallChannel', userId),
   pocketRefreshSmallChannel: (userId: number, force = false) => invokeIpc('pocketRefreshSmallChannel', userId, force),
-  pocketGetRoomQuestion: (channelId: string) => invokeIpc('pocketGetRoomQuestion', channelId),
-  pocketGetRoomGate: (channelId: string) => invokeIpc('pocketGetRoomGate', channelId),
   pocketCheckRoomAnswer: (channelId: string, questionId: string, answer: string) =>
     invokeIpc('pocketCheckRoomAnswer', channelId, questionId, answer),
   pocketMarkRead: (userId: number, target?: 'room' | 'small') => invokeIpc('pocketMarkRead', userId, target),
@@ -310,5 +309,17 @@ if (import.meta.env.DEV) {
   contextBridge.exposeInMainWorld('__desktop48Dev', {
     pocketTokenShortcut: process.platform === 'darwin' ? '⌘⇧T' : 'Ctrl+Shift+T',
     copyPocketToken: () => ipcRenderer.invoke('dev:pocket-token:copy') as Promise<{ ok: boolean, reason?: string }>,
+    // 会话表在主进程：设置页（主窗口）经此读取独立播放窗建立的聊天室会话，并注入伪造报文
+    pocketDanmakuSessions: () =>
+      ipcRenderer.invoke('dev:pocket-danmaku:sessions') as Promise<PocketChatroomDevSession[]>,
+    injectPocketDanmakuRaw: (raw: Record<string, unknown>, chatroomId?: string) =>
+      ipcRenderer.invoke('dev:pocket-danmaku:inject', raw, chatroomId) as Promise<PocketDanmakuDevInjectResult>,
+    pocketDanmakuCapture: () =>
+      ipcRenderer.invoke('dev:pocket-danmaku:capture') as Promise<PocketDanmakuCaptureDevState>,
+    setPocketDanmakuCapture: (enabled: boolean) =>
+      ipcRenderer.invoke('dev:pocket-danmaku:capture-set', enabled) as Promise<PocketDanmakuCaptureDevState>,
+    // 小房间 QChat 只读历史预览：仅开发模式注册对应主进程通道
+    roomQChatHistory: (query: RoomQChatHistoryQuery) =>
+      ipcRenderer.invoke('dev:pocket-room-qchat-history', query) as Promise<RoomQChatHistoryPage>,
   })
 }

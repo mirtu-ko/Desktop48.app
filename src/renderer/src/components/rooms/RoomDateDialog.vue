@@ -4,9 +4,8 @@
 import type { PocketRoomMessageView } from '@renderer/utils/pocket-room-message'
 import { OFFICIAL_POCKET_USER_ID } from '@common/pocket-rooms'
 import { Calendar, Close } from '@element-plus/icons-vue'
-import PreviewImage from '@renderer/components/ui/PreviewImage.vue'
-import { pocketAvatarUrl } from '@renderer/utils/pocket-avatar'
-import { isPlaceholderText, normalizePocketRoomMessage } from '@renderer/utils/pocket-room-message'
+import RoomDialogMessageList from '@renderer/components/rooms/RoomDialogMessageList.vue'
+import { normalizePocketRoomMessage } from '@renderer/utils/pocket-room-message'
 import { classifyRoomDateError, dateToNextTime, hasMessageOnDay, isRoomDateQueryable, mergeRoomMessagePages, nextRoomPageCursor, ROOM_ARCHIVE_START } from '@renderer/utils/room-date-jump'
 import dayjs from 'dayjs'
 import { computed, nextTick, ref, watch } from 'vue'
@@ -17,11 +16,14 @@ const props = withDefaults(defineProps<{
   channel: { serverId: string, channelId: string } | null
   scope: 'member' | 'all'
   roomName: string
+  /** 当前房间房主 userId：传给列表组件以区分「房主」与串门「成员」 */
+  ownerUserId?: number | null
   /** 本房间可查起点（yyyy-MM-dd）：入团日与归档起点取较晚者 */
   archiveStart?: string
   /** 频道不可用的原因：关闭房间没解析到历史频道时由页面给出 */
   emptyReason?: string
 }>(), {
+  ownerUserId: null,
   archiveStart: ROOM_ARCHIVE_START,
   emptyReason: '',
 })
@@ -62,14 +64,6 @@ const fallbackDate = computed(() => {
   const nearest = messages.value[messages.value.length - 1]
   return nearest ? dayjs(nearest.msgTime).format('YYYY-MM-DD') : ''
 })
-const imageUrls = computed(() => messages.value.filter(item => item.imageUrl).map(item => item.imageUrl))
-
-/** 与 imageUrls 严格同序：预览左右切换后按 activeIndex 取命名元数据 */
-const imageMetas = computed(() =>
-  messages.value
-    .filter(item => item.imageUrl)
-    .map(item => ({ nickname: item.nick, timestamp: item.msgTime })),
-)
 
 /** 空态主文案：没有可查频道时优先说明原因，别把用户引到无效操作上 */
 const emptyText = computed(() => {
@@ -83,11 +77,6 @@ const emptyText = computed(() => {
 /** 本房间起点之前与未来都禁用：前者没有房间消息，后者服务端会回空页 */
 function disableDate(date: Date): boolean {
   return !isRoomDateQueryable(date, Date.now(), props.archiveStart)
-}
-
-/** 跨年回看要带年份，不能只用 MM-DD HH:mm */
-function fullTime(msgTime: number): string {
-  return msgTime ? dayjs(msgTime).format('YYYY-MM-DD HH:mm') : ''
 }
 
 /** 接口原始消息 → 视图；只看房主时与消息流同口径剔除官方系统账号 */
@@ -303,49 +292,12 @@ watch(
             <span v-else class="date-end">没有更早了</span>
           </div>
 
-          <article
-            v-for="(item, index) in messages"
-            :key="item.id"
-            class="date-item detail-pane-row"
-            :style="{ '--i': index }"
-          >
-            <img
-              v-if="item.avatar"
-              class="date-avatar"
-              :src="pocketAvatarUrl(item.avatar)"
-              :alt="item.nick"
-              referrerpolicy="no-referrer"
-            >
-            <span v-else class="date-avatar date-avatar--fallback">{{ item.nick.slice(0, 1) }}</span>
-
-            <div class="date-body">
-              <div class="date-meta">
-                <span class="date-nick" :class="{ 'is-member': item.isMember }">{{ item.nick }}</span>
-                <span v-if="item.isMember" class="date-owner">房主</span>
-                <span class="date-time">{{ fullTime(item.msgTime) }}</span>
-              </div>
-              <p v-if="item.quote" class="date-quote">
-                {{ item.quote.nick }}：{{ item.quote.text }}
-              </p>
-              <p v-if="item.text" class="date-text" :class="{ 'is-placeholder': isPlaceholderText(item.text) }">
-                {{ item.text }}
-              </p>
-              <PreviewImage
-                v-if="item.imageUrl"
-                class="date-image"
-                from="date"
-                :src="item.imageUrl"
-                :image-width="item.imageWidth"
-                :image-height="item.imageHeight"
-                :preview-list="imageUrls"
-                :initial-index="imageUrls.indexOf(item.imageUrl)"
-                :name-metas="imageMetas"
-                :owner-name="roomName"
-                :max-width="260"
-                :max-height="220"
-              />
-            </div>
-          </article>
+          <RoomDialogMessageList
+            :messages="messages"
+            variant="date"
+            :owner-name="roomName"
+            :owner-user-id="ownerUserId"
+          />
         </div>
 
         <div v-else class="date-empty">
@@ -437,36 +389,6 @@ watch(
 .date-list {
   flex: 1;
   padding: 4px 10px 12px;
-}
-
-.date-quote {
-  margin: 0 0 4px;
-  padding: 4px 7px;
-  border-radius: var(--radius-sm);
-  font-size: var(--msg-font-xs);
-  line-height: 1.5;
-  color: var(--el-text-color-secondary);
-  background: var(--el-fill-color-light);
-  word-break: break-word;
-}
-
-/* 占位文案退到占位色，与精华弹层隐藏占位行的取法互补 */
-.date-text {
-  &.is-placeholder {
-    color: var(--el-text-color-placeholder);
-  }
-}
-
-/* 图片可点开全屏预览（PreviewImage 内置 viewer） */
-.date-image {
-  display: block;
-  max-width: min(260px, 100%);
-  max-height: 220px;
-  margin-top: 6px;
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  background: var(--el-fill-color-light);
-  cursor: zoom-in;
 }
 
 .date-more {

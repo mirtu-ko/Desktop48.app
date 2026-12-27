@@ -100,6 +100,10 @@ export interface LiveListItem {
   duration?: string
   /** 人气快照，仅进行中直播有，回放列表无此字段 */
   onlineUserNum?: number
+  /** 是否正在连麦（上游可能给布尔或 0/1） */
+  inMicrophoneConnection?: boolean | number | string
+  /** 是否正在 PK（上游可能给布尔或 0/1） */
+  inMicrophonePkConnection?: boolean | number | string
   [key: string]: unknown
 }
 

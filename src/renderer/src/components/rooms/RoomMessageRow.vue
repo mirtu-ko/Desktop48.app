@@ -35,6 +35,8 @@ const props = defineProps<{
   clamped: boolean
   /** 当前登录账号 userId：判断能否删除自己发的消息 */
   ownUserId: string
+  /** 只读预览：禁用回复 / 删除入口（复制仍可用） */
+  readOnly?: boolean
   previewList: string[]
   previewIndex: number
   previewMetas: MessageImageMeta[]
@@ -69,8 +71,8 @@ function compactTime(msgTime: number) {
 }
 
 /** 可回复 / 可删除 / 复制文案：与页面及编排层共用 utils/pocket-room-message 的同一份规则与常量 */
-const canReply = computed(() => canReplyRoomMessage(props.message))
-const canDelete = computed(() => canDeleteRoomMessage(props.message, props.ownUserId))
+const canReply = computed(() => !props.readOnly && canReplyRoomMessage(props.message))
+const canDelete = computed(() => !props.readOnly && canDeleteRoomMessage(props.message, props.ownUserId))
 const copyLabel = computed(() => {
   const first = pocketRoomCopyTargets(props.message)[0]
   return first ? POCKET_ROOM_COPY_LABELS[first.key] : ''
@@ -237,6 +239,7 @@ const liveHint = computed(() => {
                 :src="message.videoUrl"
                 :poster="message.videoPoster || undefined"
                 controls
+                playsinline
                 preload="metadata"
                 @loadedmetadata="emit('mediaLoad')"
               />
@@ -293,6 +296,7 @@ const liveHint = computed(() => {
               :src="message.videoUrl"
               :poster="message.videoPoster || undefined"
               controls
+              playsinline
               preload="metadata"
               @loadedmetadata="emit('mediaLoad')"
             />
@@ -355,25 +359,7 @@ const liveHint = computed(() => {
 
 <style scoped lang="scss">
 @use '../../assets/css/fluid' as *;
-
-/* 与页面共用的两个占位符：scoped 样式不跨组件，按既有约定在组件内就地复制一份 */
-%brand-avatar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  font-weight: 600;
-  color: #fff;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--color-rooms) 72%, #fff), var(--color-rooms));
-}
-
-%mini-pill {
-  flex: none;
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
-  font-size: 10px;
-  font-weight: 600;
-}
+@use './room-tokens' as *;
 
 /* ===== 聊天气泡卡片 ===== */
 /* 每条消息自成布局 / 样式隔离容器：整列 800 行时新增 / 移除一行只失效自身，

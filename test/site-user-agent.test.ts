@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import Apis from '@renderer/services/apis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ANDROID_DEVICE } from '../src/common/android-device'
+import { expectSourceContains, expectSourceNotContains } from './helpers/source'
 
 /**
  * 站点请求（`Apis.*`）的 UA：链路匿名，但域名与 App 档重叠（同为 pocketapi），机型必须与
@@ -57,8 +58,8 @@ describe('站点请求 UA', () => {
     ]
     for (const file of consumers) {
       const source = readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), 'utf8')
-      expect(source, file).toContain('SITE_USER_AGENT')
-      expect(source, file).not.toContain('Chrome/152.0.0.0 Mobile Safari')
+      expectSourceContains(source, 'SITE_USER_AGENT', file)
+      expectSourceNotContains(source, 'Chrome/152.0.0.0 Mobile Safari', file)
     }
   })
 })

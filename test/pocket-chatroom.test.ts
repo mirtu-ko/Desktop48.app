@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { connectPocketChatroom, disconnectPocketChatroom, injectPocketRawForDev, listPocketChatroomDevSessions } from '../src/renderer/src/services/pocket-chatroom'
+import { connectPocketChatroom, disconnectPocketChatroom } from '../src/renderer/src/services/pocket-chatroom'
 
 vi.mock('@renderer/utils/debug', () => ({ debugLog: vi.fn() }))
 
@@ -239,38 +239,5 @@ describe('pocket-chatroom / 会话在册管理', () => {
     disconnectPocketChatroom('600')
     expect(api.stopped).toEqual(['600'])
     expect(api.handlerCount()).toBe(0)
-  })
-
-  it('开发调试：不再挂 window 全局后门，改为设置页使用的会话枚举与报文注入', async () => {
-    const api = setup()
-    const onMessage = vi.fn()
-    const session = connectPocketChatroom({ chatroomId: '700', liveId: '1', onMessage })
-    api.resolveStart(true)
-    await flushMicrotasks()
-
-    expect((window as unknown as Record<string, unknown>).__injectPocketRaw).toBeUndefined()
-    expect(listPocketChatroomDevSessions().find(item => item.chatroomId === '700')).toMatchObject({
-      chatroomId: '700',
-      liveId: '1',
-      subscribers: 1,
-    })
-
-    const result = injectPocketRawForDev({ type: 'custom', custom: { messageType: 'CLOSELIVE' } }, '700')
-    expect(result.ok).toBe(true)
-    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({ kind: 'system', liveEnd: true }))
-
-    session.destroy()
-  })
-
-  it('开发调试：无在册会话时注入返回明确失败，不抛错', () => {
-    setup()
-    // 清理前面用例可能在模块级 entries 留下的会话，构造无在册会话场景
-    for (const session of listPocketChatroomDevSessions())
-      disconnectPocketChatroom(session.chatroomId)
-
-    const result = injectPocketRawForDev({ type: 'custom', custom: { messageType: 'CLOSELIVE' } })
-    expect(result.ok).toBe(false)
-    expect(result.message).toContain('没有在册的口袋聊天室会话')
-    expect(listPocketChatroomDevSessions()).toEqual([])
   })
 })

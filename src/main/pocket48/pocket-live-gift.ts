@@ -21,7 +21,6 @@ import {
   LIVE_GIFT_SEND_URL,
   LIVE_GIFT_STATE_URL,
   LIVE_ONE_URL,
-  ROOM_INFO_URL,
   TOKEN_CHECK_URL,
 } from '@common/pocket-api-urls'
 import { revivePocketId } from '@common/pocket-ids'
@@ -29,6 +28,7 @@ import { debug, warn } from '../logger'
 import { liveGiftReviews } from './live-gift-review-store'
 import { getAuthState, getToken, isEnvelopeOk, postPocket, throwAuthExpired, TOKEN_INVALID_STATUSES } from './pocket-auth-core'
 import { getMoneyTotal, readVerification, REALNAME_REQUIRED, walletAmount } from './pocket-consumption'
+import { inspectRoomChannel } from './pocket-room-api'
 
 type Row = Record<string, unknown>
 
@@ -190,26 +190,26 @@ interface RoomGiftContext {
 }
 
 /**
- * 房间送礼上下文：每次直读 room/info，绝不使用 speaking 权限的 30s 缓存。
+ * 房间送礼上下文：每次 force 直读 room/info（不复用短缓存）。
  * 只有回包明确 sendGift === true、房主/服务器/频道有效且房间未关闭才可继续。
  */
 async function loadRoomContext(token: string, channelId: string): Promise<RoomGiftContext> {
   const requested = safePositiveId(channelId)
   if (!requested)
     throw new Error('房间频道 ID 无效')
-  const content = row(await read(token, ROOM_INFO_URL, { channelId: requested }))
-  // 仅开发 / verbose 输出，便于真机核对 userFunction.sendGift 是否下发；生产构建不会打印。
-  debug('[pocket-gift] room/info 原始回包：', JSON.stringify(content))
-  const channelInfo = row(content.channelInfo)
-  const userFunction = row(content.userFunction)
-  const echoed = channelInfo.channelId == null || channelInfo.channelId === ''
-    ? requested
-    : safePositiveId(channelInfo.channelId)
+  requireSession(token)
+  const state = await inspectRoomChannel(requested, { force: true })
+  requireSession(token)
+  if (state.status === 'gated')
+    throw new Error(state.gate.message || '礼物信息加载失败')
+  if (state.status === 'missing')
+    throw new Error(state.message || '礼物信息加载失败')
+  const echoed = safePositiveId(state.meta.channelId)
   if (!echoed || echoed !== requested)
     throw new Error('房间已变化，请重新打开礼物面板')
-  const serverId = safePositiveId(channelInfo.serverId)
-  const ownerId = safePositiveId(channelInfo.ownerId)
-  const ownerName = text(channelInfo.ownerName)
+  const serverId = safePositiveId(state.meta.serverId)
+  const ownerId = safePositiveId(state.meta.ownerId)
+  const ownerName = text(state.meta.ownerName)
   if (!serverId || !ownerId || !ownerName)
     throw new Error('无法确认房主或房间信息，请稍后重试')
   return {
@@ -217,8 +217,8 @@ async function loadRoomContext(token: string, channelId: string): Promise<RoomGi
     serverId,
     ownerId,
     ownerName,
-    sendGift: userFunction.sendGift === true,
-    hasMsgBoard: typeof channelInfo.hasMsgBoard === 'number' ? channelInfo.hasMsgBoard > 0 : null,
+    sendGift: state.permission.sendGift === true,
+    hasMsgBoard: state.meta.hasMsgBoard,
   }
 }
 

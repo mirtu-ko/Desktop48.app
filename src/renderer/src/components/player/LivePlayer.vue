@@ -2,7 +2,7 @@
 import type { BilibiliRoomHint } from '@common/bilibili-rooms'
 import type { LiveResultView } from '@renderer/services/live-result'
 import type { LoadFailureKind } from '@renderer/utils/live-stream'
-import type { LiveAnnouncement, PocketDisableNotice, PocketRankUser } from '@renderer/utils/pocket-chat-message'
+import type { LiveAnnouncement, PocketCohostUser, PocketDisableNotice, PocketRankUser } from '@renderer/utils/pocket-chat-message'
 import type { PropType } from 'vue'
 import { formatBilibiliQnLabel } from '@common/bilibili-rooms'
 import { POCKET_DANMAKU_MAX_LENGTH } from '@common/live-danmaku'
@@ -280,10 +280,10 @@ async function detectMemberRoomMute(): Promise<boolean | null> {
   try {
     const channel = await resolveMemberRoomChannel(ownerId)
     if (channel) {
-      const permission = await window.mainAPI.pocketGetRoomPermissions(channel.channelId)
-      // 房间关闭后 jump 退到直播频道（hasMsgBoard=false、userFunction 不可作禁言判据），
+      const state = await window.mainAPI.pocketInspectRoomChannel(channel.channelId)
+      // 房间关闭后 jump 退到直播频道（closed=true、userFunction 不可作禁言判据），
       // 那不是成员房间本身，不能据此拦弹幕；正常房间只认 sendText === false
-      muted = permission?.hasMsgBoard !== false && permission?.sendText === false
+      muted = state.status === 'ok' && !state.closed && state.permission.sendText === false
     }
   }
   catch (error) {
@@ -431,11 +431,70 @@ function toggleDanmaku() {
 
 // 互动榜记忆显隐与展开状态，收到新内容时保留当前选择。
 const rankUsers = ref<PocketRankUser[]>([])
+const cohostUsers = ref<PocketCohostUser[]>([])
 const rankVisible = useLivePanelVisibility(props.compact)
 const rankPanel = useLivePanelExpansion()
 
-/** 加载失败的榜单头像（按 userId 记账）：回退首字母占位 */
+/** 加载失败的榜单头像（按「数据源:userId」记账）：回退首字母占位 */
 const failedRankAvatars = reactive(new Set<string>())
+
+/** 数据源偏好：有连麦数据时默认优先展示连麦榜；无连麦数据时回退互动榜 */
+const panelSource = ref<'rank' | 'cohost'>('cohost')
+const activePanelSource = computed<'rank' | 'cohost'>(() => {
+  if (panelSource.value === 'cohost' && cohostUsers.value.length)
+    return 'cohost'
+  if (panelSource.value === 'rank' && rankUsers.value.length)
+    return 'rank'
+  return cohostUsers.value.length ? 'cohost' : 'rank'
+})
+const activePanelLabel = computed(() => activePanelSource.value === 'cohost' ? '连麦榜' : '互动榜')
+const canSwitchPanelSource = computed(() => cohostUsers.value.length > 0 && rankUsers.value.length > 0)
+
+/** 模板统一行结构：rank 携带 level/money，cohost 携带 score，避免模板联合类型访问报错 */
+interface LivePanelUser {
+  userId: string
+  userName: string
+  avatar: string
+  level?: number
+  money?: number
+  score?: number
+}
+const panelUsers = computed<LivePanelUser[]>(() => {
+  if (activePanelSource.value === 'cohost') {
+    return cohostUsers.value.map(user => ({
+      userId: user.userId,
+      userName: user.userName,
+      avatar: user.avatar,
+      score: user.score,
+    }))
+  }
+  return rankUsers.value.map(user => ({
+    userId: user.userId,
+    userName: user.userName,
+    avatar: user.avatar,
+    level: user.level,
+    money: user.money,
+  }))
+})
+
+function selectPanelSource(source: 'rank' | 'cohost') {
+  if (panelSource.value === source)
+    return
+  panelSource.value = source
+  failedRankAvatars.clear()
+}
+
+/** 连麦贡献值展示口径：>=10000 以 w 计（1w=10000）并保留 1 位小数，否则显示原值 */
+function formatCohostScore(score: number) {
+  if (!Number.isFinite(score) || score <= 0)
+    return '0'
+  return score >= 10000 ? `${(score / 10000).toFixed(1)}w` : String(Math.floor(score))
+}
+
+/** 头像失败记录按数据源区分：切榜后同索引不是同一人 */
+function panelAvatarKey(user: LivePanelUser, index: number) {
+  return `${activePanelSource.value}:${user.userId || index}`
+}
 
 // ── 结束卡三围（复盘权威值优先，回落本地已采集的数据）────────────────
 /** 本场时长：复盘 liveTime（毫秒）优先，回落本地已播时长 */
@@ -452,18 +511,21 @@ const endTopUsers = computed(() => liveResult.value?.topUsers.slice(0, 3) ?? [])
 /**
  * 被禁言/拉黑/踢出（DISABLE_SPEAK，官方 LiveStreamV2Fragment 同构）：
  * 踢出（官方消息版唯一动作）——targetId==本人才关播，非本人（含自己 ID 缺失）不动；
- * 禁言/拉黑（官方通知版语义，服务端若双发则经消息版到达）——门控后提示，
- * 禁言重取详情（刷新失败静默，不影响播放），拉黑关浮窗（不重取）
+ * 禁言/拉黑（官方通知版语义，服务端若双发则经消息版到达）——带 targetId 时必须指向本人，
+ * 门控后提示；禁言立即置 roomMuted 收起输入条并重取详情（刷新失败静默，不影响播放），拉黑关浮窗。
  */
 async function handleDisableSpeak(notice: PocketDisableNotice) {
+  const myId = pocketAuthState.value.userId
   if (notice.op === 3) {
-    const myId = pocketAuthState.value.userId
     if (!myId || !notice.targetId || notice.targetId !== myId)
       return
     ElMessage.warning('你已经被踢出直播间')
     emit('close')
     return
   }
+  // 消息版若把别人的禁言/拉黑广播出来：targetId 明确不是本人时忽略，避免误报/误关窗。
+  if (notice.targetId && (!myId || notice.targetId !== myId))
+    return
   // 门控：成员操作直接放行，管理员须是房主本人，其余不放行
   if (notice.operatorType === 2) {
     if (!ownerUserId.value || notice.operatorId !== ownerUserId.value)
@@ -477,6 +539,9 @@ async function handleDisableSpeak(notice: PocketDisableNotice) {
     emit('close')
     return
   }
+  // 先收起输入条再置禁言态：避免 watch(roomMuted) 再弹一遍同义提示
+  composing.value = false
+  roomMuted.value = true
   ElMessage.warning('你已被禁言')
   try {
     const data = await session.fetchLiveDetail()
@@ -506,6 +571,20 @@ const { danmakuItems, stop: stopDanmaku, sendBarrage, pocketStatus } = useLiveDa
     // 换场清榜时一并清头像失败记录，下一场从头加载
     if (!users.length)
       failedRankAvatars.clear()
+  },
+  onCohost: (users) => {
+    const hadCohost = cohostUsers.value.length > 0
+    cohostUsers.value = users
+    debugLog('cohostUsers', users)
+    if (!users.length) {
+      failedRankAvatars.clear()
+      // 下一场连麦重新默认优先展示连麦榜
+      panelSource.value = 'cohost'
+      return
+    }
+    // 连麦从无到有：默认优先展示；用户手动切到互动榜后保留当前选择
+    if (!hadCohost)
+      panelSource.value = 'cohost'
   },
   onLiveUpdate: ({ online, allMoney }) => {
     // 0 视为无效值不采纳：人数不会瞬间泄为 0，接了只会让显示消失
@@ -1508,34 +1587,34 @@ onUnmounted(() => {
 
       <!-- 互动榜共用弹幕层的画面锚点，独立于弹幕开关；公告入口在浮窗标题栏。 -->
       <div
-        v-if="!mediaLoading && !liveEnded && !loadFailed && rankUsers.length"
+        v-if="!mediaLoading && !liveEnded && !loadFailed && panelUsers.length"
         class="live-panels"
         :class="{ 'has-rotate-actions': liveType === 1, 'has-record-action': props.source !== 'bilibili' }"
         :style="rankPosition"
         @dblclick.stop
       >
-        <template v-if="rankUsers.length && rankVisible">
+        <template v-if="panelUsers.length && rankVisible">
           <button
             v-if="!rankPanel.expanded.value"
             :ref="rankPanel.toggleEl"
             type="button"
             class="live-panel-summary"
-            :title="liveAllMoney > 0 ? `展开互动榜，本场累计礼物 ${liveAllMoney.toLocaleString()}` : '展开互动榜'"
-            :aria-label="`展开互动榜，共 ${rankUsers.length} 人${liveAllMoney > 0 ? `，本场累计礼物 ${liveAllMoney.toLocaleString()}` : ''}`"
+            :title="liveAllMoney > 0 ? `展开${activePanelLabel}，本场累计礼物 ${liveAllMoney.toLocaleString()}` : `展开${activePanelLabel}`"
+            :aria-label="`展开${activePanelLabel}，共 ${panelUsers.length} 人${liveAllMoney > 0 ? `，本场累计礼物 ${liveAllMoney.toLocaleString()}` : ''}`"
             aria-expanded="false"
             @click="rankPanel.toggle"
           >
             <MediaIcon name="trophy" class="live-panel-summary__icon" />
             <span class="rank-collapsed__avatars" aria-hidden="true">
-              <template v-for="(user, index) in rankUsers.slice(0, 3)" :key="user.userId || index">
+              <template v-for="(user, index) in panelUsers.slice(0, 3)" :key="panelAvatarKey(user, index)">
                 <img
-                  v-if="user.avatar && !failedRankAvatars.has(user.userId || String(index))"
+                  v-if="user.avatar && !failedRankAvatars.has(panelAvatarKey(user, index))"
                   class="rank-panel__avatar rank-collapsed__avatar"
                   :src="Tools.sourceUrl(user.avatar)"
                   referrerpolicy="no-referrer"
                   loading="lazy"
                   alt=""
-                  @error="failedRankAvatars.add(user.userId || String(index))"
+                  @error="failedRankAvatars.add(panelAvatarKey(user, index))"
                 >
                 <span
                   v-else
@@ -1553,47 +1632,88 @@ onUnmounted(() => {
             id="live-rank-panel"
             class="live-panel"
             role="region"
-            aria-label="互动榜"
+            :aria-label="activePanelLabel"
           >
-            <button
-              :ref="rankPanel.toggleEl"
-              type="button"
-              class="live-panel__title"
-              title="收起互动榜"
-              aria-label="收起互动榜"
-              aria-expanded="true"
-              @click="rankPanel.toggle"
-            >
-              <MediaIcon name="trophy" />
-              <span>互动榜</span>
-              <span class="live-panel__end">
-                <span v-if="liveAllMoney > 0" class="live-panel__meta" :title="`本场累计礼物 ${liveAllMoney.toLocaleString()}`">
-                  礼物 {{ formatViewNum(liveAllMoney) }}
+            <div class="live-panel__title">
+              <div
+                v-if="canSwitchPanelSource"
+                class="live-panel__sources"
+                role="tablist"
+                aria-label="榜单类型"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  class="live-panel__source"
+                  :class="{ 'is-active': activePanelSource === 'cohost' }"
+                  :aria-selected="activePanelSource === 'cohost'"
+                  @click="selectPanelSource('cohost')"
+                >
+                  连麦榜
+                </button>
+                <span class="live-panel__source-sep" aria-hidden="true">/</span>
+                <button
+                  type="button"
+                  role="tab"
+                  class="live-panel__source"
+                  :class="{ 'is-active': activePanelSource === 'rank' }"
+                  :aria-selected="activePanelSource === 'rank'"
+                  @click="selectPanelSource('rank')"
+                >
+                  互动榜
+                </button>
+              </div>
+              <button
+                v-else
+                type="button"
+                class="live-panel__heading"
+                :title="`收起${activePanelLabel}`"
+                :aria-label="`收起${activePanelLabel}`"
+                aria-expanded="true"
+                @click="rankPanel.toggle"
+              >
+                <MediaIcon name="trophy" />
+                <span>{{ activePanelLabel }}</span>
+              </button>
+              <button
+                :ref="rankPanel.toggleEl"
+                type="button"
+                class="live-panel__collapse"
+                :title="`收起${activePanelLabel}`"
+                :aria-label="`收起${activePanelLabel}`"
+                aria-expanded="true"
+                @click="rankPanel.toggle"
+              >
+                <span class="live-panel__end">
+                  <span v-if="liveAllMoney > 0" class="live-panel__meta" :title="`本场累计礼物 ${liveAllMoney.toLocaleString()}`">
+                    礼物 {{ formatViewNum(liveAllMoney) }}
+                  </span>
+                  <MediaIcon name="chevronDown" class="live-panel__chevron is-open" />
                 </span>
-                <MediaIcon name="chevronDown" class="live-panel__chevron is-open" />
-              </span>
-            </button>
+              </button>
+            </div>
             <div class="live-panel__body">
               <div
-                v-for="(user, index) in rankUsers.slice(0, 10)"
-                :key="user.userId || index"
+                v-for="(user, index) in panelUsers.slice(0, 10)"
+                :key="panelAvatarKey(user, index)"
                 class="rank-panel__row"
               >
                 <span class="rank-panel__index" :class="{ 'is-top': index < 3 }">{{ index + 1 }}</span>
                 <img
-                  v-if="user.avatar && !failedRankAvatars.has(user.userId || String(index))"
+                  v-if="user.avatar && !failedRankAvatars.has(panelAvatarKey(user, index))"
                   class="rank-panel__avatar"
                   :src="Tools.sourceUrl(user.avatar)"
                   referrerpolicy="no-referrer"
                   loading="lazy"
                   alt=""
-                  @error="failedRankAvatars.add(user.userId || String(index))"
+                  @error="failedRankAvatars.add(panelAvatarKey(user, index))"
                 >
                 <span v-else class="rank-panel__avatar rank-panel__avatar--fallback">{{ (user.userName || '神')[0] }}</span>
                 <span class="rank-panel__name" :title="user.userName || '神秘用户'">{{ user.userName || '神秘用户' }}</span>
-                <span v-if="user.level || user.money" class="rank-panel__meta">
+                <span v-if="user.level || user.money || user.score !== undefined" class="rank-panel__meta">
                   <span v-if="user.level" class="rank-panel__level">Lv.{{ user.level }}</span>
                   <span v-if="user.money" class="rank-panel__money">{{ user.money.toLocaleString() }}</span>
+                  <span v-if="user.score !== undefined" class="rank-panel__money" :title="`连麦贡献值 ${user.score.toLocaleString()}`">{{ formatCohostScore(user.score) }}</span>
                 </span>
               </div>
             </div>
@@ -1680,11 +1800,11 @@ onUnmounted(() => {
 
           <!-- 互动榜入口：只在本场有榜单数据时出现。 -->
           <button
-            v-if="rankUsers.length"
+            v-if="panelUsers.length"
             class="player-capsule__btn live-panel-toggle"
             :class="{ 'is-on': rankVisible }"
-            :title="rankVisible ? '隐藏互动榜' : '显示互动榜'"
-            :aria-label="rankVisible ? '隐藏互动榜' : '显示互动榜'"
+            :title="rankVisible ? `隐藏${activePanelLabel}` : `显示${activePanelLabel}`"
+            :aria-label="rankVisible ? `隐藏${activePanelLabel}` : `显示${activePanelLabel}`"
             :aria-expanded="rankVisible"
             @click="rankVisible = !rankVisible"
           >
@@ -2377,14 +2497,9 @@ onUnmounted(() => {
   width: 100%;
   padding: 0 0 fp(5px, 8px);
   margin: 0 0 fp(3px, 6px);
-  border: 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
-  font: inherit;
   font-weight: 600;
   color: #f7ba2a;
-  text-align: left;
-  background: transparent;
-  cursor: pointer;
   transition:
     color 0.15s ease,
     border-color 0.15s ease;
@@ -2393,6 +2508,67 @@ onUnmounted(() => {
     color: #ffd166;
     border-bottom-color: rgba(247, 186, 42, 0.42);
   }
+}
+
+.live-panel__heading,
+.live-panel__collapse {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fp-gap);
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: fp(2px, 4px);
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.live-panel__collapse {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.live-panel__sources {
+  display: inline-flex;
+  align-items: center;
+  gap: fp(2px, 4px);
+  min-width: 0;
+}
+
+.live-panel__source {
+  padding: 0;
+  border: 0;
+  border-radius: fp(2px, 4px);
+  font: inherit;
+  font-weight: 500;
+  line-height: inherit;
+  color: rgba(255, 255, 255, 0.52);
+  background: transparent;
+  cursor: pointer;
+  transition: color 0.15s ease;
+
+  &:hover {
+    color: rgba(255, 255, 255, 0.88);
+  }
+
+  &.is-active {
+    color: #f7ba2a;
+    font-weight: 600;
+    cursor: default;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #f7ba2a;
+    outline-offset: 2px;
+  }
+}
+
+.live-panel__source-sep {
+  color: rgba(255, 255, 255, 0.32);
+  font-weight: 400;
 }
 
 .live-panel__end {
@@ -2435,7 +2611,8 @@ onUnmounted(() => {
 }
 
 .live-panel-summary:focus-visible,
-.live-panel__title:focus-visible,
+.live-panel__heading:focus-visible,
+.live-panel__collapse:focus-visible,
 .live-panel-toggle:focus-visible {
   outline: 2px solid #f7ba2a !important;
   outline-offset: 2px;

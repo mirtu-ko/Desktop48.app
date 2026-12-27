@@ -2,6 +2,8 @@
  * 全部 IPC 通道的唯一注册入口：新域在此追加一行，不在业务模块里散落 ipcMain.handle。
  * 通道清单三处同步：ipc-contract.d.ts、preload/index.ts、register-*-ipc.ts，漏一处即 typecheck 报错。
  */
+import { registerDevPocketDanmakuIPC } from '../dev/pocket-danmaku-debug'
+import { registerDevRoomQChatHistoryIPC } from '../dev/room-qchat-history'
 import { registerDevTokenDebugIPC } from '../dev/token-debug'
 import { registerFfmpegDownloadIPC } from '../ffmpeg/ffmpeg-download'
 import { registerRoomAlbumDownloadIPC } from '../pocket48/room-album-download'
@@ -32,4 +34,6 @@ export function registerAllIPC(): void {
   registerFfmpegDownloadIPC()
   registerUpdaterIPC()
   registerDevTokenDebugIPC()
+  registerDevPocketDanmakuIPC()
+  registerDevRoomQChatHistoryIPC()
 }

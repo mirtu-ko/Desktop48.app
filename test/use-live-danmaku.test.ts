@@ -1,6 +1,6 @@
 import type { LiveDanmaku } from '../src/common/live-danmaku'
 import type { PocketChatSessionOptions } from '../src/renderer/src/services/pocket-chatroom'
-import type { PocketChatMessage } from '../src/renderer/src/utils/pocket-chat-message'
+import type { PocketChatMessage, PocketCohostUser } from '../src/renderer/src/utils/pocket-chat-message'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, ref } from 'vue'
 import { useLiveDanmaku } from '../src/renderer/src/composables/use-live-danmaku'
@@ -95,11 +95,13 @@ function setup(options: { roomId?: number, pocketRoomId?: string, liveId?: strin
 
   const onAnnouncement = vi.fn()
   const onPocketReconnected = vi.fn()
+  const onCohost = vi.fn()
   const scope = effectScope()
   const danmaku = scope.run(() => useLiveDanmaku({
     getRetainedCount: () => options.retainedCount ?? 0,
     onAnnouncement,
     onPocketReconnected,
+    onCohost,
     roomId: () => roomId.value,
     pocketRoomId: () => pocketRoomId.value,
     liveId: () => options.liveId ?? '',
@@ -112,6 +114,7 @@ function setup(options: { roomId?: number, pocketRoomId?: string, liveId?: strin
     enabled,
     onAnnouncement,
     onPocketReconnected,
+    onCohost,
     danmakuItems: danmaku.danmakuItems,
     sendBarrage: danmaku.sendBarrage,
     api,
@@ -430,6 +433,21 @@ describe('useLiveDanmaku / 自发弹幕回推认领', () => {
     await nextTick()
     pocketStub.handlers[0](message)
     expect(onAnnouncement).toHaveBeenCalledTimes(1)
+  })
+
+  it('多成员连麦数据独立路由到连麦榜回调，不进气泡，换房清空', async () => {
+    const { onCohost, danmakuItems, pocketRoomId } = setupPocket()
+    const users: PocketCohostUser[] = [
+      { userId: '149356883', userName: '康楚翊', avatar: '', score: 63547 },
+      { userId: '89653513', userName: '谭思慧', avatar: '', score: 53235 },
+    ]
+    pocketStub.handlers[0]({ kind: 'cohost', text: '', nick: '', userId: '', cohostUsers: users })
+    expect(onCohost).toHaveBeenLastCalledWith(users)
+    expect(danmakuItems.value).toHaveLength(0)
+
+    pocketRoomId.value = 'room-10'
+    await nextTick()
+    expect(onCohost).toHaveBeenLastCalledWith([])
   })
 
   it('仅聊天室重连成功触发公告补拉，初连、重复通知和旧房间回调不触发', async () => {

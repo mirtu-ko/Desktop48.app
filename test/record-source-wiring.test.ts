@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { expectSourceContains, expectSourceMatch } from './helpers/source'
 
 /**
  * 录制结束信号接线守卫（纯逻辑已分别在 live-stream / ffmpeg-task-start 测试里覆盖）：
@@ -19,7 +20,7 @@ const TASK_IPC = readSource('../src/main/ipc/register-task-ipc.ts')
 
 describe('录制结束信号接线', () => {
   it('录制取源走 resolveRecordSourceUrl', () => {
-    expect(LIVE_PLAYER).toContain('return resolveRecordSourceUrl(detail, props.source)')
+    expectSourceContains(LIVE_PLAYER, 'return resolveRecordSourceUrl(detail, props.source)')
   })
 
   it('下播/下架错误回填空串，普通错误仍返回 null', () => {
@@ -33,10 +34,10 @@ describe('录制结束信号接线', () => {
   })
 
   it('tasks store 只在 null 时放弃回填，空串透传给主进程', () => {
-    expect(TASKS).toMatch(/url === null \? undefined : config\.supplyUrl\(liveId, url\)/)
+    expectSourceMatch(TASKS, /url === null \? undefined : config\.supplyUrl\(liveId, url\)/)
   })
 
   it('录制任务重编码 AAC 音频，避免 48 源录出无 AudioSpecificConfig 的无声音轨', () => {
-    expect(TASK_IPC).toMatch(/channelPrefix: 'recordTask'[\s\S]*?ffmpegArgs: \['-c:a', 'aac', '-b:a', '64k', '-f', 'flv'\]/)
+    expectSourceMatch(TASK_IPC, /channelPrefix: 'recordTask'[\s\S]*?ffmpegArgs: \['-c:a', 'aac', '-b:a', '64k', '-f', 'flv'\]/)
   })
 })

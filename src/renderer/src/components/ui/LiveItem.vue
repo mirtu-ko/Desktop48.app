@@ -42,6 +42,27 @@ const liveBadge = computed(() => {
   }
   return { text: '电台', type: 'radio' }
 })
+
+/** 上游连麦 / PK 字段可能是布尔或 0/1 字符串，统一按真值口径判断 */
+function isFlagEnabled(value: unknown): boolean {
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase()
+    return normalized !== '' && normalized !== '0' && normalized !== 'false'
+  }
+  return Boolean(value)
+}
+
+const inMicrophoneConnection = computed(() => isFlagEnabled(props.item.inMicrophoneConnection))
+const inMicrophonePkConnection = computed(() => isFlagEnabled(props.item.inMicrophonePkConnection))
+
+/** 连麦 / PK 同属进行时状态且常同时为真（PK 多为连麦的一种），只露一枚更克制：PK 优先 */
+const connectionTag = computed(() => {
+  if (inMicrophonePkConnection.value)
+    return { text: 'PK中', type: 'pk' }
+  if (inMicrophoneConnection.value)
+    return { text: '连麦中', type: 'mic' }
+  return null
+})
 </script>
 
 <template>
@@ -63,6 +84,15 @@ const liveBadge = computed(() => {
         </div>
       </CoverImage>
       <span class="live-badge" :class="`live-badge--${liveBadge.type}`">{{ liveBadge.text }}</span>
+      <!-- 连麦 / PK：进行时状态放封面状态区，不挤占名字行；单状态、PK 优先 -->
+      <span
+        v-if="connectionTag"
+        class="team-badge media-flag"
+        :class="`media-flag--${connectionTag.type}`"
+      >
+        <span class="media-flag-dot" aria-hidden="true" />
+        <span>{{ connectionTag.text }}</span>
+      </span>
       <!-- 在线人数：列表接口 onlineUserNum 快照，零额外请求；回放条目无此字段 -->
       <span
         v-if="item.onlineUserNum && item.onlineUserNum > 0"
@@ -192,6 +222,7 @@ const liveBadge = computed(() => {
     line-height: 18px;
     letter-spacing: 1px;
     color: #fff;
+    white-space: nowrap;
 
     &.live-badge--live {
       background: var(--color-lives);
@@ -205,6 +236,38 @@ const liveBadge = computed(() => {
     &.live-badge--radio {
       background: var(--color-downloads);
     }
+  }
+
+  /* 连麦 / PK 状态标：复用全局 .team-badge 药丸（渐变底 + 同色投影，11px），
+   * 仅补右上角落点与语义色注入；呼吸点只动 opacity / transform */
+  .media-flag {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 1;
+    gap: 4px;
+    white-space: nowrap;
+
+    .media-flag-dot {
+      flex: none;
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.92);
+      box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.25);
+      animation: media-flag-breathe 2s ease-in-out infinite;
+    }
+
+    /* 连麦 / PK 状态标统一使用品牌紫主题色 */
+    &.media-flag--mic,
+    &.media-flag--pk {
+      --tb-color: var(--brand-primary);
+    }
+  }
+
+  /* 已关注时右上角先让给 follow-badge，状态标下移到其下方 */
+  &.live-card--followed .media-flag {
+    top: 34px;
   }
 
   /* 时长角标：封面右下角半透明黑底，不遮左上角类型与右上角关注标 */
@@ -325,6 +388,26 @@ const liveBadge = computed(() => {
     margin: 6px 0 0;
     font-size: 12px;
     color: var(--el-text-color-placeholder);
+  }
+}
+
+/* 只动 transform / opacity 避免整页多卡重绘 */
+@keyframes media-flag-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.55;
+    transform: scale(0.72);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-card .media-flag-dot {
+    animation: none;
   }
 }
 </style>

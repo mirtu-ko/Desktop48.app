@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import type { PocketChatroomDevSession } from '@renderer/services/pocket-chatroom'
+import type { PocketChatroomDevSession } from '@common/pocket-danmaku-dev'
 import { ChatDotRound, Cpu, Tools } from '@element-plus/icons-vue'
-import { injectPocketRawForDev, listPocketChatroomDevSessions } from '@renderer/services/pocket-chatroom'
 import { pocketAuthState } from '@renderer/stores/pocket-auth'
-import { devFlags, setDevPerfSampler, setDevRoomMessageDump } from '@renderer/utils/dev-flags'
+import { debugLog } from '@renderer/utils/debug'
+import { devFlags, hasStoredDevPocketDanmakuCapture, setDevPerfSampler, setDevPocketDanmakuCapture, setDevRoomMessageDump, setDevSmallRoomQChatPreview } from '@renderer/utils/dev-flags'
 import { copyDevPocketToken } from '@renderer/utils/dev-token'
 import { ElMessage } from 'element-plus'
 import { computed, onActivated, onMounted, ref } from 'vue'
@@ -33,6 +33,82 @@ const perfSampler = computed({
   set: (value: boolean) => setDevPerfSampler(value),
 })
 
+const smallRoomQChatPreview = computed({
+  get: () => devFlags.smallRoomQChatPreview.value,
+  set: (value: boolean) => setDevSmallRoomQChatPreview(value),
+})
+
+const pocketDanmakuCapture = computed({
+  get: () => devFlags.pocketDanmakuCapture.value,
+  set: (value: boolean) => {
+    void onTogglePocketDanmakuCapture(value)
+  },
+})
+const captureSyncing = ref(false)
+const captureFile = ref('')
+
+async function setMainPocketDanmakuCapture(enabled: boolean): Promise<void> {
+  const bridge = window.__desktop48Dev
+  if (!bridge)
+    throw new Error('仅开发模式可用')
+  const state = await bridge.setPocketDanmakuCapture(enabled)
+  captureFile.value = state.file
+  if (state.enabled !== enabled)
+    setDevPocketDanmakuCapture(state.enabled)
+}
+
+async function onTogglePocketDanmakuCapture(enabled: boolean): Promise<void> {
+  const previous = devFlags.pocketDanmakuCapture.value
+  setDevPocketDanmakuCapture(enabled)
+  captureSyncing.value = true
+  try {
+    await setMainPocketDanmakuCapture(enabled)
+  }
+  catch (error) {
+    setDevPocketDanmakuCapture(previous)
+    ElMessage.error(`切换聊天报文抓包失败：${error instanceof Error ? error.message : String(error)}`)
+  }
+  finally {
+    captureSyncing.value = false
+  }
+}
+
+/** 设置页挂载时把保存的开关同步给主进程；未保存过则跟随主进程环境变量初始值 */
+async function initPocketDanmakuCapture(): Promise<void> {
+  const bridge = window.__desktop48Dev
+  if (!bridge)
+    return
+  captureSyncing.value = true
+  try {
+    if (hasStoredDevPocketDanmakuCapture()) {
+      await setMainPocketDanmakuCapture(devFlags.pocketDanmakuCapture.value)
+    }
+    else {
+      const state = await bridge.pocketDanmakuCapture()
+      captureFile.value = state.file
+      devFlags.pocketDanmakuCapture.value = state.enabled
+    }
+  }
+  catch (error) {
+    debugLog('live', '开发调试：同步聊天报文抓包状态失败', error)
+  }
+  finally {
+    captureSyncing.value = false
+  }
+}
+
+async function copyCaptureFile(): Promise<void> {
+  if (!captureFile.value)
+    return
+  try {
+    await navigator.clipboard.writeText(captureFile.value)
+    ElMessage.success('已复制抓包路径')
+  }
+  catch (error) {
+    ElMessage.error(`复制失败：${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 // ===== 模拟口袋聊天室推送（原 window.__injectPocketRaw 后门收编） =====
 
 const PRESETS = [
@@ -48,13 +124,60 @@ const PRESETS = [
   },
   {
     key: 'disableSpeak',
-    label: 'DISABLE_SPEAK · 禁言',
+    label: 'DISABLE_SPEAK · 禁言（本人）',
     raw: { type: 'custom', custom: { messageType: 'DISABLE_SPEAK', opType: 1, operatorType: 1 } },
   },
   {
     key: 'block',
-    label: 'DISABLE_SPEAK · 拉黑',
+    label: 'DISABLE_SPEAK · 拉黑（本人，关窗）',
     raw: { type: 'custom', custom: { messageType: 'DISABLE_SPEAK', opType: 2, operatorType: 1 } },
+  },
+  {
+    key: 'disableSpeakOther',
+    label: 'DISABLE_SPEAK · 禁言他人（应忽略）',
+    raw: { type: 'custom', custom: { messageType: 'DISABLE_SPEAK', opType: 1, operatorType: 1, targetId: '0' } },
+  },
+  {
+    key: 'barrageNormal',
+    label: 'BARRAGE_NORMAL · 带进场描述',
+    raw: {
+      type: 'text',
+      msgType: 0,
+      attach: '开发测试弹幕',
+      text: '开发测试弹幕',
+      custom: {
+        messageType: 'BARRAGE_NORMAL',
+        text: '开发测试弹幕',
+        liveIntoPromptDescribe: '来了',
+        user: { userId: '1', nickName: '开发测试用户', level: 15 },
+      },
+    },
+  },
+  {
+    key: 'barrageMember',
+    label: 'BARRAGE_MEMBER · 成员弹幕',
+    raw: {
+      type: 'text',
+      msgType: 0,
+      attach: '成员测试弹幕',
+      text: '成员测试弹幕',
+      custom: {
+        messageType: 'BARRAGE_MEMBER',
+        text: '成员测试弹幕',
+        user: { userId: '1', nickName: '开发测试用户', roleId: 3 },
+      },
+    },
+  },
+  {
+    key: 'eventEntryEmpty',
+    label: 'EVENT_VIP_ENTER · 空进场',
+    raw: {
+      type: 'custom',
+      custom: {
+        messageType: 'EVENT_VIP_ENTER',
+        user: { userId: '1', userName: '开发测试用户', level: 15 },
+      },
+    },
   },
   {
     key: 'restream',
@@ -74,8 +197,29 @@ const presetKey = ref<string>('closeLive')
 const rawJson = ref(JSON.stringify(PRESETS[0].raw, null, 2))
 const lastResult = ref<{ ok: boolean, message: string } | null>(null)
 
-function refreshSessions() {
-  sessions.value = listPocketChatroomDevSessions()
+let refreshSeq = 0
+
+/** 会话表在主进程（真实会话建在独立播放窗），经调试桥读取，而非本窗口渲染层状态 */
+async function refreshSessions(): Promise<void> {
+  const bridge = window.__desktop48Dev
+  if (!bridge) {
+    sessions.value = []
+    selectedChatroomId.value = ''
+    return
+  }
+  const seq = ++refreshSeq
+  try {
+    const list = await bridge.pocketDanmakuSessions()
+    if (seq !== refreshSeq)
+      return
+    sessions.value = list
+  }
+  catch (error) {
+    if (seq !== refreshSeq)
+      return
+    sessions.value = []
+    debugLog('live', '开发调试：读取在册聊天室会话失败', error)
+  }
   if (selectedChatroomId.value && !sessions.value.some(session => session.chatroomId === selectedChatroomId.value))
     selectedChatroomId.value = ''
 }
@@ -89,7 +233,7 @@ function onPresetChange(value: string | number | boolean | undefined) {
   lastResult.value = null
 }
 
-function onInjectRaw() {
+async function onInjectRaw(): Promise<void> {
   let parsed: unknown
   try {
     parsed = JSON.parse(rawJson.value)
@@ -102,16 +246,31 @@ function onInjectRaw() {
     ElMessage.error('报文必须是 JSON 对象')
     return
   }
-  const result = injectPocketRawForDev(parsed as Record<string, unknown>, selectedChatroomId.value || undefined)
-  lastResult.value = result
-  if (result.ok)
-    ElMessage.success(result.message)
-  else
-    ElMessage.warning(result.message)
-  refreshSessions()
+  const bridge = window.__desktop48Dev
+  if (!bridge) {
+    ElMessage.warning('仅开发模式可用')
+    return
+  }
+  try {
+    const result = await bridge.injectPocketDanmakuRaw(parsed as Record<string, unknown>, selectedChatroomId.value || undefined)
+    lastResult.value = result
+    if (result.ok)
+      ElMessage.success(result.message)
+    else
+      ElMessage.warning(result.message)
+  }
+  catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    lastResult.value = { ok: false, message }
+    ElMessage.error(`注入失败：${message}`)
+  }
+  await refreshSessions()
 }
 
-onMounted(refreshSessions)
+onMounted(() => {
+  void refreshSessions()
+  void initPocketDanmakuCapture()
+})
 onActivated(refreshSessions)
 </script>
 
@@ -267,6 +426,17 @@ onActivated(refreshSessions)
       <div class="dev-switch-row">
         <div class="dev-switch-text">
           <div class="dev-switch-title">
+            小房间 QChat 只读预览
+          </div>
+          <div class="dev-switch-desc">
+            开发测试：小房间门禁未通过（暗号 / 鸡腿 / 贡献等）时改由 QChat 24/16 历史直读展示消息，不解除门禁、不接收实时推送，禁止发言/回复/删除/送礼；关闭恢复原门禁界面。仅开发模式生效，默认关闭，请勿发布上线
+          </div>
+        </div>
+        <el-switch v-model="smallRoomQChatPreview" />
+      </div>
+      <div class="dev-switch-row">
+        <div class="dev-switch-text">
+          <div class="dev-switch-title">
             性能采样日志
           </div>
           <div class="dev-switch-desc">
@@ -274,6 +444,36 @@ onActivated(refreshSessions)
           </div>
         </div>
         <el-switch v-model="perfSampler" />
+      </div>
+      <div class="dev-switch-row">
+        <div class="dev-switch-text">
+          <div class="dev-switch-title">
+            聊天报文抓包
+          </div>
+          <div class="dev-switch-desc">
+            将口袋聊天室 13/7 原始收包轨迹追加写入系统临时目录的 desktop48-pocket-raw.ndjson；包含昵称、用户 ID 等信息，排查后请及时清理
+          </div>
+          <div
+            v-if="captureFile"
+            class="dev-capture-path"
+            :title="captureFile"
+          >
+            <span>{{ captureFile }}</span>
+            <el-button
+              link
+              type="primary"
+              size="small"
+              @click="copyCaptureFile"
+            >
+              复制路径
+            </el-button>
+          </div>
+        </div>
+        <el-switch
+          v-model="pocketDanmakuCapture"
+          :loading="captureSyncing"
+          :disabled="captureSyncing"
+        />
       </div>
     </div>
   </section>
@@ -314,6 +514,16 @@ onActivated(refreshSessions)
   font-size: 12px;
   line-height: 1.5;
   color: var(--el-text-color-secondary);
+}
+
+.dev-capture-path {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--el-text-color-placeholder);
+  word-break: break-all;
 }
 
 .dev-inject-form {
