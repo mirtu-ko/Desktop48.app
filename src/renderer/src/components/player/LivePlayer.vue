@@ -12,7 +12,6 @@ import { useLiveDanmakuCompose } from '@renderer/composables/live/use-live-danma
 import { useLiveRecovery } from '@renderer/composables/live/use-live-recovery'
 import { useBilibiliRoom } from '@renderer/composables/use-bilibili-room'
 import { useDanmakuLayer } from '@renderer/composables/use-danmaku-layer'
-import { useDanmakuRetention } from '@renderer/composables/use-danmaku-retention'
 import { useLiveDanmaku } from '@renderer/composables/use-live-danmaku'
 import { useLivePanelVisibility } from '@renderer/composables/use-live-panel-visibility'
 import { useLivePlayer } from '@renderer/composables/use-live-player'
@@ -34,10 +33,10 @@ import { startPerfSampler } from '@renderer/utils/perf-sampler'
 import { flushPlayDuration, markPlayDurationStarted } from '@renderer/utils/play-duration'
 import { formatMediaTime } from '@renderer/utils/time-format'
 import { trackEvent } from '@renderer/utils/umami'
-import { useDocumentVisibility, useIntervalFn } from '@vueuse/core'
+import { useDocumentVisibility, useEventListener, useIntervalFn } from '@vueuse/core'
 import { ElMessage } from 'element-plus'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import DanmakuBubbles from './DanmakuBubbles.vue'
+import LiveDanmakuStream from './LiveDanmakuStream.vue'
 import LiveEndOverlay from './LiveEndOverlay.vue'
 import LiveGiftPanel from './LiveGiftPanel.vue'
 import LiveRankPanel from './LiveRankPanel.vue'
@@ -391,9 +390,7 @@ const rankVisible = useLivePanelVisibility(props.compact)
 const activePanelLabel = ref('互动榜')
 const hasPanelUsers = computed(() => rankUsers.value.length > 0 || cohostUsers.value.length > 0)
 
-const retainedCount = useDanmakuRetention()
-const { danmakuItems, stop: stopDanmaku, sendBarrage, pocketStatus } = useLiveDanmaku({
-  getRetainedCount: () => retainedCount.value,
+const { danmakuItems, danmakuHistory, stop: stopDanmaku, sendBarrage, pocketStatus, setTrimAllowed } = useLiveDanmaku({
   roomId: () => danmakuRoomId.value,
   liveId: () => props.liveId,
   pocketRoomId: () => pocketChatroomId.value,
@@ -421,6 +418,21 @@ const { danmakuItems, stop: stopDanmaku, sendBarrage, pocketStatus } = useLiveDa
 
 function getDanmakuItems() {
   return danmakuItems.value
+}
+
+function getDanmakuHistory() {
+  return danmakuHistory.value
+}
+
+const danmakuExpanded = ref(false)
+function setDanmakuExpanded(next: boolean) {
+  if (next && !showDanmaku.value)
+    return
+  if (danmakuExpanded.value === next)
+    return
+  if (next)
+    trackEvent('danmaku:mode')
+  danmakuExpanded.value = next
 }
 
 // ── 礼物面板 ─────────────────────────────────────────────────────
@@ -460,7 +472,7 @@ const compose = useLiveDanmakuCompose({
 })
 composeHandle = compose
 
-const { composing, draft, sending, roomMuted, canSendDanmaku, danmakuComposeOpen, toggleDanmakuCompose, onComposeEnter, submitDanmaku } = compose
+const { composing, draft, sending, roomMuted, canSendDanmaku, danmakuComposeOpen, toggleDanmakuCompose, prefillDanmakuCompose, onComposeEnter, submitDanmaku } = compose
 
 function toggleDanmaku() {
   if (danmakuLoginRequired.value) {
@@ -468,8 +480,10 @@ function toggleDanmaku() {
     return
   }
   danmakuEnabled.value = !danmakuEnabled.value
-  if (!danmakuEnabled.value)
+  if (!danmakuEnabled.value) {
     composing.value = false
+    danmakuExpanded.value = false
+  }
 }
 
 function toggleGiftPanel() {
@@ -489,7 +503,7 @@ const {
   onContainerLeave,
 } = usePlayerControlsVisibility({
   isFullscreen,
-  keepVisible: () => !playing.value || giftOpen.value || danmakuComposeOpen.value || mediaLoading.value || liveEnded.value,
+  keepVisible: () => !playing.value || giftOpen.value || danmakuComposeOpen.value || danmakuExpanded.value || mediaLoading.value || liveEnded.value,
 })
 
 function onActionsFocusOut(event: FocusEvent) {
@@ -526,12 +540,21 @@ function onVideoPointerDown(event: PointerEvent) {
   const target = event.target as HTMLElement | null
   if (giftOpen.value && !giftPanel.value?.sending && !target?.closest('.gift-panel, .gift-toggle'))
     giftOpen.value = false
+  if (danmakuExpanded.value && !target?.closest('.live-danmaku__box, .mini-controls, .player-actions, .danmaku-compose'))
+    danmakuExpanded.value = false
   if (!danmakuComposeOpen.value)
     return
-  if (target?.closest('.danmaku-compose, .mini-controls, .player-actions'))
+  if (target?.closest('.danmaku-compose, .mini-controls, .player-actions, .live-danmaku'))
     return
   composing.value = false
 }
+
+useEventListener(window, 'keydown', (event: KeyboardEvent) => {
+  if (event.isComposing)
+    return
+  if (event.key === 'Escape' && danmakuExpanded.value)
+    danmakuExpanded.value = false
+})
 
 watch(shortcutHint, (hint) => {
   if (hint)
@@ -749,15 +772,22 @@ onUnmounted(() => {
         />
       </div>
 
-      <!-- 直播弹幕（B 站公演源 + 口袋互动消息）：与 video-wrapper 同级，不参与画面旋转 -->
-      <div
-        v-show="showDanmaku && !mediaLoading && !liveEnded"
-        class="danmaku-list"
-        :class="{ 'is-compact': compact }"
-        :style="{ fontSize: `${danmakuFontSize}px`, ...danmakuPosition }"
-      >
-        <DanmakuBubbles :get-items="getDanmakuItems" :compact="compact" :plain="danmakuFloating" />
-      </div>
+      <!-- 直播弹幕（B 站公演源 + 口袋互动消息）：常驻可滚动列表，与 video-wrapper 同级，不参与画面旋转 -->
+      <LiveDanmakuStream
+        :get-items="getDanmakuItems"
+        :visible="showDanmaku && !mediaLoading && !liveEnded"
+        :expanded="danmakuExpanded"
+        :get-all-entries="getDanmakuHistory"
+        :compact="compact"
+        :plain="danmakuFloating"
+        :can-compose="canSendDanmaku && !roomMuted"
+        :font-size="danmakuFontSize"
+        :position="danmakuPosition"
+        @trim-change="setTrimAllowed"
+        @prefill="prefillDanmakuCompose"
+        @expand="setDanmakuExpanded(true)"
+        @collapse="setDanmakuExpanded(false)"
+      />
 
       <!-- 弹幕输入条：展开时压在控制条上方，气泡层随之抬起 -->
       <div v-if="danmakuComposeOpen" class="danmaku-compose">

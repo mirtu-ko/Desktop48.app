@@ -17,11 +17,10 @@ const OVERLAY_TICK_MS = 250
 const SELF_ECHO_TTL_MS = 10_000
 
 /**
- * 直播弹幕：订阅主进程下发的 B 站弹幕与口袋48聊天室消息，统一投放到左下角气泡层。
+ * 直播弹幕：订阅主进程下发的 B 站弹幕与口袋48聊天室消息，统一投放到左下角常驻滚动互动层。
  * 不做延迟补偿 —— 48 官方源的画面比 B 站推送更早，到手即投放才对得齐；失败静默降级，只提示一次。
  */
 export function useLiveDanmaku(options: {
-  getRetainedCount?: () => number
   /** B 站房间号；undefined = 个人直播，无此源 */
   roomId: () => number | undefined
   /** 真 liveId（非聊天室 ID）：消息扩展里的 liveId 串扰过滤要用它 */
@@ -45,7 +44,16 @@ export function useLiveDanmaku(options: {
   /** 连麦/PK 换流（INFORM_PULL_STREAM）：宿主拉详情重建流 */
   onLiveRestream?: () => void
 }) {
-  const { items: danmakuItems, push, tick, reset } = useLiveDanmakuOverlay(options.getRetainedCount)
+  let trimAllowed = true
+  const { items: danmakuItems, history: danmakuHistory, push, tick, trim, reset } = useLiveDanmakuOverlay({
+    canTrim: () => trimAllowed,
+  })
+
+  function setTrimAllowed(allowed: boolean) {
+    trimAllowed = allowed
+    if (allowed)
+      trim()
+  }
 
   /** 会话起点（毫秒）：把墙钟折成引擎认得的秒数轴 */
   let originMs = 0
@@ -247,7 +255,10 @@ export function useLiveDanmaku(options: {
       text,
       expireAt: Date.now() + SELF_ECHO_TTL_MS,
     })
-    push(text, pocketAuthState.value.nickname || '我', nowSeconds())
+    const now = nowSeconds()
+    push(text, pocketAuthState.value.nickname || '我', now, { isSelf: true })
+    // 自发弹幕立刻投放，免得等下一个 250ms 节拍才有反馈
+    tick(now)
   }
 
   function stop() {
@@ -359,5 +370,5 @@ export function useLiveDanmaku(options: {
   sync()
 
   // stop 暴露给宿主：下播进结束态时主动收摊，不等卸载
-  return { danmakuItems, stop, sendBarrage, pocketStatus }
+  return { danmakuItems, danmakuHistory, stop, sendBarrage, pocketStatus, setTrimAllowed }
 }

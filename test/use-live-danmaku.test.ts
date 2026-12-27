@@ -3,6 +3,7 @@ import type { PocketChatSessionOptions } from '../src/renderer/src/services/pock
 import type { PocketChatMessage, PocketCohostUser } from '../src/renderer/src/utils/pocket-chat-message'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, ref } from 'vue'
+import { LIVE_DANMAKU_MAX_ITEMS } from '../src/renderer/src/composables/use-danmaku-overlay'
 import { useLiveDanmaku } from '../src/renderer/src/composables/use-live-danmaku'
 import { pocketAuthState, refreshPocketAuthState } from '../src/renderer/src/stores/pocket-auth'
 
@@ -79,7 +80,7 @@ function createMainApi() {
   }
 }
 
-function setup(options: { roomId?: number, pocketRoomId?: string, liveId?: string, enabled?: boolean, retainedCount?: number } = {}) {
+function setup(options: { roomId?: number, pocketRoomId?: string, liveId?: string, enabled?: boolean } = {}) {
   const roomId = ref(options.roomId)
   const pocketRoomId = ref(options.pocketRoomId)
   const enabled = ref(options.enabled ?? true)
@@ -98,7 +99,6 @@ function setup(options: { roomId?: number, pocketRoomId?: string, liveId?: strin
   const onCohost = vi.fn()
   const scope = effectScope()
   const danmaku = scope.run(() => useLiveDanmaku({
-    getRetainedCount: () => options.retainedCount ?? 0,
     onAnnouncement,
     onPocketReconnected,
     onCohost,
@@ -117,6 +117,7 @@ function setup(options: { roomId?: number, pocketRoomId?: string, liveId?: strin
     onCohost,
     danmakuItems: danmaku.danmakuItems,
     sendBarrage: danmaku.sendBarrage,
+    setTrimAllowed: danmaku.setTrimAllowed,
     api,
     stop: () => scope.stop(),
   }
@@ -323,7 +324,7 @@ describe('useLiveDanmaku / 投放节拍与回收', () => {
     expect(danmakuItems.value[0].content).toBe('hi')
   })
 
-  it('同一批弹幕共用同一投放时刻，批内后到的排在前', async () => {
+  it('同一批弹幕共用同一投放时刻，批内按正序排列（最新在末尾）', async () => {
     const { api, danmakuItems } = setup({ roomId: 48 })
     api.finishHandshake(true)
     await flushMicrotasks()
@@ -337,11 +338,11 @@ describe('useLiveDanmaku / 投放节拍与回收', () => {
     })
     vi.advanceTimersByTime(250)
 
-    expect(danmakuItems.value.map(item => item.content)).toEqual(['后到', '先到'])
+    expect(danmakuItems.value.map(item => item.content)).toEqual(['先到', '后到'])
   })
 
-  it('没有新弹幕时继续显示最近的气泡', async () => {
-    const { api, danmakuItems } = setup({ roomId: 48, retainedCount: 1 })
+  it('直播弹幕默认常驻不自动消失', async () => {
+    const { api, danmakuItems } = setup({ roomId: 48 })
     api.finishHandshake(true)
     await flushMicrotasks()
 
@@ -351,6 +352,28 @@ describe('useLiveDanmaku / 投放节拍与回收', () => {
 
     vi.advanceTimersByTime(60_000)
     expect(danmakuItems.value.map(item => item.content)).toEqual(['hi'])
+  })
+
+  it('setTrimAllowed 门控暂缓头部裁剪并在恢复后立即裁回常规上限', async () => {
+    const { api, danmakuItems, setTrimAllowed } = setup({ roomId: 48 })
+    api.finishHandshake(true)
+    await flushMicrotasks()
+
+    setTrimAllowed(false)
+    api.emit({
+      roomId: 48,
+      items: Array.from({ length: LIVE_DANMAKU_MAX_ITEMS + 10 }, (_, index) => ({
+        text: `m${index}`,
+        username: 'u',
+      })),
+    })
+    vi.advanceTimersByTime(250)
+    expect(danmakuItems.value).toHaveLength(LIVE_DANMAKU_MAX_ITEMS + 10)
+
+    setTrimAllowed(true)
+    expect(danmakuItems.value).toHaveLength(LIVE_DANMAKU_MAX_ITEMS)
+    expect(danmakuItems.value[0].content).toBe('m10')
+    expect(danmakuItems.value[LIVE_DANMAKU_MAX_ITEMS - 1].content).toBe(`m${LIVE_DANMAKU_MAX_ITEMS + 9}`)
   })
 
   it('关掉再打开会清空堆叠（时间轴原点已重置，旧时刻全是错的）', async () => {
@@ -468,8 +491,8 @@ describe('useLiveDanmaku / 自发弹幕回推认领', () => {
     expect(onPocketReconnected).toHaveBeenCalledTimes(1)
   })
 
-  function setupPocket(retainedCount = 0) {
-    const ctx = setup({ pocketRoomId: 'room-9', liveId: 'live-9', retainedCount })
+  function setupPocket() {
+    const ctx = setup({ pocketRoomId: 'room-9', liveId: 'live-9' })
     stops.push(ctx.stop)
     return ctx
   }
@@ -504,18 +527,18 @@ describe('useLiveDanmaku / 自发弹幕回推认领', () => {
     pocketAuthState.value = { ...pocketAuthState.value, loggedIn: false, userId: '', nickname: '' }
   })
 
-  it('自己发的消息立刻上屏（不等回推）', async () => {
+  it('自己发的消息立刻上屏（不等 250ms 节拍或回推）并标记 isSelf', async () => {
     const { danmakuItems, sendBarrage } = setupPocket()
 
     await sendBarrage('666')
-    vi.advanceTimersByTime(250)
 
     expect(danmakuItems.value.map(item => item.content)).toEqual(['666'])
+    expect(danmakuItems.value[0].isSelf).toBe(true)
     expect(pocketStub.send).toHaveBeenCalledWith('room-9', 'live-9', '666')
   })
 
   it('切换聊天室清空保留的气泡，旧房间的发送回执不会补上屏', async () => {
-    const { danmakuItems, pocketRoomId, sendBarrage } = setupPocket(1)
+    const { danmakuItems, pocketRoomId, sendBarrage } = setupPocket()
     await sendBarrage('旧消息')
     vi.advanceTimersByTime(10_000)
     expect(danmakuItems.value.map(item => item.content)).toEqual(['旧消息'])

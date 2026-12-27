@@ -1,15 +1,7 @@
 import type { DanmakuOverlayEntry } from '../src/renderer/src/composables/use-danmaku-overlay'
 import { describe, expect, it } from 'vitest'
-import { findBarrageIndex, useDanmakuOverlay, useLiveDanmakuOverlay } from '../src/renderer/src/composables/use-danmaku-overlay'
+import { findBarrageIndex, LIVE_DANMAKU_HARD_MAX_ITEMS, LIVE_DANMAKU_MAX_ITEMS, useDanmakuOverlay, useLiveDanmakuOverlay } from '../src/renderer/src/composables/use-danmaku-overlay'
 
-/**
- * 展示时长与堆叠上限是引擎的行为契约，按字面量独立表达：
- * 改动实现常量时这些用例应当失败，提醒契约已变。
- */
-const PLAYBACK_DISPLAY_SECONDS = 6
-const LIVE_DISPLAY_SECONDS = 6
-const LIVE_RETAINED_ITEMS = 8
-const MAX_ITEMS = 30
 /** 直播侧独有的待投放积压上限（push 只排队，投放交给 tick） */
 const MAX_PENDING = 300
 
@@ -60,12 +52,13 @@ describe('findBarrageIndex', () => {
 })
 
 describe('useDanmakuOverlay / advanceTo', () => {
-  it('只投放 seconds <= time 的弹幕，最新一条排在首位', () => {
+  it('只投放 seconds <= time 的弹幕，按时间正序排列并携带 seconds 字段', () => {
     const { items, advanceTo } = setup([1, 2, 3])
 
     advanceTo(2)
 
-    expect(contents(items.value)).toEqual(['c1', 'c0'])
+    expect(contents(items.value)).toEqual(['c0', 'c1'])
+    expect(items.value.map(item => item.seconds)).toEqual([1, 2])
   })
 
   it('同一时刻重复推进不会重复投放', () => {
@@ -77,17 +70,14 @@ describe('useDanmakuOverlay / advanceTo', () => {
     expect(items.value).toHaveLength(2)
   })
 
-  it('逾期条目按 expireAt = seconds + 展示时长 挤出，等于边界时仍保留', () => {
+  it('录播弹幕投放后不按时间过期消失（推进到任意远时刻仍保留）', () => {
     const { items, advanceTo } = setup([0])
 
     advanceTo(0)
     expect(items.value).toHaveLength(1)
 
-    advanceTo(PLAYBACK_DISPLAY_SECONDS)
-    expect(items.value).toHaveLength(1)
-
-    advanceTo(PLAYBACK_DISPLAY_SECONDS + 0.1)
-    expect(items.value).toHaveLength(0)
+    advanceTo(3600)
+    expect(contents(items.value)).toEqual(['c0'])
   })
 
   it('进度静止（暂停）不回收已投放的弹幕', () => {
@@ -99,14 +89,40 @@ describe('useDanmakuOverlay / advanceTo', () => {
     expect(items.value).toHaveLength(1)
   })
 
-  it('超过堆叠上限时挤掉最旧的一条，只保留最新 MAX_ITEMS 条', () => {
-    const { items, advanceTo } = setup(Array.from<number>({ length: MAX_ITEMS + 5 }).fill(0))
+  it('超过常规上限 LIVE_DANMAKU_MAX_ITEMS 时裁剪头部，只保留最新项', () => {
+    const total = LIVE_DANMAKU_MAX_ITEMS + 5
+    const { items, advanceTo } = setup(Array.from<number>({ length: total }).fill(0))
 
     advanceTo(0)
 
-    expect(items.value).toHaveLength(MAX_ITEMS)
-    expect(items.value[0].content).toBe(`c${MAX_ITEMS + 4}`)
-    expect(items.value[MAX_ITEMS - 1].content).toBe('c5')
+    expect(items.value).toHaveLength(LIVE_DANMAKU_MAX_ITEMS)
+    expect(items.value[0].content).toBe('c5')
+    expect(items.value[LIVE_DANMAKU_MAX_ITEMS - 1].content).toBe(`c${total - 1}`)
+  })
+
+  it('上翻回看期间暂缓常规裁剪（受硬上限兜底），回底后 trim 裁回常规上限', () => {
+    let canTrim = false
+    const entries = makeEntries(Array.from<number>({ length: 650 }).map((_, index) => index))
+    const { items, advanceTo, trim } = useDanmakuOverlay({
+      getEntries: () => entries,
+      canTrim: () => canTrim,
+    })
+
+    advanceTo(LIVE_DANMAKU_MAX_ITEMS + 9)
+    expect(items.value).toHaveLength(LIVE_DANMAKU_MAX_ITEMS + 10)
+    expect(items.value[0].content).toBe('c0')
+
+    advanceTo(649)
+    expect(items.value).toHaveLength(LIVE_DANMAKU_HARD_MAX_ITEMS)
+    expect(items.value[LIVE_DANMAKU_HARD_MAX_ITEMS - 1].content).toBe('c649')
+
+    trim()
+    expect(items.value).toHaveLength(LIVE_DANMAKU_MAX_ITEMS)
+    expect(items.value[LIVE_DANMAKU_MAX_ITEMS - 1].content).toBe('c649')
+
+    canTrim = true
+    advanceTo(649)
+    expect(items.value).toHaveLength(LIVE_DANMAKU_MAX_ITEMS)
   })
 
   it('空内容不投放（引擎侧兜底，正常已在解析阶段过滤）', () => {
@@ -118,7 +134,7 @@ describe('useDanmakuOverlay / advanceTo', () => {
     expect(items.value).toHaveLength(0)
   })
 
-  it('投放到堆叠的 id 互不相同（模板 :key 依赖它）', () => {
+  it('投放到列表的 id 互不相同（模板 :key 依赖它）', () => {
     const { items, advanceTo } = setup([1, 2, 3])
 
     advanceTo(3)
@@ -129,44 +145,46 @@ describe('useDanmakuOverlay / advanceTo', () => {
 })
 
 describe('useDanmakuOverlay / seekTo', () => {
-  it('回跳清空堆叠后只填回展示窗口内的弹幕，不倒灌历史', () => {
+  it('回跳后只保留 seconds <= target 的历史弹幕（正序），清除未来未播放条目', () => {
     const { items, advanceTo, seekTo } = setup([1, 2, 3, 4])
 
     advanceTo(4)
     expect(items.value).toHaveLength(4)
 
-    seekTo(1)
+    seekTo(2)
 
-    // 窗口 (1 - 6, 1] 内只有秒 1 这一条
-    expect(contents(items.value)).toEqual(['c0'])
+    expect(contents(items.value)).toEqual(['c0', 'c1'])
+    expect(items.value.map(item => item.seconds)).toEqual([1, 2])
   })
 
-  it('seek 到弹幕密集处立刻可见最近几条（旧行为会空窗展示时长）', () => {
-    const { items, seekTo } = setup([30, 31, 32, 33, 34])
+  it('seek 到任意时刻立即恢复此前最近 LIVE_DANMAKU_MAX_ITEMS 条弹幕', () => {
+    const total = LIVE_DANMAKU_MAX_ITEMS + 30
+    const { items, seekTo } = setup(Array.from({ length: total }, (_, index) => index + 1))
 
-    seekTo(34)
+    seekTo(total)
 
-    expect(contents(items.value)).toEqual(['c4', 'c3', 'c2', 'c1', 'c0'])
+    expect(items.value).toHaveLength(LIVE_DANMAKU_MAX_ITEMS)
+    expect(items.value[0].content).toBe('c30')
+    expect(items.value[LIVE_DANMAKU_MAX_ITEMS - 1].content).toBe(`c${total - 1}`)
   })
 
-  it('seek 到窗口内无弹幕的时刻则为空', () => {
+  it('seek 到早于首条的时刻结果为空', () => {
     const { items, seekTo } = setup([10, 11, 12, 20])
 
-    seekTo(19)
+    seekTo(9)
 
-    // 窗口 (13, 19] 内没有弹幕；10/11/12 落在窗口起点之前，不得倒灌
     expect(items.value).toHaveLength(0)
   })
 
-  it('seek 到超过最后一条的时刻结果为空', () => {
+  it('seek 到超过最后一条的时刻仍保留历史弹幕不清空', () => {
     const { items, seekTo } = setup([1, 2])
 
     seekTo(999)
 
-    expect(items.value).toHaveLength(0)
+    expect(contents(items.value)).toEqual(['c0', 'c1'])
   })
 
-  it('seek 到 0（重播）从开头重新投放', () => {
+  it('seek 到 0（重播）仅含 0s 弹幕', () => {
     const { items, seekTo } = setup([0, 1, 2])
 
     seekTo(0)
@@ -184,7 +202,7 @@ describe('useDanmakuOverlay / seekTo', () => {
     expect(contents(items.value)).toEqual(first)
   })
 
-  it('回退后不重复投放：游标随目标时刻前移，而非重置到 0', () => {
+  it('回退后不重复投放：游标随目标时刻前移', () => {
     const { items, seekTo } = setup([1, 2, 3, 4, 5])
 
     seekTo(5)
@@ -192,18 +210,17 @@ describe('useDanmakuOverlay / seekTo', () => {
 
     seekTo(3)
 
-    // 窗口 (-3, 3] → 秒 1/2/3，各自只出现一次
-    expect(contents(items.value)).toEqual(['c2', 'c1', 'c0'])
+    expect(contents(items.value)).toEqual(['c0', 'c1', 'c2'])
   })
 
   it('seek 之后继续推进不漏投放也不重复', () => {
     const { items, seekTo, advanceTo } = setup([1, 2, 3, 4, 5])
 
     seekTo(2)
-    expect(contents(items.value)).toEqual(['c1', 'c0'])
+    expect(contents(items.value)).toEqual(['c0', 'c1'])
 
     advanceTo(3)
-    expect(contents(items.value)).toEqual(['c2', 'c1', 'c0'])
+    expect(contents(items.value)).toEqual(['c0', 'c1', 'c2'])
   })
 })
 
@@ -237,51 +254,27 @@ describe('useLiveDanmakuOverlay / tick', () => {
     expect(items.value).toHaveLength(1)
   })
 
-  it('同一批内后到的排在前（items[0] 渲染在底部）', () => {
+  it('同一批内按入队正序追加（最新一条在末尾，渲染在底部）', () => {
     const { items, push, tick } = useLiveDanmakuOverlay()
     push('先到', 'u', 3)
     push('后到', 'u', 3)
 
     tick(3)
 
-    expect(contents(items.value)).toEqual(['后到', '先到'])
+    expect(contents(items.value)).toEqual(['先到', '后到'])
   })
 
-  it('默认不驻留，直播弹幕超过展示时长后全部消失', () => {
+  it('直播弹幕投放后不按时间过期消失，且透传 isSelf 标记', () => {
     const { items, push, tick } = useLiveDanmakuOverlay()
-    push('消息', 'u', 0)
+    push('普通消息', 'u', 0)
+    push('我的消息', '我', 1, { isSelf: true })
     tick(0)
-    tick(LIVE_DISPLAY_SECONDS)
-    expect(contents(items.value)).toEqual(['消息'])
-    tick(LIVE_DISPLAY_SECONDS + 0.1)
-    expect(items.value).toHaveLength(0)
-  })
+    tick(1)
+    tick(3600)
 
-  it('超出保留数量的气泡过期后移除，最新八条等新消息替换', () => {
-    let count = LIVE_RETAINED_ITEMS
-    const { items, push, tick } = useLiveDanmakuOverlay(() => count)
-    for (let index = 0; index <= LIVE_RETAINED_ITEMS; index++)
-      push(`c${index}`, 'u', 0)
-
-    tick(0)
-    tick(LIVE_DISPLAY_SECONDS)
-    expect(items.value).toHaveLength(LIVE_RETAINED_ITEMS + 1)
-
-    tick(LIVE_DISPLAY_SECONDS + 0.1)
-    expect(contents(items.value)).toEqual(['c8', 'c7', 'c6', 'c5', 'c4', 'c3', 'c2', 'c1'])
-
-    push('新消息', 'u', 100)
-    tick(100)
-    expect(contents(items.value)).toEqual(['新消息', 'c8', 'c7', 'c6', 'c5', 'c4', 'c3', 'c2'])
-
-    count = 3
-    tick(101)
-    expect(contents(items.value)).toEqual(['新消息', 'c8', 'c7'])
-    count = 0
-    tick(102)
-    expect(contents(items.value)).toEqual(['新消息'])
-    tick(107)
-    expect(items.value).toHaveLength(0)
+    expect(contents(items.value)).toEqual(['普通消息', '我的消息'])
+    expect(items.value[0].isSelf).toBeUndefined()
+    expect(items.value[1].isSelf).toBe(true)
   })
 
   it('中途调小补偿后新排的弹幕不会被先前排的挡住（乱序容忍）', () => {
@@ -294,19 +287,50 @@ describe('useLiveDanmakuOverlay / tick', () => {
     expect(contents(items.value)).toEqual(['近'])
 
     tick(20)
-    expect(contents(items.value)).toEqual(['远'])
+    expect(contents(items.value)).toEqual(['近', '远'])
   })
 
-  it('超过堆叠上限时只保留最新 MAX_ITEMS 条', () => {
+  it('默认超过常规上限 LIVE_DANMAKU_MAX_ITEMS 时裁剪头部，保留最新项', () => {
     const { items, push, tick } = useLiveDanmakuOverlay()
-    for (let index = 0; index < MAX_ITEMS + 5; index++)
+    for (let index = 0; index < LIVE_DANMAKU_MAX_ITEMS + 5; index++)
       push(`c${index}`, 'u', 0)
 
     tick(0)
 
-    expect(items.value).toHaveLength(MAX_ITEMS)
-    expect(items.value[0].content).toBe(`c${MAX_ITEMS + 4}`)
-    expect(items.value[MAX_ITEMS - 1].content).toBe('c5')
+    expect(items.value).toHaveLength(LIVE_DANMAKU_MAX_ITEMS)
+    expect(items.value[0].content).toBe('c5')
+    expect(items.value[LIVE_DANMAKU_MAX_ITEMS - 1].content).toBe(`c${LIVE_DANMAKU_MAX_ITEMS + 4}`)
+  })
+
+  it('上翻回看期间暂缓常规裁剪（受硬上限兜底），回底后 trim 裁回常规上限', () => {
+    let canTrim = false
+    const { items, push, tick, trim } = useLiveDanmakuOverlay({ canTrim: () => canTrim })
+    for (let index = 0; index < LIVE_DANMAKU_MAX_ITEMS + 10; index++)
+      push(`c${index}`, 'u', 0)
+
+    tick(0)
+    expect(items.value).toHaveLength(LIVE_DANMAKU_MAX_ITEMS + 10)
+    expect(items.value[0].content).toBe('c0')
+
+    // 分批推送突破硬上限时仍裁回 HARD_MAX_ITEMS
+    for (let batch = 0; batch < 2; batch++) {
+      for (let index = 0; index < 200; index++)
+        push(`extra-${batch}-${index}`, 'u', 0)
+      tick(0)
+    }
+    expect(items.value).toHaveLength(LIVE_DANMAKU_HARD_MAX_ITEMS)
+
+    // 显式 trim 立即裁回常规上限
+    trim()
+    expect(items.value).toHaveLength(LIVE_DANMAKU_MAX_ITEMS)
+    expect(items.value[LIVE_DANMAKU_MAX_ITEMS - 1].content).toBe('extra-1-199')
+
+    // 恢复 canTrim 后 tick 也会保持常规上限
+    canTrim = true
+    push('after-return', 'u', 1)
+    tick(1)
+    expect(items.value).toHaveLength(LIVE_DANMAKU_MAX_ITEMS)
+    expect(items.value[LIVE_DANMAKU_MAX_ITEMS - 1].content).toBe('after-return')
   })
 
   it('待投放积压有上限：超出时丢排队最久的那条（保住最新）', () => {
@@ -317,7 +341,7 @@ describe('useLiveDanmakuOverlay / tick', () => {
     tick(0)
 
     expect(contents(items.value)).not.toContain('c0')
-    expect(items.value[0].content).toBe(`c${MAX_PENDING}`)
+    expect(items.value[items.value.length - 1].content).toBe(`c${MAX_PENDING}`)
   })
 
   it('空内容不排入（引擎侧兜底，正常已在解析阶段过滤）', () => {

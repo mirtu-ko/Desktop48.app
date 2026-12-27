@@ -68,7 +68,9 @@ mpegts 解析 FLV → MSE → <video> oncanplay → 解除 loading
 | `use-video-rotation`                | 旋转 / 容器全屏 / 播放暂停 / 音量                               | 地址、重试                         |
 | `use-sleep-blocker`                 | 播放期间阻止系统休眠                                            | 播放行为                           |
 | `use-media-download`                | 录制发起（仅 48 源原始 RTMP 直存，不经本地转封装；B 站源禁用）  | 页面播放链路                       |
-| `use-live-danmaku`                  | 双源弹幕订阅、投放节拍与自发回推认领                            | 播放行为、气泡层渲染               |
+| `use-live-danmaku`                  | 双源弹幕订阅、正序常驻缓冲（含 3000 条本场历史）、裁剪门控与自发回推认领 | 播放行为、滚动交互、视图渲染       |
+| `composables/live/use-live-danmaku-scroll` | 弹幕收起态滚动状态机（6–7 行定高配合、10s 无操作自动回底、未读统计与自发回底） | 弹幕订阅、播放器实例               |
+| `use-danmaku-expanded-window`       | 直播与录播共用展开检索面板的窗口渲染、搜索、直播贴底未读与录播播放头锚定 | 弹幕订阅、播放器实例               |
 | `use-danmaku-layer`                 | 弹幕层锚定（画面内 / 左侧黑边）、字号与宽度上限计算             | 弹幕内容与生命周期                 |
 | `composables/live/use-live-companion-feeds` | 直播页伴随公演排期缓存与 B 站关注直播预览（空态与少直播共用） | 页面布局、列表主请求               |
 
@@ -108,7 +110,7 @@ mpegts 解析 FLV → MSE → <video> oncanplay → 解除 loading
 
 ## 6. 录播（回放）链路与调试
 
-- **回放链路**：`openPlayback(payload)` → `PlaybackPlayer.vue`，直连 VOD 地址不经 FFmpeg。`usePlaybackEngine` 通过 `isHlsSourceUrl`（按 `URL.pathname` 识别，兼容带防盗链 query/hash 的 `.m3u8`）选择 `hls.js` 或原生 `<video>`；`usePlaybackDanmaku` 维护递增请求序号 `loadSeq`，在 `loadBarrages` 与 `resetBarrageSource` 拦截切源/重置后的过期回包。
+- **回放链路**：`openPlayback(payload)` → `PlaybackPlayer.vue`，直连 VOD 地址不经 FFmpeg。`usePlaybackEngine` 通过 `isHlsSourceUrl`（按 `URL.pathname` 识别，兼容带防盗链 query/hash 的 `.m3u8`）选择 `hls.js` 或原生 `<video>`；`usePlaybackDanmaku` 维护递增请求序号 `loadSeq`（在 `loadBarrages` 与 `resetBarrageSource` 拦截切源/重置后的过期回包）及重置序号 `danmakuSeekSeq`（供 `LiveDanmakuStream` 在 seek/换源后立即复位贴底）。直播与录播共用 `LiveDanmakuStream`（收起态 6–7 行常驻可滚动流，面板顶部轻浮出入口可原地展开为窗口渲染搜索面板；控制条 `chat` 按钮两边统一为弹幕显隐开关，录播展开态支持点击跳转、进度分隔线与拖进度跟随锚定）。
 - **调试日志**：scope 定义见 `utils/debug.ts`（播放相关：`live` / `show` / `playback` / `net` / `list`）。渲染层由 `import.meta.env.DEV` 门控，主进程仅由 `isDev` 门控，IPC 由 `handleTraced` 自动记录耗时与错误。
 
 ### 6.1 按开播日期查找回放

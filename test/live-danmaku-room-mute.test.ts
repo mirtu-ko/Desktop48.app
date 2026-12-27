@@ -1,6 +1,7 @@
 import type { LiveSource } from '@common/float-window'
 import type { PocketAuthState, PocketRoomChannelState, PocketRoomPermission } from '../src/preload/ipc-contract'
 import { readFileSync } from 'node:fs'
+import { POCKET_DANMAKU_MAX_LENGTH } from '@common/live-danmaku'
 import { ElMessage } from 'element-plus'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
@@ -324,6 +325,25 @@ describe('useLiveDanmakuCompose 发送弹幕与 DISABLE_SPEAK 门控', () => {
     pending[0]!(toChannelState(openPermission({ sendText: true })))
     expect(await inflight).toBeNull()
     expect(state.roomMuted.value).toBe(true)
+  })
+
+  it('prefillDanmakuCompose 正常填入草稿、开启隐藏消息层并按长度上限截断，禁言态拦截', async () => {
+    const state = setup()
+    await flushMicrotasks()
+    state.danmakuEnabled.value = false
+
+    const overlong = '字'.repeat(POCKET_DANMAKU_MAX_LENGTH + 15)
+    state.prefillDanmakuCompose(`  ${overlong}  `)
+    expect(state.danmakuEnabled.value).toBe(true)
+    expect(state.composing.value).toBe(true)
+    expect(state.draft.value).toHaveLength(POCKET_DANMAKU_MAX_LENGTH)
+
+    const mutedState = setup({ permission: openPermission({ sendText: false }) })
+    await flushMicrotasks()
+    mutedState.prefillDanmakuCompose('跟发')
+    expect(mutedState.composing.value).toBe(false)
+    expect(mutedState.draft.value).toBe('')
+    expect(ElMessage.warning).toHaveBeenCalledWith('你已被禁言，暂时不能发送弹幕')
   })
 
   it('发送入口模板保持可见并标出禁言态', () => {

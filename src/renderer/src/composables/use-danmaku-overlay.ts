@@ -1,6 +1,5 @@
 import type { DanmakuEmoteMap } from '@common/live-danmaku'
 import type { DanmakuSegment } from '@renderer/utils/danmaku-content'
-import { MAX_DANMAKU_ITEMS } from '@common/app-config'
 import { splitDanmakuContent } from '@renderer/utils/danmaku-content'
 import { shallowRef } from 'vue'
 
@@ -23,21 +22,28 @@ export interface DanmakuOverlayItem {
   tone?: DanmakuAuthorTone
   /** 发送者等级；缺省不显示等级徽章 */
   level?: number
+  /** 本人发送的弹幕标记：用于高亮气泡并在发送后强制回底 */
+  isSelf?: boolean
+  /** 录播弹幕出现时刻（秒）；供悬停时间戳跳转进度 */
+  seconds?: number
+  /** 直播弹幕收到时刻（墙钟毫秒）；供展开历史面板显示时间 */
+  receivedAt?: number
   segments: DanmakuSegment[]
-  // 气泡可被回收的时刻，使用宿主的时间轴
-  expireAt: number
 }
 
 interface UseDanmakuOverlayOptions {
   /** 全量弹幕数据源（按 seconds 升序） */
   getEntries: () => DanmakuOverlayEntry[]
-  /** 没有新弹幕时保留最近几条气泡 */
-  getRetainedCount?: () => number
+  /** 是否允许将列表裁回 LIVE_DANMAKU_MAX_ITEMS；上翻浏览历史时返回 false 防止视口抖动 */
+  canTrim?: () => boolean
 }
 
-// 与录播分开：两边密度差一个数量级，要能各自调
-const PLAYBACK_DISPLAY_SECONDS = 6
-const LIVE_DISPLAY_SECONDS = 6
+/** 弹幕贴底时的常规保留条数（直播与录播共用） */
+export const LIVE_DANMAKU_MAX_ITEMS = 200
+/** 用户上翻回看历史期间暂缓常规裁剪，仅以此硬上限防止极端洪峰失控 */
+export const LIVE_DANMAKU_HARD_MAX_ITEMS = 500
+/** 直播展开历史/检索面板的独立有界缓冲上限，避免热门房间 200 条气泡被迅速冲掉 */
+export const LIVE_DANMAKU_HISTORY_MAX_ITEMS = 3000
 
 /** 二分查找第一条 seconds >= target 的弹幕下标 */
 export function findBarrageIndex(entries: Array<{ seconds: number }>, target: number): number {
@@ -53,70 +59,103 @@ export function findBarrageIndex(entries: Array<{ seconds: number }>, target: nu
   return low
 }
 
-/**
- * 掐掉数组尾部已过期的气泡（最新一条在 [0]），保留指定数量的最新气泡。
- * 无需移除时原样返回同一个数组：引用不变，shallowRef 不触发重渲染。
- */
-function dropExpired(items: DanmakuOverlayItem[], time: number, retainedCount = 0): DanmakuOverlayItem[] {
-  let drop = 0
-  while (drop < items.length - retainedCount && items[items.length - 1 - drop].expireAt < time)
-    drop++
-  return drop > 0 ? items.slice(0, items.length - drop) : items
+/** 二分查找第一条 seconds > target 的弹幕下标（上界，用于收集 seconds <= target 的条目） */
+function findAfterBarrageIndex(entries: Array<{ seconds: number }>, target: number): number {
+  let low = 0
+  let high = entries.length
+  while (low < high) {
+    const mid = (low + high) >> 1
+    if (entries[mid].seconds <= target)
+      low = mid + 1
+    else
+      high = mid
+  }
+  return low
 }
 
 /**
- * 录播弹幕叠加层引擎（左下角玻璃条）：数组即全部可见气泡，最新一条在 [0]（渲染于底部）。
+ * 录播弹幕叠加层引擎（正序常驻滚动流，与直播体验一致）：
+ * - [0] 为最旧，[length - 1] 为最新（渲染在底部）；
+ * - 弹幕上屏后不自动过期消失，仅按有界缓冲裁剪头部；
+ * - 用户上翻浏览历史期间（canTrim() === false）暂缓常规裁剪，回底后调用 trim() 收回。
  * 不自带渲染循环，宿主在 timeupdate 调 advanceTo 推进，seek/重播走 seekTo。
  */
 export function useDanmakuOverlay(options: UseDanmakuOverlayOptions) {
-  const { getEntries, getRetainedCount = () => 0 } = options
+  const { getEntries, canTrim = () => true } = options
 
-  // 可见气泡，[0] 为最新；旧的自数组尾部挤出
+  // 已投放弹幕，正序排列（[0] 最旧，末尾最新）
   const items = shallowRef<DanmakuOverlayItem[]>([])
   // getEntries() 的游标：advanceTo 推进、seekTo 二分重置
   let cursor = 0
   let nextId = 0
 
-  function spawn(entry: DanmakuOverlayEntry) {
-    if (!entry.content)
-      return
-
-    const item: DanmakuOverlayItem = {
+  function collectRecent(entries: DanmakuOverlayEntry[], from: number, end: number, limit: number): DanmakuOverlayItem[] {
+    const collected: DanmakuOverlayEntry[] = []
+    for (let i = end - 1; i >= from && collected.length < limit; i--) {
+      const entry = entries[i]
+      if (entry.content)
+        collected.push(entry)
+    }
+    collected.reverse()
+    return collected.map(entry => ({
       id: nextId++,
       content: entry.content,
       username: entry.username,
+      seconds: entry.seconds,
       segments: splitDanmakuContent(entry.content, entry.emots),
-      expireAt: entry.seconds + PLAYBACK_DISPLAY_SECONDS,
-    }
-    items.value = [item, ...items.value].slice(0, MAX_DANMAKU_ITEMS)
+    }))
   }
 
-  function processUpTo(time: number) {
-    const list = getEntries()
-    while (cursor < list.length && list[cursor].seconds <= time) {
-      spawn(list[cursor])
-      cursor++
-    }
+  /** 将已投放列表立即裁回常规上限（用户回到底部时调用） */
+  function trim() {
+    if (items.value.length > LIVE_DANMAKU_MAX_ITEMS)
+      items.value = items.value.slice(-LIVE_DANMAKU_MAX_ITEMS)
   }
 
   /** 推进进度（timeupdate 唯一入口）；反向跳转一律走 seekTo */
   function advanceTo(time: number) {
-    processUpTo(time)
-    items.value = dropExpired(items.value, time, getRetainedCount())
+    const list = getEntries()
+    if (cursor > list.length)
+      cursor = list.length
+
+    if (cursor >= list.length || list[cursor].seconds > time) {
+      if (canTrim() && items.value.length > LIVE_DANMAKU_MAX_ITEMS)
+        items.value = items.value.slice(-LIVE_DANMAKU_MAX_ITEMS)
+      return
+    }
+
+    const end = findAfterBarrageIndex(list, time)
+    if (end <= cursor) {
+      if (canTrim() && items.value.length > LIVE_DANMAKU_MAX_ITEMS)
+        items.value = items.value.slice(-LIVE_DANMAKU_MAX_ITEMS)
+      return
+    }
+
+    const limit = canTrim() ? LIVE_DANMAKU_MAX_ITEMS : LIVE_DANMAKU_HARD_MAX_ITEMS
+    const spawned = collectRecent(list, cursor, end, limit)
+    cursor = end
+    if (spawned.length === 0) {
+      if (canTrim() && items.value.length > LIVE_DANMAKU_MAX_ITEMS)
+        items.value = items.value.slice(-LIVE_DANMAKU_MAX_ITEMS)
+      return
+    }
+
+    const next = [...items.value, ...spawned]
+    items.value = next.length > limit ? next.slice(-limit) : next
   }
 
   /**
-   * seek / 重播时恢复展示窗口内的弹幕。启用保留时，从窗口起点再往前取几条，
-   * 确保跳到长时间无新弹幕的位置时也能恢复当时可见的气泡。
+   * seek / 重播时恢复 target 及之前的最近 LIVE_DANMAKU_MAX_ITEMS 条弹幕（正序），
+   * 清除未来未播放条目并允许用户立即上翻回看。
    */
   function seekTo(time: number) {
-    items.value = []
-    const windowStart = findBarrageIndex(getEntries(), time - PLAYBACK_DISPLAY_SECONDS)
-    cursor = Math.max(0, windowStart - getRetainedCount())
-    advanceTo(time)
+    const list = getEntries()
+    const end = findAfterBarrageIndex(list, time)
+    cursor = end
+    items.value = end > 0 ? collectRecent(list, 0, end, LIVE_DANMAKU_MAX_ITEMS) : []
   }
 
-  return { items, advanceTo, seekTo }
+  return { items, advanceTo, seekTo, trim }
 }
 
 /** 待投放弹幕：showAt 为宿主时钟下的应显示时刻（秒） */
@@ -125,6 +164,7 @@ interface PendingDanmaku {
   username: string
   tone?: DanmakuAuthorTone
   level?: number
+  isSelf?: boolean
   segments: DanmakuSegment[]
   showAt: number
 }
@@ -132,13 +172,23 @@ interface PendingDanmaku {
 // 待投放队列上限：兜住宿主定时器停摆或瞬时爆发；超出时丢排队最久的那条
 const MAX_PENDING = 300
 
+export interface UseLiveDanmakuOverlayOptions {
+  /** 是否允许将列表裁回 LIVE_DANMAKU_MAX_ITEMS；上翻浏览历史时返回 false 防止视口抖动 */
+  canTrim?: () => boolean
+}
+
 /**
- * 直播弹幕叠加层引擎。与录播引擎的关键差别：条目到达即排入待投放队列，不保留历史条目 ——
- * 录播用游标索引数组，头部裁剪会让游标错位，两者不能共用同一份状态。
+ * 直播弹幕叠加层引擎（正序常驻滚动流）。
+ * - [0] 为最旧，[length - 1] 为最新（渲染在底部）；
+ * - 弹幕上屏后不自动过期消失，仅按有界缓冲裁剪头部；
+ * - 用户上翻浏览历史期间（canTrim() === false）暂缓常规裁剪，回底后调用 trim() 收回。
  */
-export function useLiveDanmakuOverlay(getRetainedCount: () => number = () => 0) {
-  // 可见气泡，[0] 为最新；旧的自数组尾部挤出
+export function useLiveDanmakuOverlay(options: UseLiveDanmakuOverlayOptions = {}) {
+  const canTrim = options.canTrim ?? (() => true)
+  // 已投放弹幕，正序排列（[0] 最旧，末尾最新）
   const items = shallowRef<DanmakuOverlayItem[]>([])
+  // 本场直播历史缓冲（供展开态检索与回看，独立于 200 条气泡上限）
+  const history = shallowRef<DanmakuOverlayItem[]>([])
   let pending: PendingDanmaku[] = []
   let nextId = 0
 
@@ -147,7 +197,7 @@ export function useLiveDanmakuOverlay(getRetainedCount: () => number = () => 0) 
     content: string,
     username: string,
     showAt: number,
-    meta?: { emots?: DanmakuEmoteMap, tone?: DanmakuAuthorTone, level?: number },
+    meta?: { emots?: DanmakuEmoteMap, tone?: DanmakuAuthorTone, level?: number, isSelf?: boolean },
   ) {
     if (!content)
       return
@@ -158,6 +208,7 @@ export function useLiveDanmakuOverlay(getRetainedCount: () => number = () => 0) 
       username,
       tone: meta?.tone,
       level: meta?.level,
+      isSelf: meta?.isSelf,
       segments: splitDanmakuContent(content, meta?.emots),
       showAt,
     })
@@ -165,9 +216,15 @@ export function useLiveDanmakuOverlay(getRetainedCount: () => number = () => 0) 
       pending.shift()
   }
 
+  /** 将已投放列表立即裁回常规上限（用户回到底部时调用） */
+  function trim() {
+    if (items.value.length > LIVE_DANMAKU_MAX_ITEMS)
+      items.value = items.value.slice(-LIVE_DANMAKU_MAX_ITEMS)
+  }
+
   /**
-   * 宿主定时器唯一入口：先投放到点弹幕，再回收逾期气泡。投放须整表扫描——showAt 由调用方给，
-   * 后入队的可以更早，队列不保证有序。
+   * 宿主定时器唯一入口：投放到点弹幕并按当前裁剪上限保留末尾最新项。
+   * 投放须整表扫描——showAt 由调用方给，后入队的可以更早，队列不保证有序。
    */
   function tick(time: number) {
     if (pending.length > 0) {
@@ -178,28 +235,40 @@ export function useLiveDanmakuOverlay(getRetainedCount: () => number = () => 0) 
       pending = waiting
 
       if (due.length > 0) {
-        // 后到的排在前（items[0] 渲染在底部），故 due 反转后整体前插
-        const spawned: DanmakuOverlayItem[] = due.reverse().map(item => ({
+        const nowMs = Date.now()
+        // 正序追加到末尾（最新一条在底部）
+        const spawned: DanmakuOverlayItem[] = due.map(item => ({
           id: nextId++,
           content: item.content,
           username: item.username,
           tone: item.tone,
           level: item.level,
+          isSelf: item.isSelf,
+          receivedAt: nowMs,
           segments: item.segments,
-          expireAt: time + LIVE_DISPLAY_SECONDS,
         }))
-        items.value = [...spawned, ...items.value].slice(0, MAX_DANMAKU_ITEMS)
+        const next = [...items.value, ...spawned]
+        const limit = canTrim() ? LIVE_DANMAKU_MAX_ITEMS : LIVE_DANMAKU_HARD_MAX_ITEMS
+        items.value = next.length > limit ? next.slice(-limit) : next
+
+        const nextHistory = [...history.value, ...spawned]
+        history.value = nextHistory.length > LIVE_DANMAKU_HISTORY_MAX_ITEMS
+          ? nextHistory.slice(-LIVE_DANMAKU_HISTORY_MAX_ITEMS)
+          : nextHistory
+        return
       }
     }
 
-    items.value = dropExpired(items.value, time, getRetainedCount())
+    if (canTrim() && items.value.length > LIVE_DANMAKU_MAX_ITEMS)
+      items.value = items.value.slice(-LIVE_DANMAKU_MAX_ITEMS)
   }
 
   /** 会话切换时清空：时间轴原点会重置，遗留的待投放弹幕在新轴上全是错时刻 */
   function reset() {
     pending = []
     items.value = []
+    history.value = []
   }
 
-  return { items, push, tick, reset }
+  return { items, history, push, tick, trim, reset }
 }

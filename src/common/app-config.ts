@@ -51,7 +51,7 @@ export const CONFIG_DEFAULTS: AppConfig = {
   ffmpegDirectory: '',
   /** 弹幕摆放偏好：竖屏直播是否移到左侧黑边，默认留在画面内 */
   danmakuPlacement: 'video',
-  /** 直播和个人回放默认不驻留，弹幕到期后自动消失 */
+  /** 旧版常驻条数配置键：直播与回放已统一改为常驻滚动流，仅保留键位兼容旧配置文件 */
   danmakuRetainedCount: '0',
   /** 关闭主窗口是否最小化到 Windows 系统托盘 */
   trayOnClose: 'on',

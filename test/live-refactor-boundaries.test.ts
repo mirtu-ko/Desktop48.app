@@ -15,6 +15,7 @@ describe('直播模块重构边界守卫', () => {
     expect(lineCount).toBeLessThan(1300)
     expectSourceContains(livePlayer, 'useLiveRecovery(')
     expectSourceContains(livePlayer, 'useLiveDanmakuCompose(')
+    expectSourceContains(livePlayer, '<LiveDanmakuStream')
     expectSourceContains(livePlayer, '<LiveRankPanel')
     expectSourceContains(livePlayer, '<LiveEndOverlay')
     expectSourceContains(livePlayer, '<PlayerPopupSelect')
@@ -23,8 +24,10 @@ describe('直播模块重构边界守卫', () => {
   it('composables/live/* 不反向依赖任何 .vue 组件', () => {
     const recovery = readSource('../src/renderer/src/composables/live/use-live-recovery.ts')
     const compose = readSource('../src/renderer/src/composables/live/use-live-danmaku-compose.ts')
+    const scroll = readSource('../src/renderer/src/composables/live/use-live-danmaku-scroll.ts')
     expectSourceNotContains(recovery, '.vue\'')
     expectSourceNotContains(compose, '.vue\'')
+    expectSourceNotContains(scroll, '.vue\'')
   })
 
   it('恢复与禁言单测不再使用 AST + new Function 抠源码执行', () => {

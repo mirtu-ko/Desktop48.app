@@ -3,6 +3,7 @@ import type { PocketAuthState, PocketRoomChannelState } from '@preload/ipc-contr
 import type { PocketChatStatus } from '@renderer/services/pocket-chatroom'
 import type { PocketDisableNotice } from '@renderer/utils/pocket-chat-message'
 import type { Ref } from 'vue'
+import { POCKET_DANMAKU_MAX_LENGTH } from '@common/live-danmaku'
 import { pocketAccountKey } from '@common/pocket-accounts'
 import { resolveMemberRoomChannel } from '@renderer/services/room-channel'
 import { pocketAuthState as defaultAuthState } from '@renderer/stores/pocket-auth'
@@ -139,6 +140,27 @@ export function useLiveDanmakuCompose(options: UseLiveDanmakuComposeOptions) {
     }
   }
 
+  /** 跟发（+1）填入弹幕草稿并展开聚焦输入框 */
+  function prefillDanmakuCompose(text: string) {
+    if (!canSendDanmaku.value)
+      return
+    if (roomMuted.value) {
+      composing.value = false
+      notifyRoomMuted()
+      void detectMemberRoomMute()
+      return
+    }
+    if (options.isGiftSending())
+      return
+    options.closeGiftPanel()
+    if (!options.danmakuEnabled.value)
+      options.danmakuEnabled.value = true
+    composing.value = true
+    draft.value = text.trim().slice(0, POCKET_DANMAKU_MAX_LENGTH)
+    void detectMemberRoomMute()
+    void nextTick(() => inputRef.value?.focus())
+  }
+
   /** 回车发送：输入法组词中的回车只用于选词，不能当发送 */
   function onComposeEnter(event: KeyboardEvent) {
     if (event.isComposing)
@@ -240,6 +262,7 @@ export function useLiveDanmakuCompose(options: UseLiveDanmakuComposeOptions) {
     detectMemberRoomMute,
     notifyRoomMuted,
     toggleDanmakuCompose,
+    prefillDanmakuCompose,
     onComposeEnter,
     submitDanmaku,
     handleDisableSpeak,

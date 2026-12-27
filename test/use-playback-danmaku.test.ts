@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick, ref } from 'vue'
+import { LIVE_DANMAKU_MAX_ITEMS } from '../src/renderer/src/composables/use-danmaku-overlay'
 import { usePlaybackDanmaku } from '../src/renderer/src/composables/use-playback-danmaku'
 
 const { barrageMock, messageMock, trackMock } = vi.hoisted(() => ({
@@ -53,47 +53,50 @@ describe('usePlaybackDanmaku（切源防覆盖与解析边界）', () => {
     ])
   })
 
-  it('保留最近八条，上屏顺序和跳转后的结果一致', async () => {
+  it('弹幕正序常驻不自动消失，条目携带 seconds，seek 准确重建历史并递增重置序号', async () => {
     const lines = Array.from({ length: 10 }, (_, index) =>
       `[00:00:${String(index + 1).padStart(2, '0')} ]u\tc${index + 1}`)
     barrageMock.mockResolvedValueOnce([...lines, '[00:01:00 ]u\tc11'].join('\n'))
-    const dm = usePlaybackDanmaku({ getMedia: () => null, getRetainedCount: () => 8 })
+    const dm = usePlaybackDanmaku({ getMedia: () => null })
     dm.barrageUrl.value = 'https://vod.48.cn/a.lrc'
     await dm.ensureBarragesLoaded()
     const visible = () => dm.danmakuOverlayItems.value.map(item => item.content)
 
     dm.onTimeUpdate(30)
-    expect(visible()).toEqual(['c10', 'c9', 'c8', 'c7', 'c6', 'c5', 'c4', 'c3'])
+    expect(visible()).toEqual(['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8', 'c9', 'c10'])
+    expect(dm.danmakuOverlayItems.value[0].seconds).toBe(1)
 
+    const seqBefore = dm.danmakuSeekSeq.value
     dm.seekBarragesTo(2)
-    expect(visible()).toEqual(['c2', 'c1'])
+    expect(visible()).toEqual(['c1', 'c2'])
+    expect(dm.danmakuSeekSeq.value).toBe(seqBefore + 1)
+
     dm.seekBarragesTo(30)
-    expect(visible()).toEqual(['c10', 'c9', 'c8', 'c7', 'c6', 'c5', 'c4', 'c3'])
+    expect(visible()).toEqual(['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8', 'c9', 'c10'])
+    expect(dm.danmakuSeekSeq.value).toBe(seqBefore + 2)
 
     dm.onTimeUpdate(60)
-    expect(visible()).toEqual(['c11', 'c10', 'c9', 'c8', 'c7', 'c6', 'c5', 'c4'])
+    expect(visible()).toEqual(['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8', 'c9', 'c10', 'c11'])
   })
 
-  it('暂停时调整驻留条数会按当前进度刷新，不提前显示后面的弹幕', async () => {
-    const count = ref(0)
-    barrageMock.mockResolvedValueOnce('[00:00:01 ]u\t甲\n[00:00:02 ]u\t乙\n[00:00:30 ]u\t丙')
-    const dm = usePlaybackDanmaku({ getMedia: () => null, getRetainedCount: () => count.value })
+  it('setTrimAllowed 门控暂缓头部裁剪并在恢复后立即裁回常规上限', async () => {
+    const total = LIVE_DANMAKU_MAX_ITEMS + 15
+    const lines = Array.from({ length: total }, (_, index) =>
+      `[00:${String(Math.floor(index / 60)).padStart(2, '0')}:${String(index % 60).padStart(2, '0')} ]u\tc${index}`)
+    barrageMock.mockResolvedValueOnce(lines.join('\n'))
+    const dm = usePlaybackDanmaku({ getMedia: () => null })
     dm.barrageUrl.value = 'https://vod.48.cn/a.lrc'
     await dm.ensureBarragesLoaded()
-    dm.seekBarragesTo(20)
-    const visible = () => dm.danmakuOverlayItems.value.map(item => item.content)
-    expect(visible()).toEqual([])
-    count.value = 2
-    await nextTick()
-    expect(visible()).toEqual(['乙', '甲'])
-    count.value = 1
-    await nextTick()
-    expect(visible()).toEqual(['乙'])
-    count.value = 0
-    await nextTick()
-    expect(visible()).toEqual([])
-    dm.onTimeUpdate(30)
-    expect(visible()).toEqual(['丙'])
+
+    dm.setTrimAllowed(false)
+    dm.onTimeUpdate(total)
+    expect(dm.danmakuOverlayItems.value).toHaveLength(total)
+    expect(dm.danmakuOverlayItems.value[0].content).toBe('c0')
+
+    dm.setTrimAllowed(true)
+    expect(dm.danmakuOverlayItems.value).toHaveLength(LIVE_DANMAKU_MAX_ITEMS)
+    expect(dm.danmakuOverlayItems.value[0].content).toBe('c15')
+    expect(dm.danmakuOverlayItems.value[LIVE_DANMAKU_MAX_ITEMS - 1].content).toBe(`c${total - 1}`)
   })
 
   it('切源或 resetBarrageSource 后，旧请求的在途回包被序号拦截，不覆盖新源', async () => {

@@ -1807,33 +1807,6 @@ body,
   }
 }
 
-/* ===== 弹幕层（直播 / 回放共用） =====
- * left / width 由组件脚本注入（锚视频实际渲染区，左右不越黑边）；bottom 恒为控制条避让量、top 见下方，
- * 纵向一律贴窗口——画面上下有黑边时气泡照旧铺到黑边上。top + bottom 双约束把盒子拉伸为确定高度，
- * 面板的 max-height:100% 才有参照。此处 width 仅为元数据未就绪时的兜底：百分比落在 shrink-to-fit 的
- * 绝对定位父上会解析成 auto，必须定死，面板宽度才不会随内容抖动 */
-.danmaku-list {
-  position: absolute;
-  /* 贴窗口顶：不跟画面渲染区顶边的黑边下沉；与互动榜锚点留同一内缩量，差几像素两者就错行 */
-  top: var(--fp-inset);
-  z-index: 10;
-  /* 盒子被拉伸到整个可用高度，必须显式声明，否则挡住视频的双击全屏 */
-  pointer-events: none;
-  width: min(90%, 37em);
-  margin-bottom: 6px;
-  display: flex;
-  flex-direction: column-reverse;
-  align-items: flex-start;
-  /* 与底部控制条淡入淡出同步缓动，控制条隐去时弹幕顺滑落回底边 */
-  transition: bottom 0.22s ease;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .danmaku-list {
-    transition: none;
-  }
-}
-
 /* 作者名：8em 上限——写 100% 无约束力（气泡宽由内容撑出），长 ID 会把正文挤成多行 */
 .danmaku-author {
   flex-shrink: 0;
