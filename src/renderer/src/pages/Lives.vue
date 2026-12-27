@@ -1,22 +1,19 @@
 <script setup lang="ts">
 import type { BilibiliFollowedRoom } from '@common/bilibili-rooms'
-import type { LiveListItem, LiveListItemView } from '@renderer/services/api-types'
-import BilibiliFollowCard from '@renderer/components/ui/BilibiliFollowCard.vue'
+import type { MemberInfo } from '@preload/ipc-contract'
+import type { LiveListItem as LiveListItemData, LiveListItemView } from '@renderer/services/api-types'
 import FloatingRefreshDock from '@renderer/components/ui/FloatingRefreshDock.vue'
+import LiveCompanionSection from '@renderer/components/ui/LiveCompanionSection.vue'
 import LiveItem from '@renderer/components/ui/LiveItem.vue'
 import LiveTabBar from '@renderer/components/ui/LiveTabBar.vue'
 import MemberDetailCard from '@renderer/components/ui/MemberDetailCard.vue'
-import ShowCard from '@renderer/components/ui/ShowCard.vue'
 import CardSkeletonGrid from '@renderer/components/ui/skeleton/CardSkeletonGrid.vue'
 import { useLiveIdle } from '@renderer/composables/use-live-idle'
 import { useMemberDetail } from '@renderer/composables/use-member-detail'
-import { enrichLiveItem, usePagedLiveList } from '@renderer/composables/use-paged-live-list'
 import { useActiveFollows } from '@renderer/composables/use-pocket-follow'
 import {
-  isShowLive,
   MAX_ONGOING_SHOWS,
   shouldShowOngoingShowsInList,
-  showLockedHint,
   useShowActions,
 } from '@renderer/composables/use-show-actions'
 import EventBus from '@renderer/services/event-bus'
@@ -24,7 +21,9 @@ import useFloatPlayersStore from '@renderer/stores/float-players'
 import { LIVE_STATUS_POLL_MS, useLiveStatusStore } from '@renderer/stores/live-status'
 import { useBlockedMembersStore } from '@renderer/stores/member-flags'
 import { debugLog } from '@renderer/utils/debug'
-import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
+import Tools from '@renderer/utils/tools'
+import dayjs from 'dayjs'
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 const route = useRoute()
@@ -37,9 +36,9 @@ const { openLive, openPlayback, openBilibiliLive } = useFloatPlayersStore()
 const { onShowClick } = useShowActions()
 
 // 关注与屏蔽名单：模块级共享状态（与成员页共用同一份），页面被 keep-alive 缓存，
-// 屏蔽与关注变更均直接驱动当前列表就地响应，无需等下次翻页或手动刷新
+// 屏蔽与关注变更均直接驱动当前列表就地响应，无需等下次手动刷新
 const { followedMembers, refreshFollowedMembers, isFollowed } = useActiveFollows()
-const { isBlocked } = useBlockedMembersStore()
+const { ensureBlockedLoaded, isBlocked } = useBlockedMembersStore()
 const { lastFetchedAt, refreshLiveStatus, removeLive, acquireLiveStatusPolling } = useLiveStatusStore()
 
 // 成员详情卡片：点卡片上的成员名打开，详情按 userId 反查（数据源见 stores/member-directory）
@@ -68,55 +67,85 @@ function syncLiveStatusPolling(): void {
   }
 }
 
-/** 下一次首页加载是否强制刷新共享直播状态，以及是否静默（后台切回/空态唤醒不弹错误提示） */
-let pendingForceRefresh = false
-let pendingSilentRefresh = false
+/** 直播列表状态：refreshLiveStatus 已返回全量数组，shallowRef 避免为不可变快照逐项创建深层代理 */
+const liveList = shallowRef<LiveListItemView[]>([])
+const loading = ref(false)
+const loadFailed = ref(false)
+const listSettled = ref(false)
+const lastLoadFailed = ref(false)
+let liveListRequestSeq = 0
 /** 本页最近一次成功同步到共享 store 的时刻：onActivated 用来判断切回时是否过期 */
 let lastSyncedAt = 0
 
-// 分页状态与触底加载：复用 useLiveStatusStore 全量拉取，避免手动刷新或空态唤醒重复打 Apis.lives
-const {
-  list: liveList,
-  loading,
-  noMore,
-  loadFailed,
-  onInfiniteScroll,
-  getList: getLiveList,
-  refreshFromTop,
-} = usePagedLiveList({
-  scrollbarRef: liveScrollRef,
-  loadPage: async () => {
-    const force = pendingForceRefresh
-    const silent = pendingSilentRefresh
-    pendingForceRefresh = false
-    pendingSilentRefresh = false
-    const items = await refreshLiveStatus(force, { silent })
+/** 会话级成员信息缓存：刷新列表时复用同批在播成员，避免重复 IPC；成员库更新时清空 */
+const memberInfoCache = new Map<number, MemberInfo | null>()
+
+function onMembersUpdated(): void {
+  memberInfoCache.clear()
+}
+
+async function enrichLiveItemCached(item: LiveListItemData): Promise<LiveListItemView> {
+  const userId = Tools.normalizeUserId(item.userInfo.userId)
+  let member: MemberInfo | null
+  if (memberInfoCache.has(userId)) {
+    member = memberInfoCache.get(userId) ?? null
+  }
+  else {
+    try {
+      member = await window.mainAPI.getMemberInfo(userId) ?? null
+      memberInfoCache.set(userId, member)
+    }
+    catch (e) {
+      member = null
+      console.error('获取成员信息失败:', e)
+      debugLog('list', `②补全降级: liveId=${item.liveId} 成员 ${item.userInfo.userId} 查询失败 → member=null（卡片降级渲染）`)
+    }
+  }
+  return {
+    ...item,
+    cover: Tools.pictureUrls(item.coverPath),
+    date: dayjs(Number.parseFloat(item.ctime)).format('YYYY-MM-DD HH:mm:ss'),
+    member,
+  }
+}
+
+/** 拉取全量在播列表并补全展示信息；序号拦截乱序回包，软刷新失败保留旧列表 */
+async function loadLiveList({ force = false, silent = false }: { force?: boolean, silent?: boolean } = {}): Promise<void> {
+  const seq = ++liveListRequestSeq
+  loading.value = true
+  loadFailed.value = false
+  try {
+    const [items] = await Promise.all([
+      refreshLiveStatus(force, { silent }),
+      ensureBlockedLoaded(),
+    ])
+    if (seq !== liveListRequestSeq)
+      return
     lastSyncedAt = lastFetchedAt.value || Date.now()
-    return { next: '0', liveList: items }
-  },
-  // 封面/日期/成员信息补全：与回放页共用 enrichLiveItem，成员查询失败逐条容错
-  processItem: item => enrichLiveItem(item, 'fallback'),
-  stopOnError: false,
-})
+    const unblocked = items.filter(item => !isBlocked(item.userInfo?.userId))
+    const enriched = await Promise.all(unblocked.map(item => enrichLiveItemCached(item)))
+    if (seq !== liveListRequestSeq)
+      return
+    liveList.value = enriched
+  }
+  catch (e: any) {
+    if (seq !== liveListRequestSeq)
+      return
+    loadFailed.value = true
+    debugLog('list', `直播列表加载失败: ${e?.message || e}`)
+  }
+  finally {
+    if (seq === liveListRequestSeq) {
+      loading.value = false
+      listSettled.value = true
+      lastLoadFailed.value = loadFailed.value
+    }
+  }
+}
 
 /** 手动刷新递增，让同一封面的失败图也强制重新请求 */
 const imageVersion = ref(0)
-/** 列表是否已至少完成一次加载：首屏骨架与空态 / 错误态的分界 */
-const listSettled = ref(false)
-/**
- * 最近一次「落定」的加载是否失败。只在 loading 回落时更新：重试期间维持原错误 / 空态界面
- * （刷新按钮转圈反馈），避免 错误页 ↔ 骨架屏 ↔ 空态 来回闪。
- * loading 只会被最新一次请求收回（见 use-paged-list），过期请求不会误触这里；
- * flush: 'sync' 保证同一 tick 内 true → false 也不会被调度合并而漏记
- */
-const lastLoadFailed = ref(false)
-
-watch(loading, (isLoading) => {
-  if (isLoading)
-    return
-  listSettled.value = true
-  lastLoadFailed.value = loadFailed.value
-}, { flush: 'sync' })
+const noMore = computed(() => listSettled.value && !loading.value)
 
 /** 已过滤本地屏蔽成员的可见直播列表：在详情卡内屏蔽/取消屏蔽成员时就地生效 */
 const visibleLiveList = computed(() => liveList.value.filter(item => !isBlocked(item.userInfo?.userId)))
@@ -220,7 +249,7 @@ watch(needOngoingShows, (need) => {
 }, { immediate: true })
 
 // 点击卡片：以独立播放窗打开直播，可边看边继续浏览列表
-function play(item: LiveListItem) {
+function play(item: LiveListItemData) {
   openLive({
     liveId: item.liveId,
     nickname: item.userInfo.nickname,
@@ -262,10 +291,9 @@ function onLivesRefresh() {
 }
 
 /**
- * 浮窗放流失败（流已不存在/直播下架）：只把这一条从本页列表摘掉，不整页重拉（那会多打一轮
- * 全站状态 + 第一页请求、回顶并重建全部卡片）。摘空后 viewState 自然进入 idle，由空态轮询接管。
- * 必须同步摘掉共享 store 里的同一场：空态轮询读 liveItems 缓存（180s 新鲜期），
- * 不清掉会立刻判定「发现新直播」把列表刷回来，形成 摘除 → 空态 → 重刷 的循环。
+ * 浮窗放流失败（流已不存在/直播下架）：只把这一条从本页列表摘掉，不整页重拉。
+ * 摘空后 viewState 自然进入 idle，由空态轮询接管。
+ * 必须同步摘掉共享 store 里的同一场，避免空态轮询立刻判定「发现新直播」形成循环。
  */
 function onLiveUnavailable(liveId: string) {
   const index = liveList.value.findIndex(item => item.liveId === liveId)
@@ -280,14 +308,13 @@ function onLiveUnavailable(liveId: string) {
 // forceLiveStatus=false 用于空态唤醒或切回同步，直接复用共享 store 缓存，零重复请求。
 function refreshList(forceLiveStatus = true, silent = false) {
   imageVersion.value += 1
-  pendingForceRefresh = forceLiveStatus
-  pendingSilentRefresh = silent
-  void refreshFromTop({ keepList: true })
+  liveScrollRef.value?.setScrollTop?.(0)
+  void loadLiveList({ force: forceLiveStatus, silent })
   // 空态或列表态少直播时同步刷新公演排期，手动刷新可立即感知公演开演/结束
   if (viewState.value === 'idle' || needOngoingShows.value) {
     void refreshShows(forceLiveStatus)
-    // B 站关注直播由 useLiveIdle 随空态/列表条件与页面激活自动加载；这里只在手动刷新时强制刷新，
-    // 避免激活回页时与 watcher 重复请求
+    // B 站关注直播由 useLiveCompanionFeeds 随空态/列表条件与页面激活自动加载；
+    // 这里只在手动刷新时强制刷新，避免激活回页时与 watcher 重复请求
     if (forceLiveStatus)
       void refreshBilibiliRooms(true)
   }
@@ -312,12 +339,12 @@ function deactivatePage(): void {
 
 onMounted(() => {
   activatePage()
-  // getLiveList 内部收敛了所有异常（失败也 resolve）；首屏落定由上方 watch(loading) 标记
-  void getLiveList()
+  void loadLiveList()
   refreshFollowedMembers()
   EventBus.on('live-unavailable', onLiveUnavailable)
   // 双击底部 Dock 的直播项（根组件广播）：回顶由根组件做，这里只负责刷新当前可见的列表
   EventBus.on('lives-refresh', onLivesRefresh)
+  EventBus.on('members-updated', onMembersUpdated)
 })
 
 // KeepAlive 切回直播页：若列表超过新鲜期或其它页已更新共享直播状态，静默软刷新避免停留在旧列表
@@ -342,6 +369,7 @@ onUnmounted(() => {
   deactivatePage()
   EventBus.off('live-unavailable', onLiveUnavailable)
   EventBus.off('lives-refresh', onLivesRefresh)
+  EventBus.off('members-updated', onMembersUpdated)
 })
 </script>
 
@@ -406,63 +434,27 @@ onUnmounted(() => {
         class="scrollbar-wrapper"
       >
         <div class="live-idle">
-          <!-- Cookie 有效且 B 站关注里有正在开播的直播间：排在最前，时间敏感度最高；
-               断网 / 风控 / 无关注时整个分区不出现，等待位保持原样 -->
-          <template v-if="hasBilibiliRooms">
-            <h2 class="section-title section-title--bili">
-              Bilibili 正在直播 · {{ bilibiliRoomCount }} 个
-              <button
-                type="button"
-                class="section-more"
-                aria-label="查看全部 Bilibili 关注直播"
-                @click="goToAll('/lives/bilibili')"
-              >
-                查看全部
-              </button>
-            </h2>
-            <div class="idle-bilibili">
-              <div
-                v-for="room in previewBilibiliRooms"
-                :key="room.roomId"
-                class="idle-bilibili-item lift-card clickable"
-                @click="openBilibiliRoom(room)"
-              >
-                <BilibiliFollowCard :room="room" />
-              </div>
-            </div>
-          </template>
+          <!-- Cookie 有效且 B 站关注里有正在开播的直播间：排在最前，时间敏感度最高 -->
+          <LiveCompanionSection
+            v-if="hasBilibiliRooms"
+            kind="bilibili"
+            :title="`Bilibili 正在直播 · ${bilibiliRoomCount} 个`"
+            more-label="查看全部 Bilibili 关注直播"
+            :bilibili-rooms="previewBilibiliRooms"
+            @more="goToAll('/lives/bilibili')"
+            @select-bilibili-room="openBilibiliRoom"
+          />
 
-          <template v-if="hasPreviewShows">
-            <h2 class="section-title section-title--live">
-              {{ previewShowsTitle }}
-              <button
-                type="button"
-                class="section-more"
-                aria-label="查看全部公演"
-                @click="goToAll('/shows')"
-              >
-                查看全部
-              </button>
-            </h2>
-            <div class="idle-shows">
-              <el-tooltip
-                v-for="show in previewShows"
-                :key="show.liveId"
-                :content="showLockedHint(show)"
-                :disabled="isShowLive(show)"
-                placement="top"
-                :show-after="300"
-              >
-                <div
-                  class="idle-show lift-card"
-                  :class="isShowLive(show) ? 'clickable' : 'is-disabled'"
-                  @click="onShowClick(show)"
-                >
-                  <ShowCard :show="show" :hint="showLockedHint(show)" />
-                </div>
-              </el-tooltip>
-            </div>
-          </template>
+          <LiveCompanionSection
+            v-if="hasPreviewShows"
+            kind="shows"
+            :title="previewShowsTitle"
+            more-label="查看全部公演"
+            :shows="previewShows"
+            enable-show-tooltip
+            @more="goToAll('/shows')"
+            @select-show="onShowClick"
+          />
           <p v-else-if="previewShowsLoaded" class="idle-hint">
             近期也没有公演排期，晚点再来看看吧
           </p>
@@ -505,8 +497,6 @@ onUnmounted(() => {
         v-else
         ref="liveScrollRef"
         class="scrollbar-wrapper"
-        :distance="10"
-        @end-reached="onInfiniteScroll"
       >
         <div class="card-grid">
           <div
@@ -515,7 +505,6 @@ onUnmounted(() => {
             class="live-item"
             @click="play(item)"
           >
-            <!-- enrichLiveItem 在 processItem 阶段已补全 cover/date/member，渲染时必然就绪 -->
             <LiveItem
               :item="item"
               :image-version="imageVersion"
@@ -525,50 +514,24 @@ onUnmounted(() => {
           </div>
         </div>
         <section v-if="showOngoingShowsSection" class="live-ongoing-shows">
-          <h2 class="section-title section-title--live">
-            正在公演 · {{ ongoingShows.length }} 场
-            <button
-              type="button"
-              class="section-more"
-              aria-label="查看全部公演"
-              @click="goToAll('/shows')"
-            >
-              查看全部
-            </button>
-          </h2>
-          <div class="idle-shows">
-            <div
-              v-for="show in displayedOngoingShows"
-              :key="show.liveId"
-              class="idle-show lift-card clickable"
-              @click="onShowClick(show)"
-            >
-              <ShowCard :show="show" hint="" />
-            </div>
-          </div>
+          <LiveCompanionSection
+            kind="shows"
+            :title="`正在公演 · ${ongoingShows.length} 场`"
+            more-label="查看全部公演"
+            :shows="displayedOngoingShows"
+            @more="goToAll('/shows')"
+            @select-show="onShowClick"
+          />
         </section>
         <section v-if="showBilibiliRoomsSection" class="live-bilibili-rooms">
-          <h2 class="section-title section-title--bili">
-            Bilibili直播 · {{ bilibiliRoomCount }} 场
-            <button
-              type="button"
-              class="section-more"
-              aria-label="查看全部 Bilibili 关注直播"
-              @click="goToAll('/lives/bilibili')"
-            >
-              查看全部
-            </button>
-          </h2>
-          <div class="idle-bilibili">
-            <div
-              v-for="room in previewBilibiliRooms"
-              :key="room.roomId"
-              class="idle-bilibili-item lift-card clickable"
-              @click="openBilibiliRoom(room)"
-            >
-              <BilibiliFollowCard :room="room" />
-            </div>
-          </div>
+          <LiveCompanionSection
+            kind="bilibili"
+            :title="`Bilibili直播 · ${bilibiliRoomCount} 场`"
+            more-label="查看全部 Bilibili 关注直播"
+            :bilibili-rooms="previewBilibiliRooms"
+            @more="goToAll('/lives/bilibili')"
+            @select-bilibili-room="openBilibiliRoom"
+          />
         </section>
         <div v-if="onlyFollowed" class="list-end">
           已筛选 · 仅显示关注的 {{ displayedLiveList.length }} 个直播
@@ -636,12 +599,6 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   padding: var(--page-pad);
-
-  /* 全局 .section-title--live 是硬编码暖粉；空态统一到直播语义色。
-   * 只在本页覆写，不影响公演页等其它使用方 */
-  .section-title--live {
-    --st-accent: var(--color-lives);
-  }
 }
 
 /* 空态灵动岛：与左上 tab / 右上 Dock 共用 .frosted-surface 浅色玻璃，三个顶部浮层同一套观感。
@@ -775,17 +732,6 @@ onUnmounted(() => {
   }
 }
 
-/* 公演预告网格：与公演页的卡片网格同口径（16 / 9 封面 + 队伍角标） */
-.idle-shows {
-  display: grid;
-  gap: var(--show-gap);
-  grid-template-columns: repeat(auto-fill, minmax(var(--show-min), 1fr));
-}
-
-.idle-show {
-  min-width: 0;
-}
-
 /* 回放预告网格：列宽与直播/回放列表页的 .card-grid 同口径（1:1 封面） */
 .idle-playbacks {
   display: grid;
@@ -794,18 +740,6 @@ onUnmounted(() => {
 }
 
 .idle-playback {
-  min-width: 0;
-}
-
-/* B 站关注直播网格：列宽与直播 / 回放列表页的 .card-grid 同口径；
- * 卡片沿用 BilibiliFollowCard 的横向封面（B 站封面原生比例），不硬塞进 1:1 的 LiveItem 壳 */
-.idle-bilibili {
-  display: grid;
-  gap: var(--card-gap);
-  grid-template-columns: repeat(auto-fill, minmax(min(var(--card-min), 100%), 1fr));
-}
-
-.idle-bilibili-item {
   min-width: 0;
 }
 
@@ -838,8 +772,7 @@ onUnmounted(() => {
   color: var(--el-text-color-placeholder);
 }
 
-/* 分区标题右侧的「查看全部」：.section-title 的 ::after 尾线 flex:1 且 order 为 0，
- * 按钮设 order:1 排到尾线右侧，颜色继承所在分区的 --st-accent */
+/* 回放分区标题右侧的「查看全部」 */
 .section-more {
   order: 1;
   flex: none;
@@ -891,10 +824,6 @@ onUnmounted(() => {
 .live-ongoing-shows,
 .live-bilibili-rooms {
   padding: 0 var(--space-page-x) 8px;
-}
-
-.live-ongoing-shows .section-title--live {
-  --st-accent: var(--color-lives);
 }
 
 /* Dock 关注过滤按钮：默认低调融入计数文案，hover/激活呈关注金胶囊 */

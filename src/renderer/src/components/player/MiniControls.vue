@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import type { PopupSelectOption } from '@renderer/components/player/PlayerPopupSelect.vue'
 import type { PropType } from 'vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { formatMediaTime } from '@renderer/utils/time-format'
 import { computed, onUnmounted, ref, watch } from 'vue'
+import PlayerPopupSelect from './PlayerPopupSelect.vue'
 
 const props = defineProps({
   playing: { type: Boolean, default: false },
@@ -40,21 +42,18 @@ const emit = defineEmits([
   'controlLeave',
 ])
 
-// 音量 / 倍速面板与进度条预览状态
+// 音量面板与进度条预览状态；倍速选单复用 PlayerPopupSelect
 const volumeOpen = ref(false)
-const rateOpen = ref(false)
 const hoverVisible = ref(false)
+const rateSelectRef = ref<InstanceType<typeof PlayerPopupSelect> | null>(null)
 let volumeCloseTimer: ReturnType<typeof setTimeout> | null = null
-let rateCloseTimer: ReturnType<typeof setTimeout> | null = null
 
-// 音量：点喇叭切静音，悬停展开滑块。
-// 收起延迟 220ms：鼠标从钮斜着移向滑块时会先离开 .mini-volume，立即收起就够不着了。
 function openVolume() {
   if (volumeCloseTimer) {
     clearTimeout(volumeCloseTimer)
     volumeCloseTimer = null
   }
-  rateOpen.value = false
+  rateSelectRef.value?.close()
   volumeOpen.value = true
 }
 
@@ -67,26 +66,6 @@ function scheduleCloseVolume() {
   }, 220)
 }
 
-// 倍速面板：与音量面板同款悬停展开与 220ms 收起延迟
-
-function openRate() {
-  if (rateCloseTimer) {
-    clearTimeout(rateCloseTimer)
-    rateCloseTimer = null
-  }
-  volumeOpen.value = false
-  rateOpen.value = true
-}
-
-function scheduleCloseRate() {
-  if (rateCloseTimer)
-    clearTimeout(rateCloseTimer)
-  rateCloseTimer = setTimeout(() => {
-    rateOpen.value = false
-    rateCloseTimer = null
-  }, 220)
-}
-
 function cyclePlaybackRate() {
   if (!props.playbackRates.length)
     return
@@ -95,18 +74,32 @@ function cyclePlaybackRate() {
   emit('rateChange', next)
 }
 
-function selectPlaybackRate(rate: number) {
-  rateOpen.value = false
-  emit('rateChange', rate)
+function selectPlaybackRate(rate: string | number) {
+  emit('rateChange', Number(rate))
 }
 
-const reversedRates = computed(() => [...props.playbackRates].reverse())
+function onRateOpenChange(open: boolean) {
+  if (!open)
+    return
+  if (volumeCloseTimer) {
+    clearTimeout(volumeCloseTimer)
+    volumeCloseTimer = null
+  }
+  volumeOpen.value = false
+}
+
+const ratePopupOptions = computed<PopupSelectOption[]>(() =>
+  [...props.playbackRates].reverse().map(rate => ({
+    key: rate,
+    label: `${rate}x`,
+    current: rate === props.playbackRate,
+  })),
+)
 
 // 控制条淡出时收起浮层，避免面板悬空残留
 watch(() => props.visible, (vis) => {
   if (!vis) {
     volumeOpen.value = false
-    rateOpen.value = false
     hoverVisible.value = false
   }
 })
@@ -114,8 +107,6 @@ watch(() => props.visible, (vis) => {
 onUnmounted(() => {
   if (volumeCloseTimer)
     clearTimeout(volumeCloseTimer)
-  if (rateCloseTimer)
-    clearTimeout(rateCloseTimer)
 })
 
 const volumePercent = computed(() => Math.round(Math.min(1, Math.max(0, props.volume)) * 100))
@@ -299,35 +290,20 @@ function timeText(): string {
     </template>
 
     <!-- 倍速（仅录播）：点击循环切换，悬停展开选单 -->
-    <div
+    <PlayerPopupSelect
       v-if="playbackRates.length > 0"
-      class="mini-rate"
-      @pointerenter="openRate"
-      @pointerleave="scheduleCloseRate"
-    >
-      <button
-        class="player-capsule__btn mini-rate__btn"
-        :class="{ 'is-open': rateOpen, 'is-active': playbackRate !== 1 }"
-        :title="`播放倍速 ${playbackRate}x · 点击切换`"
-        :aria-label="`播放倍速 ${playbackRate} 倍`"
-        @click="cyclePlaybackRate"
-      >
-        {{ playbackRate }}x
-      </button>
-
-      <div v-if="rateOpen" class="mini-rate__panel" @dblclick.stop>
-        <button
-          v-for="rate in reversedRates"
-          :key="rate"
-          type="button"
-          class="mini-rate__option"
-          :class="{ 'is-current': rate === playbackRate }"
-          @click="selectPlaybackRate(rate)"
-        >
-          {{ rate }}x
-        </button>
-      </div>
-    </div>
+      ref="rateSelectRef"
+      :label="`${playbackRate}x`"
+      :title="`播放倍速 ${playbackRate}x · 点击切换`"
+      :control-label="`播放倍速 ${playbackRate} 倍`"
+      :options="ratePopupOptions"
+      :active="playbackRate !== 1"
+      :force-close="!visible"
+      tabular-nums
+      @trigger-click="cyclePlaybackRate"
+      @select="selectPlaybackRate"
+      @open-change="onRateOpenChange"
+    />
 
     <div
       class="mini-volume"
@@ -481,71 +457,6 @@ function timeText(): string {
   white-space: nowrap;
   pointer-events: none;
   z-index: 32;
-}
-
-/* 倍速控件：与音量控件同款锚点 + 上浮面板 */
-.mini-rate {
-  position: relative;
-  flex-shrink: 0;
-
-  &__btn {
-    width: auto;
-    min-width: var(--fp-capsule-btn);
-    padding: 0 fp(5px, 7px);
-    border-radius: var(--radius-pill);
-    font-size: var(--fp-font-sm);
-    font-weight: 600;
-
-    &.is-open {
-      background: var(--player-glass-hover);
-    }
-
-    &.is-active {
-      color: var(--brand-secondary);
-    }
-  }
-
-  &__panel {
-    position: absolute;
-    bottom: calc(100% + #{fp(1px, 2px)});
-    left: 50%;
-    transform: translateX(-50%);
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: fp(4px, 5px);
-    border-radius: fp(10px, 12px);
-    background: var(--player-glass-bg);
-    box-shadow: inset 0 0 0 1px var(--player-glass-ring);
-    z-index: 30;
-  }
-
-  &__option {
-    padding: fp(3px, 4px) fp(9px, 11px);
-    border: none;
-    border-radius: var(--radius-xs);
-    font-family: inherit;
-    font-size: var(--fp-font-sm);
-    font-variant-numeric: tabular-nums;
-    color: rgba(255, 255, 255, 0.86);
-    background: transparent;
-    white-space: nowrap;
-    cursor: pointer;
-    transition:
-      background-color 0.15s ease,
-      color 0.15s ease;
-
-    &:hover {
-      color: #fff;
-      background: var(--player-glass-hover);
-    }
-
-    &.is-current {
-      font-weight: 600;
-      color: var(--brand-secondary);
-      background: rgba(255, 255, 255, 0.1);
-    }
-  }
 }
 
 /* 音量：锚住喇叭钮，面板从胶囊上沿浮出 */

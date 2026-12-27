@@ -267,7 +267,7 @@ export interface FloatPlayerPayload {
   /** 0=直播 1=录屏 */
   liveMode?: number
   /** 数据源：user=用户直播(getLiveOne)，open=开放公演(getOpenLiveOne)，bilibili=B 站关注直播间 */
-  source?: string
+  source?: import('../common/float-window').LiveSource
   /** open 模式下的顶部头像（公演封面，完整 URL） */
   avatar?: string
   /** 首帧加载态封面兜底（相对路径或完整 URL）：在详情接口返回前即可展示背景图 */

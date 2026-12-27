@@ -7,6 +7,7 @@ import { BILIBILI_REFERER, BILIBILI_USER_AGENT } from './bilibili/browser-header
 import { clearBilibiliLiveCache, resolveBilibiliLiveStream } from './bilibili/live-playurl'
 import { ConfigStore } from './config-store'
 import { resolveFfmpegBinary } from './ffmpeg/ffmpeg-process'
+import { gracefulStopFfmpegChild } from './ffmpeg/graceful-stop'
 import { getLocalStreamReady } from './http-server'
 import { debug, error, log } from './logger'
 import { isAllowedBilibiliMediaUrl, isAllowedStreamUrl } from './net/allowed-hosts'
@@ -31,11 +32,6 @@ interface StreamSession {
 
 type SpawnedProcess = ReturnType<typeof spawn>
 type ManagedStreamProcess = SpawnedProcess | BilibiliFlvProcess
-
-/** ChildProcess 与 BilibiliFlvProcess 都只用到 close 事件；联合类型不能直接调用 once，抽出最小接口 */
-interface CloseEmitter {
-  once: (event: 'close', listener: () => void) => unknown
-}
 
 const streamSessions = new Map<string, StreamSession>()
 const activeStreamProcesses = new Map<string, Set<ManagedStreamProcess>>()
@@ -83,59 +79,18 @@ function unregisterActiveProcess(sessionId: string, process: ManagedStreamProces
 
 // 优雅退出（写 'q'）后等待自收尾的期限；正常毫秒级退出，2 秒足够宽裕。
 const GRACEFUL_STOP_TIMEOUT_MS = 2000
+const FORCE_KILL_TIMEOUT_MS = 1000
 
 function stopProcess(process: ManagedStreamProcess) {
   if (process.exitCode !== null || process.killed)
     return
-
-  try {
-    if ('stdin' in process && process.stdin && !process.stdin.destroyed) {
-      process.stdin.write('q')
-      process.stdin.end()
-      // 写 'q' 成功不代表会退出：网络栈 hang 时 ffmpeg 可能永不收尾，挂超时强杀兜底，
-      // 否则转流进程会泄漏并持续占用带宽。
-      const timer = setTimeout(() => {
-        if (process.exitCode !== null || process.killed)
-          return
-        error('[stream.ts] FFmpeg 优雅退出超时，强制结束进程')
-        forceKill(process)
-      }, GRACEFUL_STOP_TIMEOUT_MS)
-      timer.unref()
-      ;(process as unknown as CloseEmitter).once('close', () => clearTimeout(timer))
-      return
-    }
-  }
-  catch (err) {
-    error('[stream.ts] 发送 FFmpeg 退出指令失败:', err)
-  }
-
-  forceKill(process)
-}
-
-const FORCE_KILL_TIMEOUT_MS = 1000
-
-/** 先发 SIGTERM，超时仍未退出或发送失败再升级 SIGKILL */
-function forceKill(process: ManagedStreamProcess) {
-  const sendSigkill = () => {
-    if (process.exitCode !== null)
-      return
-    try {
-      process.kill('SIGKILL')
-    }
-    catch (killErr) {
-      error('[stream.ts] 强制结束 FFmpeg 失败:', killErr)
-    }
-  }
-  try {
-    process.kill('SIGTERM')
-    const timer = setTimeout(sendSigkill, FORCE_KILL_TIMEOUT_MS)
-    timer.unref()
-    ;(process as unknown as CloseEmitter).once('close', () => clearTimeout(timer))
-  }
-  catch (err) {
-    error('[stream.ts] 发送 FFmpeg 终止信号失败:', err)
-    sendSigkill()
-  }
+  gracefulStopFfmpegChild(process as unknown as Parameters<typeof gracefulStopFfmpegChild>[0], {
+    quitTimeoutMs: GRACEFUL_STOP_TIMEOUT_MS,
+    forceKillTimeoutMs: FORCE_KILL_TIMEOUT_MS,
+    endInput: true,
+    onQuitTimeout: () => error('[stream.ts] FFmpeg 优雅退出超时，强制结束进程'),
+    onError: (message, err) => error(`[stream.ts] ${message}`, err),
+  })
 }
 
 function stopActiveProcesses(sessionId: string) {

@@ -6,6 +6,12 @@ export interface WindowSize {
   h: number
 }
 
+/** 直播数据源：个人直播 / 开放公演 / B 站关注直播间 */
+export type LiveSource = 'user' | 'open' | 'bilibili'
+
+/** 回放数据源：个人直播回放 / 开放公演回放 */
+export type PlaybackSource = 'user' | 'open'
+
 /**
  * 独立播放窗的 hash 路由路径（不含前导 #，也不含 query）。
  * 主进程拼 loadFile hash、渲染端判断挂载根组件共用；主窗口路由表不得占用 /float 前缀。

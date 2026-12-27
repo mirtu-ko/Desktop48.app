@@ -1,53 +1,21 @@
-import type { PocketRoomChannelState, PocketRoomPermission } from '../src/preload/ipc-contract'
+import type { LiveSource } from '@common/float-window'
+import type { PocketAuthState, PocketRoomChannelState, PocketRoomPermission } from '../src/preload/ipc-contract'
 import { readFileSync } from 'node:fs'
-import { parse } from '@vue/compiler-sfc'
-import ts from 'typescript'
-import { describe, expect, it, vi } from 'vitest'
-import { ref } from 'vue'
-import { expectSourceContains, expectSourceMatch, normalizeNewlines } from './helpers/source'
+import { ElMessage } from 'element-plus'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { effectScope, ref } from 'vue'
+import { useLiveDanmakuCompose } from '../src/renderer/src/composables/live/use-live-danmaku-compose'
+import { expectSourceMatch, normalizeNewlines } from './helpers/source'
 
-/**
- * 直播弹幕的「成员房间禁言」检测：直播详情拿到房主 userId 后经 room-channel 解析成员大房间，
- * 再读 room/info 的 userFunction.sendText（与房间页同一判据），被禁言时限制发送弹幕。
- * 这里既验证检测函数本身的判定口径（未知 / 接口失败均放行），也从源码守住发送入口与发送时的接线。
- */
+vi.mock('@renderer/utils/debug', () => ({ debugLog: vi.fn() }))
+vi.mock('@renderer/utils/umami', () => ({ trackEvent: vi.fn() }))
+vi.mock('element-plus', () => ({
+  ElMessage: { error: vi.fn(), warning: vi.fn(), info: vi.fn(), success: vi.fn() },
+}))
 
-const source = normalizeNewlines(readFileSync(new URL('../src/renderer/src/components/player/LivePlayer.vue', import.meta.url), 'utf8'))
-const { descriptor } = parse(source)
-const script = ts.createSourceFile('LivePlayer.ts', descriptor.scriptSetup!.content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
-const detectCode = script.statements
-  .filter(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === 'detectMemberRoomMute')
-  .map(statement => statement.getText(script))
-  .join('\n')
+const livePlayerSource = normalizeNewlines(readFileSync(new URL('../src/renderer/src/components/player/LivePlayer.vue', import.meta.url), 'utf8'))
 
-interface DetectorDeps {
-  ownerUserId: ReturnType<typeof ref<string>>
-  pocketAuthState: ReturnType<typeof ref<any>>
-  props: { source: string }
-  pocketAccountKey: (state: any) => string
-  resolveMemberRoomChannel: (userId: string | number) => Promise<{ serverId: string, channelId: string } | null>
-  debugLog: (...args: unknown[]) => void
-  mainAPI: { pocketInspectRoomChannel: (channelId: string, force?: boolean) => Promise<PocketRoomChannelState> }
-}
-
-/** 从 LivePlayer 源码摘出真实的 detectMemberRoomMute 函数，在 Node 里注入依赖运行 */
-function createDetector(deps: DetectorDeps) {
-  // eslint-disable-next-line no-new-func
-  const factory = new Function('deps', `
-    const { ref, ownerUserId, pocketAuthState, props, pocketAccountKey, resolveMemberRoomChannel, debugLog, mainAPI } = deps;
-    const window = { mainAPI };
-    const roomMuted = ref(false);
-    let roomMuteToken = 0;
-    ${ts.transpile(detectCode, { target: ts.ScriptTarget.ES2022 })}
-    return { detectMemberRoomMute, roomMuted };
-  `) as (deps: DetectorDeps & { ref: typeof ref }) => {
-    detectMemberRoomMute: () => Promise<boolean | null>
-    roomMuted: ReturnType<typeof ref<boolean>>
-  }
-  return factory({ ...deps, ref })
-}
-
-const loggedInState = {
+const loggedInState: PocketAuthState = {
   accountId: 'acc-a',
   loggedIn: true,
   userId: '999',
@@ -80,38 +48,73 @@ function toChannelState(permission: PocketRoomPermission | null): PocketRoomChan
   }
 }
 
+const scopes: ReturnType<typeof effectScope>[] = []
+
 function setup(options: {
-  source?: string
+  source?: LiveSource
   loggedIn?: boolean
   ownerUserId?: string
   permission?: PocketRoomPermission | null
   permissionError?: Error
   channel?: { serverId: string, channelId: string } | null
   channelError?: Error
+  inspectChannel?: (channelId: string, force?: boolean) => Promise<PocketRoomChannelState>
 } = {}) {
+  const scope = effectScope()
+  scopes.push(scope)
   const ownerUserId = ref(options.ownerUserId ?? '10001')
-  const pocketAuthState = ref({ ...loggedInState, loggedIn: options.loggedIn ?? true })
-  const resolveMemberRoomChannel = vi.fn(async () => {
+  const authState = ref<PocketAuthState>({ ...loggedInState, loggedIn: options.loggedIn ?? true })
+  const pocketChatroomId = ref('room-1')
+  const realName = ref('测试成员')
+  const danmakuEnabled = ref(true)
+  const liveEnded = ref(false)
+  const loadFailed = ref(false)
+  const isDisposed = ref(false)
+  const pocketStatus = ref<'connecting' | 'connected' | 'reconnecting' | 'disconnected'>('connected')
+  const sendBarrage = vi.fn(async () => {})
+  const refreshDetailAfterMute = vi.fn(async () => {})
+  const onCloseWindow = vi.fn()
+  const resolveChannel = vi.fn(async () => {
     if (options.channelError)
       throw options.channelError
     return options.channel === undefined ? { serverId: 'srv-10001', channelId: 'ch-10001' } : options.channel
   })
-  const pocketInspectRoomChannel = vi.fn(async () => {
+  const inspectChannel = options.inspectChannel ?? vi.fn(async () => {
     if (options.permissionError)
       throw options.permissionError
     return toChannelState(options.permission === undefined ? openPermission() : options.permission)
   })
-  const debugLog = vi.fn()
-  const detector = createDetector({
+  const compose = scope.run(() => useLiveDanmakuCompose({
+    source: () => options.source ?? 'user',
     ownerUserId,
-    pocketAuthState,
-    props: { source: options.source ?? 'user' },
-    pocketAccountKey: state => `${state.accountId}|${state.loggedIn}|${state.savedAt}`,
-    resolveMemberRoomChannel,
-    debugLog,
-    mainAPI: { pocketInspectRoomChannel },
-  })
-  return { ...detector, ownerUserId, pocketAuthState, resolveMemberRoomChannel, pocketInspectRoomChannel, debugLog }
+    pocketChatroomId,
+    realName,
+    danmakuEnabled,
+    liveEnded,
+    loadFailed,
+    isDisposed,
+    pocketStatus,
+    sendBarrage,
+    isGiftSending: () => false,
+    closeGiftPanel: vi.fn(),
+    refreshDetailAfterMute,
+    onCloseWindow,
+    authState,
+    resolveChannel,
+    inspectChannel,
+  }))!
+
+  return {
+    ...compose,
+    danmakuEnabled,
+    ownerUserId,
+    authState,
+    resolveChannel,
+    inspectChannel,
+    sendBarrage,
+    refreshDetailAfterMute,
+    onCloseWindow,
+  }
 }
 
 async function flushMicrotasks() {
@@ -120,16 +123,23 @@ async function flushMicrotasks() {
   await Promise.resolve()
 }
 
+afterEach(() => {
+  for (const scope of scopes.splice(0))
+    scope.stop()
+  vi.clearAllMocks()
+  vi.restoreAllMocks()
+})
+
 describe('直播弹幕 / 成员房间禁言判定口径', () => {
   it('成员房间 sendText=false：判定被禁言', async () => {
-    const { detectMemberRoomMute, roomMuted, resolveMemberRoomChannel, pocketInspectRoomChannel } = setup({
+    const state = setup({
       permission: openPermission({ sendText: false, cdTime: 30 }),
     })
 
-    expect(await detectMemberRoomMute()).toBe(true)
-    expect(roomMuted.value).toBe(true)
-    expect(resolveMemberRoomChannel).toHaveBeenCalledWith('10001')
-    expect(pocketInspectRoomChannel).toHaveBeenCalledWith('ch-10001')
+    expect(await state.detectMemberRoomMute()).toBe(true)
+    expect(state.roomMuted.value).toBe(true)
+    expect(state.resolveChannel).toHaveBeenCalledWith('10001')
+    expect(state.inspectChannel).toHaveBeenCalledWith('ch-10001')
   })
 
   it('成员房间 sendText=true / 权限回包为空：按可发言处理', async () => {
@@ -143,148 +153,184 @@ describe('直播弹幕 / 成员房间禁言判定口径', () => {
   })
 
   it('房间已关闭退到直播频道（hasMsgBoard=false）：不把直播间频道当成成员房间禁言', async () => {
-    const { detectMemberRoomMute, roomMuted } = setup({
+    const state = setup({
       permission: openPermission({ sendText: false, hasMsgBoard: false }),
     })
 
-    expect(await detectMemberRoomMute()).toBe(false)
-    expect(roomMuted.value).toBe(false)
+    expect(await state.detectMemberRoomMute()).toBe(false)
+    expect(state.roomMuted.value).toBe(false)
   })
 
   it('解析频道 / 拉权限失败：按未知放行，交给服务端兜底', async () => {
     const channelFail = setup({ channelError: new Error('频道解析失败') })
     expect(await channelFail.detectMemberRoomMute()).toBe(false)
     expect(channelFail.roomMuted.value).toBe(false)
-    expect(channelFail.debugLog).toHaveBeenCalled()
 
     const permissionFail = setup({ permissionError: new Error('room/info 失败') })
     expect(await permissionFail.detectMemberRoomMute()).toBe(false)
     expect(permissionFail.roomMuted.value).toBe(false)
-    expect(permissionFail.debugLog).toHaveBeenCalled()
 
     const noChannel = setup({ channel: null })
     expect(await noChannel.detectMemberRoomMute()).toBe(false)
-    expect(noChannel.pocketInspectRoomChannel).not.toHaveBeenCalled()
+    expect(noChannel.inspectChannel).not.toHaveBeenCalled()
   })
 
   it('仅个人直播且已登录、拿到房主 userId 时才检测', async () => {
     const open = setup({ source: 'open' })
     expect(await open.detectMemberRoomMute()).toBe(false)
-    expect(open.resolveMemberRoomChannel).not.toHaveBeenCalled()
+    expect(open.resolveChannel).not.toHaveBeenCalled()
 
     const guest = setup({ loggedIn: false })
     expect(await guest.detectMemberRoomMute()).toBe(false)
-    expect(guest.resolveMemberRoomChannel).not.toHaveBeenCalled()
+    expect(guest.resolveChannel).not.toHaveBeenCalled()
 
     const noOwner = setup({ ownerUserId: '' })
     expect(await noOwner.detectMemberRoomMute()).toBe(false)
-    expect(noOwner.resolveMemberRoomChannel).not.toHaveBeenCalled()
+    expect(noOwner.resolveChannel).not.toHaveBeenCalled()
   })
 
-  it('回包期间又发起新检测 / 换号：旧回包不得覆盖新状态', async () => {
+  it('回包期间又发起新检测：旧回包不得覆盖新状态', async () => {
     const pending: Array<(value: PocketRoomChannelState) => void> = []
-    const ownerUserId = ref('10001')
-    const pocketAuthState = ref({ ...loggedInState })
-    const detector = createDetector({
-      ownerUserId,
-      pocketAuthState,
-      props: { source: 'user' },
-      pocketAccountKey: state => `${state.accountId}|${state.loggedIn}|${state.savedAt}`,
-      resolveMemberRoomChannel: async () => ({ serverId: 'srv-10001', channelId: 'ch-10001' }),
-      debugLog: vi.fn(),
-      mainAPI: {
-        pocketInspectRoomChannel: () => new Promise((resolve) => { pending.push(resolve) }),
-      },
+    const state = setup({
+      inspectChannel: () => new Promise((resolve) => { pending.push(resolve) }),
     })
-
-    const first = detector.detectMemberRoomMute()
+    // 跳过 immediate watch 产生的一次初始调用
     await flushMicrotasks()
-    const second = detector.detectMemberRoomMute()
+    pending.length = 0
+
+    const first = state.detectMemberRoomMute()
+    await flushMicrotasks()
+    const second = state.detectMemberRoomMute()
     await flushMicrotasks()
     expect(pending).toHaveLength(2)
 
-    // 第一轮（旧令牌）先回：不得把状态写成禁言，返回值也为 null（过期）
     pending[0]!(toChannelState(openPermission({ sendText: false })))
     expect(await first).toBeNull()
-    expect(detector.roomMuted.value).toBe(false)
+    expect(state.roomMuted.value).toBe(false)
 
-    // 第二轮（最新）回可发言，状态保持放行
     pending[1]!(toChannelState(openPermission()))
     expect(await second).toBe(false)
-    expect(detector.roomMuted.value).toBe(false)
+    expect(state.roomMuted.value).toBe(false)
   })
 
   it('检测在途时换号：旧账号的回包作废', async () => {
     let resolveState!: (value: PocketRoomChannelState) => void
-    const pocketAuthState = ref({ ...loggedInState })
-    const detector = createDetector({
-      ownerUserId: ref('10001'),
-      pocketAuthState,
-      props: { source: 'user' },
-      pocketAccountKey: state => `${state.accountId}|${state.loggedIn}|${state.savedAt}`,
-      resolveMemberRoomChannel: async () => ({ serverId: 'srv-10001', channelId: 'ch-10001' }),
-      debugLog: vi.fn(),
-      mainAPI: {
-        pocketInspectRoomChannel: () => new Promise((resolve) => { resolveState = resolve }),
-      },
+    const state = setup({
+      inspectChannel: () => new Promise((resolve) => { resolveState = resolve }),
     })
-
-    const task = detector.detectMemberRoomMute()
     await flushMicrotasks()
-    pocketAuthState.value = { ...loggedInState, accountId: 'acc-b', savedAt: 2 }
+
+    const task = state.detectMemberRoomMute()
+    await flushMicrotasks()
+    state.authState.value = { ...loggedInState, accountId: 'acc-b', savedAt: 2 }
     resolveState(toChannelState(openPermission({ sendText: false })))
     expect(await task).toBeNull()
-    expect(detector.roomMuted.value).toBe(false)
+    expect(state.roomMuted.value).toBe(false)
   })
 })
 
-describe('livePlayer 发送弹幕入口与发送时的禁言拦截接线', () => {
-  it('发送前复核成员房间禁言：过期或被禁言都直接返回，不调用 sendBarrage', () => {
-    const submit = source.match(/async function submitDanmaku\(\)[\s\S]*?\n\}/)?.[0] ?? ''
-    expect(submit).toContain('const muted = await detectMemberRoomMute()')
-    expect(submit).toMatch(/if \(muted === null\)[\s\S]*?return/)
-    expect(submit).toMatch(/if \(muted\) \{[\s\S]*?return/)
-    expect(submit.indexOf('await detectMemberRoomMute()')).toBeLessThan(submit.indexOf('await sendBarrage(content)'))
-    expectSourceContains(source, 'muted = state.status === \'ok\' && !state.closed && state.permission.sendText === false')
+describe('useLiveDanmakuCompose 发送弹幕与 DISABLE_SPEAK 门控', () => {
+  it('发送前复核禁言：被禁言时不调用 sendBarrage 并收起输入条', async () => {
+    const state = setup({ permission: openPermission({ sendText: false }) })
+    state.composing.value = true
+    state.draft.value = '你好'
+    await state.submitDanmaku()
+    expect(state.sendBarrage).not.toHaveBeenCalled()
+    expect(state.composing.value).toBe(false)
   })
 
-  it('展开输入条前拦住禁言态并提示原因；检测到禁言时收起已展开输入条', () => {
-    const toggle = source.match(/function toggleDanmakuCompose\(\)[\s\S]*?\n\}/)?.[0] ?? ''
-    expect(toggle).toContain('if (roomMuted.value)')
-    expect(toggle).toContain('notifyRoomMuted()')
-    expectSourceContains(source, 'composing.value && !roomMuted.value')
-    expectSourceMatch(source, /watch\(roomMuted,[\s\S]*?composing\.value = false[\s\S]*?notifyRoomMuted\(\)/)
-    expectSourceContains(source, 'void detectMemberRoomMute()')
+  it('踢出只处理 targetId 等于本人的事件', async () => {
+    const state = setup()
+    await state.handleDisableSpeak({ op: 3, operatorType: 1, operatorId: '10001', targetId: '888' })
+    expect(state.onCloseWindow).not.toHaveBeenCalled()
+
+    await state.handleDisableSpeak({ op: 3, operatorType: 1, operatorId: '10001', targetId: '999' })
+    expect(state.onCloseWindow).toHaveBeenCalledTimes(1)
   })
 
-  it('发送入口保持可见但标出禁言态（点击给原因），不直接消失让无解释可看', () => {
-    const button = source.match(/<button\s+v-if="canSendDanmaku"[\s\S]*?<\/button>/)?.[0] ?? ''
+  it('禁言/拉黑带 targetId 且不是本人时忽略', async () => {
+    const state = setup()
+    await state.handleDisableSpeak({ op: 2, operatorType: 1, operatorId: '10001', targetId: '888' })
+    expect(state.onCloseWindow).not.toHaveBeenCalled()
+
+    await state.handleDisableSpeak({ op: 2, operatorType: 1, operatorId: '10001', targetId: '999' })
+    expect(state.onCloseWindow).toHaveBeenCalledTimes(1)
+  })
+
+  it('本人被禁言后立即置 roomMuted、收起输入条并重取详情', async () => {
+    const state = setup()
+    state.composing.value = true
+    await state.handleDisableSpeak({ op: 1, operatorType: 1, operatorId: '10001', targetId: '999' })
+    expect(state.composing.value).toBe(false)
+    expect(state.roomMuted.value).toBe(true)
+    expect(state.refreshDetailAfterMute).toHaveBeenCalledTimes(1)
+  })
+
+  it('禁言态点击发送入口不得展开输入条，节流提示并触发复核恢复', async () => {
+    const inspectChannel = vi.fn<(_channelId: string, _force?: boolean) => Promise<PocketRoomChannelState>>()
+      .mockResolvedValueOnce(toChannelState(openPermission({ sendText: false })))
+      .mockResolvedValue(toChannelState(openPermission({ sendText: true })))
+    const state = setup({ inspectChannel })
+    await flushMicrotasks()
+    expect(state.roomMuted.value).toBe(true)
+
+    state.toggleDanmakuCompose()
+    state.toggleDanmakuCompose()
+    expect(state.composing.value).toBe(false)
+    expect(state.danmakuComposeOpen.value).toBe(false)
+    expect(ElMessage.warning).toHaveBeenCalledTimes(1)
+    expect(ElMessage.warning).toHaveBeenCalledWith('你已被禁言，暂时不能发送弹幕')
+
+    await flushMicrotasks()
+    expect(state.roomMuted.value).toBe(false)
+    // 初始化 + 两次点击各触发一次复核，三次都走有效回包
+    expect(inspectChannel).toHaveBeenCalledTimes(3)
+    expect(inspectChannel).toHaveBeenNthCalledWith(3, 'ch-10001')
+  })
+
+  it('展开输入条会自动开启消息层，后续禁言到达时收起并提示', async () => {
+    const inspectChannel = vi.fn<(_channelId: string, _force?: boolean) => Promise<PocketRoomChannelState>>()
+      .mockResolvedValueOnce(toChannelState(openPermission({ sendText: true })))
+      .mockResolvedValueOnce(toChannelState(openPermission({ sendText: false })))
+    const state = setup({ inspectChannel })
+    await flushMicrotasks()
+    state.danmakuEnabled.value = false
+
+    state.toggleDanmakuCompose()
+    expect(state.danmakuEnabled.value).toBe(true)
+    expect(state.danmakuComposeOpen.value).toBe(true)
+
+    await flushMicrotasks()
+    expect(state.composing.value).toBe(false)
+    expect(state.danmakuComposeOpen.value).toBe(false)
+    expect(ElMessage.warning).toHaveBeenCalledWith('你已被禁言，暂时不能发送弹幕')
+  })
+
+  it('handleDisableSpeak 置禁言后，在途旧检测回包不得把 roomMuted 写回 false', async () => {
+    const pending: Array<(value: PocketRoomChannelState) => void> = []
+    const state = setup({
+      inspectChannel: () => new Promise((resolve) => { pending.push(resolve) }),
+    })
+    await flushMicrotasks()
+    pending.length = 0
+
+    const inflight = state.detectMemberRoomMute()
+    await flushMicrotasks()
+    expect(pending).toHaveLength(1)
+
+    await state.handleDisableSpeak({ op: 1, operatorType: 1, operatorId: '10001', targetId: '999' })
+    expect(state.roomMuted.value).toBe(true)
+
+    pending[0]!(toChannelState(openPermission({ sendText: true })))
+    expect(await inflight).toBeNull()
+    expect(state.roomMuted.value).toBe(true)
+  })
+
+  it('发送入口模板保持可见并标出禁言态', () => {
+    const button = livePlayerSource.match(/<button\s+v-if="canSendDanmaku"[\s\S]*?<\/button>/)?.[0] ?? ''
     expect(button).toContain('\'is-disabled\': roomMuted')
     expect(button).toContain(':aria-disabled="roomMuted || undefined"')
     expect(button).toContain('你已被禁言，暂时不能发送弹幕')
-    expectSourceMatch(source, /\.danmaku-send-toggle \{[\s\S]*?&\.is-disabled/)
-  })
-})
-
-describe('livePlayer DISABLE_SPEAK 处理', () => {
-  const handler = source.match(/async function handleDisableSpeak\(notice: PocketDisableNotice\)[\s\S]*?\n\}/)?.[0] ?? ''
-
-  it('踢出只处理 targetId 等于本人的事件', () => {
-    expect(handler).toContain('const myId = pocketAuthState.value.userId')
-    expect(handler).toMatch(/notice\.op === 3\)[\s\S]*?!myId \|\| !notice\.targetId \|\| notice\.targetId !== myId[\s\S]*?return/)
-  })
-
-  it('禁言/拉黑带 targetId 且不是本人时忽略，避免误报或误关窗', () => {
-    expect(handler).toMatch(/notice\.targetId && \(!myId \|\| notice\.targetId !== myId\)[\s\S]*?return/)
-    expect(handler.indexOf('notice.targetId &&')).toBeGreaterThan(handler.indexOf('notice.op === 3'))
-    expect(handler.indexOf('notice.targetId &&')).toBeLessThan(handler.indexOf('notice.op === 2'))
-  })
-
-  it('本人被禁言后立即置 roomMuted 并收起输入条，再重取详情', () => {
-    const muteBranch = handler.slice(handler.indexOf('你已被禁言') - 200)
-    expect(muteBranch).toContain('composing.value = false')
-    expect(muteBranch).toContain('roomMuted.value = true')
-    expect(muteBranch).toContain('session.fetchLiveDetail()')
-    expect(handler.indexOf('roomMuted.value = true')).toBeLessThan(handler.indexOf('session.fetchLiveDetail()'))
+    expectSourceMatch(livePlayerSource, /\.danmaku-send-toggle \{[\s\S]*?&\.is-disabled/)
   })
 })

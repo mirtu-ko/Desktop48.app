@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { PlaybackSource } from '@common/float-window'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { useDanmakuLayer } from '@renderer/composables/use-danmaku-layer'
 import { findBarrageIndex } from '@renderer/composables/use-danmaku-overlay'
@@ -28,20 +29,30 @@ import PlayerLoading from './PlayerLoading.vue'
 import RadioStage from './RadioStage.vue'
 import RotationControls from './RotationControls.vue'
 
-const props = defineProps({
-  liveId: { type: String, required: true },
-  startTime: { type: Number, required: true },
+const props = withDefaults(defineProps<{
+  liveId: string
+  startTime: number
   /** 数据源：user=用户直播回放(getLiveOne)，open=开放公演回放(getOpenLiveOne) */
-  source: { type: String, default: 'user' },
+  source?: PlaybackSource
   /** open 模式下的顶部头像（公演封面，完整 URL） */
-  avatarUrl: { type: String, default: '' },
+  avatarUrl?: string
   /** 首帧加载态封面兜底（相对路径或完整 URL） */
-  coverUrl: { type: String, default: '' },
+  coverUrl?: string
   /** 紧凑模式：缩小弹幕字号与玻璃条尺寸，适配小尺寸独立播放窗 */
-  compact: { type: Boolean, default: false },
+  compact?: boolean
+}>(), {
+  source: 'user',
+  avatarUrl: '',
+  coverUrl: '',
+  compact: false,
 })
 
-const emit = defineEmits(['avatar', 'aspect', 'playing', 'source'])
+const emit = defineEmits<{
+  avatar: [url: string]
+  aspect: [aspect: number]
+  playing: [playing: boolean]
+  source: [url: string]
+}>()
 
 const playStreamPath = ref('')
 

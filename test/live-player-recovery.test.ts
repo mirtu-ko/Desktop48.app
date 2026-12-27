@@ -1,147 +1,120 @@
-import type { ComputedRef } from 'vue'
-import { readFileSync } from 'node:fs'
-import { parse } from '@vue/compiler-sfc'
-import { useIntervalFn } from '@vueuse/core'
-import ts from 'typescript'
+import type { LiveSource } from '@common/float-window'
+import type { LiveDetailView } from '@renderer/services/live-detail'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { computed, effectScope, nextTick, ref, watch } from 'vue'
-import { useStreamRetry } from '../src/renderer/src/composables/use-stream-retry'
-import {
-  getStreamRetryDelay,
-  isEndedLiveDetail,
-  isLiveEndedMessage,
-  isLiveRemovedMessage,
-  isRetryableStreamError,
-  isRiskCooldownError,
-} from '../src/renderer/src/utils/live-stream'
+import { effectScope, nextTick, ref } from 'vue'
+import { useLiveRecovery } from '../src/renderer/src/composables/live/use-live-recovery'
 
-// 使用组件中的真实恢复函数和 watcher，在 Node 中替换播放器与 IPC，保留 Vue 响应式和定时器。
-const source = readFileSync(new URL('../src/renderer/src/components/player/LivePlayer.vue', import.meta.url), 'utf8')
-const { descriptor } = parse(source)
-const script = ts.createSourceFile('LivePlayer.ts', descriptor.scriptSetup!.content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
-const bindings = new Set([
-  'retry',
-  'retryCountdownNow',
-  'retryCountdown',
-  'riskRetryAt',
-  'riskRetrySeconds',
-  'STALL_TIMEOUT_MS',
-  'stallRecovering',
-  'stallRetries',
-  'stallTimer',
-])
-const functions = new Set([
-  'scheduleSessionRetry',
-  'markLoadFailed',
-  'clearLoadFailure',
-  'shortCircuitIfOffline',
-  'stopStallTimer',
-  'armStallWatchdog',
-  'retryAfterStall',
-  'recoverStream',
-  'rebuildMedia',
-  'mountPlayer',
-])
-const recoveryCode = script.statements.filter((statement) => {
-  if (ts.isFunctionDeclaration(statement))
-    return !!statement.name && functions.has(statement.name.text)
-  if (ts.isVariableStatement(statement)) {
-    return statement.declarationList.declarations.some(declaration =>
-      ts.isIdentifier(declaration.name) && bindings.has(declaration.name.text))
-  }
-  return ts.isExpressionStatement(statement)
-    && ts.isCallExpression(statement.expression)
-    && statement.expression.expression.getText(script) === 'watch'
-    && statement.expression.arguments[0]?.getText(script) === 'riskRetryAt'
-}).map(statement => statement.getText(script)).join('\n')
-
-interface RecoveryControls {
-  retry: ReturnType<typeof useStreamRetry>
-  riskRetrySeconds: ComputedRef<number | null>
-  armStallWatchdog: () => void
-  recoverStream: () => Promise<void>
-  retryAfterStall: () => Promise<void>
-  rebuildMedia: () => void
-  stopStallTimer: () => void
-}
-
-// eslint-disable-next-line no-new-func
-const createControls = new Function('dependencies', `
-  const {
-    computed, ref, watch, useIntervalFn, useStreamRetry,
-    getStreamRetryDelay, isEndedLiveDetail, isLiveEndedMessage, isLiveRemovedMessage,
-    isRetryableStreamError, isRiskCooldownError,
-    mediaLoading, loadFailureKind, player, fetchLiveDetail, resolveStream,
-  } = dependencies;
-  const isManuallyUnmounted = ref(false);
-  const liveEnded = ref(false);
-  const loadFailed = computed(() => loadFailureKind.value !== null);
-  const isOnline = ref(true);
-  const realName = ref('测试主播');
-  const chatroomId = ref('');
-  const localPlaybackUrl = ref('');
-  const props = { source: 'bilibili' };
-  const trackEvent = () => {};
-  const debugLog = () => {};
-  const releaseSleepBlocker = () => {};
-  const finishLiveEnded = () => { liveEnded.value = true; };
-  const closeUnavailableLive = () => { isManuallyUnmounted.value = true; };
-  const ElMessage = { error: () => {} };
-  const handleRetryExhausted = () => markLoadFailed('stream');
-  const session = {
-    fetchLiveDetail,
-    applyLiveDetail: () => {},
-    refreshLiveRoom: () => {},
-    stopStreamNow: () => {},
-    restartLiveStream: async () => {
-      rebuildMedia();
-      await resolveStream();
-      localPlaybackUrl.value += '/next';
-      return true;
-    },
-  };
-  watch(localPlaybackUrl, mountPlayer);
-  ${ts.transpile(recoveryCode, { target: ts.ScriptTarget.ES2022 })}
-  return {
-    retry, riskRetrySeconds, armStallWatchdog, recoverStream,
-    retryAfterStall, rebuildMedia, stopStallTimer,
-  };
-`) as (dependencies: Record<string, unknown>) => RecoveryControls
+vi.mock('@renderer/utils/debug', () => ({ debugLog: vi.fn() }))
+vi.mock('@renderer/utils/umami', () => ({ trackEvent: vi.fn() }))
+vi.mock('element-plus', () => ({
+  ElMessage: { error: vi.fn(), warning: vi.fn(), info: vi.fn(), success: vi.fn() },
+}))
 
 const scopes: ReturnType<typeof effectScope>[] = []
 const riskError = new Error('B 站接口触发风控，约 60 秒后重试')
 
-function setup() {
+function detailOf(overrides: Partial<LiveDetailView> = {}): LiveDetailView {
+  return {
+    liveId: 'live-1',
+    playStreamPath: '',
+    coverUrl: '',
+    realName: '测试主播',
+    userAvatar: '',
+    carouselImages: [],
+    carouselTime: 5000,
+    barrageUrl: '',
+    review: false,
+    ...overrides,
+  }
+}
+
+function setup(options: {
+  source?: LiveSource
+  bilibiliRoomId?: number
+  activeRtmpUrl?: string
+  probeBilibiliRoom?: (roomId: number, liveId: string, qn?: number) => Promise<{ ok: true, session: { liveId: string } } | { ok: false, error: { code: string } }>
+} = {}) {
   const scope = effectScope()
   scopes.push(scope)
   const mediaLoading = ref(true)
-  const loadFailureKind = ref<string | null>(null)
-  const fetchLiveDetail = vi.fn(async () => ({ playStreamPath: '', review: false }))
+  const liveEnded = ref(false)
+  const isDisposed = ref(false)
+  const isOnline = ref(true)
+  const realName = ref('测试主播')
+  const chatroomId = ref('')
+  const activeRtmpUrl = ref(options.activeRtmpUrl ?? '')
+  const preferredBilibiliQn = ref<number | null>(null)
+  const activeStreamSource = ref<'pocket' | 'bilibili'>(options.source === 'bilibili' ? 'bilibili' : 'pocket')
+  const localPlaybackUrl = ref('')
+  const fetchLiveDetail = vi.fn(async () => detailOf())
   const resolveStream = vi.fn(async () => {})
+  const onEnded = vi.fn(() => {
+    liveEnded.value = true
+  })
+  const onUnavailable = vi.fn(() => {
+    isDisposed.value = true
+  })
+  const stopBilibiliProbeSession = vi.fn()
+  const probeBilibiliRoom = options.probeBilibiliRoom ?? vi.fn(async () => ({ ok: true as const, session: { liveId: 'live-1' } }))
   const player = {
     setupPlayer: vi.fn(() => true),
     destroyPlayer: vi.fn(),
     resetMediaElement: vi.fn(),
   }
-  const controls = scope.run(() => createControls({
-    computed,
-    ref,
-    watch,
-    useIntervalFn,
-    useStreamRetry,
-    getStreamRetryDelay,
-    isEndedLiveDetail,
-    isLiveEndedMessage,
-    isLiveRemovedMessage,
-    isRetryableStreamError,
-    isRiskCooldownError,
+  let recovery!: ReturnType<typeof useLiveRecovery>
+  const session = {
+    fetchLiveDetail,
+    applyLiveDetail: vi.fn(),
+    refreshLiveRoom: vi.fn(async () => {}),
+    stopStreamNow: vi.fn(),
+    restartLiveStream: vi.fn(async () => {
+      recovery.rebuildMedia()
+      await resolveStream()
+      localPlaybackUrl.value += '/next'
+      recovery.mountPlayer(localPlaybackUrl.value)
+      return true
+    }),
+  }
+
+  recovery = scope.run(() => useLiveRecovery({
+    liveId: () => 'live-1',
+    source: () => options.source ?? 'bilibili',
+    bilibiliRoomId: () => options.bilibiliRoomId,
+    realName,
+    chatroomId,
+    activeRtmpUrl,
+    preferredBilibiliQn,
+    activeStreamSource,
     mediaLoading,
-    loadFailureKind,
+    liveEnded,
+    isDisposed,
+    isOnline,
+    session,
     player,
+    refreshLiveStatus: vi.fn(async () => []),
+    probeBilibiliRoom,
+    stopBilibiliProbeSession,
+    onEnded,
+    onUnavailable,
+    releaseSleepBlocker: vi.fn(),
+  }))!
+
+  return {
+    ...recovery,
+    scope,
+    mediaLoading,
+    liveEnded,
+    isDisposed,
+    isOnline,
     fetchLiveDetail,
     resolveStream,
-  }))!
-  return { ...controls, scope, mediaLoading, loadFailureKind, fetchLiveDetail, resolveStream, player }
+    session,
+    player,
+    onEnded,
+    onUnavailable,
+    probeBilibiliRoom,
+    stopBilibiliProbeSession,
+  }
 }
 
 beforeEach(() => {
@@ -157,7 +130,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('livePlayer 起播看门狗与风控恢复', () => {
+describe('useLiveRecovery 起播看门狗与风控恢复', () => {
   it('旧起播计时器不会中断冷却，冷却完成后恢复并为新播放器重新计时', async () => {
     const state = setup()
     state.resolveStream.mockRejectedValueOnce(riskError)
@@ -220,7 +193,7 @@ describe('livePlayer 起播看门狗与风控恢复', () => {
 
   it('详情请求尚未完成时旧起播计时器已停止', async () => {
     const state = setup()
-    let finishDetail!: (detail: { playStreamPath: string, review: boolean }) => void
+    let finishDetail!: (detail: LiveDetailView) => void
     state.fetchLiveDetail.mockImplementationOnce(() => new Promise((resolve) => {
       finishDetail = resolve
     }))
@@ -229,7 +202,7 @@ describe('livePlayer 起播看门狗与风控恢复', () => {
     await vi.advanceTimersByTimeAsync(15_000)
     expect(state.fetchLiveDetail).toHaveBeenCalledTimes(1)
     expect(state.loadFailureKind.value).toBeNull()
-    finishDetail({ playStreamPath: '', review: false })
+    finishDetail(detailOf())
     await recovering
     expect(state.resolveStream).toHaveBeenCalledTimes(1)
   })
@@ -257,5 +230,42 @@ describe('livePlayer 起播看门狗与风控恢复', () => {
     state.retry.clearTimer()
     state.scope.stop()
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('handleLiveRestream 地址未变时跳过重建', async () => {
+    const state = setup({ source: 'user', activeRtmpUrl: 'rtmp://example.com/live/1' })
+    state.fetchLiveDetail.mockResolvedValueOnce(detailOf({ playStreamPath: 'rtmp://example.com/live/1' }))
+    await state.handleLiveRestream()
+    expect(state.session.restartLiveStream).not.toHaveBeenCalled()
+    expect(state.mediaLoading.value).toBe(false)
+  })
+
+  it('b 站源重试耗尽探测到 not_live 时判定下播', async () => {
+    const state = setup({
+      source: 'bilibili',
+      bilibiliRoomId: 63727,
+      probeBilibiliRoom: vi.fn(async () => ({ ok: false as const, error: { code: 'not_live' } })),
+    })
+    // 耗尽重试预算
+    state.retry.retryCount.value = 3
+    state.retry.schedule()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(state.probeBilibiliRoom).toHaveBeenCalledWith(63727, 'live-1', undefined)
+    expect(state.onEnded).toHaveBeenCalledWith('list')
+  })
+
+  it('b 站源重试耗尽探测到仍在开播时回收临时会话并进失败卡', async () => {
+    const state = setup({
+      source: 'bilibili',
+      bilibiliRoomId: 63727,
+      probeBilibiliRoom: vi.fn(async () => ({ ok: true as const, session: { liveId: 'probe-1' } })),
+    })
+    state.retry.retryCount.value = 3
+    state.retry.schedule()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(state.stopBilibiliProbeSession).toHaveBeenCalledWith('probe-1')
+    expect(state.loadFailureKind.value).toBe('stream')
   })
 })

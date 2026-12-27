@@ -1,4 +1,5 @@
 import type { BilibiliLiveQuality, BilibiliRoomHint } from '@common/bilibili-rooms'
+import type { LiveSource } from '@common/float-window'
 import type { LiveDetailView } from '@renderer/services/live-detail'
 import type { Ref } from 'vue'
 import { DEFAULT_BILIBILI_LIVE_QN, formatBilibiliQnLabel } from '@common/bilibili-rooms'
@@ -43,8 +44,8 @@ let lastBilibiliRoomForceAt = 0
  */
 export function useLiveSession(options: {
   liveId: () => string
-  /** 数据源：user = getLiveOne，open = getOpenLiveOne */
-  source: () => string
+  /** 数据源：user = getLiveOne，open = getOpenLiveOne，bilibili = B 站关注直播间 */
+  source: () => LiveSource
   /** 公演匹配线索：仅 open 源有；用于优先解析 B 站官方直播间视频源 */
   bilibiliHint?: () => BilibiliRoomHint | undefined
   /** source=bilibili 时对应的 B 站房间号（跳转标题匹配，直接拉流） */

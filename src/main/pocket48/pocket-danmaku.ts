@@ -11,8 +11,10 @@
  */
 import type { PocketDanmakuStatus, PocketRawChatMessage } from '@preload/ipc-contract'
 import type { WebContents } from 'electron'
+import type { SubscriberBatchHub } from '../ipc/subscriber-batch-hub'
 import type { ChatroomSender, ChatroomSendResult, NimChatroomMessageTrace } from './nim-chatroom'
 import { sendIpc } from '../ipc/send'
+import { createSubscriberBatchHub } from '../ipc/subscriber-batch-hub'
 import { debug, error } from '../logger'
 import { nimIdentity, POCKET_CLIENT, pocketDeviceId } from './client-profile'
 import { NimChatroomClient } from './nim-chatroom'
@@ -23,11 +25,8 @@ interface PocketDanmakuSession {
   liveId: string
   status: PocketDanmakuStatus
   client: NimChatroomClient
-  /** 订阅窗口 → destroyed 兜底钩子（显式退订须同步摘除，避免监听累积） */
-  subscribers: Map<WebContents, () => void>
-  /** 待发消息（攒批下发，见 queueMessage） */
-  pending: PocketRawChatMessage[]
-  flushTimer: ReturnType<typeof setTimeout> | null
+  /** 订阅者管理与 150ms 攒批下发中心 */
+  hub: SubscriberBatchHub<PocketRawChatMessage>
 }
 
 /** 攒批下发间隔（同 bilibili/danmaku-session.ts），逐条 IPC 在热门房间会打爆渲染层 */
@@ -59,69 +58,17 @@ export function setPocketDanmakuTraceObserver(observer: ((event: PocketDanmakuTr
 
 function pushStatus(session: PocketDanmakuSession, status: PocketDanmakuStatus, message?: string): void {
   session.status = status
-  for (const subscriber of session.subscribers.keys()) {
-    if (!subscriber.isDestroyed())
-      sendIpc(subscriber, 'pocketDanmakuBatch', { chatroomId: session.chatroomId, kind: 'status', status, message })
-  }
-}
-
-/**
- * 消息入队并安排一次下发：同一 150 ms 窗口内的消息合成一个 IPC 事件。
- * 渲染层契约不变（`kind: 'messages'` + `items` 数组）。
- */
-function queueMessage(session: PocketDanmakuSession, message: PocketRawChatMessage): void {
-  session.pending.push(message)
-  if (session.pending.length > MAX_PENDING_MESSAGES) {
-    const dropped = session.pending.length - MAX_PENDING_MESSAGES
-    session.pending.splice(0, dropped)
-    debug(`[pocket-danmaku] 聊天室 ${session.chatroomId} 待发队列溢出，丢弃最旧 ${dropped} 条`)
-  }
-  if (!session.flushTimer)
-    session.flushTimer = setTimeout(flushMessages, BATCH_INTERVAL_MS, session)
-}
-
-function flushMessages(session: PocketDanmakuSession): void {
-  session.flushTimer = null
-  if (session.pending.length === 0)
-    return
-  const items = session.pending.splice(0, session.pending.length)
-  for (const subscriber of session.subscribers.keys()) {
-    if (!subscriber.isDestroyed())
-      sendIpc(subscriber, 'pocketDanmakuBatch', { chatroomId: session.chatroomId, kind: 'messages', items })
-  }
-}
-
-function detachSubscriber(session: PocketDanmakuSession, sender: WebContents): boolean {
-  const hook = session.subscribers.get(sender)
-  if (!hook)
-    return false
-  session.subscribers.delete(sender)
-  if (!sender.isDestroyed())
-    sender.removeListener('destroyed', hook)
-  return true
+  session.hub.forEachSubscriber((subscriber) => {
+    sendIpc(subscriber, 'pocketDanmakuBatch', { chatroomId: session.chatroomId, kind: 'status', status, message })
+  })
 }
 
 function subscribe(session: PocketDanmakuSession, sender: WebContents): void {
-  if (session.subscribers.has(sender))
-    return
-  const hook = () => handlePocketDanmakuStop(session.chatroomId, sender)
-  session.subscribers.set(sender, hook)
-  // 播放窗关闭走 destroy()，不触发退订：随 webContents 销毁兜底清理
-  sender.once('destroyed', hook)
+  session.hub.subscribe(sender, () => handlePocketDanmakuStop(session.chatroomId, sender))
 }
 
 function disposeSession(session: PocketDanmakuSession): void {
-  // 待发消息一并丢掉：窗口即将关闭 / 连接已作废，迟到的弹幕没有接收方
-  if (session.flushTimer) {
-    clearTimeout(session.flushTimer)
-    session.flushTimer = null
-  }
-  session.pending.length = 0
-  for (const [subscriber, hook] of session.subscribers) {
-    if (!subscriber.isDestroyed())
-      subscriber.removeListener('destroyed', hook)
-  }
-  session.subscribers.clear()
+  session.hub.dispose()
   session.client.destroy()
 }
 
@@ -165,9 +112,12 @@ export async function handlePocketDanmakuStart(chatroomId: string, liveId: strin
     liveId: String(liveId || ''),
     status: 'connecting',
     client: null as unknown as NimChatroomClient,
-    subscribers: new Map(),
-    pending: [],
-    flushTimer: null,
+    hub: createSubscriberBatchHub<PocketRawChatMessage>({
+      batchIntervalMs: BATCH_INTERVAL_MS,
+      maxPending: MAX_PENDING_MESSAGES,
+      onOverflow: dropped => debug(`[pocket-danmaku] 聊天室 ${roomKey} 待发队列溢出，丢弃最旧 ${dropped} 条`),
+      sendBatch: (subscriber, items) => sendIpc(subscriber, 'pocketDanmakuBatch', { chatroomId: roomKey, kind: 'messages', items }),
+    }),
   }
   sessions.set(roomKey, session)
   subscribe(session, sender)
@@ -185,7 +135,7 @@ export async function handlePocketDanmakuStart(chatroomId: string, liveId: strin
     onReconnecting: attempt => pushStatus(session, 'reconnecting', `第 ${attempt} 次重连`),
     onDisconnected: () => pushStatus(session, 'reconnecting'),
     onMessageTrace: trace => pocketDanmakuTraceObserver?.({ chatroomId: session.chatroomId, liveId: session.liveId, trace }),
-    onMessage: message => queueMessage(session, message),
+    onMessage: message => session.hub.enqueue(message),
     onError: err => debug(`[pocket-danmaku] 聊天室 ${roomKey} 异常: ${err.message}`),
   })
   session.client = client
@@ -248,19 +198,12 @@ export async function handlePocketDanmakuSend(chatroomId: string, liveId: string
 
 /** 当前在册聊天室会话快照（供外部观察/调试模块读取，不暴露内部会话对象） */
 export function getPocketDanmakuSessionSummaries(): PocketDanmakuSessionSummary[] {
-  return [...sessions.values()].map((session) => {
-    let subscribers = 0
-    for (const subscriber of session.subscribers.keys()) {
-      if (!subscriber.isDestroyed())
-        subscribers++
-    }
-    return {
-      chatroomId: session.chatroomId,
-      liveId: session.liveId,
-      status: session.status,
-      subscribers,
-    }
-  })
+  return [...sessions.values()].map(session => ({
+    chatroomId: session.chatroomId,
+    liveId: session.liveId,
+    status: session.status,
+    subscribers: session.hub.aliveCount(),
+  }))
 }
 
 export interface PocketDanmakuRawEnqueueResult {
@@ -277,7 +220,7 @@ export function enqueuePocketDanmakuRawMessage(raw: PocketRawChatMessage, chatro
   const session = target ? sessions.get(target) : undefined
   if (!session)
     return null
-  queueMessage(session, raw)
+  session.hub.enqueue(raw)
   return { chatroomId: session.chatroomId }
 }
 
@@ -286,9 +229,9 @@ export function handlePocketDanmakuStop(chatroomId: string, sender: WebContents)
   // 键归一与 start 一致：不 trim 会键不对称，永远退订不掉
   const roomKey = String(chatroomId || '').trim()
   const session = sessions.get(roomKey)
-  if (!session || !detachSubscriber(session, sender))
+  if (!session || !session.hub.unsubscribe(sender))
     return
-  if (session.subscribers.size > 0)
+  if (session.hub.size() > 0)
     return
   sessions.delete(roomKey)
   disposeSession(session)

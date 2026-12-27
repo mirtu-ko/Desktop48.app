@@ -479,11 +479,11 @@ describe('独立播放窗浮层尺寸轴', () => {
     expect(offenders).toEqual([])
   })
 
-  it('只有高度被钉死的标题栏传 $grow = 1', () => {
+  it('只有高度被钉死的标题栏及其内嵌胶囊传 $grow = 1', () => {
     const pinned: string[] = []
     for (const file of sourceFiles()) {
       for (const m of read(file).matchAll(/fp\([^)]*, 1\)/g)) {
-        if (!file.endsWith('FloatWindowApp.vue'))
+        if (!file.endsWith('FloatWindowApp.vue') && !file.endsWith('FloatAnnouncementPopover.vue'))
           pinned.push(`${file}: ${m[0]}`)
       }
     }

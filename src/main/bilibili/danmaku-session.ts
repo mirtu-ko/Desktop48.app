@@ -8,12 +8,15 @@ import type { LiveDanmaku } from '@common/live-danmaku'
  */
 import type { WebContents } from 'electron'
 import type { Buffer } from 'node:buffer'
+import type { SubscriberBatchHub } from '../ipc/subscriber-batch-hub'
 import WebSocket from 'ws'
 import { sendIpc } from '../ipc/send'
+import { createSubscriberBatchHub } from '../ipc/subscriber-batch-hub'
 import { debug, error, isVerboseEnabled } from '../logger'
-import { isAllowedBilibiliApiUrl, isAllowedBilibiliSocketUrl } from '../net/allowed-hosts'
-import { BILIBILI_REFERER, BILIBILI_USER_AGENT } from './browser-headers'
-import { getBilibiliBuvid } from './buvid'
+import { isAllowedBilibiliSocketUrl } from '../net/allowed-hosts'
+import { fetchBilibiliApiJson } from './api-client'
+import { BILIBILI_USER_AGENT } from './browser-headers'
+import { appendBuvidToCookie, getBilibiliBuvid, readCookieValue } from './buvid'
 import { getBilibiliCookie } from './cookie-store'
 import {
   buildDanmakuAuthBody,
@@ -72,14 +75,12 @@ interface DanmakuSession {
   needsReinit: boolean
   /** reconnect 正在执行（含异步握手），避免定时器与 reset 重叠触发多次握手/建连 */
   reconnecting: boolean
-  /** 订阅窗口 → destroyed 兜底钩子（退订时须同步摘除，避免监听累积） */
-  subscribers: Map<WebContents, () => void>
+  /** 订阅者管理与 150ms 攒批 IPC 下发中心 */
+  hub: SubscriberBatchHub<LiveDanmaku>
   socket: WebSocket | null
   heartbeatTimer: ReturnType<typeof setInterval> | null
   reconnectTimer: ReturnType<typeof setTimeout> | null
-  flushTimer: ReturnType<typeof setTimeout> | null
   reconnectAttempt: number
-  pending: LiveDanmaku[]
   /** 累计弹幕条数：与渲染层计数对照，定位「少了」在哪段链路 */
   receivedDanmaku: number
   /** 置位后在途回包与定时器都不再生效 */
@@ -89,46 +90,10 @@ interface DanmakuSession {
 const sessions = new Map<number, DanmakuSession>()
 
 async function fetchBilibiliJson(url: string, options: { cookie?: string } = {}): Promise<any> {
-  if (!isAllowedBilibiliApiUrl(url))
-    throw new Error(`B 站接口不在允许范围内: ${url}`)
-
-  const headers: Record<string, string> = {
-    'User-Agent': BILIBILI_USER_AGENT,
-    'Referer': BILIBILI_REFERER,
-  }
-  if (options.cookie)
-    headers.Cookie = options.cookie
-
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS)
-  try {
-    const response = await fetch(url, {
-      headers,
-      signal: controller.signal,
-    })
-    if (!response.ok)
-      throw new Error(`B 站接口 HTTP ${response.status}: ${url}`)
-    return await response.json()
-  }
-  finally {
-    clearTimeout(timer)
-  }
-}
-
-/** 从归一化 Cookie 中读取某个键值；找不到返回空串 */
-function readCookieValue(cookie: string, name: string): string {
-  for (const part of cookie.split(';')) {
-    const piece = part.trim()
-    const index = piece.indexOf('=')
-    if (index > 0 && piece.slice(0, index).trim() === name)
-      return piece.slice(index + 1).trim()
-  }
-  return ''
-}
-
-/** 追加缺失的 Cookie 键（例如登录 Cookie 未带 buvid3 时补齐） */
-function appendCookieValue(cookie: string, name: string, value: string): string {
-  return cookie ? `${cookie}; ${name}=${value}` : `${name}=${value}`
+  return await fetchBilibiliApiJson(url, {
+    cookie: options.cookie,
+    timeoutMs: API_TIMEOUT_MS,
+  })
 }
 
 /**
@@ -176,7 +141,7 @@ async function initSession(session: DanmakuSession): Promise<void> {
   const cookieBuvid = cookie ? readCookieValue(cookie, 'buvid3') : ''
   let buvid = authenticated && cookieBuvid ? cookieBuvid : fallbackBuvid
   const danmuCookie = authenticated
-    ? (cookieBuvid ? cookie : appendCookieValue(cookie, 'buvid3', buvid))
+    ? (cookieBuvid ? cookie : appendBuvidToCookie(cookie, buvid))
     : undefined
 
   const query = buildWbiQuery(
@@ -370,27 +335,7 @@ function handleLoginNotice(session: DanmakuSession): void {
 }
 
 function queueDanmaku(session: DanmakuSession, items: LiveDanmaku[]): void {
-  session.pending.push(...items)
-  if (session.pending.length > MAX_PENDING_DANMAKU) {
-    const dropped = session.pending.length - MAX_PENDING_DANMAKU
-    session.pending.splice(0, dropped)
-    // 溢出说明渲染层收得比服务端慢，弹幕数会被上限削平
-    debug(`[danmaku-session] 房间 ${session.roomId} 待发队列溢出，丢弃最旧 ${dropped} 条`)
-  }
-  if (!session.flushTimer)
-    session.flushTimer = setTimeout(flushDanmaku, BATCH_INTERVAL_MS, session)
-}
-
-function flushDanmaku(session: DanmakuSession): void {
-  session.flushTimer = null
-  if (session.closed || session.pending.length === 0)
-    return
-
-  const items = session.pending.splice(0, session.pending.length)
-  for (const subscriber of session.subscribers.keys()) {
-    if (!subscriber.isDestroyed())
-      sendIpc(subscriber, 'danmakuBatch', { roomId: session.roomId, items })
-  }
+  session.hub.enqueue(items)
 }
 
 function scheduleReconnect(session: DanmakuSession): void {
@@ -451,43 +396,17 @@ function disposeSession(session: DanmakuSession): void {
     clearTimeout(session.reconnectTimer)
     session.reconnectTimer = null
   }
-  if (session.flushTimer) {
-    clearTimeout(session.flushTimer)
-    session.flushTimer = null
-  }
-  session.pending = []
+  session.hub.dispose()
 
   const socket = session.socket
   session.socket = null
   // 主动 close 也走 close 回调，靠 closed 标记让重连分支提前返回
   if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING))
     socket.close()
-
-  for (const [subscriber, hook] of session.subscribers) {
-    if (!subscriber.isDestroyed())
-      subscriber.removeListener('destroyed', hook)
-  }
-  session.subscribers.clear()
-}
-
-function detachSubscriber(session: DanmakuSession, sender: WebContents): boolean {
-  const hook = session.subscribers.get(sender)
-  if (!hook)
-    return false
-  session.subscribers.delete(sender)
-  if (!sender.isDestroyed())
-    sender.removeListener('destroyed', hook)
-  return true
 }
 
 function subscribe(session: DanmakuSession, sender: WebContents): void {
-  if (session.subscribers.has(sender))
-    return
-
-  const hook = () => handleDanmakuStop(session.roomId, sender)
-  session.subscribers.set(sender, hook)
-  // 播放窗关闭走 destroy()，不触发渲染层 unload：退订必须在主进程随 webContents 兜底
-  sender.once('destroyed', hook)
+  session.hub.subscribe(sender, () => handleDanmakuStop(session.roomId, sender))
 }
 
 /**
@@ -518,13 +437,16 @@ export async function handleDanmakuStart(roomId: number, sender: WebContents): P
     buvid: '',
     needsReinit: false,
     reconnecting: false,
-    subscribers: new Map(),
+    hub: createSubscriberBatchHub<LiveDanmaku>({
+      batchIntervalMs: BATCH_INTERVAL_MS,
+      maxPending: MAX_PENDING_DANMAKU,
+      onOverflow: dropped => debug(`[danmaku-session] 房间 ${roomId} 待发队列溢出，丢弃最旧 ${dropped} 条`),
+      sendBatch: (subscriber, items) => sendIpc(subscriber, 'danmakuBatch', { roomId, items }),
+    }),
     socket: null,
     heartbeatTimer: null,
     reconnectTimer: null,
-    flushTimer: null,
     reconnectAttempt: 0,
-    pending: [],
     receivedDanmaku: 0,
     closed: false,
   }
@@ -596,10 +518,10 @@ export function resetBilibiliDanmakuAuth(): void {
 /** 退订某房间；最后一个订阅者离开时断开连接 */
 export function handleDanmakuStop(roomId: number, sender: WebContents): void {
   const session = sessions.get(roomId)
-  if (!session || !detachSubscriber(session, sender))
+  if (!session || !session.hub.unsubscribe(sender))
     return
 
-  if (session.subscribers.size > 0)
+  if (session.hub.size() > 0)
     return
 
   sessions.delete(roomId)
