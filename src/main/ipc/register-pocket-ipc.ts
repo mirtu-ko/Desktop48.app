@@ -85,6 +85,13 @@ export function registerPocketIPC(): void {
     broadcastIpc('pocketAuthExpired')
     broadcastAccounts()
   })
+  // room/info 单一出口同步小房间门禁真相源（权限 / 门禁 / 题面 / 房主反查共用同一监听）
+  pocketAuth.setRoomChannelInspectListener((channelId, state) => {
+    if (state.status === 'ok')
+      pocketUnread.syncSmallChannelGate(channelId, null)
+    else if (state.status === 'gated')
+      pocketUnread.syncSmallChannelGate(channelId, state.gate.kind)
+  })
   handleTraced('pocketSendSms', (
     _event: IpcMainInvokeEvent,
     mobile: string,
@@ -221,19 +228,9 @@ export function registerPocketIPC(): void {
   // 批量频道解析（房间页首灌）：走持久化频道缓存，缺失才补解析；取关清理只归检测轮
   handleTraced('pocketGetRoomChannels', (_event: IpcMainInvokeEvent, userIds: number[]) =>
     pocketUnread.getRoomChannelsBatch(userIds))
-  // 房间发言权限（room/info 的 userFunction）：房间级禁言时 sendText=false，输入框直接显示禁言态
-  handleTraced('pocketGetRoomPermissions', async (_event: IpcMainInvokeEvent, channelId: string) => {
-    try {
-      const permission = await pocketAuth.getRoomPermissions(channelId)
-      if (permission)
-        pocketUnread.syncSmallChannelGate(channelId, null)
-      return permission
-    }
-    catch (error) {
-      syncGateFromError(channelId, error)
-      throw error
-    }
-  })
+  // 房间频道统一查询（room/info）：权限 / 门禁 / 暗号题面 / 关闭态单入口
+  handleTraced('pocketInspectRoomChannel', (_event: IpcMainInvokeEvent, channelId: string, force = false) =>
+    pocketAuth.inspectRoomChannel(channelId, { force }))
   handleTraced('pocketGetRoomMessages', async (
     _event: IpcMainInvokeEvent,
     channelId: string,
@@ -263,9 +260,6 @@ export function registerPocketIPC(): void {
   // 批量最新消息（左侧列表预览）
   handleTraced('pocketGetRoomLastMessages', (_event: IpcMainInvokeEvent, serverIds: string[]) =>
     pocketAuth.getRoomLastMessages(serverIds))
-  // 频道名（seine 频道详情），供房间 / 小房间 tab
-  handleTraced('pocketGetServerChannels', (_event: IpcMainInvokeEvent, serverId: string) =>
-    pocketAuth.getServerChannels(serverId))
   // 频道与 server 资料（频道图标 / 房间资料卡）
   handleTraced('pocketGetServerDetail', (_event: IpcMainInvokeEvent, serverId: string, force = false) =>
     pocketAuth.getServerDetail(serverId, force))
@@ -279,16 +273,6 @@ export function registerPocketIPC(): void {
   // 发弹幕：复用进房会话（13/6），不新建连接；未连接 reject 由渲染层提示
   handleTraced('pocketDanmakuSend', (_event, chatroomId: string, liveId: string, text: string) =>
     handlePocketDanmakuSend(chatroomId, liveId, text))
-  /** room/info 业务失败原因挂在 cause 上：把门禁种类同步进未读缓存的单一真相源 */
-  function syncGateFromError(channelId: string, error: unknown): void {
-    const cause = error instanceof Error ? (error as Error & { cause?: unknown }).cause : undefined
-    if (!cause || typeof cause !== 'object')
-      return
-    const kind = (cause as { kind?: unknown }).kind
-    if (kind === 'question' || kind === 'chicken-leg' || kind === 'contribution' || kind === 'unknown')
-      pocketUnread.syncSmallChannelGate(channelId, kind)
-  }
-
   // 房间未读（主进程 60s 轮询，见 pocket-unread.ts）：快照 + 小房间频道查询 + 标记已读
   handleTraced('pocketUnreadState', () => pocketUnread.getState())
   // 小房间失效（房主更新后旧频道被删）：打开失败即作废归属，不等下轮检测
@@ -297,30 +281,6 @@ export function registerPocketIPC(): void {
   // 重新发现小房间：本地未发现或旧频道刚失效（force 绕过发现间隔）
   handleTraced('pocketRefreshSmallChannel', (_event: IpcMainInvokeEvent, userId: number, force = false) =>
     pocketUnread.refreshSmallChannel(userId, force))
-  // 小房间门禁：问题拉取（room/info 拦截信封）+ 作答校验
-  handleTraced('pocketGetRoomQuestion', async (_event: IpcMainInvokeEvent, channelId: string, force = false) => {
-    try {
-      const question = await pocketAuth.getRoomQuestion(channelId, force)
-      pocketUnread.syncSmallChannelGate(channelId, question ? 'question' : null)
-      return question
-    }
-    catch (error) {
-      syncGateFromError(channelId, error)
-      throw error
-    }
-  })
-  // 门禁定性（含非暗号门禁：赠送鸡腿 / 贡献 / 守护）：锁态与提示文案都读这一份
-  handleTraced('pocketGetRoomGate', async (_event: IpcMainInvokeEvent, channelId: string, force = false) => {
-    try {
-      const gate = await pocketAuth.getRoomGate(channelId, force)
-      pocketUnread.syncSmallChannelGate(channelId, gate?.kind ?? null)
-      return gate
-    }
-    catch (error) {
-      syncGateFromError(channelId, error)
-      throw error
-    }
-  })
   handleTraced('pocketCheckRoomAnswer', (_event: IpcMainInvokeEvent, channelId: string, questionId: string, answer: string) =>
     pocketAuth.checkRoomAnswer(channelId, questionId, answer))
   // 房间消息发送（QChat 长连接，见 pocket-room-qchat.ts）：进房订阅 / 离房退订 / 发言 /
@@ -335,16 +295,18 @@ export function registerPocketIPC(): void {
     channelId: string,
     text: string,
     reply?: PocketRoomReplyTarget,
-  ) => {
-    assertRoomWriteAllowed(event.sender, channelId)
-    return sendRoomMessage(serverId, channelId, text, reply)
-  })
-  handleTraced('pocketDeleteRoomMessage', (
+  ) => sendRoomMessage(serverId, channelId, event.sender, text, reply))
+  handleTraced('pocketDeleteRoomMessage', async (
     event: IpcMainInvokeEvent,
     channelId: string,
     msgIdClient: string,
     msgTime: number,
   ) => {
+    assertRoomWriteAllowed(event.sender, channelId)
+    const generation = pocketAuth.getSessionGeneration()
+    const state = await pocketAuth.inspectRoomChannel(channelId, { force: true })
+    if (state.status !== 'ok' || state.permission.channelId !== channelId || generation !== pocketAuth.getSessionGeneration())
+      throw new Error('房间访问权限已变更')
     assertRoomWriteAllowed(event.sender, channelId)
     return pocketAuth.deleteRoomMessage(channelId, msgIdClient, msgTime)
   })

@@ -39,6 +39,7 @@ function packet(serviceId: number, commandId: number, body: WirePacket['body'] =
 
 /** 假会话：记录请求；simulateClose 走真实的 onClose 分支触发重连 */
 let connectGate: Promise<void> | null = null
+let subscribeHook: ((serviceId: number, commandId: number, body: Buffer) => Promise<void> | void) | null = null
 let failSubscriptions = false
 
 class FakeSession implements NimSession {
@@ -75,6 +76,8 @@ class FakeSession implements NimSession {
     this.requests.push({ serviceId, commandId })
     this.requestBodies.push({ serviceId, commandId, body })
     this.events.push(`request:${serviceId}/${commandId}`)
+    if (subscribeHook && ((serviceId === 24 && commandId === 15) || (serviceId === 25 && commandId === 9)))
+      await subscribeHook(serviceId, commandId, body)
     if (failSubscriptions && ((serviceId === 24 && commandId === 15) || (serviceId === 25 && commandId === 9))) {
       const error = new Error('订阅房间频道失败（403）') as Error & { code?: number }
       error.code = 403
@@ -146,6 +149,7 @@ beforeEach(() => {
   sessions = []
   events = []
   connectGate = null
+  subscribeHook = null
   failSubscriptions = false
   vi.useFakeTimers()
   // LBS 取地址：establish 的第一步，假会话接管之前唯一的外部依赖
@@ -180,6 +184,19 @@ function createClient(): NimQChatClient {
 }
 
 describe('nim-qchat / 断线重连', () => {
+  it('断线后旧连接的订阅立即作废，恢复失败不能沿用旧确认', async () => {
+    const client = createClient()
+    await client.connect()
+    await client.subscribeChannel('1001', '2002')
+    expect(client.confirmedConnection('1001', '2002')).toBeDefined()
+    sessions[1].simulateClose()
+    expect(client.confirmedConnection('1001', '2002')).toBeUndefined()
+    vi.spyOn(client, 'subscribeChannel').mockRejectedValueOnce(new Error('订阅被拒'))
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(client.connected).toBe(false)
+    expect(client.confirmedConnection('1001', '2002')).toBeUndefined()
+  })
+
   it('重连后先恢复订阅再广播 connected（订阅不被 disconnected 状态拦下）', async () => {
     const client = createClient()
     await client.connect()
@@ -409,6 +426,85 @@ describe('nim-qchat / 销毁竞态', () => {
     expect(client.connected).toBe(false)
     expect(events).not.toContain('connected')
     expect(sessions.every(session => session.destroyed)).toBe(true)
+  })
+
+  it('重连恢复进行中：已恢复频道在全部恢复完成前 confirmedConnection 仍返回 undefined', async () => {
+    const client = createClient()
+    await client.connect()
+    await client.subscribeChannel('1001', '2002')
+    await client.subscribeChannel('1001', '2003')
+
+    let restoreCalls = 0
+    let releaseSecond!: () => void
+    let confirmedFirstDuringRestore: symbol | undefined = Symbol('unset')
+    subscribeHook = () => {
+      restoreCalls++
+      if (restoreCalls === 2) {
+        // 第 1 条频道已恢复，第 2 条仍在恢复中：此时整体尚未就绪，第 1 条也不能被判有效
+        confirmedFirstDuringRestore = client.confirmedConnection('1001', '2002')
+        return new Promise<void>((resolve) => {
+          releaseSecond = resolve
+        })
+      }
+      return undefined
+    }
+
+    sessions[1].simulateClose()
+    await vi.advanceTimersByTimeAsync(2000)
+    await vi.waitFor(() => expect(releaseSecond).toBeTypeOf('function'))
+
+    expect(confirmedFirstDuringRestore).toBeUndefined()
+    expect(client.confirmedConnection('1001', '2002')).toBeUndefined()
+
+    releaseSecond()
+    await vi.waitFor(() => expect(client.confirmedConnection('1001', '2002')).toBeDefined())
+    expect(client.confirmedConnection('1001', '2003')).toBeDefined()
+  })
+
+  it('订阅在途连接销毁：迟到响应抛错且不得重新写回订阅表', async () => {
+    const client = createClient()
+    await client.connect()
+    let releaseSubscribe!: () => void
+    subscribeHook = () => new Promise<void>((resolve) => {
+      releaseSubscribe = resolve
+    })
+
+    const pending = client.subscribeChannel('1001', '2002')
+    await vi.waitFor(() => expect(releaseSubscribe).toBeTypeOf('function'))
+
+    client.destroy()
+    releaseSubscribe()
+
+    await expect(pending).rejects.toThrow('房间连接已断开')
+    expect(client.confirmedConnection('1001', '2002')).toBeUndefined()
+  })
+
+  it('重连恢复订阅期间 connect 复用在途 Promise，不把半恢复连接当作就绪', async () => {
+    const client = createClient()
+    await client.connect()
+    await client.subscribeChannel('1001', '2002')
+    let release!: () => void
+    subscribeHook = () => new Promise<void>((resolve) => {
+      release = resolve
+    })
+
+    sessions[1].simulateClose()
+    await vi.advanceTimersByTimeAsync(2000)
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+    expect(client.isRestoring()).toBe(true)
+
+    let settled = false
+    const pending = client.connect().then(() => {
+      settled = true
+    })
+    await Promise.resolve()
+    expect(settled).toBe(false)
+
+    release()
+    await vi.waitFor(() => expect(settled).toBe(true))
+    await pending
+    expect(client.isRestoring()).toBe(false)
+    expect(client.confirmedConnection('1001', '2002')).toBeDefined()
   })
 })
 

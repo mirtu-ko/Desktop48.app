@@ -524,6 +524,29 @@ export interface PocketRoomGate {
   message: string
 }
 
+/** room/info channelInfo + userChatConfig 的通用频道元数据 */
+export interface PocketRoomChannelMeta {
+  channelId: string
+  channelName?: string
+  serverId?: string
+  ownerId?: number
+  ownerName?: string
+  bgImg?: string
+  channelPocketType?: number
+  pocketAccessMode?: number
+  hasMsgBoard: boolean | null
+  functionType?: string
+  serverType?: number
+  userChatConfigBgImg?: string
+  bubbleId?: string
+}
+
+/** room/info 统一状态契约（权限 / 门禁 / 暗号题面 / 关闭态单出口） */
+export type PocketRoomChannelState
+  = | { status: 'ok', meta: PocketRoomChannelMeta, permission: PocketRoomPermission, closed: boolean }
+    | { status: 'gated', gate: PocketRoomGate, question: PocketRoomQuestion | null }
+    | { status: 'missing', message: string }
+
 /** 暗号提交结果（主进程对端：pocket-auth.checkRoomAnswer） */
 export interface PocketRoomAnswerResult {
   ok: boolean
@@ -586,6 +609,7 @@ export type PocketRoomQChatStatus = 'connecting' | 'connected' | 'reconnecting' 
 /** 房间 QChat 事件批次（对端：pocket-room-qchat.ts，发给订阅了该账号房间会话的窗口） */
 export type PocketRoomBatch
   = | { kind: 'status', status: PocketRoomQChatStatus, message?: string }
+    | { kind: 'sync-needed', serverId: string, channelId: string }
     | { kind: 'message', message: PocketRoomQChatMessage }
 
 /** 回复态入参：被回复消息的摘要（msgIdClient 必填，服务端据此关联原消息） */
@@ -870,16 +894,14 @@ interface StaticIpcInvokeMap {
   pocketGetRoomChannel: InvokeSpec<[userId: number], PocketRoomChannel>
   /** 批量解析成员房间频道（房间页首灌）：命中持久化缓存直接回；待解析全部失败且名单内无有效频道才 reject。不做取关清理 */
   pocketGetRoomChannels: InvokeSpec<[userIds: number[]], Array<{ userId: number, channel: PocketRoomChannel }>>
-  /** 房间发言权限：未登录返回 null；暗号未通过（2001）等失败 reject，调用方按「未知」处理 */
-  pocketGetRoomPermissions: InvokeSpec<[channelId: string], PocketRoomPermission | null>
+  /** 房间频道状态统一查询（room/info：权限 / 门禁 / 暗号题面 / 关闭态）；force=true 绕过 5s 短缓存 */
+  pocketInspectRoomChannel: InvokeSpec<[channelId: string, force?: boolean], PocketRoomChannelState>
   /** 拉取房间频道消息（msgTime 倒序最新在前；nextTime 为更早历史游标，轮询传 0 拉最新） */
   pocketGetRoomMessages: InvokeSpec<[channelId: string, serverId: string, nextTime?: number, scope?: 'member' | 'all'], PocketRoomMessages>
   /** 拉取房间精华消息（房主/管理员置顶的那批；与消息范围无关，nextTime 0 = 没有更多） */
   pocketGetRoomEssenceMessages: InvokeSpec<[channelId: string, serverId: string, nextTime?: number], PocketRoomMessages>
   /** 批量拉取各 server 频道的最后一条消息（左侧列表预览） */
   pocketGetRoomLastMessages: InvokeSpec<[serverIds: string[]], PocketRoomLastMessage[]>
-  /** 拉取 team server 下全部频道的 id 与名称（房间页 tab 显示真实频道名）；未登录/缺参返回空数组，接口失败 reject */
-  pocketGetServerChannels: InvokeSpec<[serverId: string], PocketServerChannel[]>
   /** 拉取 team server 资料与频道列表（房间页 tab 图标 + 右侧频道资料卡）；force=true 跳过缓存，未登录/缺参返回空频道，接口失败 reject */
   pocketGetServerDetail: InvokeSpec<[serverId: string, force?: boolean], PocketServerDetail>
   /** 拉取房间左列头像（team/server/list 的 serverIcon，按传入 serverId 过滤）；未登录返回空数组 */
@@ -896,10 +918,7 @@ interface StaticIpcInvokeMap {
   pocketInvalidateSmallChannel: InvokeSpec<[userId: number], void>
   /** 重新发现小房间（枚举 server 频道列表）；force 绕过发现间隔，用于旧频道刚失效 */
   pocketRefreshSmallChannel: InvokeSpec<[userId: number, force?: boolean], PocketRoomChannel | null>
-  /** 拉取小房间的暗号问题；null = 无门禁（room/info 未被拦）；force=true 跳过 room/info 短缓存 */
-  pocketGetRoomQuestion: InvokeSpec<[channelId: string, force?: boolean], PocketRoomQuestion | null>
-  /** 小房间门禁（含赠送/贡献/守护）；null = 无门禁；force=true 跳过 room/info 短缓存 */
-  pocketGetRoomGate: InvokeSpec<[channelId: string, force?: boolean], PocketRoomGate | null>
+
   /** 提交小房间暗号：ok 即解锁，失败 reason=wrong（服务端判错）/ unverified（接口不可达） */
   pocketCheckRoomAnswer: InvokeSpec<[channelId: string, questionId: string, answer: string], PocketRoomAnswerResult>
   /** 标记房间已读：返回**清零前**水位（未解析/未锚定为 null），再清零目标频道并广播；不要拆成两次调用 */

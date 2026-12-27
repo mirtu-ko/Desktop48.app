@@ -1,0 +1,68 @@
+// 房间模块共用造型骨架（%placeholder）：供 RoomListItem、RoomMessageRow、AuthenticatedRoomsPane 与 room-layout 复用。
+@use '../../assets/css/fluid' as *;
+
+%brand-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-weight: 600;
+  color: #fff;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--color-rooms) 72%, #fff), var(--color-rooms));
+}
+
+%mini-pill {
+  flex: none;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+%empty-block {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+%pill-tab {
+  padding: fluid(3px, 4px) 12px;
+  border: none;
+  border-radius: var(--radius-pill);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--el-text-color-secondary);
+  background: transparent;
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+/* 软标签：本地 / 临时 / 已关闭三个状态标记共用，色相由 --tag-color 给出。
+   队伍徽标由 components/rooms/TeamBadge.vue 独立实现，规格与此一致（淡底 + 淡描边） */
+%soft-tag {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--tag-color, var(--el-text-color-secondary));
+  background: color-mix(in srgb, var(--tag-color, var(--el-text-color-secondary)) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tag-color, var(--el-text-color-secondary)) 30%, transparent);
+}
+
+/* 分段控件外壳：消息范围页签与频道页签共用，内部仍是 %pill-tab */
+%segmented {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--el-fill-color-light);
+}

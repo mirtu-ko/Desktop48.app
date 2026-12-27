@@ -359,25 +359,7 @@ const liveHint = computed(() => {
 
 <style scoped lang="scss">
 @use '../../assets/css/fluid' as *;
-
-/* 与页面共用的两个占位符：scoped 样式不跨组件，按既有约定在组件内就地复制一份 */
-%brand-avatar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  font-weight: 600;
-  color: #fff;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--color-rooms) 72%, #fff), var(--color-rooms));
-}
-
-%mini-pill {
-  flex: none;
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
-  font-size: 10px;
-  font-weight: 600;
-}
+@use './room-tokens' as *;
 
 /* ===== 聊天气泡卡片 ===== */
 /* 每条消息自成布局 / 样式隔离容器：整列 800 行时新增 / 移除一行只失效自身，

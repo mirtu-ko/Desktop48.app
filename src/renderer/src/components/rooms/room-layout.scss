@@ -1,0 +1,278 @@
+// 房间页双栏共享布局样式（账号态与游客态共用），由 Rooms.vue 的非 scoped style 块引入。
+@use '../../assets/css/fluid' as *;
+@use './room-tokens' as *;
+
+.rooms-page {
+  .side-head-actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .side-mark-all-wrap {
+    display: inline-flex;
+  }
+
+  .side-warn {
+    margin: 0 14px 8px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--el-color-warning);
+    background: color-mix(in srgb, var(--el-color-warning) 10%, transparent);
+  }
+
+  .side-error {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    margin: 14px;
+    padding: 18px 12px;
+    border-radius: 12px;
+    font-size: 12px;
+    line-height: 1.6;
+    text-align: center;
+    color: var(--el-text-color-secondary);
+    background: var(--el-fill-color-light);
+
+    p {
+      margin: 0;
+    }
+  }
+
+  .room-list {
+    flex: 1;
+    box-sizing: border-box;
+    min-height: 0;
+    padding: 0 8px 12px;
+  }
+
+  .room-list-hidden {
+    margin: 8px 8px 2px;
+    font-size: 11px;
+    line-height: 1.5;
+    text-align: center;
+    color: var(--el-text-color-placeholder);
+  }
+
+  .side-empty,
+  .side-loading {
+    @extend %empty-block;
+
+    gap: 8px;
+    padding: 24px 16px;
+    color: var(--el-text-color-placeholder);
+
+    p {
+      margin: 0;
+      font-size: 13px;
+    }
+  }
+
+  .side-empty-hint,
+  .msg-empty-hint,
+  .main-placeholder-hint {
+    font-size: 11px;
+    line-height: 1.6;
+    color: var(--el-text-color-placeholder);
+  }
+
+  .head-pin-btn {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-width: 74px;
+    padding: fluid(3px, 4px) 10px;
+    border: none;
+    border-radius: 8px;
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--el-text-color-regular);
+    background: var(--el-fill-color-light);
+    box-shadow: inset 0 0 0 1px var(--el-border-color-lighter);
+    cursor: pointer;
+    transition:
+      color 0.15s ease,
+      background-color 0.15s ease;
+
+    &:hover {
+      color: var(--color-rooms);
+      background: color-mix(in srgb, var(--color-rooms) 10%, transparent);
+    }
+
+    &.is-on {
+      color: var(--color-rooms);
+      background: color-mix(in srgb, var(--color-rooms) 14%, transparent);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-rooms) 30%, transparent);
+    }
+  }
+
+  .main-live-tag {
+    @extend %mini-pill;
+
+    padding: 0 7px;
+    line-height: 17px;
+    color: #fff;
+    background: var(--color-lives);
+  }
+
+  .main-body {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .main-chat {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    container-type: inline-size;
+  }
+
+  .rooms-aside {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 12px;
+    box-sizing: border-box;
+    width: clamp(200px, 18.86vw, 264px);
+    padding: 12px;
+    overflow-y: auto;
+    border-left: 1px solid var(--el-border-color-lighter);
+  }
+
+  @media (max-width: 960px) {
+    .rooms-aside {
+      display: none;
+    }
+  }
+
+  .msg-empty,
+  .main-placeholder {
+    @extend %empty-block;
+
+    gap: 8px;
+    color: var(--el-text-color-placeholder);
+
+    p {
+      margin: 0;
+      font-size: 13px;
+    }
+  }
+
+  .main-head-team {
+    display: flex;
+    flex: 0 1 auto;
+    min-width: 0;
+
+    .team-badge {
+      max-width: 96px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+
+  .room-temp-tag {
+    @extend %soft-tag;
+
+    --tag-color: var(--color-rooms);
+  }
+
+  .rooms-main .chat-shell__main-head {
+    flex-wrap: wrap;
+  }
+
+  .rooms-main .chat-shell__main-name-row {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .rooms-main .chat-shell__main-name,
+  .rooms-main .chat-shell__main-sub {
+    overflow: visible;
+    white-space: normal;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
+
+  .rooms-main .chat-shell__main-name {
+    line-height: 1.35;
+  }
+
+  .rooms-main .chat-shell__main-sub {
+    line-height: 1.4;
+  }
+}
+
+/* 非 scoped：页面不可见（窗口隐藏或切去其他页）时暂停左列条目的动效。 */
+.rooms-page.is-paused {
+  .room-live-badge,
+  .room-live-badge::after,
+  .room-eq i {
+    animation-play-state: paused;
+  }
+}
+
+/* 消息字号弹层：内容由 el-popover teleport 到 body，scoped 规则够不着。 */
+.msg-font-popper.el-popover.el-popper {
+  padding: 6px;
+}
+
+.msg-font-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.msg-font-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-xs);
+  font-family: inherit;
+  font-size: var(--msg-font-2xs);
+  color: var(--el-text-color-regular);
+  text-align: left;
+  background: none;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--el-fill-color-light);
+  }
+
+  &.is-active {
+    color: var(--color-rooms);
+    background: color-mix(in srgb, var(--color-rooms) 12%, transparent);
+  }
+}
+
+.msg-font-sample {
+  flex: none;
+  width: 26px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.msg-font-name {
+  flex: 1;
+}
+
+.msg-font-px {
+  color: var(--el-text-color-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.msg-font-item.is-active .msg-font-px {
+  color: inherit;
+}

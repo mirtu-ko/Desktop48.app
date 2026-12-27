@@ -124,31 +124,7 @@ const emit = defineEmits<{
 
 <style scoped lang="scss">
 @use '../../assets/css/fluid' as *;
-
-/* 条目样式随组件走。两个 %placeholder 是页面里同名骨架的副本：
-   scoped 样式不跨组件生效，又不想为此把它们升级成全局类，故在此就地复制
-   （改形状时请同步 pages/Rooms.vue 里的同名定义）。 */
-%brand-avatar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  font-weight: 600;
-  color: #fff;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--color-rooms) 72%, #fff), var(--color-rooms));
-}
-
-%soft-tag {
-  flex: none;
-  padding: 0 6px;
-  border-radius: 8px;
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 16px;
-  color: var(--tag-color, var(--el-text-color-secondary));
-  background: color-mix(in srgb, var(--tag-color, var(--el-text-color-secondary)) 12%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tag-color, var(--el-text-color-secondary)) 30%, transparent);
-}
+@use './room-tokens' as *;
 
 .room-wrap {
   position: relative;

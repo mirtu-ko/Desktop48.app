@@ -3,7 +3,7 @@ import { describe, it } from 'vitest'
 import { expectSourceContains, expectSourceMatch, normalizeNewlines } from './helpers/source'
 
 // Windows 检出为 CRLF，统一成 LF 再断言多行片段（CI / Linux 检出本来就是 LF）
-const source = normalizeNewlines(readFileSync(new URL('../src/renderer/src/pages/Rooms.vue', import.meta.url), 'utf8'))
+const source = normalizeNewlines(readFileSync(new URL('../src/renderer/src/components/rooms/AuthenticatedRoomsPane.vue', import.meta.url), 'utf8'))
 
 describe('房间送礼面板卸载条件', () => {
   it('换号或换频道立即关闭，权限/输入条变化在发送中或结果页保留面板', () => {

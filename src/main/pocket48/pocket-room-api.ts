@@ -18,7 +18,7 @@ import {
  * 接口轮询；实时推送是另一条 QChat 长连接（pocket-room-qchat.ts）。
  * 对外入口统一是 `./pocket-auth`（barrel），消费方不要直接引用本文件。
  */
-import { toApiId, toMessageId } from '@common/pocket-ids'
+import { revivePocketId, toApiId, toMessageId } from '@common/pocket-ids'
 import { isRoomAccessDeniedMessage, ROOM_ACCESS_DENIED_CODE } from '@common/pocket-room-access'
 import { ROOM_MESSAGE_LIMIT } from '@common/pocket-rooms'
 import { isRecord } from '@common/type-guards'
@@ -53,10 +53,10 @@ export function invalidateStarServerMapCache(): void {
 }
 
 /**
- * team server 图标缓存：tab/list 与每个 tab 的 server/list 分开缓存，TTL 5 分钟。
+ * team server 图标缓存：tab/list 与每个 tab 的 server/list 分开缓存，TTL 30 分钟。
  * 左列按需只查当前房间涉及的 serverId，命中后提前结束；登录态变化由 onSessionReset 清空。
  */
-const SERVER_ICON_TTL = 5 * 60 * 1000
+const SERVER_ICON_TTL = 30 * 60 * 1000
 const SERVER_TAB_CONCURRENCY = 3
 let serverTabsCache: { ids: number[], at: number } | null = null
 let serverTabsInflight: Promise<number[]> | null = null
@@ -92,21 +92,22 @@ function rememberServerDetailIcon(detail: PocketServerDetail, generation = serve
 }
 
 /**
- * 房间发言权限短缓存：进房预热与渲染层输入框提示各要一次，30s 足够合并同一轮进房，
- * 又不会让「刚被禁言」晚太久才反映到输入框上（真发出去服务端仍会拒绝兜底）。
- */
-const ROOM_PERMISSION_TTL = 30 * 1000
-const roomPermissionCache = new Map<string, { value: PocketRoomPermission | null, at: number }>()
-const roomPermissionInflight = new Map<string, Promise<PocketRoomPermission | null>>()
-/**
- * room/info 原始回包短缓存 + 在途合并：进房权限、门禁定性、暗号题面、房主反查常常在几秒内
- * 对同一频道各打一次；5s 内复用同一回包（含门禁失败回包），避免重复请求。
- * 写操作（提交暗号通过）与换号会失效缓存。
+ * room/info 原始回包短缓存 + 在途合并：进房权限、门禁定性、暗号题面、房主反查统一经
+ * inspectRoomChannel 走同一份 5s 短缓存（含门禁失败回包），避免重复请求。
+ * 写操作（提交暗号通过）、403 重锁与换号会失效缓存；force=true 绕过缓存直读。
  */
 const ROOM_INFO_TTL = 5 * 1000
 let roomInfoGeneration = 0
 const roomInfoCache = new Map<string, { envelope: PocketEnvelope<Record<string, unknown>>, at: number }>()
 const roomInfoInflight = new Map<string, Promise<PocketEnvelope<Record<string, unknown>>>>()
+/** 单出口监听：每次 room/info 解析完成通知上层（用于同步未读门禁单一真相源） */
+type RoomChannelInspectListener = (channelId: string, state: PocketRoomChannelState) => void
+let roomChannelInspectListener: RoomChannelInspectListener | null = null
+
+export function setRoomChannelInspectListener(listener: RoomChannelInspectListener | null): void {
+  roomChannelInspectListener = listener
+}
+
 /** 失效 room/info 短缓存：传 channelId 只清该频道，不传清全部 */
 export function invalidateRoomInfoCache(channelId?: string): void {
   if (channelId) {
@@ -126,8 +127,6 @@ onSessionReset(() => {
   serverChannelCache.clear()
   serverChannelInflight.clear()
   clearStarServerMapCache()
-  roomPermissionCache.clear()
-  roomPermissionInflight.clear()
   invalidateRoomInfoCache()
   roomChannelInflight.clear()
   clearServerIconCache()
@@ -199,30 +198,8 @@ export async function getRoomChannel(userId: number): Promise<PocketRoomChannel>
   return task
 }
 
-/** 房间频道反查结果：channelId → 房主 userId（未归属频道自愈用） */
-export interface PocketRoomOwnerInfo {
-  channelId: string
-  serverId: string
-  ownerId: number
-  /** room/info channelInfo 的通用频道元数据（名称 / 背景 / 类型 / 访问策略） */
-  channelName?: string
-  ownerName?: string
-  bgImg?: string
-  userChatConfigBgImg?: string
-  bubbleId?: string
-  /** 房间详情里的频道功能类型（如 CHAT_CHANNEL）：server/detail 只给 ID/名称时据此判断是否聊天频道 */
-  functionType?: string
-  /** 频道形态：0 主房间 / 1 小房间/额外频道 */
-  channelPocketType?: number
-  /** 访问策略：0 默认开放 / 1 口令 / 2 最近赠送过礼物 */
-  pocketAccessMode?: number
-  /** 是否开放留言板（false = 已关闭/无留言板） */
-  hasMsgBoard?: boolean | null
-  /** server 类型：1 成员 server / 2 官方 server */
-  serverType?: number
-}
-
-interface RoomInfoChannelMeta {
+/** room/info channelInfo + userChatConfig 的通用频道元数据（大/小/官方频道一致） */
+export interface PocketRoomChannelMeta {
   channelId: string
   channelName?: string
   serverId?: string
@@ -238,12 +215,23 @@ interface RoomInfoChannelMeta {
   bubbleId?: string
 }
 
+/**
+ * room/info 统一状态契约（可辨识联合）：
+ * - ok：频道可进入，携带元数据、发言/送礼权限与是否关闭（hasMsgBoard === false）；
+ * - gated：被门禁或业务原因拦截（暗号/鸡腿/贡献/房间关闭中/瞬态业务错），不再靠 Error.cause 传递；
+ * - missing：未登录、频道 ID 无效或服务端明确回「频道不存在」。
+ */
+export type PocketRoomChannelState
+  = | { status: 'ok', meta: PocketRoomChannelMeta, permission: PocketRoomPermission, closed: boolean }
+    | { status: 'gated', gate: ChannelAccessGate, question: PocketRoomQuestion | null }
+    | { status: 'missing', message: string }
+
 /** 统一解析 room/info 的 channelInfo + userChatConfig：房主反查与发言权限共用，大/小/官方频道一致 */
 function parseRoomInfoChannelMeta(
   channelId: string,
   channelInfo: Record<string, unknown>,
   content?: Record<string, unknown>,
-): RoomInfoChannelMeta {
+): PocketRoomChannelMeta {
   const rawId = channelInfo.channelId
   const id = (typeof rawId === 'string' ? rawId.trim() : typeof rawId === 'number' ? String(rawId) : '') || channelId
   const ownerId = Number(channelInfo.ownerId)
@@ -294,7 +282,7 @@ async function postRoomInfo(channelId: string, caller: string, force = false): P
       return pending
   }
   else {
-    // 强制刷新：旧缓存立即作废，旧的在途请求不得写回；新请求成为在途共享项
+    // 强制刷新：旧缓存立即作废，旧的在途请求不得写回；新请求成为在途共享项。
     roomInfoCache.delete(channelId)
   }
   const token = getToken()
@@ -306,6 +294,8 @@ async function postRoomInfo(channelId: string, caller: string, force = false): P
     ROOM_INFO_URL,
     { channelId: String(channelId) },
     token,
+    undefined,
+    revivePocketId,
   ).then((envelope) => {
     if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
       throwAuthExpired()
@@ -323,29 +313,54 @@ async function postRoomInfo(channelId: string, caller: string, force = false): P
 }
 
 /**
- * 反查房间频道的归属（channelId → 房主 ownerId + 所属 server）。
- * lastMsgList 回包里会出现同 server 下未登记的频道（成员房间 / 互动频道），用它补进归属表；
- * 找不到 / 无房间返回 ownerId = 0。
+ * 房间频道状态统一查询（room/info 单入口）：
+ * 权限、门禁、暗号题面、房主归属、房间送礼上下文全部共用本函数与 5s 短缓存。
+ * 业务拦截与频道不存在以结构化联合态返回，仅网络异常与 token 失效上抛。
  */
-export async function getRoomChannelOwner(channelId: string): Promise<PocketRoomOwnerInfo> {
+export async function inspectRoomChannel(
+  channelId: string,
+  options: { force?: boolean } = {},
+): Promise<PocketRoomChannelState> {
   const token = getToken()
   if (!token || !channelId)
-    return { channelId, serverId: '', ownerId: 0 }
-  const envelope = await postRoomInfo(channelId, 'owner')
-  if (!envelope.success) {
-    // 失败原因随错误带给消费方（ES2022 Error.cause）：归属自愈据此区分「别的门禁」与「真的打不开」
-    const gate = classifyChannelGate(envelope)
-    throw new Error(gate.message || '获取房间归属失败', { cause: gate })
+    return { status: 'missing', message: !token ? '未登录口袋48账号' : '频道 ID 无效' }
+  const envelope = await postRoomInfo(channelId, 'inspect', options.force === true)
+  // 只有仍是当前缓存回包的请求才允许通知门禁真相源：被 force 刷新/失效作废的旧在途回包
+  // 仍可把旧结果返回给原调用方，但不得再改写主进程门禁 / 冷却状态（缓存写入已按同一身份守卫）。
+  const isCurrentEnvelope = roomInfoCache.get(channelId)?.envelope === envelope
+  let state: PocketRoomChannelState
+  if (envelope.success === false || (envelope.status !== undefined && envelope.status !== 200)) {
+    const raw = (envelope.message || '').trim()
+    if (raw.includes('频道不存在')) {
+      state = { status: 'missing', message: raw }
+    }
+    else {
+      const gate = classifyChannelGate(envelope)
+      const question = gate.kind === 'question' ? parseQuestionEnvelope(raw) : null
+      debug('[pocket-auth] 房间门禁回包：', channelId, gate.status, gate.kind, gate.message.slice(0, 80))
+      state = { status: 'gated', gate, question }
+    }
   }
-  const content = envelope.content || {}
-  const channelInfo = (content.channelInfo || {}) as Record<string, unknown>
-  const meta = parseRoomInfoChannelMeta(channelId, channelInfo, content)
-  return {
-    ...meta,
-    channelId: meta.channelId,
-    serverId: meta.serverId ?? '',
-    ownerId: meta.ownerId ?? 0,
+  else {
+    const content = (envelope.content || {}) as Record<string, unknown>
+    const userFunction = (content.userFunction || {}) as Record<string, unknown>
+    const channelInfo = (content.channelInfo || {}) as Record<string, unknown>
+    const meta = parseRoomInfoChannelMeta(channelId, channelInfo, content)
+    const permission: PocketRoomPermission = {
+      ...meta,
+      // 字段缺失（协议变动）时按可发言处理：宁可让服务端拒绝，也不要误判成禁言把人锁在外面
+      sendText: typeof userFunction.sendText === 'boolean' ? userFunction.sendText : true,
+      // 送礼涉及扣费，口径相反：协议缺字段时按不可送处理，只有明确的 true 才展示入口。
+      sendGift: userFunction.sendGift === true,
+      cdTime: Number(userFunction.cdTime) || 0,
+      roomRole: String(content.roomRole ?? '0'),
+      followFlag: content.followFlag === true,
+    }
+    state = { status: 'ok', meta, permission, closed: meta.hasMsgBoard === false }
   }
+  if (isCurrentEnvelope)
+    roomChannelInspectListener?.(channelId, state)
+  return state
 }
 
 // ===== 关注成员 server 映射 =====
@@ -577,7 +592,7 @@ export async function getRoomServerIcons(serverIds: string[]): Promise<PocketRoo
  *   退到该 server 的直播频道（`channelName=直播`、`functionType=USER_LIVE`、`hasMsgBoard=0`），
  *   消息恒空页；`userFunction` 与 `channelStatus` 都判不出来。
  */
-export interface PocketRoomPermission {
+export interface PocketRoomPermission extends PocketRoomChannelMeta {
   /** 能否发文字；false = 该房间禁止发言（房间级全员禁言或个人禁言） */
   sendText: boolean
   /**
@@ -591,70 +606,6 @@ export interface PocketRoomPermission {
   roomRole: string
   /** 字段含义未确认：实测已关注成员的回包也可能为 false，勿用于关注/权限判断 */
   followFlag: boolean
-  /**
-   * 该频道是否有房间留言板（`channelInfo.hasMsgBoard`）；`false` = 已关闭/无留言板。
-   * 字段缺失时给 null，调用方不得据此推断
-   */
-  hasMsgBoard: boolean | null
-  /** 频道形态：0 主房间 / 1 小房间/额外频道 */
-  channelPocketType?: number
-  /** 访问策略：0 默认开放 / 1 口令 / 2 最近赠送过礼物 */
-  pocketAccessMode?: number
-  /** 频道功能类型：CHAT_CHANNEL / USER_LIVE / ... */
-  functionType?: string
-  /** server 类型：1 成员 server / 2 官方 server */
-  serverType?: number
-}
-
-/**
- * 拉取当前账号在指定频道的发言权限：未登录 / 无频道号返回 null；小房间暗号未通过时服务端回 2001，
- * 按失败上抛，调用方一律按「未知」处理（不据此禁用输入，最终仍由服务端拒绝）。
- * 走 30s 缓存并合并并发请求，否则发送路径与进房预热会把每条消息多打一次 room/info。
- */
-export async function getRoomPermissions(channelId: string): Promise<PocketRoomPermission | null> {
-  const cached = roomPermissionCache.get(channelId)
-  if (cached && Date.now() - cached.at < ROOM_PERMISSION_TTL)
-    return cached.value
-  const pending = roomPermissionInflight.get(channelId)
-  if (pending)
-    return pending
-
-  const task = fetchRoomPermissions(channelId).then((value) => {
-    roomPermissionCache.set(channelId, { value, at: Date.now() })
-    return value
-  })
-  const guarded = task.finally(() => {
-    if (roomPermissionInflight.get(channelId) === guarded)
-      roomPermissionInflight.delete(channelId)
-  })
-  roomPermissionInflight.set(channelId, guarded)
-  return guarded
-}
-
-async function fetchRoomPermissions(channelId: string): Promise<PocketRoomPermission | null> {
-  const token = getToken()
-  if (!token || !channelId)
-    return null
-  const envelope = await postRoomInfo(channelId, 'permissions')
-  if (!envelope.success) {
-    log('[pocket-auth] room/info 业务失败', channelId, envelope.status, envelope.message)
-    // 原因挂在 cause 上：IPC 侧据此同步小房间门禁缓存
-    throw new Error(envelope.message || '获取房间发言权限失败', { cause: classifyChannelGate(envelope) })
-  }
-  const content = (envelope.content || {}) as Record<string, unknown>
-  const userFunction = (content.userFunction || {}) as Record<string, unknown>
-  const channelInfo = (content.channelInfo || {}) as Record<string, unknown>
-  const meta = parseRoomInfoChannelMeta(channelId, channelInfo, content)
-  return {
-    ...meta,
-    // 字段缺失（协议变动）时按可发言处理：宁可让服务端拒绝，也不要误判成禁言把人锁在外面
-    sendText: typeof userFunction.sendText === 'boolean' ? userFunction.sendText : true,
-    // 送礼涉及扣费，口径相反：协议缺字段时按不可送处理，只有明确的 true 才展示入口。
-    sendGift: userFunction.sendGift === true,
-    cdTime: Number(userFunction.cdTime) || 0,
-    roomRole: String(content.roomRole ?? '0'),
-    followFlag: content.followFlag === true,
-  }
 }
 
 // ===== 频道名 =====
@@ -904,19 +855,6 @@ export function classifyChannelGate(envelope: { status?: number, message?: strin
   return { kind: 'unknown', status, message: raw }
 }
 
-/** 拉取小房间门禁（渲染层的锁态与提示文案都靠它）；正常回包 = null；force 绕过 5s 缓存 */
-export async function getRoomGate(channelId: string, force = false): Promise<ChannelAccessGate | null> {
-  const token = getToken()
-  if (!token || !channelId)
-    return null
-  const envelope = await postRoomInfo(channelId, 'gate', force)
-  if (envelope.success)
-    return null
-  const gate = classifyChannelGate(envelope)
-  debug('[pocket-auth] 房间门禁回包：', channelId, gate.status, gate.kind, gate.message.slice(0, 80))
-  return gate
-}
-
 // ===== 小房间暗号 =====
 
 /** 小房间（暗号频道）的暗号问题：room/info 被暗号拦下时回包 message 内嵌 JSON 信封 */
@@ -940,25 +878,6 @@ function parseQuestionEnvelope(message: string): PocketRoomQuestion | null {
   catch {
     return null
   }
-}
-
-/**
- * 拉取小房间的暗号问题：room/info 正常回包 = 无门禁（或已通过暗号），返回 null；
- * 被暗号拦下返回问题；其余业务拒绝抛错，原因挂在 `cause` 上——
- * 「最近30天内赠送过鸡腿礼物」这类非暗号门禁就是从这里区分出来的，不当作网络异常。
- */
-export async function getRoomQuestion(channelId: string, force = false): Promise<PocketRoomQuestion | null> {
-  const token = getToken()
-  if (!token || !channelId)
-    return null
-  const envelope = await postRoomInfo(channelId, 'question', force)
-  if (envelope.success)
-    return null
-  const question = parseQuestionEnvelope(envelope.message || '')
-  if (question)
-    return question
-  const gate = classifyChannelGate(envelope)
-  throw new Error(gate.message || '获取暗号问题失败', { cause: gate })
 }
 
 /** 暗号提交结果（结构对齐 ipc-contract 的 PocketRoomAnswerResult） */

@@ -245,13 +245,12 @@ const api = {
   pocketUnfollowMember: (userId: number, account: string) => invokeIpc('pocketUnfollowMember', userId, account),
   pocketGetRoomChannel: (userId: number) => invokeIpc('pocketGetRoomChannel', userId),
   pocketGetRoomChannels: (userIds: number[]) => invokeIpc('pocketGetRoomChannels', userIds),
-  pocketGetRoomPermissions: (channelId: string) => invokeIpc('pocketGetRoomPermissions', channelId),
+  pocketInspectRoomChannel: (channelId: string, force = false) => invokeIpc('pocketInspectRoomChannel', channelId, force),
   pocketGetRoomMessages: (channelId: string, serverId: string, nextTime?: number, scope?: 'member' | 'all') =>
     invokeIpc('pocketGetRoomMessages', channelId, serverId, nextTime, scope),
   pocketGetRoomEssenceMessages: (channelId: string, serverId: string, nextTime?: number) =>
     invokeIpc('pocketGetRoomEssenceMessages', channelId, serverId, nextTime),
   pocketGetRoomLastMessages: (serverIds: string[]) => invokeIpc('pocketGetRoomLastMessages', serverIds),
-  pocketGetServerChannels: (serverId: string) => invokeIpc('pocketGetServerChannels', serverId),
   pocketGetServerDetail: (serverId: string, force = false) => invokeIpc('pocketGetServerDetail', serverId, force),
   pocketGetRoomServerIcons: (serverIds: string[]) => invokeIpc('pocketGetRoomServerIcons', serverIds),
   pocketDanmakuStart: (chatroomId: string, liveId: string) => invokeIpc('pocketDanmakuStart', chatroomId, liveId),
@@ -286,8 +285,6 @@ const api = {
   pocketUnreadState: () => invokeIpc('pocketUnreadState'),
   pocketInvalidateSmallChannel: (userId: number) => invokeIpc('pocketInvalidateSmallChannel', userId),
   pocketRefreshSmallChannel: (userId: number, force = false) => invokeIpc('pocketRefreshSmallChannel', userId, force),
-  pocketGetRoomQuestion: (channelId: string, force = false) => invokeIpc('pocketGetRoomQuestion', channelId, force),
-  pocketGetRoomGate: (channelId: string, force = false) => invokeIpc('pocketGetRoomGate', channelId, force),
   pocketCheckRoomAnswer: (channelId: string, questionId: string, answer: string) =>
     invokeIpc('pocketCheckRoomAnswer', channelId, questionId, answer),
   pocketMarkRead: (userId: number, target?: 'room' | 'small') => invokeIpc('pocketMarkRead', userId, target),

@@ -19,7 +19,11 @@ const LIVE_PLAYER = readSource('../src/renderer/src/components/player/LivePlayer
 const STREAM_RETRY = readSource('../src/renderer/src/composables/use-stream-retry.ts')
 const INITIALIZE = readSource('../src/renderer/src/components/app/Initialize.vue')
 const LIVE_GUARD = readSource('../src/renderer/src/composables/use-live-guard.ts')
-const ROOMS = readSource('../src/renderer/src/pages/Rooms.vue')
+const ROOMS = [
+  readSource('../src/renderer/src/pages/Rooms.vue'),
+  readSource('../src/renderer/src/components/rooms/AuthenticatedRoomsPane.vue'),
+  readSource('../src/renderer/src/components/rooms/GuestRoomsPane.vue'),
+].join('\n')
 const MEMBERS = readSource('../src/renderer/src/pages/Members.vue')
 const MEMBER_DETAIL = readSource('../src/renderer/src/composables/use-member-detail.ts')
 const MEMBER_ACTIONS = readSource('../src/renderer/src/composables/use-member-actions.ts')

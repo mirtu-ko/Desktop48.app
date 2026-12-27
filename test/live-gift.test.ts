@@ -18,6 +18,7 @@ const core = vi.hoisted(() => ({
   postPocket: vi.fn(),
   isEnvelopeOk: (r: { status: number, success?: boolean }) => r.status === 200 && r.success !== false,
   throwAuthExpired: () => { throw new Error('登录已过期') },
+  onSessionReset: vi.fn(),
   TOKEN_INVALID_STATUSES: new Set([401003]),
   reviews: new Map<string, LiveGiftPendingReview>(),
   failBegin: false,

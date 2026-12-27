@@ -386,6 +386,7 @@ async function requestNimAddress(appKey: string, account: string, sdkVersion: nu
 // ===== 客户端：两条会话 + 订阅表 + 断线整体重连 =====
 
 interface ChannelSubscription {
+  connection: symbol
   serverId: string
   channelId: string
   visitor: boolean
@@ -397,11 +398,14 @@ export class NimQChatClient {
   private options: NimQChatClientOptions
   private nimSession: NimSession | null = null
   private qchatSession: NimSession | null = null
+  /** 恢复清单会跨连接保留，只有当前连接确认过的订阅才可用。 */
+  private connection = Symbol('QChat connection')
   /** 已订阅频道：断线重连后按此表恢复 */
   private subscriptions = new Map<string, ChannelSubscription>()
   /** 当前 QChat 连接上已 25/10 进入访客态的 serverId（连接重建即清空） */
   private visitorServers = new Set<string>()
   private stopped = true
+  private restoring = false
   private everConnected = false
   private connectPromise: Promise<void> | null = null
   /** 建连代际：destroy / 会话关闭 / 新一次 connect 使旧 establish 作废，迟到结果不得发布 connected */
@@ -413,12 +417,23 @@ export class NimQChatClient {
     this.options = options
   }
 
+  /** 仅当前连接上确认过的订阅返回 connection 标识；重连恢复中 / 旧连接的订阅不算 */
+  confirmedConnection(serverId: string, channelId: string): symbol | undefined {
+    const subscription = this.subscriptions.get(channelKey(serverId, channelId))
+    return this.connected && !this.restoring && subscription?.connection === this.connection ? this.connection : undefined
+  }
+
+  /** 重连后是否仍在恢复旧订阅（此时 connected 已置位，但整体尚未对外就绪） */
+  isRestoring(): boolean {
+    return this.restoring
+  }
+
   /** 建立双会话并恢复订阅；已在连/已连则复用在途 Promise */
   connect(): Promise<void> {
-    if (!this.stopped && this.connected)
-      return Promise.resolve()
     if (this.connectPromise)
       return this.connectPromise
+    if (!this.stopped && this.connected)
+      return Promise.resolve()
     this.stopped = false
     const generation = ++this.generation
     const tracked = this.establish(generation).finally(() => {
@@ -439,11 +454,18 @@ export class NimQChatClient {
     if (!this.connected || !this.qchatSession)
       throw new Error('房间连接已断开')
     const key = channelKey(serverId, channelId)
+    const connection = this.connection
+    const session = this.qchatSession
     if (this.subscriptions.size >= CHANNEL_SUBSCRIBE_LIMIT && !this.subscriptions.has(key))
       throw new Error('云信频道订阅数已达上限')
+    const assertSameConnection = (): void => {
+      if (this.stopped || !this.connected || this.connection !== connection || this.qchatSession !== session)
+        throw new Error('房间连接已断开')
+    }
     try {
       await this.requestSubscribe(serverId, channelId, preferVisitor)
-      this.subscriptions.set(key, { serverId, channelId, visitor: preferVisitor })
+      assertSameConnection()
+      this.subscriptions.set(key, { serverId, channelId, visitor: preferVisitor, connection })
       debug(`[nim-qchat] 订阅成功：${key}（${preferVisitor ? '访客' : '成员'}）`)
       return
     }
@@ -452,9 +474,11 @@ export class NimQChatClient {
         throw error
       debug(`[nim-qchat] ${preferVisitor ? '访客' : '成员'}订阅被拒，退${preferVisitor ? '成员' : '访客'}订阅：${key}`)
     }
+    assertSameConnection()
     const fallbackVisitor = !preferVisitor
     await this.requestSubscribe(serverId, channelId, fallbackVisitor)
-    this.subscriptions.set(key, { serverId, channelId, visitor: fallbackVisitor })
+    assertSameConnection()
+    this.subscriptions.set(key, { serverId, channelId, visitor: fallbackVisitor, connection })
     debug(`[nim-qchat] 订阅成功：${key}（${fallbackVisitor ? '访客' : '成员'}）`)
   }
 
@@ -633,13 +657,14 @@ export class NimQChatClient {
       }
 
       // 置位必须在恢复订阅之前：subscribeChannel 以 connected 为守卫，晚于循环会让
-      // 每条恢复都抛「房间连接已断开」——订阅表条目还在、线上零订阅，随后照样广播
-      // connected（HTTP 轮询还能跑，界面上看不出异常）
+      // 每条恢复都抛「房间连接已断开」；同时用 restoring 屏蔽恢复期间的 confirmedConnection，
+      // 直到全部订阅恢复成功才对外放行。
+      const restoring = [...this.subscriptions.values()]
+      this.restoring = restoring.length > 0
       this.connected = true
       this.everConnected = true
 
       // 重连后恢复订阅：按上次成功的身份优先恢复，subscribeChannel 内部会更新订阅表
-      const restoring = [...this.subscriptions.values()]
       let restored = 0
       for (const subscription of restoring) {
         if (!this.isCurrentAttempt(generation)) {
@@ -661,6 +686,7 @@ export class NimQChatClient {
       // 「已连接」的语义是「订阅可用」：有订阅恢复失败就不能广播 connected，交给退避重连
       if (restored < restoring.length)
         throw new Error(`QChat 订阅恢复失败（${restored}/${restoring.length}）`)
+      this.restoring = false
       this.reconnectAttempt = 0
 
       // 恢复期间若连接又断了，不再补报
@@ -679,7 +705,9 @@ export class NimQChatClient {
 
   /** 静默作废两条会话：不走 onClose，因此不会触发重连（建立失败与显式销毁共用） */
   private destroySessions(): void {
+    this.connection = Symbol('QChat connection')
     this.connected = false
+    this.restoring = false
     this.visitorServers.clear()
     this.nimSession?.destroy()
     this.qchatSession?.destroy()

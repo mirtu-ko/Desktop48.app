@@ -280,10 +280,10 @@ async function detectMemberRoomMute(): Promise<boolean | null> {
   try {
     const channel = await resolveMemberRoomChannel(ownerId)
     if (channel) {
-      const permission = await window.mainAPI.pocketGetRoomPermissions(channel.channelId)
-      // 房间关闭后 jump 退到直播频道（hasMsgBoard=false、userFunction 不可作禁言判据），
+      const state = await window.mainAPI.pocketInspectRoomChannel(channel.channelId)
+      // 房间关闭后 jump 退到直播频道（closed=true、userFunction 不可作禁言判据），
       // 那不是成员房间本身，不能据此拦弹幕；正常房间只认 sendText === false
-      muted = permission?.hasMsgBoard !== false && permission?.sendText === false
+      muted = state.status === 'ok' && !state.closed && state.permission.sendText === false
     }
   }
   catch (error) {
