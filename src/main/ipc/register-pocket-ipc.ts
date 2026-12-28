@@ -17,6 +17,7 @@ import {
   assertRoomWriteAllowed,
   handleRoomQChatEnter,
   handleRoomQChatLeave,
+  readSubscribedRoomHistory,
   resetRoomQChatSessions,
   sendRoomMessage,
 } from '../pocket48/pocket-room-qchat'
@@ -200,9 +201,9 @@ export function registerPocketIPC(): void {
   })
   handleTraced('pocketCheckIn', () => pocketAuth.checkIn())
   // 账号身份在读取凭证前校验，避免排队的旧 IPC 请求作用到新账号。
-  handleTraced('pocketGetFollowedIds', (_event, account) => {
+  handleTraced('pocketGetFollowedIds', (_event, account, fresh) => {
     checkFollowAccount(account)
-    return pocketAuth.getFollowedIds()
+    return pocketAuth.getFollowedIds(fresh)
   })
   handleTraced('pocketGetConversations', (_event, lastTime) => pocketAuth.getConversations(lastTime))
   handleTraced('pocketGetConversationMessages', (_event, targetUserId, lastTime) => pocketAuth.getConversationMessages(targetUserId, lastTime))
@@ -212,11 +213,17 @@ export function registerPocketIPC(): void {
   handleTraced('pocketGetSpeakPermission', (_event, fresh) => pocketAuth.getSpeakPermission({ fresh }))
   handleTraced('pocketFollowMember', (_event, userId, account) => {
     checkFollowAccount(account)
-    return pocketAuth.followMember(userId)
+    return pocketAuth.followMember(userId).then(() => {
+      if (account === pocketAccountKey(pocketAuth.getAuthState()))
+        pocketUnread.roomFollowsChanged()
+    })
   })
   handleTraced('pocketUnfollowMember', (_event, userId, account) => {
     checkFollowAccount(account)
-    return pocketAuth.unfollowMember(userId)
+    return pocketAuth.unfollowMember(userId).then(() => {
+      if (account === pocketAccountKey(pocketAuth.getAuthState()))
+        pocketUnread.removeAlertFollow(userId)
+    })
   })
   // 成员房间（口袋「房间」频道留言流，非直播间弹幕）：解析频道，并用实时结果校正未读缓存
   // （成员换房后旧频道的未读不会一直挂着）
@@ -231,17 +238,49 @@ export function registerPocketIPC(): void {
   // 房间频道统一查询（room/info）：权限 / 门禁 / 暗号题面 / 关闭态单入口
   handleTraced('pocketInspectRoomChannel', (_event: IpcMainInvokeEvent, channelId: string, force = false) =>
     pocketAuth.inspectRoomChannel(channelId, { force }))
+  handleTraced('pocketRoomHistory', async (event, serverId, channelId, endTime, excludeMsgId) => {
+    const allowed = () => pocketAuth.hasRecentRoomAccess(serverId, channelId) && pocketUnread.isKnownBigRoom(serverId, channelId)
+    if (!allowed())
+      return null
+    const generation = pocketAuth.getSessionGeneration()
+    try {
+      const page = await readSubscribedRoomHistory(serverId, channelId, endTime, excludeMsgId, event.sender)
+      if (generation !== pocketAuth.getSessionGeneration())
+        throw new Error('登录状态已变更，请重试')
+      return allowed() ? page : null
+    }
+    catch (error) {
+      if (generation !== pocketAuth.getSessionGeneration())
+        throw new Error('登录状态已变更，请重试')
+      if (isRoomAccessDeniedError(error) || (error as { code?: number })?.code === 403 || /\b403\b/.test(String(error))) {
+        // 旧 HTTP 首页可能还在途，撤销这次拒绝之前的确认和共享请求。
+        pocketAuth.invalidateRoomAccess(serverId, channelId)
+        pocketUnread.markSmallChannelAccessDenied(channelId)
+        throw new Error('暂无权限访问该频道')
+      }
+      throw error
+    }
+  })
+
   handleTraced('pocketGetRoomMessages', async (
-    _event: IpcMainInvokeEvent,
+    event: IpcMainInvokeEvent,
     channelId: string,
     serverId: string,
     nextTime?: number,
     scope?: 'member' | 'all',
   ) => {
+    const generation = pocketAuth.getSessionGeneration()
     try {
-      return await pocketAuth.getRoomMessages(channelId, serverId, nextTime, scope)
+      const page = nextTime
+        ? await pocketAuth.getRoomMessages(channelId, serverId, nextTime, scope)
+        : await pocketUnread.getWindowRoomPage(event.sender, channelId, serverId, scope)
+      if (generation !== pocketAuth.getSessionGeneration())
+        throw new Error('登录状态已变更，请重试')
+      return page
     }
     catch (error) {
+      if (generation !== pocketAuth.getSessionGeneration())
+        throw new Error('登录状态已变更，请重试')
       if (isRoomAccessDeniedError(error)) {
         // 403 = 服务端当前拒绝读取：作废 room/info 短缓存并同步未读探测冷却，渲染层与主进程同时失效
         pocketAuth.invalidateRoomInfoCache(channelId)
@@ -274,6 +313,7 @@ export function registerPocketIPC(): void {
   handleTraced('pocketDanmakuSend', (_event, chatroomId: string, liveId: string, text: string) =>
     handlePocketDanmakuSend(chatroomId, liveId, text))
   // 房间未读（主进程 60s 轮询，见 pocket-unread.ts）：快照 + 小房间频道查询 + 标记已读
+  handleTraced('pocketAlertView', (_event, userId, kind) => pocketUnread.setAlertView(userId, kind))
   handleTraced('pocketUnreadState', () => pocketUnread.getState())
   // 小房间失效（房主更新后旧频道被删）：打开失败即作废归属，不等下轮检测
   handleTraced('pocketInvalidateSmallChannel', (_event: IpcMainInvokeEvent, userId: number) =>
@@ -311,8 +351,8 @@ export function registerPocketIPC(): void {
     return pocketAuth.deleteRoomMessage(channelId, msgIdClient, msgTime)
   })
   // 标记已读并带回清零前的水位（分割线锚点，见 pocket-unread.markRead）
-  handleTraced('pocketMarkRead', (_event: IpcMainInvokeEvent, userId: number, target?: 'room' | 'small') =>
-    pocketUnread.markRead(userId, target))
+  handleTraced('pocketMarkRead', (event: IpcMainInvokeEvent, userId: number, target?: 'room' | 'small', entering?: boolean) =>
+    pocketUnread.markRead(userId, target, entering === true ? event.sender : undefined))
   // 一键已读：主进程批量清全部未读频道，只广播一次（见 pocket-unread.markAllRead）
   handleTraced('pocketMarkAllRead', () => pocketUnread.markAllRead())
 }

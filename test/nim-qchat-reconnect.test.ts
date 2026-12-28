@@ -40,7 +40,7 @@ function packet(serviceId: number, commandId: number, body: WirePacket['body'] =
 /** 假会话：记录请求；simulateClose 走真实的 onClose 分支触发重连 */
 let connectGate: Promise<void> | null = null
 let subscribeHook: ((serviceId: number, commandId: number, body: Buffer) => Promise<void> | void) | null = null
-let failSubscriptions = false
+let failSubscriptions: boolean | Promise<void> = false
 
 class FakeSession implements NimSession {
   connected = false
@@ -79,6 +79,8 @@ class FakeSession implements NimSession {
     if (subscribeHook && ((serviceId === 24 && commandId === 15) || (serviceId === 25 && commandId === 9)))
       await subscribeHook(serviceId, commandId, body)
     if (failSubscriptions && ((serviceId === 24 && commandId === 15) || (serviceId === 25 && commandId === 9))) {
+      if (failSubscriptions instanceof Promise)
+        await failSubscriptions
       const error = new Error('订阅房间频道失败（403）') as Error & { code?: number }
       error.code = 403
       throw error
@@ -165,7 +167,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function createClient(): NimQChatClient {
+function createClient(onRestoreDenied?: (serverId: string, channelId: string) => boolean): NimQChatClient {
   return new NimQChatClient({
     appKey: 'app-key',
     account: 'acc-1',
@@ -177,6 +179,7 @@ function createClient(): NimQChatClient {
       return session
     },
     onConnected: () => events.push('connected'),
+    onRestoreDenied,
     onDisconnected: () => events.push('disconnected'),
     onReconnecting: attempt => events.push(`reconnecting:${attempt}`),
     onError: error => events.push(`error:${error.message}`),
@@ -385,6 +388,51 @@ describe('nim-qchat / 断线重连', () => {
     const subscribeAt = events.indexOf(`request:${VISITOR_SUBSCRIBE.serviceId}/${VISITOR_SUBSCRIBE.commandId}`)
     expect(enterAt).toBeGreaterThan(-1)
     expect(subscribeAt).toBeGreaterThan(enterAt)
+  })
+
+  it('两种身份均被拒的频道被单独移交，其余频道正常恢复，下轮不再重试已移交频道', async () => {
+    const denied = vi.fn(() => {
+      failSubscriptions = false
+      return true
+    })
+    const client = createClient(denied)
+    await client.connect()
+    await client.subscribeChannel('1001', '2002')
+    await client.subscribeChannel('1001', '2003')
+    events.length = 0
+    failSubscriptions = true
+    sessions[1].simulateClose()
+    await vi.advanceTimersByTimeAsync(2000)
+
+    expect(denied).toHaveBeenCalledExactlyOnceWith('1001', '2002')
+    expect(sessions.at(-1)!.requests).toContainEqual(VISITOR_SUBSCRIBE)
+    expect(client.connected).toBe(true)
+    expect(events.at(-1)).toBe('connected')
+    expect(events.some(event => event.startsWith('error:'))).toBe(false)
+    sessions.at(-1)!.simulateClose()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(sessions.at(-1)!.requests).toEqual([MEMBER_SUBSCRIBE])
+  })
+
+  it('恢复在途退订，迟到的拒绝不再通知，也不影响其余频道', async () => {
+    const denied = vi.fn(() => true)
+    const client = createClient(denied)
+    await client.connect()
+    await client.subscribeChannel('1001', '2002')
+    let release!: () => void
+    failSubscriptions = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    sessions[1].simulateClose()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(sessions.at(-1)!.requests).toContainEqual(MEMBER_SUBSCRIBE)
+    const leaving = client.unsubscribeChannel('1001', '2002')
+    release()
+    await leaving
+    await vi.advanceTimersByTimeAsync(0)
+    expect(denied).not.toHaveBeenCalled()
+    expect(sessions.at(-1)!.requests).not.toContainEqual(VISITOR_SUBSCRIBE)
+    expect(events.at(-1)).toBe('connected')
   })
 
   it('重连时订阅恢复失败：不广播 connected，继续退避重连，恢复成功后补报', async () => {

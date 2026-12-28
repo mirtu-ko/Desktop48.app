@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   checkIn,
   checkRoomAnswer,
+  detachPendingRoomPages,
   ensureAuthLoaded,
   followMember,
   getAuthState,
@@ -15,7 +16,11 @@ import {
   getRoomSenderProfile,
   getServerChannels,
   getStarServerMap,
+  hasRecentRoomAccess,
+  hasSessionRoomAccess,
+  hasUnlockedRoomGate,
   inspectRoomChannel,
+  invalidateRoomAccess,
   invalidateRoomInfoCache,
   loginByCode,
   loginByPassword,
@@ -420,6 +425,99 @@ describe('pocket-auth checkIn', () => {
 })
 
 describe('pocket-auth 关注列表', () => {
+  function replyIds(ids: number[], delay = 0) {
+    env.replies['friendships/friends/id'] = {
+      status: 200,
+      body: { status: 200, success: true, content: { data: ids } },
+      delay,
+    }
+  }
+
+  function listRequests() {
+    return env.requests.filter(r => r.url.includes('friendships/friends/id'))
+  }
+
+  it('前后台并发、启动后紧接的读取与分钟检查共享一份名单，5 分钟过期后重拉', async () => {
+    const start = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+    try {
+      replyIds([10001])
+      const [background, foreground] = await Promise.all([getFollowedIds(), getFollowedIds()])
+      background.push(10002)
+      expect(foreground).toEqual([10001])
+      replyIds([10003])
+      for (const elapsed of [284, 60_000, 299_999]) {
+        clock.mockReturnValue(start + elapsed)
+        await expect(getFollowedIds()).resolves.toEqual([10001])
+      }
+      expect(listRequests()).toHaveLength(1)
+      clock.mockReturnValue(start + 300_000)
+      await expect(getFollowedIds()).resolves.toEqual([10003])
+      expect(listRequests()).toHaveLength(2)
+    }
+    finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('手动刷新跳过空名单缓存，多个窗口与后台共用同一次刷新', async () => {
+    replyIds([])
+    await getFollowedIds()
+    replyIds([10002])
+    await expect(getFollowedIds()).resolves.toEqual([])
+    const lists = await Promise.all([getFollowedIds(true), getFollowedIds(), getFollowedIds(true)])
+    expect(lists).toEqual([[10002], [10002], [10002]])
+    await expect(getFollowedIds()).resolves.toEqual([10002])
+    expect(listRequests()).toHaveLength(2)
+  })
+
+  it('关注和取关成功后直接更新缓存，失败不改变名单', async () => {
+    replyIds([10001])
+    await getFollowedIds()
+    env.replies['friendships/friends/add'] = { body: { success: true } }
+    await followMember(10002)
+    await expect(getFollowedIds()).resolves.toEqual([10001, 10002])
+    env.replies['friendships/friends/remove'] = { body: { success: false, message: '失败' } }
+    await expect(unfollowMember(10001)).rejects.toThrow('失败')
+    await expect(getFollowedIds()).resolves.toEqual([10001, 10002])
+    env.replies['friendships/friends/remove'] = { body: { success: true } }
+    await unfollowMember(10001)
+    await expect(getFollowedIds()).resolves.toEqual([10002])
+    expect(listRequests()).toHaveLength(1)
+  })
+
+  it('迟到的关注列表回包不能覆盖期间已成功的关注和取关', async () => {
+    replyIds([10001], 30)
+    const pending = getFollowedIds()
+    await Promise.all([followMember(10002), unfollowMember(10001)])
+    await expect(pending).resolves.toEqual([10002])
+    await expect(getFollowedIds()).resolves.toEqual([10002])
+    expect(listRequests()).toHaveLength(1)
+  })
+
+  it('读失败后允许立即重试，不把失败当作空名单缓存', async () => {
+    env.replies['friendships/friends/id'] = { networkError: true }
+    await expect(getFollowedIds()).rejects.toThrow()
+    replyIds([10001])
+    await expect(getFollowedIds()).resolves.toEqual([10001])
+    expect(listRequests()).toHaveLength(2)
+  })
+
+  it('切换账号隔离缓存和在途请求，旧回包不能覆盖新账号', async () => {
+    replyIds([10001])
+    await getFollowedIds()
+    replyIds([10002], 30)
+    const old = expect(getFollowedIds(true)).rejects.toThrow('登录状态已变更')
+    logout()
+    seedAccount({ ...STORED, userId: '10003', tokenPlain: 'another-token' })
+    await ensureAuthLoaded()
+    replyIds([10004])
+    await expect(getFollowedIds()).resolves.toEqual([10004])
+    await old
+    await expect(getFollowedIds()).resolves.toEqual([10004])
+    expect(listRequests()).toHaveLength(3)
+  })
+
   it('getFollowedIds 解析 content.data 并过滤脏值', async () => {
     env.replies['friendships/friends/id'] = {
       status: 200,
@@ -511,6 +609,59 @@ describe('pocket-auth 成员房间', () => {
     await expect(getRoomChannel(10001)).rejects.toThrow('登录已过期')
   })
 
+  it('同范围首页并发复用，不同范围独立；403 撤销该频道历史与提醒权限', async () => {
+    const response = { status: 200, body: { success: true, status: 200, content: { message: [] } } }
+    env.replies['team/message/list/homeowner'] = response
+    env.replies['team/message/list/all'] = response
+    const first = getRoomMessages('999', '888')
+    expect(getRoomMessages('999', '888')).toBe(first)
+    await Promise.all([first, getRoomMessages('999', '888', 0, 'all')])
+    expect(env.requests.filter(r => r.url.includes('team/message/list/'))).toHaveLength(2)
+    expect(hasRecentRoomAccess('888', '999')).toBe(true)
+    expect(hasRecentRoomAccess('888', '777')).toBe(false)
+    env.replies['team/message/list/homeowner'] = { status: 200, body: { status: 403, success: false, message: '暂无权限' } }
+    await expect(getRoomMessages('999', '888')).rejects.toThrow('暂无权限')
+    expect(hasSessionRoomAccess('888', '999')).toBe(false)
+  })
+
+  it('重连将旧首页与新一轮请求分开，保留已确认的读取权限和其他频道的在途合并', async () => {
+    env.replies['team/message/list/homeowner'] = { status: 200, body: { success: true, status: 200, content: { message: [] } } }
+    await getRoomMessages('999', '888')
+    const old = getRoomMessages('999', '888')
+    const other = getRoomMessages('777', '888')
+    detachPendingRoomPages('888', '999')
+    expect(hasSessionRoomAccess('888', '999')).toBe(true)
+    const current = getRoomMessages('999', '888')
+    expect(current).not.toBe(old)
+    expect(getRoomMessages('999', '888')).toBe(current)
+    expect(getRoomMessages('777', '888')).toBe(other)
+    await Promise.all([old, other, current])
+  })
+
+  it.each([200, 403])('读取 QChat 历史被拒后，旧 HTTP 首页的 %i 回包作废，下一次重新读取', async (status) => {
+    env.replies['team/message/list/homeowner'] = { status: 200, body: { success: true, status: 200, content: { message: [] } } }
+    await getRoomMessages('999', '888')
+    const success = env.replies['team/message/list/homeowner']
+    env.replies['team/message/list/homeowner'] = { ...success, status }
+    const oldPage = getRoomMessages('999', '888')
+    env.replies['team/message/list/homeowner'] = success
+    invalidateRoomAccess('888', '999')
+    expect(hasSessionRoomAccess('888', '999')).toBe(false)
+    const newPage = getRoomMessages('999', '888')
+    expect(newPage).not.toBe(oldPage)
+    await expect(oldPage).rejects.toThrow('房间访问状态已变更')
+    await expect(newPage).resolves.toMatchObject({ messages: [] })
+    expect(hasRecentRoomAccess('888', '999')).toBe(true)
+  })
+
+  it('普通消息接口直接返回 HTTP 403 时撤销阅读权限，和业务拒绝一致', async () => {
+    env.replies['team/message/list/homeowner'] = { status: 200, body: { success: true, status: 200, content: { message: [] } } }
+    await getRoomMessages('999', '888')
+    env.replies['team/message/list/homeowner'] = { status: 403, body: {} }
+    await expect(getRoomMessages('999', '888')).rejects.toMatchObject({ code: 'ROOM_ACCESS_DENIED', status: 403 })
+    expect(hasSessionRoomAccess('888', '999')).toBe(false)
+  })
+
   it('getRoomMessages：四参请求体，解析 message 数组与 nextTime 游标', async () => {
     env.replies['team/message/list/homeowner'] = {
       status: 200,
@@ -582,6 +733,18 @@ describe('pocket-auth 成员房间', () => {
     expect(list[0].msgContent).toBe('{"messageType":"TEXT","text":"晚安"}')
     const request = env.requests.find(r => r.url.includes('team/classic/last/message/get'))
     expect(request?.body).toEqual({ serverIdList: [888, 887] })
+  })
+
+  it('相同 server 集合的并发预览只发一次，子集与完成后的刷新各自查询', async () => {
+    env.replies['team/classic/last/message/get'] = { status: 200, body: { status: 200, success: true, content: { lastMsgList: [] } } }
+    await Promise.all([
+      getRoomLastMessages(['888', '887']),
+      getRoomLastMessages(['887', '888', '887']),
+      getRoomLastMessages(['888']),
+    ])
+    expect(env.requests).toHaveLength(2)
+    await getRoomLastMessages(['888', '887'])
+    expect(env.requests).toHaveLength(3)
   })
 
   it('getRoomLastMessages：空 serverIds 不发请求，返回空数组', async () => {
@@ -1023,6 +1186,24 @@ describe('pocket-auth verifyLogin 实名状态', () => {
 })
 
 describe('pocket-auth room/info 短缓存', () => {
+  it('小房间仅接受当前账号、频道和房主匹配的门禁成功回包，重新上锁即失效', async () => {
+    invalidateRoomInfoCache()
+    const ready = () => hasUnlockedRoomGate('s1', 'c1', 1)
+    expect(ready()).toBe(false)
+    env.replies['room/info'] = {
+      status: 200,
+      body: { success: true, content: { channelInfo: { channelId: 'c1', serverId: 's1', ownerId: 1, hasMsgBoard: 1 } } },
+    }
+    await inspectRoomChannel('c1')
+    expect(ready()).toBe(true)
+    expect(hasUnlockedRoomGate('s2', 'c1', 1)).toBe(false)
+    expect(hasUnlockedRoomGate('s1', 'c1', 2)).toBe(false)
+    env.replies['room/info'] = { status: 200, body: { success: false, status: 2002, message: '门禁' } }
+    await inspectRoomChannel('c1', { force: true })
+    expect(ready()).toBe(false)
+    invalidateRoomInfoCache()
+  })
+
   it('权限 / 门禁 / 题面 / 房主反查 5s 内共用一次 room/info 回包', async () => {
     invalidateRoomInfoCache()
     env.replies['room/info'] = {
@@ -1056,6 +1237,7 @@ describe('pocket-auth room/info 短缓存', () => {
       inspectRoomChannel('7079270'),
       inspectRoomChannel('7079270'),
     ])
+    expect(hasUnlockedRoomGate('s1', '7079270', 1)).toBe(false)
     expect(first).toEqual(second)
     expect(first).toEqual(third)
     expect(first).toMatchObject({

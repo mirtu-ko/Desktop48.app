@@ -19,8 +19,8 @@ import { sendIpc } from './ipc/send'
 import { log } from './logger'
 import { ensureAuthLoaded } from './pocket48/pocket-auth'
 import { cleanupPocketDanmakuSessions } from './pocket48/pocket-danmaku'
-import { cleanupRoomQChatSessions } from './pocket48/pocket-room-qchat'
-import { startPocketUnread, stopPocketUnread } from './pocket48/pocket-unread'
+import { cleanupRoomQChatSessions, watchRoomChannel } from './pocket48/pocket-room-qchat'
+import { installRoomAlerts, startPocketUnread, stopPocketUnread } from './pocket48/pocket-unread'
 import { cleanupStreamSessions, createFlvStreamProcess } from './stream'
 import { destroyTray, installTray, isTrayActive } from './tray'
 import { initUpdater, scheduleStartupCheck, startPendingInstall } from './updater'
@@ -308,6 +308,13 @@ app.whenReady().then(async () => {
       { showWindow: showMainWindow, openRoom: openRoomFromTray },
     )
   }
+
+  installRoomAlerts({
+    watch: watchRoomChannel,
+  }, () => {
+    const win = activeWindow()
+    return !!win && win.isVisible() && !win.isMinimized() && win.isFocused()
+  })
 
   // 房间未读检测：主进程 60s 低频轮询（页面没开 / 窗口最小化时未读照样积累）
   startPocketUnread()

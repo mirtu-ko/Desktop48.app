@@ -3,6 +3,7 @@
  *
  * 对外入口统一是 `./pocket-auth`（barrel），消费方不要直接引用本文件。
  */
+import { pocketAccountKey } from '@common/pocket-accounts'
 import {
   FRIEND_ADD_URL,
   FRIEND_REMOVE_URL,
@@ -11,23 +12,67 @@ import {
   LIVE_RESULT_URL,
 } from '@common/pocket-api-urls'
 import { debug } from '../logger'
-import { getToken, postPocket, throwAuthExpired, TOKEN_INVALID_STATUSES } from './pocket-auth-core'
+import { getAuthState, getToken, onSessionReset, postPocket, throwAuthExpired, TOKEN_INVALID_STATUSES } from './pocket-auth-core'
 import { invalidateStarServerMapCache } from './pocket-room-api'
 
 // ===== 关注列表（账号维度） =====
 
 /** 关注对象类型：1=成员；0=队伍（本应用只同步成员） */
 const FOLLOW_TO_TYPE_MEMBER = 1
+const FOLLOW_IDS_TTL = 5 * 60_000
+
+interface FollowCache {
+  owner: string
+  ids: Set<number>
+  expiresAt: number
+  pending?: { task: Promise<void>, changes: Map<number, boolean> }
+}
+
+let followCache: FollowCache | undefined
+onSessionReset(() => {
+  followCache = undefined
+})
+
+function applyFollow(ids: Set<number>, userId: number, followed: boolean): void {
+  if (followed)
+    ids.add(userId)
+  else
+    ids.delete(userId)
+}
 
 /**
- * 拉取当前账号关注的成员 ID 列表。
- * 接口只返回 ID 数组（无分页、无昵称头像），详情由本地成员树解析；未登录返回空数组，
- * token 失效抛「登录已过期」。
+ * 后台订阅和各窗口共用当前账号的关注名单。手动刷新绕过缓存，仍复用在途请求。
+ * 返回副本，避免调用方改动名单。未登录返回空数组，token 失效抛「登录已过期」。
  */
-export async function getFollowedIds(): Promise<number[]> {
+export async function getFollowedIds(fresh = false): Promise<number[]> {
   const token = getToken()
   if (!token)
     return []
+  const owner = pocketAccountKey(getAuthState())
+  if (followCache?.owner !== owner)
+    followCache = { owner, ids: new Set(), expiresAt: 0 }
+  const cache = followCache
+  if (!cache.pending && (fresh || Date.now() >= cache.expiresAt)) {
+    const changes = new Map<number, boolean>()
+    const task = fetchFollowedIds(token).then((ids) => {
+      if (cache !== followCache || owner !== pocketAccountKey(getAuthState()))
+        throw new Error('登录状态已变更，请重试')
+      // 读请求发出后成功的关注 / 取关，优先于较早的服务端快照。
+      for (const [id, followed] of changes)
+        applyFollow(ids, id, followed)
+      cache.ids = ids
+      cache.expiresAt = Date.now() + FOLLOW_IDS_TTL
+    }).finally(() => {
+      cache.pending = undefined
+    })
+    cache.pending = { task, changes }
+  }
+  if (cache.pending)
+    await cache.pending.task
+  return [...cache.ids]
+}
+
+async function fetchFollowedIds(token: string): Promise<Set<number>> {
   const envelope = await postPocket<Record<string, unknown>>(FRIENDS_IDS_URL, {}, token)
   if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
     throwAuthExpired()
@@ -38,7 +83,7 @@ export async function getFollowedIds(): Promise<number[]> {
     .map(id => Number(id))
     .filter(id => Number.isFinite(id) && id > 0)
   debug('[pocket-auth] 获取关注成员列表回包：', JSON.stringify({ count: ids.length, userIds: ids }))
-  return ids
+  return new Set(ids)
 }
 
 /** 关注成员（桌面端 toggle 双写）：失败抛错，调用方降级 */
@@ -55,6 +100,7 @@ async function postFollow(url: string, userId: number, action: string): Promise<
   const token = getToken()
   if (!token)
     throw new Error('未登录口袋48账号')
+  const owner = pocketAccountKey(getAuthState())
   const envelope = await postPocket<Record<string, unknown>>(
     url,
     { toSourceId: userId, toType: FOLLOW_TO_TYPE_MEMBER },
@@ -64,6 +110,11 @@ async function postFollow(url: string, userId: number, action: string): Promise<
     throwAuthExpired()
   if (!envelope.success)
     throw new Error(envelope.message || `${action}失败`)
+  if (followCache?.owner === owner) {
+    const followed = url === FRIEND_ADD_URL
+    applyFollow(followCache.ids, userId, followed)
+    followCache.pending?.changes.set(userId, followed)
+  }
   // 关注名单变了：成员 → server 映射立即作废，下一次解析重拉，避免新关注成员被旧映射当成无房间
   invalidateStarServerMapCache()
 }

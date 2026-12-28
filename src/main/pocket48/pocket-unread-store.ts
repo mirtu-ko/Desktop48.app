@@ -60,6 +60,8 @@ export interface StoredChannel {
 
 /** 单个频道的未读（channelId 为键）：由消息列表数出，markRead 时归零 */
 export interface ChannelUnread {
+  /** 实时收到的最后一条发言，可直接用于已读对齐，无需再次拉页。 */
+  pushed?: ReadMark
   /** 已数出的条数（列表接口一页封顶） */
   count: number
   /** 该频道最新一条计数消息的时刻（ms），聚合到房间快照用 */
@@ -70,6 +72,8 @@ export interface ChannelUnread {
 export interface ReadMark {
   msgTime: number
   msgIdServer: string
+  /** 主进程实时推送可能先于 HTTP 列表到达，找不到该 ID 时按时刻比对。 */
+  fromPush?: boolean
 }
 
 /** 关闭频道运行时信息（只存内存，随快照广播） */
@@ -131,6 +135,17 @@ let probeRound = 0
 let accountRevision = 0
 /** 当前未读状态所属账号；null = 未登录（内存空快照，不写盘） */
 let currentAccountId: string | null = null
+
+// 由未读服务注册，存储层和频道注册表无需反向依赖订阅服务。
+let alertHooks: { reset: () => void, refresh: () => void } | undefined
+
+export function setUnreadAlertHooks(hooks: NonNullable<typeof alertHooks>): void {
+  alertHooks = hooks
+}
+
+export function refreshStoredAlerts(): void {
+  alertHooks?.refresh()
+}
 /** 最近一轮检测的 lastMsgList（仅本进程内）：随快照广播给渲染层做左列预览，替代房间页自有轮询 */
 let latestPreviews: PreviewMessage[] = []
 
@@ -233,6 +248,7 @@ function migrateLegacyUnread(targetPath: string): void {
 
 /** 切到指定账号的运行时状态：丢弃旧文件句柄、快照与轮询缓存 */
 export function resetRuntimeState(accountId: string | null): void {
+  alertHooks?.reset()
   currentAccountId = accountId
   storeFile = null
   stored = null
@@ -399,7 +415,7 @@ export function snapshot(): PocketUnreadBatch {
 }
 
 /** 未读房间在菜单栏的显示名：成员档案优先，官方账号回落，最后兜底 userId */
-function trayRoomLabel(userId: number, officials: OfficialInfoItem[]): string {
+export function trayRoomLabel(userId: number, officials: OfficialInfoItem[]): string {
   const member = Database.instance().getMemberInfo(userId)
   const official = officials.find(item => Number(item.userId) === userId)
   return member?.realName || member?.nickname
@@ -425,6 +441,7 @@ function trayRooms(state: PocketUnreadBatch): TrayUnreadRoom[] {
 
 /** 未读变化统一出口：全量广播（多窗镜像）+ 任务栏/Dock 角标（Windows overlay 图标留给 M2） */
 export function publish(): void {
+  refreshStoredAlerts()
   const state = snapshot()
   debug('[pocket-unread] 广播未读快照 total:', state.total, 'rooms:', JSON.stringify(state.rooms))
   broadcastIpc('pocketUnreadBatch', state)
@@ -492,6 +509,7 @@ export function removeAccountUnread(accountId: string): void {
 
 /** 清空账号相关未读（未读 / 水位 / 触发锚）：有变化时落盘，有未读或预览时广播归零；频道缓存与账号无关，保留 */
 export function clearAccountUnread(): void {
+  alertHooks?.reset()
   accountRevision++
   const data = store()
   const hadUnread = Object.keys(data.unread).length > 0

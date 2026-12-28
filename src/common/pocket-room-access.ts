@@ -4,6 +4,13 @@
  */
 export const ROOM_ACCESS_DENIED_CODE = 'ROOM_ACCESS_DENIED'
 
+/** 权限已被更新，旧回包不能再参与授权、失败计数或冷却。 */
+export class RoomAccessChangedError extends Error {
+  constructor() {
+    super('房间访问状态已变更，请重试')
+  }
+}
+
 const ROOM_ACCESS_DENIED_RE = /暂无权限访问该频道|暂无权限|无权限|没有权限/
 
 export function isRoomAccessDeniedMessage(message: unknown): boolean {

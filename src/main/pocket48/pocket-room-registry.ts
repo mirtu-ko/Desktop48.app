@@ -33,6 +33,7 @@ import {
   markEpoch,
   persist,
   publish,
+  refreshStoredAlerts,
   store,
   uncertainDiscoverServers,
 } from './pocket-unread-store'
@@ -1228,8 +1229,10 @@ export async function refreshSmallChannel(userId: number, force = false): Promis
       debug('[pocket-unread] 临时成员大房间解析失败，跳过小房间发现', userId, error)
     }
   }
-  if (await discoverSmallChannels([userId], force, undefined, extraChannels))
+  if (await discoverSmallChannels([userId], force, undefined, extraChannels)) {
     persist()
+    refreshStoredAlerts()
+  }
   return getSmallChannel(userId)
 }
 
@@ -1241,10 +1244,12 @@ export function syncSmallChannelGate(channelId: string, gate: ChannelAccessGateK
   if (!channelId)
     return
   const data = store()
+  let matched = false
   let changed = false
   for (const channel of Object.values(data.smallChannels)) {
     if (channel.channelId !== channelId)
       continue
+    matched = true
     if (gate === null) {
       if (channel.gate !== undefined) {
         delete channel.gate
@@ -1256,10 +1261,14 @@ export function syncSmallChannelGate(channelId: string, gate: ChannelAccessGateK
       changed = true
     }
   }
+  if (!matched)
+    return
   if (gate === null)
     accessDeniedUntil.delete(channelId)
-  if (!changed)
+  if (!changed) {
+    refreshStoredAlerts()
     return
+  }
   data.unread = aggregate()
   persist()
   publish()
@@ -1270,6 +1279,7 @@ export function markSmallChannelAccessDenied(channelId: string): void {
   if (!channelId)
     return
   accessDeniedUntil.set(channelId, Date.now() + ACCESS_DENIED_COOLDOWN_MS)
+  refreshStoredAlerts()
 }
 
 /** 作废小房间归属：清该频道的未读 / 水位 / 触发锚，并让下一轮检测立即重枚举该 server（不占间隔） */

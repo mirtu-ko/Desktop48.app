@@ -104,6 +104,34 @@ describe('room-message-stream / 合并与去重', () => {
     expect(append.messages.map(item => item.id)).toEqual(['a', 'b', 'c', 'd'])
   })
 
+  it('append：先收到 a、c，再补回 b、c，只将 b 插回原位', () => {
+    const current = [msg('a', 10), msg('c', 30)]
+    const result = mergeRoomMessageStream({
+      current,
+      incoming: [msg('b', 20), msg('c', 30)],
+      mode: 'append',
+      seenIds: new Set(['a', 'c']),
+      deletedIds: none,
+    })
+    expect(result.messages.map(item => item.id)).toEqual(['a', 'b', 'c'])
+    expect(result.fresh.map(item => item.id)).toEqual(['b'])
+    expect(current.map(item => item.id)).toEqual(['a', 'c'])
+  })
+
+  it.each(['append', 'prepend'] as const)('%s：重叠分页按时间合并，同一时刻沿用拼接顺序，fresh 保留输入顺序', (mode) => {
+    const result = mergeRoomMessageStream({
+      current: [msg('a', 10), msg('b', 20), msg('c', 30)],
+      incoming: [msg('d', 25), msg('b', 20), msg('x', 20), msg('y', 20), msg('e', 5)],
+      mode,
+      seenIds: new Set(['a', 'b', 'c']),
+      deletedIds: none,
+      trimAllowed: false,
+    })
+    const ties = mode === 'prepend' ? ['x', 'y', 'b'] : ['b', 'x', 'y']
+    expect(result.messages.map(item => item.id)).toEqual(['e', 'a', ...ties, 'd', 'c'])
+    expect(result.fresh.map(item => item.id)).toEqual(['d', 'x', 'y', 'e'])
+  })
+
   it('pickFreshMessages 同批重复只保留第一条', () => {
     const fresh = pickFreshMessages([msg('a', 1, '第一条'), msg('a', 1, '第二条')], none, none)
     expect(fresh).toHaveLength(1)
@@ -147,6 +175,20 @@ describe('room-message-stream / 窗口裁剪', () => {
     })
     expect(browsing.messages.map(item => item.id)).toEqual(['a', 'b', 'c', 'd'])
     expect(browsing.trimmed).toBe(false)
+  })
+
+  it('迟到的消息先归位再裁剪，不挤掉窗口内更新的消息', () => {
+    const current = [msg('b', 20), msg('c', 30)]
+    const result = mergeRoomMessageStream({
+      current,
+      incoming: [msg('a', 10)],
+      mode: 'append',
+      seenIds: new Set(['b', 'c']),
+      deletedIds: none,
+      maxSize: 2,
+    })
+    expect(result.messages).toEqual(current)
+    expect(result.trimmedIds).toEqual(['a'])
   })
 
   it('默认窗口上限为 MESSAGE_WINDOW_SIZE', () => {

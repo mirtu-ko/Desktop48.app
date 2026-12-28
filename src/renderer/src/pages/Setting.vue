@@ -63,7 +63,7 @@ const checkIn = usePocketCheckIn()
  * 与启动时的静默拉取不同——用户主动点了按钮，就应得到明确反馈。
  */
 async function handleSyncFollow() {
-  const ok = await syncPocketFollow()
+  const ok = await syncPocketFollow(true)
   if (ok) {
     ElMessage({ message: `口袋关注已拉取（${followSyncPulled.value} 人）`, type: 'success' })
     return

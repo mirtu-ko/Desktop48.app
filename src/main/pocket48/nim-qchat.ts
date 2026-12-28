@@ -98,6 +98,11 @@ export interface NimQChatClientOptions {
   /** 登录身份（SDK 版本 + 包名），与聊天室同档口径 */
   nim: NimClientIdentity
   onConnected?: () => void
+  /** 后台频道交还给限速队列，前台频道仍须恢复成功才能报告 connected。 */
+  backgroundOnly?: () => boolean
+  deferRestore?: (serverId: string, channelId: string) => boolean
+  /** 两种身份均拒绝恢复时，调用方可接管该频道，其他频道仍正常恢复。 */
+  onRestoreDenied?: (serverId: string, channelId: string) => boolean
   /** 已进入过的连接断开：开始重连 */
   onDisconnected?: () => void
   onReconnecting?: (attempt: number) => void
@@ -392,6 +397,10 @@ interface ChannelSubscription {
   visitor: boolean
 }
 
+class SubscriptionDenied extends Error {
+  readonly code = 403
+}
+
 export class NimQChatClient {
   connected = false
 
@@ -458,28 +467,35 @@ export class NimQChatClient {
     const session = this.qchatSession
     if (this.subscriptions.size >= CHANNEL_SUBSCRIBE_LIMIT && !this.subscriptions.has(key))
       throw new Error('云信频道订阅数已达上限')
+    const previous = this.subscriptions.get(key)
     const assertSameConnection = (): void => {
+      if (previous && this.subscriptions.get(key) !== previous)
+        throw new Error('房间订阅已变更')
       if (this.stopped || !this.connected || this.connection !== connection || this.qchatSession !== session)
         throw new Error('房间连接已断开')
     }
+    let visitor = preferVisitor
     try {
-      await this.requestSubscribe(serverId, channelId, preferVisitor)
-      assertSameConnection()
-      this.subscriptions.set(key, { serverId, channelId, visitor: preferVisitor, connection })
-      debug(`[nim-qchat] 订阅成功：${key}（${preferVisitor ? '访客' : '成员'}）`)
-      return
+      await this.requestSubscribe(serverId, channelId, visitor)
     }
     catch (error) {
+      assertSameConnection()
       if (!isSubscribeRejected(error))
         throw error
       debug(`[nim-qchat] ${preferVisitor ? '访客' : '成员'}订阅被拒，退${preferVisitor ? '成员' : '访客'}订阅：${key}`)
+      visitor = !preferVisitor
+      try {
+        await this.requestSubscribe(serverId, channelId, visitor)
+      }
+      catch (fallback) {
+        if (error.code === 403 && isSubscribeRejected(fallback) && fallback.code === 403)
+          throw new SubscriptionDenied(fallback instanceof Error ? fallback.message : '订阅房间频道被拒（403）', { cause: fallback })
+        throw fallback
+      }
     }
     assertSameConnection()
-    const fallbackVisitor = !preferVisitor
-    await this.requestSubscribe(serverId, channelId, fallbackVisitor)
-    assertSameConnection()
-    this.subscriptions.set(key, { serverId, channelId, visitor: fallbackVisitor, connection })
-    debug(`[nim-qchat] 订阅成功：${key}（${fallbackVisitor ? '访客' : '成员'}）`)
+    this.subscriptions.set(key, { serverId, channelId, visitor, connection })
+    debug(`[nim-qchat] 订阅成功：${key}（${visitor ? '访客' : '成员'}）`)
   }
 
   /** 退订频道：失败不抛（连接断开时退订本无意义），仅从订阅表摘除；同 server 无剩余访客订阅时顺带 25/11 释放游客名额 */
@@ -659,23 +675,47 @@ export class NimQChatClient {
       // 置位必须在恢复订阅之前：subscribeChannel 以 connected 为守卫，晚于循环会让
       // 每条恢复都抛「房间连接已断开」；同时用 restoring 屏蔽恢复期间的 confirmedConnection，
       // 直到全部订阅恢复成功才对外放行。
-      const restoring = [...this.subscriptions.values()]
-      this.restoring = restoring.length > 0
+      this.restoring = this.subscriptions.size > 0
       this.connected = true
       this.everConnected = true
 
       // 重连后恢复订阅：按上次成功的身份优先恢复，subscribeChannel 内部会更新订阅表
+      const restoring = [...this.subscriptions.values()].filter(({ serverId, channelId }) => {
+        if (!this.options.deferRestore?.(serverId, channelId))
+          return true
+        this.subscriptions.delete(channelKey(serverId, channelId))
+        return false
+      })
       let restored = 0
+      let required = restoring.length
       for (const subscription of restoring) {
         if (!this.isCurrentAttempt(generation)) {
           this.releaseOwnedSessions(nimSession, qchatSession)
           return
         }
+        const { serverId, channelId, visitor } = subscription
+        const key = channelKey(serverId, channelId)
+        if (this.subscriptions.get(key) !== subscription) {
+          required--
+          continue
+        }
         try {
-          await this.subscribeChannel(subscription.serverId, subscription.channelId, subscription.visitor)
+          await this.subscribeChannel(serverId, channelId, visitor)
           restored++
         }
         catch (error) {
+          if (!this.isCurrentAttempt(generation))
+            break
+          // 恢复在途时退出或重订的频道，旧回包不能撤掉新的订阅。
+          if (this.subscriptions.get(key) !== subscription) {
+            required--
+            continue
+          }
+          if (error instanceof SubscriptionDenied && this.options.onRestoreDenied?.(serverId, channelId)) {
+            this.subscriptions.delete(key)
+            required--
+            continue
+          }
           this.reportError(error instanceof Error ? error : new Error(String(error)))
         }
       }
@@ -684,13 +724,13 @@ export class NimQChatClient {
         return
       }
       // 「已连接」的语义是「订阅可用」：有订阅恢复失败就不能广播 connected，交给退避重连
-      if (restored < restoring.length)
-        throw new Error(`QChat 订阅恢复失败（${restored}/${restoring.length}）`)
+      if (restored < required)
+        throw new Error(`QChat 订阅恢复失败（${restored}/${required}）`)
       this.restoring = false
       this.reconnectAttempt = 0
 
       // 恢复期间若连接又断了，不再补报
-      debug(`[nim-qchat] QChat 已连接：账号=${account} 订阅恢复=${restored}/${restoring.length}`)
+      debug(`[nim-qchat] QChat 已连接：账号=${account} 订阅恢复=${restored}/${required}`)
       if (this.connected)
         this.options.onConnected?.()
     }
@@ -740,7 +780,9 @@ export class NimQChatClient {
       clearTimeout(this.reconnectTimer)
     const attempt = this.reconnectAttempt + 1
     this.reconnectAttempt = attempt
-    const delay = Math.min(RECONNECT_MAX_DELAY_MS, 1000 * 2 ** Math.min(attempt, 5))
+    const delay = this.options.backgroundOnly?.()
+      ? Math.min(300_000, 2000 * 2 ** Math.min(attempt, 8) + Math.random() * 3000)
+      : Math.min(RECONNECT_MAX_DELAY_MS, 1000 * 2 ** Math.min(attempt, 5))
     this.options.onReconnecting?.(attempt)
     this.reconnectTimer = setTimeout(() => {
       if (this.stopped)
@@ -864,7 +906,7 @@ function channelKey(serverId: string, channelId: string): string {
   return `${serverId}:${channelId}`
 }
 
-function isSubscribeRejected(error: unknown): boolean {
+function isSubscribeRejected(error: unknown): error is { code: number } {
   const code = (error as { code?: number } | null)?.code
   // 首选身份被服务端拒绝时回退另一种身份：除了 403/404，也覆盖其他业务拒绝码；
   // 超时（408）与认证致命码（302/422）不当作「被拒」，直接失败由上层提示

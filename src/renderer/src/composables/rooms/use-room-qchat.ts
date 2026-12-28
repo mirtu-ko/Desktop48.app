@@ -183,6 +183,9 @@ export function useRoomQChat(options: UseRoomQChatOptions) {
       qchatChannel = { ...channel, readOnly }
       qchatStatus.value = 'connected'
       qchatHint.value = ''
+      // 建连期间的 5 秒轮询可能已经跑过，只有订阅成功后发起的补查才能结束兜底。
+      if (!readOnly)
+        options.resetPollThrottle()
       return true
     }
     catch (error) {
@@ -245,7 +248,10 @@ export function useRoomQChat(options: UseRoomQChatOptions) {
     qchatStatus.value = 'connecting'
     qchatHint.value = ''
     qchatChannel = null
-    return enterQChatChannel(channel, attempt, true, options.getPreferVisitor(), options.getIsPreviewMode())
+    const ok = await enterQChatChannel(channel, attempt, true, options.getPreferVisitor(), options.getIsPreviewMode())
+    if (ok && attempt === qchatAttempt && options.getActiveChannel() === channel && options.messagePollAllowed())
+      void options.pollRoomMessages(true)
+    return ok
   }
 
   async function deliverRoomMessage(
@@ -374,7 +380,7 @@ export function useRoomQChat(options: UseRoomQChatOptions) {
     if (options.isInComponent() && !options.isPageActive())
       return
     const active = options.getActiveChannel()
-    if (options.getChatStatus() !== 'ready' || !active)
+    if (!active || (options.getChatStatus() !== 'ready' && options.getChatStatus() !== 'loading'))
       return
     const message = batch.message
     if (message.channelId !== active.channelId || message.serverId !== active.serverId)

@@ -38,8 +38,15 @@ export interface RoomMessageMergeResult {
   trimmed: boolean
 }
 
+function byTime(a: PocketRoomMessageView, b: PocketRoomMessageView): number {
+  return a.msgTime - b.msgTime
+}
+
 function ascending(list: readonly PocketRoomMessageView[]): PocketRoomMessageView[] {
-  return [...list].sort((a, b) => a.msgTime - b.msgTime)
+  const page = [...list]
+  if (page.some((item, i) => i > 0 && page[i - 1].msgTime > item.msgTime))
+    page.sort(byTime)
+  return page
 }
 
 /** 过滤已见/已删/同批重复 id，返回真正新增的消息 */
@@ -81,16 +88,15 @@ export function mergeRoomMessageStream(input: RoomMessageMergeInput): RoomMessag
     return { messages: ascending(fresh), fresh, trimmedIds: [], trimmed: false }
   if (!fresh.length)
     return { messages: input.current as PocketRoomMessageView[], fresh: [], trimmedIds: [], trimmed: false }
-  if (input.mode === 'prepend') {
-    return {
-      messages: [...ascending(fresh), ...input.current],
-      fresh,
-      trimmedIds: [],
-      trimmed: false,
-    }
-  }
-  const combined = [...input.current, ...ascending(fresh)]
-  if (input.trimAllowed === false) {
+  const page = fresh.length === 1 ? fresh : ascending(fresh)
+  const prepend = input.mode === 'prepend'
+  const left = prepend ? page : input.current
+  const right = prepend ? input.current : page
+  const combined = [...left, ...right]
+  // 两段内部已有序。只有交界处逆序才重排整个窗口，同一时刻保留原拼接顺序。
+  if (left.length && right.length && left[left.length - 1].msgTime > right[0].msgTime)
+    combined.sort(byTime)
+  if (prepend || input.trimAllowed === false) {
     return { messages: combined, fresh, trimmedIds: [], trimmed: false }
   }
   const trimmed = trimRoomMessageWindow(combined, input.maxSize ?? MESSAGE_WINDOW_SIZE)

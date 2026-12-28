@@ -14,7 +14,7 @@ const pending = ref(new Set<number>())
 let inflight: Promise<boolean> | undefined
 let changesDuringRead: Map<number, boolean> | undefined
 
-function sync(): Promise<boolean> {
+function sync(fresh = false): Promise<boolean> {
   if (!pocketAuthState.value.loggedIn)
     return Promise.resolve(false)
   if (inflight)
@@ -23,7 +23,7 @@ function sync(): Promise<boolean> {
   const changes = new Map<number, boolean>()
   changesDuringRead = changes
   syncing.value = true
-  inflight = window.mainAPI.pocketGetFollowedIds(owner).then((list) => {
+  inflight = window.mainAPI.pocketGetFollowedIds(owner, fresh).then((list) => {
     if (changes !== changesDuringRead || owner !== account.value)
       return false
     const next = new Set(list.map(Number).filter(id => Number.isSafeInteger(id) && id > 0))
