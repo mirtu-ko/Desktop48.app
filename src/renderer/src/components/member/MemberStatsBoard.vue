@@ -355,7 +355,7 @@ function pickScope(key: string) {
 
   /* 悬浮时抬起成白片，与选中态的实心紫再区分一层 */
   &:hover {
-    color: var(--brand-primary-dark);
+    color: var(--brand-ink);
     background: var(--el-bg-color);
   }
 

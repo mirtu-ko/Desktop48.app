@@ -645,7 +645,7 @@ const liveHint = computed(() => {
   font-size: var(--msg-font-sm);
   line-height: 1.5;
   /* 房间青在浅底上太浅，压深才够读（与礼物金同一套处理） */
-  color: color-mix(in srgb, var(--color-rooms) 60%, #000);
+  color: color-mix(in srgb, var(--color-rooms) 60%, var(--ink-deep));
   background: none;
   cursor: pointer;
 
@@ -698,12 +698,12 @@ const liveHint = computed(() => {
    ink 混黑保证小字号在浅底上过 AA；粉丝昵称本就是品牌紫，保持原色即可。 */
 .msg-quote--host {
   --msg-quote-accent: var(--color-rooms);
-  --msg-quote-ink: color-mix(in srgb, var(--color-rooms) 55%, #000);
+  --msg-quote-ink: color-mix(in srgb, var(--color-rooms) 55%, var(--ink-deep));
 }
 
 .msg-quote--member {
   --msg-quote-accent: var(--color-member-guest);
-  --msg-quote-ink: color-mix(in srgb, var(--color-member-guest) 55%, #000);
+  --msg-quote-ink: color-mix(in srgb, var(--color-member-guest) 55%, var(--ink-deep));
 }
 
 .msg-quote--gift {

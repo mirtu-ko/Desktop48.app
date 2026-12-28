@@ -101,7 +101,7 @@ function openCard() {
         0 4px 14px color-mix(in srgb, var(--color-rooms) 10%, transparent);
 
       .msg-share-title {
-        color: color-mix(in srgb, var(--color-rooms) 70%, #000);
+        color: color-mix(in srgb, var(--color-rooms) 70%, var(--ink-deep));
       }
 
       .msg-share-cover-img {
@@ -109,7 +109,7 @@ function openCard() {
       }
 
       .msg-share-action {
-        color: color-mix(in srgb, var(--color-rooms) 70%, #000);
+        color: color-mix(in srgb, var(--color-rooms) 70%, var(--ink-deep));
         transform: translateX(1px);
       }
     }

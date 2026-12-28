@@ -1,5 +1,5 @@
 import type { FavoriteTrack } from '@common/album-favorites'
-import type { AppConfig, ConfigKey, DanmakuDisplayKey, DanmakuDisplayToggle, FloatTopmost } from '@common/app-config'
+import type { AppConfig, ConfigKey, DanmakuDisplayKey, DanmakuDisplayToggle, FloatTopmost, ThemeMode } from '@common/app-config'
 import type { FeedbackInput } from '@common/feedback'
 import type { PocketAccountEntry } from '@common/pocket-accounts'
 import type { PocketChatroomDevSession, PocketDanmakuCaptureDevState, PocketDanmakuDevInjectResult } from '@common/pocket-danmaku-dev'
@@ -77,6 +77,7 @@ const api = {
   setConfig: <K extends ConfigKey>(key: K, value: AppConfig[K]) => invokeIpc('setConfig', key, value),
   danmakuRetainedCountChanged: (callback: (count: number) => void) => onIpc('danmakuRetainedCountChanged', callback),
   danmakuDisplayChanged: (callback: (payload: { key: DanmakuDisplayKey, value: DanmakuDisplayToggle }) => void) => onIpc('danmakuDisplayChanged', callback),
+  themeModeChanged: (callback: (mode: ThemeMode) => void) => onIpc('themeModeChanged', callback),
 
   // ===== 文件系统与目录 =====
   // 对端：main/ipc/register-system-ipc.ts（相册下载在 main/pocket48/room-album-download.ts）

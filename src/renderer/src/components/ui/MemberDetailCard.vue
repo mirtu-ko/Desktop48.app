@@ -742,7 +742,7 @@ function openRoom() {
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-follow) 42%, transparent);
 
     .stat-value {
-      color: color-mix(in srgb, var(--color-follow) 45%, #3d2c00);
+      color: color-mix(in srgb, var(--color-follow) 45%, var(--ink-deep));
     }
   }
 }
@@ -968,7 +968,7 @@ function openRoom() {
   /* 房间入口：走房间主题青（与「房间」页签同语义色）；浅底上偏浅，文字混深保可读 */
   &--room {
     flex: none;
-    color: color-mix(in srgb, var(--color-rooms) 62%, #000);
+    color: color-mix(in srgb, var(--color-rooms) 62%, var(--ink-deep));
     background: color-mix(in srgb, var(--color-rooms) 12%, var(--el-bg-color));
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-rooms) 38%, transparent);
 

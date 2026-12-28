@@ -82,7 +82,7 @@ const runningCount = computed(
   min-width: 18px;
   height: 18px;
   padding: 0 4px;
-  border: 2px solid #fff;
+  border: 2px solid var(--el-bg-color);
   border-radius: var(--radius-pill);
   font-size: 10px;
   font-weight: 700;

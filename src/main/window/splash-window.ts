@@ -5,7 +5,9 @@
 import { readFileSync } from 'node:fs'
 import { BrowserWindow, screen } from 'electron'
 import icon from '../../../resources/icon.png?asset'
+import { ConfigStore } from '../config-store'
 import { log } from '../logger'
+import { isNativeDark } from './native-theme'
 
 /** 启动画面尺寸（正方形，工作区居中） */
 const SPLASH_SIZE = 320
@@ -23,9 +25,9 @@ let safetyTimer: NodeJS.Timeout | null = null
 /** 图标读取失败时的兜底图稿 */
 const FALLBACK_ICON = `data:image/svg+xml;charset=utf-8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" rx="24" fill="#6d5ae0"/><text x="48" y="62" font-size="38" font-family="sans-serif" font-weight="700" fill="#fff" text-anchor="middle">48</text></svg>')}`
 
-function splashPage(iconDataUrl: string): string {
+function splashPage(iconDataUrl: string, isDark = false): string {
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN"${isDark ? ' class="dark"' : ''}>
 <head>
 <meta charset="UTF-8" />
 <title>Desktop48</title>
@@ -100,6 +102,17 @@ function splashPage(iconDataUrl: string): string {
     color: #8f82c9;
     animation: rise .6s .35s ease-out both;
   }
+  html.dark { color-scheme: dark; }
+  html.dark body {
+    background: radial-gradient(120% 120% at 50% 0%, #242038 0%, #171524 55%, #12101c 100%);
+    box-shadow: inset 0 0 0 1px rgba(168, 157, 246, .16);
+  }
+  html.dark .halo {
+    background: radial-gradient(circle, rgba(124, 107, 240, .28) 0%, rgba(124, 107, 240, 0) 70%);
+  }
+  html.dark .title { color: #cfc8fb; }
+  html.dark .bar { background: rgba(168, 157, 246, .18); }
+  html.dark .tip { color: #9b92c8; }
   @keyframes pop {
     from { opacity: 0; transform: scale(.6) translateY(10px); }
     to   { opacity: 1; transform: scale(1) translateY(0); }
@@ -217,7 +230,7 @@ export function showSplashWindow(): void {
   catch (error) {
     log('[splash-window] 读取应用图标失败，使用兜底图稿:', error)
   }
-  win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(splashPage(iconDataUrl))}`)
+  win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(splashPage(iconDataUrl, isNativeDark(ConfigStore.instance().getConfig('themeMode'))))}`)
   win.once('ready-to-show', () => {
     if (!win.isDestroyed())
       win.show()

@@ -3,7 +3,7 @@
  * 漏改任一侧都会 typecheck 报错；返回值以主进程真实 handler 为准（成员树 main/domain/member-tree.ts）。
  */
 import type { FavoriteTrack } from '@common/album-favorites'
-import type { AppConfig, ConfigKey, DanmakuDisplayKey, DanmakuDisplayToggle, FloatTopmost } from '@common/app-config'
+import type { AppConfig, ConfigKey, DanmakuDisplayKey, DanmakuDisplayToggle, FloatTopmost, ThemeMode } from '@common/app-config'
 import type { BilibiliLiveErrorInfo } from '@common/bilibili-rooms'
 import type { FeedbackInput, FeedbackMetaResponse } from '@common/feedback'
 import type { LiveDanmaku } from '@common/live-danmaku'
@@ -1066,6 +1066,8 @@ export type IpcEventMap = {
   danmakuRetainedCountChanged: [count: number]
   /** 弹幕显示开关变化（对端：main/ipc/register-config-ipc.ts，广播到主窗与独立播放窗实时生效） */
   danmakuDisplayChanged: [payload: { key: DanmakuDisplayKey, value: DanmakuDisplayToggle }]
+  /** 外观主题模式变化（对端：main/ipc/register-config-ipc.ts，兼容无 portal 的 Linux 环境跨窗同步） */
+  themeModeChanged: [mode: ThemeMode]
   ffmpegDownloadProgress: [progress: FfmpegDownloadProgress]
   /** 相册批量下载逐张进度，仅回推发起窗口 */
   roomAlbumDownloadProgress: [progress: RoomAlbumDownloadProgress]

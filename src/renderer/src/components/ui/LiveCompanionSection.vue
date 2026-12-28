@@ -11,7 +11,7 @@ withDefaults(defineProps<{
   moreLabel: string
   shows?: OpenLive[]
   bilibiliRooms?: BilibiliFollowedRoom[]
-  /** 空态展示全部近期公演时启用锁定提示 tooltip；列表态仅展示进行中公演无需 tooltip */
+  /** 空态展示全部近期公演时启用锁定提示（原生 title 浮层）；列表态仅展示进行中公演无需提示 */
   enableShowTooltip?: boolean
 }>(), {
   shows: () => [],
@@ -51,34 +51,16 @@ const emit = defineEmits<{
   </div>
 
   <div v-else class="idle-shows">
-    <template v-if="enableShowTooltip">
-      <el-tooltip
-        v-for="show in shows"
-        :key="show.liveId"
-        :content="showLockedHint(show)"
-        :disabled="isShowLive(show)"
-        placement="top"
-        :show-after="300"
-      >
-        <div
-          class="idle-show lift-card"
-          :class="isShowLive(show) ? 'clickable' : 'is-disabled'"
-          @click="emit('selectShow', show)"
-        >
-          <ShowCard :show="show" :hint="showLockedHint(show)" />
-        </div>
-      </el-tooltip>
-    </template>
-    <template v-else>
-      <div
-        v-for="show in shows"
-        :key="show.liveId"
-        class="idle-show lift-card clickable"
-        @click="emit('selectShow', show)"
-      >
-        <ShowCard :show="show" hint="" />
-      </div>
-    </template>
+    <div
+      v-for="show in shows"
+      :key="show.liveId"
+      class="idle-show lift-card"
+      :class="enableShowTooltip && !isShowLive(show) ? 'is-disabled' : 'clickable'"
+      :title="enableShowTooltip ? showLockedHint(show) : undefined"
+      @click="emit('selectShow', show)"
+    >
+      <ShowCard :show="show" :hint="enableShowTooltip ? showLockedHint(show) : ''" />
+    </div>
   </div>
 </template>
 

@@ -187,14 +187,15 @@ onMounted(async () => {
   transform: perspective(450px) rotateX(var(--dock-tilt));
   /* 锚在底边：板贴住页面底部不动，只有顶边向后倒 */
   transform-origin: center bottom;
+  backface-visibility: hidden;
+  outline: 1px solid transparent;
   /* 玻璃配方同源于 :root 的 --glass-*，只多两处：跟随 --glow-color 的氛围投影、
    * 下边更亮的前沿亮线（后仰时即玻璃断面）。box-shadow 先写的画在上面，前沿线必须排在 --glass-lip 之前 */
-  background: var(--glass-sheen), var(--glass-fill);
+  background: var(--dock-board-bg);
   backdrop-filter: var(--glass-blur);
   box-shadow:
     var(--glass-shadow),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.85),
-    var(--glass-lip),
+    var(--dock-board-lip),
     0 20px 46px -16px color-mix(in srgb, var(--glow-color) var(--glow-alpha), transparent);
   transition: box-shadow 0.3s ease;
 }
@@ -271,10 +272,8 @@ onMounted(async () => {
     height: var(--dock-icon);
     border-radius: 13px;
     transform-origin: center bottom;
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.62));
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.95),
-      /* 落在板面上的接触阴影：图标要「压」在板上，不能飘着 */ 0 6px 12px -5px rgba(var(--shadow-rgb), 0.42);
+    background: var(--dock-tile-bg);
+    box-shadow: var(--dock-tile-shadow);
     /* 图标默认就带自己的主题色（混一档深墨提清晰度），悬浮时回到满色 */
     color: color-mix(in srgb, var(--item-color) 85%, var(--el-text-color-primary));
     transition:
@@ -291,19 +290,21 @@ onMounted(async () => {
       position: absolute;
       top: -5px;
       right: -7px;
+      box-sizing: border-box;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      min-width: 17px;
-      height: 17px;
-      padding: 0 2px;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 4px;
       border-radius: var(--radius-pill);
       font-size: 10px;
       font-weight: 700;
       line-height: 1;
       color: #fff;
-      border: 1px solid #fff;
+      border: 1px solid var(--dock-badge-border);
       background: var(--color-unread);
+      box-shadow: var(--dock-badge-shadow);
     }
   }
 
@@ -319,12 +320,12 @@ onMounted(async () => {
       transform: scale(1.2);
       background: linear-gradient(
         135deg,
-        color-mix(in srgb, var(--item-color) 22%, #fff),
-        color-mix(in srgb, var(--item-color) 8%, #fff)
+        color-mix(in srgb, var(--item-color) 24%, var(--dock-tile-hover-base)),
+        color-mix(in srgb, var(--item-color) 10%, var(--dock-tile-hover-base))
       );
       color: var(--item-color);
       box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.8),
+        inset 0 1px 0 var(--dock-tile-hover-lip),
         0 12px 24px -8px color-mix(in srgb, var(--item-color) 60%, transparent);
     }
 
@@ -337,14 +338,16 @@ onMounted(async () => {
   &.is-active {
     .dock-icon {
       background: linear-gradient(
-        135deg,
-        color-mix(in srgb, var(--item-color) 78%, #000) 0%,
+        var(--dock-active-angle),
+        color-mix(in srgb, var(--item-color) var(--dock-active-start-ratio), var(--dock-active-start-mix)) 0%,
         var(--item-color) 52%,
-        color-mix(in srgb, var(--item-color) 55%, #fff) 100%
+        color-mix(in srgb, var(--item-color) var(--dock-active-end-ratio), var(--dock-active-end-mix)) 100%
       );
       color: #fff;
       /* 激活态无整项底框，全靠磁贴自身撑住 */
-      box-shadow: 0 12px 24px -8px color-mix(in srgb, var(--item-color) 88%, transparent);
+      box-shadow:
+        var(--dock-active-lip),
+        0 12px 24px -8px color-mix(in srgb, var(--item-color) var(--dock-active-glow-alpha), transparent);
     }
 
     .dock-label {

@@ -107,7 +107,7 @@ function close() {
     font-size: 13px;
     font-weight: 700;
     letter-spacing: 0.3px;
-    color: var(--brand-primary-dark);
+    color: var(--brand-ink);
     white-space: nowrap;
   }
 }

@@ -377,7 +377,7 @@ const connectionTag = computed(() => {
 
       /* 可点开成员详情抽屉：悬浮成品牌紫淡染片（与 tab 悬浮同款），与标题那套「只变字色」区分开 */
       &:hover {
-        color: var(--brand-primary-dark);
+        color: var(--brand-ink);
         background: rgba(var(--brand-rgb), 0.12);
         box-shadow: 0 0 0 1px rgba(var(--brand-rgb), 0.3);
       }

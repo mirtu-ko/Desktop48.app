@@ -82,7 +82,11 @@ function formatOnline(num: number): string {
   width: 100%;
   padding-top: 48%;
   overflow: hidden;
-  background: linear-gradient(135deg, #e6f7fd 0%, #f4fbff 100%);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, #00a1d6 12%, var(--el-bg-color)) 0%,
+    color-mix(in srgb, #00a1d6 4%, var(--el-bg-color)) 100%
+  );
 }
 
 .bili-cover img {

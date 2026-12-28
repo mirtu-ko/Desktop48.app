@@ -24,6 +24,15 @@ export type ShowLiveSource = 'pocket' | 'bilibili'
 /** 弹幕显示开关取值：on = 显示（默认）；off = 隐藏/关闭 */
 export type DanmakuDisplayToggle = 'on' | 'off'
 
+/** 外观主题：system = 跟随系统（默认）；light = 浅色；dark = 深色 */
+export type ThemeMode = 'system' | 'light' | 'dark'
+
+export const THEME_MODE_OPTIONS: readonly { value: ThemeMode, label: string }[] = [
+  { value: 'system', label: '跟随系统' },
+  { value: 'light', label: '浅色' },
+  { value: 'dark', label: '深色' },
+]
+
 /** 弹幕显示可单独控制的四项键名 */
 export type DanmakuDisplayKey
   = | 'danmakuShowBadges'
@@ -56,6 +65,7 @@ export interface AppConfigTypes {
   danmakuShowSkins: DanmakuDisplayToggle
   danmakuShowEntryEffects: DanmakuDisplayToggle
   danmakuShowGiftEffects: DanmakuDisplayToggle
+  themeMode: ThemeMode
 }
 
 /** 配置生效值类型：init() 补齐默认值后读取不会缺键 */
@@ -90,6 +100,8 @@ export const CONFIG_DEFAULTS: AppConfig = {
   danmakuShowEntryEffects: 'on',
   /** 直播全屏礼物特效：默认显示 */
   danmakuShowGiftEffects: 'on',
+  /** 外观主题：默认跟随系统 */
+  themeMode: 'system',
 }
 
 /** 枚举型配置的合法取值：载入与写入两侧共用，拦住脏值落盘 */
@@ -104,6 +116,7 @@ export const CONFIG_ENUMS: Partial<Record<ConfigKey, readonly string[]>> = {
   danmakuShowSkins: ['on', 'off'],
   danmakuShowEntryEffects: ['on', 'off'],
   danmakuShowGiftEffects: ['on', 'off'],
+  themeMode: ['system', 'light', 'dark'],
 }
 
 /**
@@ -124,6 +137,10 @@ export function messageFontPx(value: unknown): number {
 /** 取值收窄：跨 IPC 传来的裸字符串与旧配置都靠它兜住 */
 export function isFloatTopmost(value: unknown): value is FloatTopmost {
   return value === 'always' || value === 'playing' || value === 'never'
+}
+
+export function isThemeMode(value: unknown): value is ThemeMode {
+  return value === 'system' || value === 'light' || value === 'dark'
 }
 
 export function isDanmakuDisplayKey(key: unknown): key is DanmakuDisplayKey {

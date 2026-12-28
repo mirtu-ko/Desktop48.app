@@ -49,7 +49,7 @@ const title = computed(() => {
   line-height: 1.7;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  color: color-mix(in srgb, var(--chip) 72%, #000);
+  color: color-mix(in srgb, var(--chip) 72%, var(--ink-deep));
   background: color-mix(in srgb, var(--chip) 14%, transparent);
 
   &.is-up {

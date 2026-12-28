@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import type { useUpdater } from '@renderer/stores/use-updater'
 
+import { isThemeMode, THEME_MODE_OPTIONS } from '@common/app-config'
 import { FEEDBACK_CONTACT_MAX, FEEDBACK_CONTENT_MAX, FEEDBACK_COOLDOWN_MS } from '@common/feedback'
-import { ChatDotRound, Coin, Connection, Download, Refresh, Top } from '@element-plus/icons-vue'
+import { ChatDotRound, Coin, Connection, Download, Moon, Refresh, Top } from '@element-plus/icons-vue'
 import DetailDialog from '@renderer/components/ui/DetailDialog.vue'
 import { useCacheCleanup } from '@renderer/composables/use-cache-cleanup'
+import { setThemeMode, themeMode } from '@renderer/stores/theme-mode'
 import { formatBytes } from '@renderer/utils/format-bytes'
 import { trackEvent } from '@renderer/utils/umami'
 import { previewReleaseNotes } from '@renderer/utils/update-notes'
@@ -22,6 +24,16 @@ const props = defineProps<{ updater: ReturnType<typeof useUpdater> }>()
 // composable 返回普通对象，内部 ref 不自动解包，解构到 setup 顶层
 // description / action 由 utils/updater-view.ts 从状态推导
 const { state, checking, version, check, retryDownload, install, description, action } = props.updater
+
+// ===== 外观主题 =====
+
+async function onPickThemeMode(value: string | number | boolean | undefined) {
+  if (!isThemeMode(value))
+    return
+  const ok = await setThemeMode(value)
+  if (!ok)
+    ElMessage.error('保存外观主题设置失败，请重试')
+}
 
 // ===== 版本行 =====
 
@@ -306,6 +318,38 @@ async function clearCache() {
   <h2 class="setting-group-label" data-setting-group="app">
     应用
   </h2>
+  <section class="setting-card glass-card">
+    <div class="setting-row">
+      <span
+        class="row-icon icon-tile"
+        :style="{ '--tile-color': 'var(--color-setting)' }"
+      >
+        <el-icon><Moon /></el-icon>
+      </span>
+      <div class="row-text row-text--fluid">
+        <div class="row-title">
+          外观主题
+        </div>
+        <div class="row-desc">
+          切换浅色与深色界面，或跟随系统外观自动切换
+        </div>
+      </div>
+      <div class="row-actions">
+        <el-radio-group
+          :model-value="themeMode"
+          @update:model-value="onPickThemeMode"
+        >
+          <el-radio-button
+            v-for="item in THEME_MODE_OPTIONS"
+            :key="item.value"
+            :value="item.value"
+          >
+            {{ item.label }}
+          </el-radio-button>
+        </el-radio-group>
+      </div>
+    </div>
+  </section>
   <section id="setting-update" class="setting-card glass-card">
     <div class="setting-row">
       <span

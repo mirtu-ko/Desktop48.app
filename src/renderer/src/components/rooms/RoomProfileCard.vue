@@ -422,12 +422,12 @@ function enterLive() {
     background-color 0.15s ease;
 
   .media-icon {
-    color: color-mix(in srgb, var(--color-rooms) 62%, #000);
+    color: color-mix(in srgb, var(--color-rooms) 62%, var(--ink-deep));
     transition: transform 0.15s ease;
   }
 
   &:hover {
-    color: color-mix(in srgb, var(--color-rooms) 62%, #000);
+    color: color-mix(in srgb, var(--color-rooms) 62%, var(--ink-deep));
     background: color-mix(in srgb, var(--color-rooms) 10%, transparent);
 
     .media-icon {
@@ -478,18 +478,18 @@ function enterLive() {
 
   /* 已正式升格：成功色，比正文的绿色压深一档，别在浅底上发虚 */
   &.is-fulfilled {
-    --action-ink: color-mix(in srgb, var(--el-color-success) 68%, #000);
+    --action-ink: color-mix(in srgb, var(--el-color-success) 68%, var(--ink-deep));
     --action-solid: color-mix(in srgb, var(--el-color-success) 68%, #000);
   }
 }
 
 .profile-icon-btn--weibo {
-  --action-ink: color-mix(in srgb, #e64a38 82%, #000);
+  --action-ink: color-mix(in srgb, #e64a38 82%, var(--ink-deep));
   --action-solid: #e64a38;
 }
 
 .profile-icon-btn--fanpai {
-  --action-ink: color-mix(in srgb, var(--color-messages) 80%, #000);
+  --action-ink: color-mix(in srgb, var(--color-messages) 80%, var(--ink-deep));
   --action-solid: var(--color-messages);
 }
 
@@ -593,7 +593,7 @@ function enterLive() {
   color: var(--el-text-color-secondary);
 
   &.is-on {
-    color: color-mix(in srgb, var(--color-follow) 45%, #3d2c00);
+    color: color-mix(in srgb, var(--color-follow) 45%, var(--ink-deep));
   }
 }
 
@@ -660,7 +660,7 @@ function enterLive() {
     background: var(--el-fill-color);
 
     .profile-live-action {
-      color: color-mix(in srgb, var(--color-lives) 55%, #000);
+      color: color-mix(in srgb, var(--color-lives) 55%, var(--ink-deep));
     }
   }
 }
@@ -721,7 +721,7 @@ function enterLive() {
 .profile-live-action {
   flex: none;
   font-size: 12px;
-  color: color-mix(in srgb, var(--color-lives) 66%, #000);
+  color: color-mix(in srgb, var(--color-lives) 66%, var(--ink-deep));
   transition: color 0.18s ease;
 }
 </style>

@@ -252,7 +252,7 @@ function jumpToYear(target: number) {
 /* ===== 加冕领奖台：御三家（亚军 / 冠军 / 季军）+ 当届基本信息 ===== */
 .podium {
   /* 团体色的可读文字版：浅色团色（GNZ48 黄绿、CKG48 琥珀）本色读不出来，压深一半才达标 */
-  --gc-ink: color-mix(in srgb, var(--gc, var(--el-text-color-secondary)) 50%, #000);
+  --gc-ink: color-mix(in srgb, var(--gc, var(--el-text-color-secondary)) 50%, var(--ink-deep));
 
   /* 领奖台尺寸集中在这里，全部随窗口高连续收：首屏最大的一块，收它才腾得出一行名次卡 */
   --podium-pad-top: #{fluid(16px, 24px)};
@@ -365,7 +365,7 @@ function jumpToYear(target: number) {
   font-size: fluid(11px, 12px);
   font-weight: 700;
   letter-spacing: 0.5px;
-  color: color-mix(in srgb, var(--medal-gold) 42%, #000);
+  color: color-mix(in srgb, var(--medal-gold) 42%, var(--ink-deep));
   background: linear-gradient(
     160deg,
     color-mix(in srgb, var(--medal-gold) 22%, transparent),
@@ -532,7 +532,7 @@ function jumpToYear(target: number) {
 
   &:hover {
     border-color: color-mix(in srgb, var(--tab-accent) 40%, var(--el-border-color));
-    color: color-mix(in srgb, var(--tab-accent) 78%, #000);
+    color: color-mix(in srgb, var(--tab-accent) 78%, var(--ink-deep));
   }
 
   &.is-active {
@@ -553,7 +553,7 @@ function jumpToYear(target: number) {
   font-size: 10px;
   font-weight: 600;
   line-height: 1.7;
-  color: color-mix(in srgb, var(--tab-accent) 78%, #000);
+  color: color-mix(in srgb, var(--tab-accent) 78%, var(--ink-deep));
   background: color-mix(in srgb, var(--tab-accent) 13%, transparent);
 }
 

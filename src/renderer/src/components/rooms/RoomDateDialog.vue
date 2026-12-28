@@ -361,7 +361,7 @@ watch(
   padding: 1px 6px;
   border-radius: var(--radius-pill);
   font-size: 10px;
-  color: color-mix(in srgb, var(--color-rooms) 72%, #000);
+  color: color-mix(in srgb, var(--color-rooms) 72%, var(--ink-deep));
   background: color-mix(in srgb, var(--color-rooms) 14%, transparent);
 }
 
@@ -377,7 +377,7 @@ watch(
   gap: 8px;
   padding: 7px 16px;
   font-size: 11px;
-  color: color-mix(in srgb, var(--color-rooms) 72%, #000);
+  color: color-mix(in srgb, var(--color-rooms) 72%, var(--ink-deep));
   background: color-mix(in srgb, var(--color-rooms) 10%, transparent);
 
   &.is-error {

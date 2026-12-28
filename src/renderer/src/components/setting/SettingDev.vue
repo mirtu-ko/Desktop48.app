@@ -559,14 +559,13 @@ onActivated(refreshSessions)
             :title="captureFile"
           >
             <span>{{ captureFile }}</span>
-            <el-button
-              link
-              type="primary"
-              size="small"
+            <button
+              type="button"
+              class="dev-capture-copy"
               @click="copyCaptureFile"
             >
               复制路径
-            </el-button>
+            </button>
           </div>
         </div>
         <el-switch
@@ -619,11 +618,31 @@ onActivated(refreshSessions)
 .dev-capture-path {
   display: flex;
   gap: 6px;
-  align-items: flex-start;
+  align-items: baseline;
   margin-top: 2px;
   font-size: 11px;
   color: var(--el-text-color-placeholder);
   word-break: break-all;
+}
+
+/* 行内次级文字操作：与房间资料卡 .follow-text-btn 统一，纯文字下划线 + hover 变色加粗，不加底色 */
+.dev-capture-copy {
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  font: inherit;
+  color: var(--brand-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  background: none;
+  cursor: pointer;
+  transition: color 0.15s ease;
+
+  &:hover {
+    color: color-mix(in srgb, var(--brand-ink) 65%, var(--ink-deep));
+    font-weight: 600;
+  }
 }
 
 .dev-inject-form {

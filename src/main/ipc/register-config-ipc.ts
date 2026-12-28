@@ -2,9 +2,10 @@
  * 应用配置相关 IPC 通道的集中注册。配置独立存放在 userData/app-config.json（见 main/config-store.ts），
  * 与成员库 database.json 分离：改一次设置只写 200 B 级的配置文件，不动 1 MB+ 成员库。
  */
-import type { ConfigKey, DanmakuDisplayToggle } from '@common/app-config'
+import type { ConfigKey, DanmakuDisplayToggle, ThemeMode } from '@common/app-config'
 import { isDanmakuDisplayKey, parseConfigValue } from '@common/app-config'
 import { ConfigStore } from '../config-store'
+import { applyNativeThemeMode } from '../window/native-theme'
 import { broadcastIpc } from './send'
 import { handleTraced } from './trace'
 
@@ -16,9 +17,15 @@ export function registerConfigIPC(): void {
   handleTraced('setConfig', async (_event, key: ConfigKey, value: string) => {
     const parsed = parseConfigValue(key, value)
     store().setConfig(key, parsed)
-    if (key === 'danmakuRetainedCount')
+    if (key === 'danmakuRetainedCount') {
       broadcastIpc('danmakuRetainedCountChanged', Number(parsed))
-    else if (isDanmakuDisplayKey(key))
+    }
+    else if (isDanmakuDisplayKey(key)) {
       broadcastIpc('danmakuDisplayChanged', { key, value: parsed as DanmakuDisplayToggle })
+    }
+    else if (key === 'themeMode') {
+      applyNativeThemeMode(parsed as ThemeMode)
+      broadcastIpc('themeModeChanged', parsed as ThemeMode)
+    }
   })
 }

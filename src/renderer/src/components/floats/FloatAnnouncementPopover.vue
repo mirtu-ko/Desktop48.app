@@ -254,7 +254,7 @@ onUnmounted(() => {
   font-family: inherit;
   font-size: fp(10px, 11px, 1);
   line-height: 1;
-  color: #7a5200;
+  color: color-mix(in srgb, #f59e0b 48%, var(--ink-deep));
   background: rgba(247, 186, 42, 0.16);
   box-shadow: inset 0 0 0 1px rgba(190, 133, 15, 0.26);
   cursor: pointer;
@@ -267,7 +267,7 @@ onUnmounted(() => {
     transform 0.1s ease;
 
   &:hover {
-    color: #6b4500;
+    color: color-mix(in srgb, #f59e0b 40%, var(--ink-deep));
     background: rgba(247, 186, 42, 0.25);
   }
 
@@ -276,7 +276,7 @@ onUnmounted(() => {
   }
 
   &.is-open {
-    color: #5f3d00;
+    color: color-mix(in srgb, #f59e0b 34%, var(--ink-deep));
     background: rgba(247, 186, 42, 0.34);
     box-shadow: inset 0 0 0 1px rgba(181, 123, 7, 0.52);
   }
@@ -302,13 +302,13 @@ onUnmounted(() => {
   margin-left: clamp(0px, calc(100vw - 640px), #{fp(4px, 5px, 1)});
   overflow: hidden;
   font-weight: 400;
-  color: #6d5a37;
+  color: color-mix(in srgb, #f59e0b 32%, var(--el-text-color-regular));
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .fw-announcement.is-open .fw-announcement__snippet {
-  color: #5f4108;
+  color: color-mix(in srgb, #f59e0b 42%, var(--el-text-color-regular));
 }
 
 .fw-announcement__dot {
@@ -319,7 +319,7 @@ onUnmounted(() => {
   height: 7px;
   border-radius: 50%;
   background: var(--color-lives);
-  box-shadow: 0 0 0 1.5px #f3f0fb;
+  box-shadow: 0 0 0 1.5px var(--el-bg-color);
   pointer-events: none;
 }
 
@@ -351,11 +351,11 @@ onUnmounted(() => {
   max-height: min(48vh, 320px);
   overflow: hidden;
   border-radius: 14px;
-  border: 1px solid rgba(var(--brand-rgb), 0.14);
+  border: 1px solid var(--el-border-color-lighter);
   color: var(--el-text-color-primary);
   background:
     radial-gradient(260px 90px at 0% 0%, rgba(var(--brand-rgb), 0.1), transparent 72%),
-    linear-gradient(180deg, #fff 0%, #f7f4fd 100%);
+    linear-gradient(180deg, var(--el-bg-color-overlay) 0%, var(--el-bg-color) 100%);
   box-shadow:
     0 2px 6px -1px rgba(var(--shadow-rgb), 0.14),
     0 18px 40px -14px rgba(20, 18, 32, 0.46);
@@ -368,7 +368,7 @@ onUnmounted(() => {
   align-items: center;
   gap: fp(5px, 7px, 1);
   padding: 11px 10px 10px 12px;
-  border-bottom: 1px solid rgba(var(--brand-rgb), 0.08);
+  border-bottom: 1px solid var(--el-border-color-extra-light);
 }
 
 .fw-notice__icon {
@@ -380,7 +380,7 @@ onUnmounted(() => {
   height: 26px;
   border-radius: 50%;
   font-size: 15px;
-  color: #9a6500;
+  color: color-mix(in srgb, #f59e0b 58%, var(--ink-deep));
   background: rgba(247, 186, 42, 0.2);
   box-shadow: inset 0 0 0 1px rgba(190, 133, 15, 0.12);
 }
@@ -390,7 +390,7 @@ onUnmounted(() => {
   font-size: 13px;
   font-weight: 600;
   line-height: 1.4;
-  color: #6b4500;
+  color: color-mix(in srgb, #f59e0b 44%, var(--ink-deep));
 }
 
 .fw-notice__time {

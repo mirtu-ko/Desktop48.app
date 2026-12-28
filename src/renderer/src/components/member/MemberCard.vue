@@ -247,7 +247,7 @@ const subSegments = computed(() =>
   /* el-icon 是 font-size: inherit，图标随按钮一起收放 */
   font-size: 13px;
   color: var(--el-text-color-regular);
-  background: rgba(255, 255, 255, 0.94);
+  background: color-mix(in srgb, var(--el-bg-color) 92%, transparent);
   box-shadow: var(--shadow-sm);
   cursor: pointer;
   opacity: 0;
@@ -326,7 +326,7 @@ const subSegments = computed(() =>
 .is-hit {
   padding: 0 1px;
   border-radius: 3px;
-  color: var(--brand-primary-dark);
+  color: var(--brand-ink);
   background: rgba(var(--brand-rgb), 0.16);
 }
 

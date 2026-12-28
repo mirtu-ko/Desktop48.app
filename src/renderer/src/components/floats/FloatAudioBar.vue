@@ -995,7 +995,7 @@ onUnmounted(() => {
   border-radius: 50%;
   background: var(--brand-primary);
   box-shadow:
-    0 0 0 2px #fff,
+    0 0 0 2px var(--el-bg-color),
     0 1px 4px rgba(var(--brand-rgb), 0.55);
   transform: translate(50%, -50%) scale(0);
   opacity: 0;
