@@ -232,6 +232,9 @@ function openRoomFromTray(userId: number, smallChannelId?: string): void {
  */
 const appIcon = process.platform === 'win32' ? iconWin : icon
 
+/** Windows 任务栏身份标识；需与 electron-builder.yml 的 appId 保持一致 */
+const APP_USER_MODEL_ID = 'com.electron.desktop48'
+
 function createWindow(startHidden = false): void {
   // 初始尺寸随工作区伸缩；下限跟着收敛，否则 Electron 会把窗口强行抻出屏幕
   const { workArea } = screen.getPrimaryDisplay()
@@ -376,11 +379,17 @@ app.whenReady().then(async () => {
   // 异步加密器在 ready 之后才初始化：先载入凭证，再开窗口与轮询，避免首个请求被判未登录
   await ensureAuthLoaded()
 
-  setAppUserModelId('com.electron.desktop48')
+  setAppUserModelId(APP_USER_MODEL_ID)
 
   // dev 按 F12 开 DevTools、prod 屏蔽 Ctrl+R
   app.on('browser-window-created', (_, window) => {
     watchWindowShortcuts(window)
+    // dev 的进程级 AUMID 是 electron.exe 路径（开发期通知需要），Windows 任务栏会据此取 Electron 图标。
+    // 窗口级 AUMID 单独设成应用 ID：任务栏按钮按窗口 AUMID 分组，并回退到窗口自己的 icon。
+    if (isDev && process.platform === 'win32') {
+      window.setAppDetails({ appId: APP_USER_MODEL_ID })
+      window.setIcon(appIcon)
+    }
   })
 
   createWindow(startHidden)
@@ -414,7 +423,7 @@ app.whenReady().then(async () => {
       if (win)
         sendIpc(win.webContents, 'pocketLiveHint', pocketAccountKey(getAuthState()), userId, liveId)
     },
-    show({ userId, kind, channelId }, content, msgTime) {
+    show({ userId, kind, channelId }, content, msgTime, count) {
       if (typeof content !== 'string') {
         showLiveNotification(content, channelId)
         return
@@ -430,6 +439,7 @@ app.whenReady().then(async () => {
         title: roomAlertTitle(userId, kind),
         body: content,
         msgTime: msgTime ?? Date.now(),
+        increment: count,
       })
     },
   }, () => {

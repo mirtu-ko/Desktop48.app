@@ -4,6 +4,8 @@ import type { AlertTarget, AlertType } from './pocket48/room-alerts'
 
 // Windows 横幅超时后仍能从通知中心点击，系统清空历史时却不一定再次通知应用。
 const MAX_HISTORY = 128
+// 同房间短时间连发时保持卡片原地更新，但 5s 内静音避免连续响铃。
+const SOUND_COOLDOWN_MS = 5_000
 
 export type NotificationTarget
   = | { type: 'main' }
@@ -11,7 +13,7 @@ export type NotificationTarget
     | { type: 'live', live: PocketLiveAlert }
 
 type Notice = { channelId: string, title: string } & (
-  | { type: 'room', account: string, userId: number, kind: AlertTarget['kind'], body: string, msgTime: number, test?: boolean }
+  | { type: 'room', account: string, userId: number, kind: AlertTarget['kind'], body: string, msgTime: number, increment?: number, test?: boolean }
   | { type: 'live', live: PocketLiveAlert }
   | { type: 'test', body: string }
 )
@@ -22,6 +24,7 @@ interface ActiveNotice {
   type: Notice['type']
   count: number
   msgTime: number
+  lastSoundAt: number
   group?: string
 }
 
@@ -75,6 +78,7 @@ export class RoomNotifications {
     private create: (options: NotificationConstructorOptions) => Notification,
     private open: (target: NotificationTarget) => void,
     private scheme?: string,
+    private closeReplaced = process.platform === 'linux',
   ) {}
 
   handleLaunch(argv: string[]): boolean {
@@ -135,23 +139,29 @@ export class RoomNotifications {
     const match = group ? this.active.entries().find(([, item]) => item.group === group) : undefined
     const [currentLink, previous] = match ?? []
     // 同一轮合并沿用链接。发送时间只区分同一目标的多次提醒，不参与定位。
-    this.lastSent = Math.max(this.lastSent + 1, Date.now())
+    const now = Date.now()
+    this.lastSent = Math.max(this.lastSent + 1, now)
     const link = currentLink ?? `${targetPath(notice)}?t=${this.lastSent}`
-    const count = (previous?.count ?? 0) + 1
+    const increment = type === 'room' ? Math.max(1, notice.increment ?? 1) : 1
+    const count = (previous?.count ?? 0) + increment
     const msgTime = type === 'room' ? notice.msgTime : 0
+    const silent = type === 'room' && !!previous && now - previous.lastSoundAt < SOUND_COOLDOWN_MS
+    const lastSoundAt = silent ? previous.lastSoundAt : now
     // 补漏和异步门禁复核可能晚于新消息完成。旧消息计入条数，但不覆盖最新正文。
     const body = previous && previous.msgTime > msgTime ? previous.toast.body : type === 'live' ? undefined : notice.body
     const title = count > 1 ? `${notice.title}（${count}）` : notice.title
-    // Windows 和 macOS 复用系统标识。Linux 没有 Electron id 替换能力，先关掉旧通知。
-    const toast = this.create({ id: previous?.toast.id, title, body })
+    // Windows 和 macOS 复用系统标识原地替换；仅 Linux 缺少 id 替换能力才先关掉旧通知。
+    const toast = this.create({ id: previous?.toast.id, title, body, ...(silent ? { silent: true } : {}) })
     if (this.scheme) {
       const text = body ? `<text>${xmlText(body)}</text>` : ''
-      toast.toastXml = `<toast activationType="protocol" launch="${this.scheme}://open/${xmlText(link)}"><visual><binding template="ToastGeneric"><text>${xmlText(title)}</text>${text}</binding></visual></toast>`
+      const audio = silent ? '<audio silent="true"/>' : ''
+      toast.toastXml = `<toast activationType="protocol" launch="${this.scheme}://open/${xmlText(link)}"><visual><binding template="ToastGeneric"><text>${xmlText(title)}</text>${text}</binding></visual>${audio}</toast>`
     }
     // close 可能同步触发。先换成新通知，旧事件就不会影响新一轮。
     this.history.delete(link)
-    this.active.set(link, { toast, group, channelId, type, count, msgTime: Math.max(previous?.msgTime ?? 0, msgTime) })
-    previous?.toast.close()
+    this.active.set(link, { toast, group, channelId, type, count, msgTime: Math.max(previous?.msgTime ?? 0, msgTime), lastSoundAt })
+    if (this.closeReplaced)
+      previous?.toast.close()
     const current = () => this.active.get(link)?.toast === toast
     toast.once('click', () => {
       if (current())

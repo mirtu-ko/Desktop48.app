@@ -26,9 +26,9 @@ const message = {
   msgTime: 100,
 }
 
-function setup(scheme?: string) {
+function setup(scheme?: string, closeReplaced = false) {
   const open = vi.fn()
-  const notifications = new RoomNotifications(create, open, scheme)
+  const notifications = new RoomNotifications(create, open, scheme, closeReplaced)
   function send(notice: Parameters<RoomNotifications['show']>[0] = message) {
     notifications.show(notice)
     const toast = create.mock.results.at(-1)!.value as Notification
@@ -45,38 +45,63 @@ function launchUrl(toast: Notification) {
   return toast.toastXml.match(/launch="([^"]+)"/)![1]
 }
 
-it('同一房间每条都立即发声提示，复用通知标识，只保留最新正文和累计数', () => {
-  const { notifications, open, send } = setup('desktop48-alert-dev')
-  const first = send()
-  expect(first.title).toBe('A & B')
-  first.emit('close', { reason: 'timedOut' })
-  const second = send({ ...message, body: '第二条', msgTime: 102 })
+it('同一房间 5s 内连发静音原地更新，超时后恢复响铃，并复用通知标识与最新正文', () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(1_760_000_000_000)
+  try {
+    const { notifications, open, send } = setup('desktop48-alert-dev')
+    const first = send()
+    expect(first.title).toBe('A & B')
+    expect(first.silent).not.toBe(true)
+    expect(first.toastXml).not.toContain('<audio')
+    first.emit('close', { reason: 'timedOut' })
+
+    // 5s 冷却内：原地替换（非 Linux 不调用 close），计数递增且静音更新。
+    vi.advanceTimersByTime(2_000)
+    const second = send({ ...message, body: '第二条', msgTime: 102 })
+    expect(first.close).not.toHaveBeenCalled()
+    expect(second.title).toBe('A & B（2）')
+    expect(second.id).toBe(first.id)
+    expect(second.silent).toBe(true)
+    expect(second.toastXml).toContain('<audio silent="true"/>')
+    first.emit('failed', {}, '旧通知延迟失败')
+    first.emit('click')
+    expect(open).not.toHaveBeenCalled()
+
+    // 超过 5s 冷却：恢复响铃；支持批量 increment 累计条数。
+    vi.advanceTimersByTime(4_000)
+    const third = send({ ...message, body: '第三条 <3', msgTime: 103, increment: 2 })
+    expect(second.close).not.toHaveBeenCalled()
+    expect(third.id).toBe(first.id)
+    expect(third.title).toBe('A & B（4）')
+    expect(third.body).toBe('第三条 <3')
+    expect(third.toastXml).toContain('A &amp; B（4）')
+    expect(third.toastXml).toContain('第三条 &lt;3')
+    expect(third.toastXml).not.toContain('第二条')
+    expect(third.silent).not.toBe(true)
+    expect(third.toastXml).not.toContain('<audio')
+
+    const url = launchUrl(first)
+    expect(launchUrl(third)).toBe(url)
+    notifications.handleLaunch([url])
+    expect(open).toHaveBeenCalledExactlyOnceWith({ type: 'room', userId: 1 })
+    const next = send()
+    expect(next.title).toBe('A & B')
+    expect(next.silent).not.toBe(true)
+    notifications.handleLaunch([url])
+    expect(open).toHaveBeenCalledOnce()
+  }
+  finally {
+    vi.useRealTimers()
+  }
+})
+
+it('仅 Linux 替换旧通知前主动关闭旧 toast，避免 Windows/macOS 原地替换闪烁', () => {
+  const linux = setup(undefined, true)
+  const first = linux.send()
+  const second = linux.send({ ...message, body: '第二条', msgTime: 102 })
   expect(first.close).toHaveBeenCalledOnce()
   expect(second.title).toBe('A & B（2）')
-  expect(second.id).toBe(first.id)
-  first.emit('failed', {}, '旧通知延迟失败')
-  first.emit('click')
-  expect(open).not.toHaveBeenCalled()
-  const third = send({ ...message, body: '第三条 <3', msgTime: 103 })
-  expect(second.close).toHaveBeenCalledOnce()
-  expect(third.id).toBe(first.id)
-  expect(third.title).toBe('A & B（3）')
-  expect(third.body).toBe('第三条 <3')
-  expect(third.toastXml).toContain('A &amp; B（3）')
-  expect(third.toastXml).toContain('第三条 &lt;3')
-  expect(third.toastXml).not.toContain('第二条')
-  for (const toast of [first, second, third]) {
-    expect(toast.silent).not.toBe(true)
-    expect(toast.toastXml).not.toContain('<audio')
-  }
-  const url = launchUrl(first)
-  expect(launchUrl(third)).toBe(url)
-  notifications.handleLaunch([url])
-  expect(open).toHaveBeenCalledExactlyOnceWith({ type: 'room', userId: 1 })
-  const next = send()
-  expect(next.title).toBe('A & B')
-  notifications.handleLaunch([url])
-  expect(open).toHaveBeenCalledOnce()
 })
 
 it('迟到的补漏只累计条数，不回退最新消息，时间相同时显示后到的一条', () => {
@@ -102,7 +127,7 @@ it('不同账号、成员、大小房间、频道、试发、开播分别计数'
     liveNotice,
   ].map(notice => send(notice))
   expect(send().title).toBe('A & B（2）')
-  expect(first.close).toHaveBeenCalledOnce()
+  expect(first.close).not.toHaveBeenCalled()
   for (const toast of others) {
     expect(toast.title).toMatch(/^(?:A & B|开播了)$/)
     expect(toast.id).not.toBe(first.id)
