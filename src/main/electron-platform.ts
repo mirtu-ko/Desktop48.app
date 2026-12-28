@@ -5,8 +5,10 @@ import { app } from 'electron'
 export const isDev = !app.isPackaged
 
 /**
- * Windows 任务栏分组标识：dev 用执行文件自身路径，打包版用应用 ID。
+ * Windows 任务栏分组标识：dev 用执行文件自身路径（开发期通知依赖这个 AUMID），打包版用应用 ID。
  * 非 win32 上原样返回，无需调用方过滤。
+ * 注意：该进程级 AUMID 会让 dev 的任务栏按钮取 electron.exe 的图标；窗口侧用 setAppDetails 单独设置
+ * 应用 ID，见 app.ts 的 browser-window-created。
  */
 export function setAppUserModelId(id: string): void {
   if (process.platform === 'win32')

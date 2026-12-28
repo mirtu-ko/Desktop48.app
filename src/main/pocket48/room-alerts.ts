@@ -70,7 +70,7 @@ export interface AlertPorts {
   preview: (target: AlertTarget, message: PocketRoomMessage) => void
   hint: (userId: number, liveId: string) => void
   prepare: (target: AlertTarget) => boolean | Promise<boolean>
-  show: (target: AlertTarget, content: string | PocketLiveAlert, msgTime?: number) => void
+  show: (target: AlertTarget, content: string | PocketLiveAlert, msgTime?: number, count?: number) => void
   clear: (target: AlertTarget, type?: AlertType) => void
 }
 
@@ -420,14 +420,31 @@ export class RoomAlerts {
   /** 只消费既有的未读探测页，不读取历史翻页或已读对齐请求。 */
   reconcile(channelId: string, messages: PocketRoomMessage[]): void {
     const entry = this.byChannel.get(channelId)
-    if (entry && this.canNotify(entry)) {
-      // homeowner 最新在前，补漏按发言顺序逐条通知。
-      for (let i = messages.length - 1; i >= 0; i--)
-        this.accept(entry, messages[i], false)
+    if (!entry || !this.canNotify(entry))
+      return
+    const { room } = entry
+    let batch: { text: string, msgTime: number, count: number } | undefined
+    // homeowner 最新在前，按发言顺序逐条去重，同一轮补漏合并为一次通知更新避免连弹轰炸。
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const speech = this.accept(entry, messages[i], false)
+      if (!speech)
+        continue
+      if (!batch) {
+        batch = { text: speech.text, msgTime: speech.msgTime, count: 1 }
+      }
+      else {
+        batch.count++
+        if (speech.msgTime >= batch.msgTime) {
+          batch.text = speech.text
+          batch.msgTime = speech.msgTime
+        }
+      }
     }
+    if (batch)
+      this.deliver(entry, room, batch.text, batch.msgTime, batch.count)
   }
 
-  private accept(entry: Entry, msg: PocketRoomMessage, realtime: boolean): void {
+  private accept(entry: Entry, msg: PocketRoomMessage, realtime: boolean): { text: string, msgTime: number } | undefined {
     const { target, room, seen } = entry
     if (!Number.isFinite(msg.msgTime) || msg.msgTime < entry.since || msg.msgTime > Date.now() + 10_000)
       return
@@ -470,16 +487,30 @@ export class RoomAlerts {
     const text = messageText(displayType, { bodys: msg.bodys }, body).trim()
     if (!text)
       return
+    if (!realtime)
+      return { text, msgTime: msg.msgTime }
+    this.deliver(entry, room, text, msg.msgTime, 1)
+    return undefined
+  }
+
+  private deliver(entry: Entry, room: Entry['room'], text: string, msgTime: number, count: number): void {
+    const { target } = entry
+    const emit = (targetToShow: AlertTarget) => {
+      if (count > 1)
+        this.ports.show(targetToShow, text, msgTime, count)
+      else
+        this.ports.show(targetToShow, text, msgTime)
+    }
     // 已有房名的大房间同步投递。补名或复核小房间门禁期间，切号、取消或回到前台都不补发。
     const ready = this.ports.prepare(target)
     if (typeof ready === 'boolean') {
       if (ready)
-        this.ports.show(target, text, msg.msgTime)
+        emit(target)
       return
     }
     void ready.then((allowed) => {
-      if (allowed && entry.room === room && entry.target.room && this.canNotify(entry) && !this.mainWindowFocused() && Date.now() - msg.msgTime <= FRESH_MS)
-        this.ports.show(entry.target, text, msg.msgTime)
+      if (allowed && entry.room === room && entry.target.room && this.canNotify(entry) && !this.mainWindowFocused() && Date.now() - msgTime <= FRESH_MS)
+        emit(entry.target)
     }).catch(error => debug('[room-alerts] 提醒准备失败', target.channelId, String(error)))
   }
 

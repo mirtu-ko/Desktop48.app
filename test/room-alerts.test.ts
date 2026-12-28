@@ -250,7 +250,7 @@ describe('主进程房间提醒', () => {
     expect(ports.hint).toHaveBeenCalledExactlyOnceWith(100, '123')
   })
 
-  it('回复只显示房主正文，媒体不显示 URL，HTTP 补漏逐条按发送顺序通知', async () => {
+  it('回复只显示房主正文，媒体不显示 URL，HTTP 补漏同轮合并为一次通知更新', async () => {
     const { alerts, ports } = setup()
     alerts.sync([target])
     await vi.advanceTimersByTimeAsync(0)
@@ -262,7 +262,11 @@ describe('主进程房间提醒', () => {
       { ...base, msgIdServer: '4', msgType: 'TEXT', bodys: '{"text":"晚安"}' },
       { ...base, msgIdServer: '3', msgType: 'AUDIO', bodys: '{}' },
     ])
-    expect(ports.show.mock.calls).toEqual(['好的🙂', '[图片消息]', '[语音消息]', '晚安'].map(text => [target, text, Date.now()]))
+    expect(ports.show.mock.calls).toEqual([
+      [target, '好的🙂', Date.now()],
+      [target, '[图片消息]', Date.now()],
+      [target, '晚安', Date.now(), 2],
+    ])
   })
 
   it('阅读大房间只清大房间，取消准备中的旧提醒，全部已读保留开播', async () => {
