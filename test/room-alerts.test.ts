@@ -53,7 +53,7 @@ describe('主进程房间提醒', () => {
     expect(liveAlertTitle('成员甲')).toBe('成员甲开播了')
   })
 
-  it('按关注订阅，限速两次每秒，保持已有订阅，最多 95 个频道', async () => {
+  it('按关注订阅，限速两次每秒，最多 95 个频道，开启提醒时抢占未开启提醒的名额', async () => {
     const { alerts, ports, stop } = setup()
     alerts.sync([])
     await vi.advanceTimersByTimeAsync(3600_000)
@@ -67,9 +67,26 @@ describe('主进程房间提醒', () => {
     expect(ports.watch).toHaveBeenCalledTimes(95)
     expect(alerts.isRealtime('95')).toBe(true)
     expect(alerts.isRealtime('96')).toBe(false)
-    // 超额房间仍能用 HTTP 补漏。开关不挤占其它订阅，取关后才递补。
+    // 开启超额频道的提醒时，替换末尾一个未开启提醒的订阅。
     targets[95] = { ...targets[95], room: true }
     alerts.sync(targets)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(alerts.isRealtime('96')).toBe(true)
+    expect(alerts.isRealtime('95')).toBe(false)
+    expect(ports.watch).toHaveBeenCalledTimes(96)
+    alerts.sync([])
+    expect(stop).toHaveBeenCalledTimes(96)
+  })
+
+  it('95 个名额全被已开启提醒的频道占满时，超额频道不抢占并保留 HTTP 补漏与递补', async () => {
+    const { alerts, ports, stop } = setup()
+    const targets = Array.from({ length: 96 }, (_, i) => ({ ...target, room: true, live: false, channelId: String(i + 1), userId: i + 1 }))
+    alerts.sync(targets)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(ports.watch).toHaveBeenCalledTimes(95)
+    expect(alerts.isRealtime('95')).toBe(true)
+    expect(alerts.isRealtime('96')).toBe(false)
     alerts.reconcile('96', [{ userId: '96', msgIdClient: 'x', msgIdServer: 'y', msgTime: Date.now(), msgType: 'TEXT', bodys: '补漏', extInfo: '' }])
     expect(ports.show).toHaveBeenCalledExactlyOnceWith(targets[95], '补漏', Date.now())
     expect(stop).not.toHaveBeenCalled()
@@ -79,6 +96,25 @@ describe('主进程房间提醒', () => {
     expect(ports.watch).toHaveBeenCalledTimes(96)
     alerts.sync([])
     expect(stop).toHaveBeenCalledTimes(96)
+  })
+
+  it('初始同步超过 95 个频道时，靠后的已开启提醒频道优先订阅', async () => {
+    const { alerts, ports } = setup()
+    const targets = Array.from({ length: 100 }, (_, i) => ({
+      ...target,
+      room: i >= 97,
+      live: false,
+      channelId: String(i + 1),
+      userId: i + 1,
+    }))
+    alerts.sync(targets)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(ports.watch.mock.calls.slice(0, 3).map(call => call[1])).toEqual(['98', '99', '100'])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(ports.watch).toHaveBeenCalledTimes(95)
+    expect(alerts.isRealtime('98')).toBe(true)
+    expect(alerts.isRealtime('99')).toBe(true)
+    expect(alerts.isRealtime('100')).toBe(true)
   })
 
   it('排除粉丝、旧消息、礼物并按双 ID 去重，连续发言逐条立即提醒', async () => {

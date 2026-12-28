@@ -105,6 +105,10 @@ function targetKey(target: AlertTarget): string {
   return `${target.userId}:${target.kind}`
 }
 
+function isPriority(target: AlertTarget): boolean {
+  return target.room || target.live
+}
+
 export function liveAlertTitle(name: string, title?: string): string {
   const text = title?.trim()
   return text ? `${name}开播了：${text}` : `${name}开播了`
@@ -124,7 +128,7 @@ export class RoomAlerts {
   constructor(private ports: AlertPorts, private mainWindowFocused: () => boolean) {}
 
   sync(targets: AlertTarget[]): void {
-    // 超出容量的频道也保留去重与通知状态，通过 HTTP 补漏。开关变化不调整队列。
+    // 超出容量的频道也保留去重与通知状态，通过 HTTP 补漏。开启提醒的频道优先占名额，满额时可替换未开启提醒的频道。
     const desired = new Map(targets.map(t => [targetKey(t), t]))
     const since = Date.now()
     for (const [id, entry] of this.entries) {
@@ -217,15 +221,24 @@ export class RoomAlerts {
     clearTimeout(this.timer)
     if (this.subscribing)
       return
-    let earliest = Infinity
+    let earliestAny = Infinity
+    let earliestPriority = Infinity
     let occupied = 0
+    let hasEvictable = false
     for (const entry of this.entries.values()) {
-      if (entry.release)
+      if (entry.release) {
         occupied++
-      else
-        earliest = Math.min(earliest, entry.retryAt)
+        if (!isPriority(entry.target))
+          hasEvictable = true
+      }
+      else {
+        earliestAny = Math.min(earliestAny, entry.retryAt)
+        if (isPriority(entry.target))
+          earliestPriority = Math.min(earliestPriority, entry.retryAt)
+      }
     }
-    if (occupied < BACKGROUND_LIMIT && Number.isFinite(earliest))
+    const earliest = occupied < BACKGROUND_LIMIT ? earliestAny : hasEvictable ? earliestPriority : Infinity
+    if (Number.isFinite(earliest))
       this.timer = setTimeout(() => void this.subscribe(), Math.max(0, Math.max(earliest, this.nextStart) - Date.now()))
   }
 
@@ -242,9 +255,29 @@ export class RoomAlerts {
   }
 
   private async subscribe(): Promise<void> {
-    const entry = [...this.entries.values()].find(e => !e.release && e.retryAt <= Date.now())
+    const now = Date.now()
+    const values = [...this.entries.values()]
+    const occupied = values.filter(e => e.release).length
+    const entry = values.find(e => !e.release && e.retryAt <= now && isPriority(e.target))
+      ?? (occupied < BACKGROUND_LIMIT ? values.find(e => !e.release && e.retryAt <= now) : undefined)
     if (!entry)
       return this.schedule()
+    if (occupied >= BACKGROUND_LIMIT) {
+      let victim: Entry | undefined
+      for (let i = values.length - 1; i >= 0; i--) {
+        if (values[i].release && !isPriority(values[i].target)) {
+          victim = values[i]
+          break
+        }
+      }
+      if (!victim)
+        return this.schedule()
+      const releaseVictim = victim.release
+      victim.release = undefined
+      victim.online = false
+      victim.interrupted = false
+      releaseVictim?.()
+    }
     const { serverId, channelId, visitor } = entry.target
     let active = true
     // 关注身份决定订阅的首选路径。保留已有订阅，在途请求则必须仍匹配当前身份。

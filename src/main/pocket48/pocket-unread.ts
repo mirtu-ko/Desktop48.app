@@ -876,6 +876,8 @@ export function refreshAlertTargets(): void {
     if (!channels.has(channelId))
       catchUp.delete(channelId)
   }
+  // 已开启提醒的频道优先占后台名额，其余频道排在后面。
+  targets.sort((a, b) => Number(b.room || b.live) - Number(a.room || a.live))
   alerts.sync(targets)
 }
 
