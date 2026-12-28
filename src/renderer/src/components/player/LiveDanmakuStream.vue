@@ -8,12 +8,12 @@ import { DANMAKU_CURRENT_FLASH_MS, useDanmakuExpandedWindow } from '@renderer/co
 import { LIVE_DANMAKU_MAX_ITEMS } from '@renderer/composables/use-danmaku-overlay'
 import { ensureDanmakuBubbleSkin, getDanmakuBubbleSkin, isDanmakuBubbleSkinFailed } from '@renderer/stores/danmaku-bubble-skins'
 import { buildDanmakuBubbleSkinStyle } from '@renderer/utils/danmaku-bubble-skin'
-import { normalizeDanmakuColor } from '@renderer/utils/danmaku-decorations'
 import { debugLog } from '@renderer/utils/debug'
 import { formatMediaTime } from '@renderer/utils/time-format'
-import { sourceUrl } from '@renderer/utils/tools'
 import { useEventListener, useResizeObserver } from '@vueuse/core'
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
+import EntryContent from './EntryContent.vue'
+import LevelBadge from './LevelBadge.vue'
 import SenderBadges from './SenderBadges.vue'
 
 const props = withDefaults(defineProps<{
@@ -117,39 +117,6 @@ function bubbleSkinStyleOf(item: DanmakuOverlayItem) {
       ? { insetScale: 0.68, horizontalPaddingScale: 0.7, minHorizontalPadding: 6, minVerticalPadding: 3 }
       : { insetScale: 0.85, horizontalPaddingScale: 0.7, minHorizontalPadding: 8, minVerticalPadding: 4 },
   )
-}
-
-/** 进场横幅文字着色（liveIntoPromptNameTextColor / DescribeTextColor） */
-function entryNameStyleOf(item: { entry?: PocketEntryBanner }) {
-  const raw = item.entry?.nameColor
-  return raw ? { color: normalizeDanmakuColor(raw, '#ffffff') } : undefined
-}
-
-function entryDescribeStyleOf(item: { entry?: PocketEntryBanner }) {
-  const raw = item.entry?.describeColor
-  return raw ? { color: normalizeDanmakuColor(raw, '#ffffff') } : undefined
-}
-
-/** 等级徽章分档样式：实体渐变底替代「Lv」文字前缀，确保在深色与浅色皮肤上都清晰 */
-function levelBadgeTierOf(level: number): string {
-  if (level >= 20)
-    return 'is-tier-gold'
-  if (level >= 10)
-    return 'is-tier-purple'
-  return 'is-tier-blue'
-}
-
-const failedEntryMedia = ref<Set<string>>(new Set())
-function entryMediaUrl(raw?: string): string {
-  if (!raw)
-    return ''
-  const resolved = sourceUrl(raw)
-  return resolved && !failedEntryMedia.value.has(resolved) ? resolved : ''
-}
-function markEntryMediaFailed(url: string) {
-  if (!url || failedEntryMedia.value.has(url))
-    return
-  failedEntryMedia.value = new Set(failedEntryMedia.value).add(url)
 }
 
 // 列表里出现带皮肤的弹幕且开启气泡皮肤时懒加载对应 zip（store 内部幂等，最多按 URL 请求一次）
@@ -494,30 +461,31 @@ onScopeDispose(() => {
                 :title="seekable ? '点击跳转到该时刻 · 右键复制弹幕' : '右键复制弹幕'"
               >
                 <div class="live-danmaku__expanded-main">
-                  <span
-                    v-if="item.level"
-                    class="danmaku-level"
-                    :class="levelBadgeTierOf(item.level)"
-                    :title="`Lv${item.level}`"
-                    :aria-label="`Lv${item.level}`"
-                  >
-                    <svg class="danmaku-level__icon" viewBox="0 0 12 12" aria-hidden="true">
-                      <path d="M6 0.8L7.6 4.4L11.2 6L7.6 7.6L6 11.2L4.4 7.6L0.8 6L4.4 4.4Z" fill="currentColor" />
-                    </svg>
-                    <span>{{ item.level }}</span>
-                  </span>
-                  <SenderBadges v-if="showBadges && item.decorations" :decorations="item.decorations" />
-                  <span
-                    v-if="item.username"
-                    class="danmaku-author"
-                    :class="[
-                      item.tone ? `danmaku-author--${item.tone}` : undefined,
-                      isRankedItem(item) ? 'danmaku-author--ranked' : undefined,
-                      (item.tone || item.entry) ? 'is-no-colon' : undefined,
-                    ]"
-                    :style="entryNameStyleOf(item)"
-                  ><span class="danmaku-author__name">{{ item.username }}</span><span v-if="!item.tone && !item.entry" class="danmaku-author__colon">：</span></span>
-                  <span class="danmaku-text" :style="entryDescribeStyleOf(item)">{{ item.content }}</span>
+                  <EntryContent
+                    v-if="item.entry"
+                    :nick="item.username"
+                    :text="item.content"
+                    :level="item.level"
+                    :avatar="item.avatar"
+                    :decorations="item.decorations"
+                    :entry="item.entry"
+                    :show-badges="showBadges"
+                    :ranked="isRankedItem(item)"
+                  />
+                  <template v-else>
+                    <LevelBadge v-if="item.level" :level="item.level" />
+                    <SenderBadges v-if="showBadges && item.decorations" :decorations="item.decorations" />
+                    <span
+                      v-if="item.username"
+                      class="danmaku-author"
+                      :class="[
+                        item.tone ? `danmaku-author--${item.tone}` : undefined,
+                        isRankedItem(item) ? 'danmaku-author--ranked' : undefined,
+                        item.tone ? 'is-no-colon' : undefined,
+                      ]"
+                    ><span class="danmaku-author__name">{{ item.username }}</span><span v-if="!item.tone" class="danmaku-author__colon">：</span></span>
+                    <span class="danmaku-text">{{ item.content }}</span>
+                  </template>
                 </div>
 
                 <div class="live-danmaku__expanded-trail">
@@ -646,59 +614,41 @@ onScopeDispose(() => {
                 title="右键复制弹幕"
                 @contextmenu.prevent="copyDanmaku(item)"
               >
-                <span
-                  v-if="item.level"
-                  class="danmaku-level"
-                  :class="levelBadgeTierOf(item.level)"
-                  :title="`Lv${item.level}`"
-                  :aria-label="`Lv${item.level}`"
-                >
-                  <svg class="danmaku-level__icon" viewBox="0 0 12 12" aria-hidden="true">
-                    <path d="M6 0.8L7.6 4.4L11.2 6L7.6 7.6L6 11.2L4.4 7.6L0.8 6L4.4 4.4Z" fill="currentColor" />
-                  </svg>
-                  <span>{{ item.level }}</span>
-                </span>
-                <SenderBadges v-if="showBadges && item.decorations" :decorations="item.decorations" />
-                <span v-if="item.entry && entryMediaUrl(item.avatar)" class="danmaku-entry-avatar">
-                  <img
-                    class="danmaku-entry-avatar__img"
-                    :src="entryMediaUrl(item.avatar)"
-                    alt=""
-                    draggable="false"
-                    referrerpolicy="no-referrer"
-                    @error="markEntryMediaFailed(entryMediaUrl(item.avatar))"
-                  >
-                  <img
-                    v-if="entryMediaUrl(item.decorations?.avatarFrame)"
-                    class="danmaku-entry-avatar__frame"
-                    :src="entryMediaUrl(item.decorations?.avatarFrame)"
-                    alt=""
-                    draggable="false"
-                    referrerpolicy="no-referrer"
-                    @error="markEntryMediaFailed(entryMediaUrl(item.decorations?.avatarFrame))"
-                  >
-                </span>
-                <span
-                  v-if="item.username"
-                  class="danmaku-author"
-                  :class="[item.tone ? `danmaku-author--${item.tone}` : undefined, isRankedItem(item) ? 'danmaku-author--ranked' : undefined]"
-                  :style="entryNameStyleOf(item)"
-                ><span class="danmaku-author__name">{{ item.username }}</span><span v-if="!item.tone && !item.entry" class="danmaku-author__colon">：</span></span>
-                <span class="danmaku-text" :style="entryDescribeStyleOf(item)">
-                  <template v-for="(segment, index) in item.segments" :key="index">
-                    <img
-                      v-if="segment.type === 'emote' && !failedEmotes.has(emoteKey(item.id, index))"
-                      class="danmaku-emote"
-                      :src="segment.url"
-                      :alt="segment.text"
-                      referrerpolicy="no-referrer"
-                      :style="{ aspectRatio: `${segment.width} / ${segment.height}` }"
-                      draggable="false"
-                      @error="onEmoteError(item, index)"
-                    >
-                    <template v-else>{{ segment.text }}</template>
-                  </template>
-                </span>
+                <EntryContent
+                  v-if="item.entry"
+                  :nick="item.username"
+                  :text="item.content"
+                  :level="item.level"
+                  :avatar="item.avatar"
+                  :decorations="item.decorations"
+                  :entry="item.entry"
+                  :show-badges="showBadges"
+                  :ranked="isRankedItem(item)"
+                />
+                <template v-else>
+                  <LevelBadge v-if="item.level" :level="item.level" />
+                  <SenderBadges v-if="showBadges && item.decorations" :decorations="item.decorations" />
+                  <span
+                    v-if="item.username"
+                    class="danmaku-author"
+                    :class="[item.tone ? `danmaku-author--${item.tone}` : undefined, isRankedItem(item) ? 'danmaku-author--ranked' : undefined]"
+                  ><span class="danmaku-author__name">{{ item.username }}</span><span v-if="!item.tone" class="danmaku-author__colon">：</span></span>
+                  <span class="danmaku-text">
+                    <template v-for="(segment, index) in item.segments" :key="index">
+                      <img
+                        v-if="segment.type === 'emote' && !failedEmotes.has(emoteKey(item.id, index))"
+                        class="danmaku-emote"
+                        :src="segment.url"
+                        :alt="segment.text"
+                        referrerpolicy="no-referrer"
+                        :style="{ aspectRatio: `${segment.width} / ${segment.height}` }"
+                        draggable="false"
+                        @error="onEmoteError(item, index)"
+                      >
+                      <template v-else>{{ segment.text }}</template>
+                    </template>
+                  </span>
+                </template>
               </div>
 
               <span v-if="copiedKey === `item-${item.id}`" class="danmaku-bubble__copied">
@@ -1077,7 +1027,7 @@ onScopeDispose(() => {
   overflow-wrap: anywhere;
   word-break: break-word;
 
-  .danmaku-level {
+  :deep(.danmaku-level) {
     display: inline-flex;
     top: 0;
     margin-right: 0.35em;
@@ -1266,31 +1216,6 @@ onScopeDispose(() => {
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
 }
 
-.danmaku-entry-avatar {
-  position: relative;
-  top: 0.04em;
-  flex: none;
-  width: 1.25em;
-  height: 1.25em;
-}
-
-.danmaku-entry-avatar__img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  object-fit: cover;
-}
-
-.danmaku-entry-avatar__frame {
-  position: absolute;
-  inset: -16%;
-  width: 132%;
-  height: 132%;
-  object-fit: contain;
-  pointer-events: none;
-}
-
 /* 气泡皮肤：底板由 border-image 九宫格绘制（见 utils/danmaku-bubble-skin.ts），
  * 去掉默认玻璃底/描边/圆角；文字色用皮肤配置（CSS 变量），榜单/礼物金标高亮优先于皮肤昵称色 */
 .danmaku-bubble.has-skin {
@@ -1373,44 +1298,6 @@ onScopeDispose(() => {
 /* 榜单身份（inTop / liveRank）：与礼物金同色系，高亮作者名 */
 .danmaku-author--ranked {
   color: #ffd479;
-}
-
-.danmaku-level {
-  position: relative;
-  top: 0.1em;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.18em;
-  min-width: 1.9em;
-  padding: 0.08em 0.42em 0.08em 0.28em;
-  border-radius: 999px;
-  background: linear-gradient(135deg, #5ca9ff 0%, #3f78e0 100%);
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.28);
-  color: #ffffff;
-  font-size: 0.68em;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.25;
-  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.25);
-
-  &.is-tier-purple {
-    background: linear-gradient(135deg, #9d7dff 0%, #6f4ad8 100%);
-  }
-
-  &.is-tier-gold {
-    background: linear-gradient(135deg, #f6be52 0%, #d9821f 100%);
-  }
-}
-
-.danmaku-level__icon {
-  flex: none;
-  width: 0.85em;
-  height: 0.85em;
-  opacity: 0.92;
 }
 
 .danmaku-bubble__actions {

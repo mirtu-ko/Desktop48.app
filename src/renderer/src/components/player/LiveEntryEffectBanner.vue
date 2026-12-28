@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import type { PocketEntryEffectEvent } from '@renderer/composables/use-live-danmaku'
 import type { PagViewHandle } from '@renderer/utils/pag-player'
-import { normalizeDanmakuColor } from '@renderer/utils/danmaku-decorations'
 import { debugLog } from '@renderer/utils/debug'
 import { createPagView, ensurePagModule } from '@renderer/utils/pag-player'
 import { sourceUrl } from '@renderer/utils/tools'
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
-import SenderBadges from './SenderBadges.vue'
+import EntryContent from './EntryContent.vue'
 
 const props = withDefaults(defineProps<{
   /** 允许播放（关闭弹幕 / 下播 / 加载中为 false） */
@@ -24,8 +23,7 @@ const canvasRef = ref<HTMLCanvasElement | null>(null)
 const activeEvent = ref<PocketEntryEffectEvent | null>(null)
 const playing = ref(false)
 const hasPag = ref(false)
-const avatarFailed = ref(false)
-const frameFailed = ref(false)
+const pagCanvasWidth = ref<number | null>(null)
 
 const queue: PocketEntryEffectEvent[] = []
 let running = false
@@ -35,23 +33,10 @@ let currentHandle: PagViewHandle | null = null
 let activeTimer: ReturnType<typeof setTimeout> | null = null
 let finishCurrent: (() => void) | null = null
 
-const avatarUrl = computed(() => {
-  if (avatarFailed.value || !activeEvent.value?.avatar)
-    return ''
-  return sourceUrl(activeEvent.value.avatar)
-})
-const frameUrl = computed(() => {
-  if (frameFailed.value || !activeEvent.value?.decorations?.avatarFrame)
-    return ''
-  return sourceUrl(activeEvent.value.decorations.avatarFrame)
-})
-const nameStyle = computed(() => {
-  const color = activeEvent.value?.entry.nameColor
-  return color ? { color: normalizeDanmakuColor(color, '#ffffff') } : undefined
-})
-const describeStyle = computed(() => {
-  const color = activeEvent.value?.entry.describeColor
-  return color ? { color: normalizeDanmakuColor(color, '#ffffff') } : undefined
+const pagBannerStyle = computed(() => {
+  if (!hasPag.value || !pagCanvasWidth.value)
+    return undefined
+  return { width: `${pagCanvasWidth.value}px` }
 })
 
 function stopCurrent(): void {
@@ -63,6 +48,7 @@ function stopCurrent(): void {
   currentHandle = null
   playing.value = false
   hasPag.value = false
+  pagCanvasWidth.value = null
   activeEvent.value = null
   if (handle) {
     try {
@@ -111,9 +97,8 @@ async function pump(): Promise<void> {
       if (disposed || gen !== generation)
         continue
 
-      avatarFailed.value = false
-      frameFailed.value = false
       hasPag.value = false
+      pagCanvasWidth.value = null
       activeEvent.value = event
       await nextTick()
       if (disposed || gen !== generation) {
@@ -122,17 +107,21 @@ async function pump(): Promise<void> {
       }
 
       let handle: PagViewHandle | null = null
+      let renderedWidth: number | null = null
       const canvas = canvasRef.value
       if (pagBytes && pagBytes.byteLength && canvas) {
         try {
           handle = await createPagView(pagBytes, canvas)
           if (handle) {
+            const parsedWidth = Number.parseFloat(canvas.style.width)
+            renderedWidth = Number.isFinite(parsedWidth) && parsedWidth > 0 ? parsedWidth : null
             handle.view.setRepeatCount(0)
             await handle.view.play()
           }
         }
         catch (error) {
           debugLog('live', '进场特效 PAG 播放失败，回落渐变横幅', error)
+          renderedWidth = null
           if (handle) {
             try {
               handle.destroy()
@@ -154,6 +143,7 @@ async function pump(): Promise<void> {
       }
 
       currentHandle = handle
+      pagCanvasWidth.value = renderedWidth
       hasPag.value = Boolean(handle)
       playing.value = true
       const durationMs = handle && handle.durationMs > 0
@@ -213,38 +203,24 @@ defineExpose({ enqueue, clear })
 <template>
   <div
     class="entry-effect"
-    :class="{ 'is-playing': playing && activeEvent, 'is-compact': compact }"
+    :class="{ 'is-playing': playing && activeEvent, 'is-compact': compact, 'has-pag': hasPag }"
     aria-hidden="true"
   >
-    <div class="entry-effect__banner">
+    <div class="entry-effect__banner" :style="pagBannerStyle">
       <div class="entry-effect__bg">
         <canvas ref="canvasRef" class="entry-effect__canvas" :class="{ 'is-hidden': !hasPag }" />
       </div>
-      <div v-if="activeEvent" class="entry-effect__content">
-        <span v-if="avatarUrl" class="entry-effect__avatar-wrap">
-          <img
-            class="entry-effect__avatar"
-            :src="avatarUrl"
-            alt=""
-            draggable="false"
-            referrerpolicy="no-referrer"
-            @error="avatarFailed = true"
-          >
-          <img
-            v-if="frameUrl"
-            class="entry-effect__frame"
-            :src="frameUrl"
-            alt=""
-            draggable="false"
-            referrerpolicy="no-referrer"
-            @error="frameFailed = true"
-          >
-        </span>
-        <span v-if="activeEvent.level" class="entry-effect__level">Lv{{ activeEvent.level }}</span>
-        <SenderBadges v-if="activeEvent.decorations" :decorations="activeEvent.decorations" />
-        <span v-if="activeEvent.nick" class="entry-effect__nick" :style="nameStyle">{{ activeEvent.nick }}</span>
-        <span class="entry-effect__desc" :style="describeStyle">{{ activeEvent.text }}</span>
-      </div>
+      <EntryContent
+        v-if="activeEvent"
+        class="entry-effect__content"
+        :nick="activeEvent.nick"
+        :text="activeEvent.text"
+        :level="activeEvent.level"
+        :avatar="activeEvent.avatar"
+        :decorations="activeEvent.decorations"
+        :entry="activeEvent.entry"
+        single-line
+      />
     </div>
   </div>
 </template>
@@ -256,7 +232,7 @@ defineExpose({ enqueue, clear })
   top: 25%;
   right: var(--fp-inset, 16px);
   z-index: 12;
-  max-width: min(420px, calc(100% - 2 * var(--fp-inset, 16px)));
+  max-width: min(480px, calc(100% - 2 * var(--fp-inset, 16px)));
   pointer-events: none;
   visibility: hidden;
   opacity: 0;
@@ -281,28 +257,48 @@ defineExpose({ enqueue, clear })
   position: relative;
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
+  box-sizing: border-box;
+  min-height: 38px;
   max-width: 100%;
-  padding: 5px 14px 5px 10px;
-  border-radius: 18px;
+  padding: 5px 14px 5px 12px;
+  border-radius: 19px;
   overflow: hidden;
   background: linear-gradient(90deg, rgba(32, 26, 48, 0.72), rgba(32, 26, 48, 0.36));
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
 }
 
-.entry-effect.is-compact .entry-effect__banner {
-  min-height: 30px;
-  padding: 4px 10px 4px 8px;
+.entry-effect.has-pag .entry-effect__banner {
+  border-radius: 0;
+  overflow: visible;
+  background: transparent;
+  box-shadow: none;
 }
 
+.entry-effect.is-compact .entry-effect__banner {
+  min-height: 32px;
+  padding: 4px 10px 4px 10px;
+}
+
+/* 高度跟随横幅自身，宽度收紧到贴合常规入场文案，避免右侧大片留空 */
 .entry-effect__bg {
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: 0;
+  width: 280px;
+  height: 100%;
   display: flex;
   align-items: center;
   justify-content: flex-start;
   overflow: hidden;
   pointer-events: none;
+}
+
+.entry-effect.is-compact .entry-effect__bg {
+  width: 220px;
+}
+
+.entry-effect.has-pag .entry-effect__bg {
+  overflow: visible;
 }
 
 .entry-effect__canvas {
@@ -319,73 +315,14 @@ defineExpose({ enqueue, clear })
 .entry-effect__content {
   position: relative;
   z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 100%;
   font-size: 13px;
   line-height: 1.25;
   color: #fff;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
-  white-space: nowrap;
-  overflow: hidden;
 }
 
 .entry-effect.is-compact .entry-effect__content {
   font-size: 11.5px;
   gap: 4px;
-}
-
-.entry-effect__avatar-wrap {
-  position: relative;
-  flex: none;
-  width: 24px;
-  height: 24px;
-}
-
-.entry-effect.is-compact .entry-effect__avatar-wrap {
-  width: 20px;
-  height: 20px;
-}
-
-.entry-effect__avatar {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  object-fit: cover;
-}
-
-.entry-effect__frame {
-  position: absolute;
-  inset: -16%;
-  width: 132%;
-  height: 132%;
-  object-fit: contain;
-  pointer-events: none;
-}
-
-.entry-effect__level {
-  flex: none;
-  padding: 1px 5px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.16);
-  color: rgba(255, 255, 255, 0.92);
-  font-size: 0.72em;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.1;
-}
-
-.entry-effect__nick {
-  min-width: 0;
-  overflow: hidden;
-  font-weight: 700;
-  text-overflow: ellipsis;
-}
-
-.entry-effect__desc {
-  flex: none;
-  opacity: 0.94;
 }
 </style>

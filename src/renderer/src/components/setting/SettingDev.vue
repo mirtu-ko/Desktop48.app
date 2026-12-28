@@ -185,6 +185,8 @@ const PRESETS = [
         user: {
           userId: '1',
           nickName: '开发测试用户',
+          avatar: '/avatar/2026/1216/108987315xig9mydftket76by4f9c6nxn.jpg',
+          pfUrl: '/backstage/2026/1217/91plnzo6o88xenkyl66bzi0.png',
           level: 16,
           vip: true,
           badge: ['/mediasource/badge/small/shz_1_s.png'],
@@ -209,6 +211,8 @@ const PRESETS = [
         user: {
           userId: '1',
           nickName: '开发测试用户',
+          avatar: '/avatar/2026/1216/108987315xig9mydftket76by4f9c6nxn.jpg',
+          pfUrl: '/backstage/2026/1217/91plnzo6o88xenkyl66bzi0.png',
           level: 20,
           vip: true,
           badge: ['/mediasource/badge/small/shz_1_s.png'],
