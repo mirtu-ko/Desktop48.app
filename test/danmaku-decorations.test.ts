@@ -120,6 +120,26 @@ describe('danmaku-decorations.resolveDanmakuBadgePlan', () => {
     expect(fanAndCat1?.nameplate?.img).toBe('/cat1.png')
     expect(fanAndCat1?.imageBadges).toEqual([{ url: '/a.png', kind: 'generic' }])
   })
+
+  it('showSpecial=false（普通弹幕）：隐藏 specialBadge 与 cat1 图片名牌，保留榜单/粉丝牌/通用徽章', () => {
+    const normal = resolveDanmakuBadgePlan(makeDecorations({
+      inTop: true,
+      specialBadges: ['/special-ssr.png'],
+      fanBadge: { text: '沈馨', level: 23, img: '/fan.png', levelColor: '7A6AE4', textColor: 'ffffff' },
+      nameplates: [{ starId: '1', text: '沈馨', level: 0, img: '/cat1-ssr.png', categoryId: 1 }],
+      badges: ['/a.png', '/b.png'],
+    }), { showSpecial: false })
+    expect(normal?.rankLabel).toBe('榜')
+    expect(normal?.fanBadge?.level).toBe(23)
+    expect(normal?.nameplate).toBeUndefined()
+    expect(normal?.imageBadges).toEqual([{ url: '/a.png', kind: 'generic' }])
+
+    // 仅携带 specialBadge / cat1 时返回 undefined
+    expect(resolveDanmakuBadgePlan(makeDecorations({
+      specialBadges: ['/special-ssr.png'],
+      nameplates: [{ starId: '1', text: '沈馨', level: 0, img: '/cat1-ssr.png', categoryId: 1 }],
+    }), { showSpecial: false })).toBeUndefined()
+  })
 })
 
 describe('danmaku-decorations.normalizeDanmakuColor', () => {

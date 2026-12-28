@@ -4,12 +4,16 @@ import { normalizeDanmakuColor, resolveDanmakuBadgePlan } from '@renderer/utils/
 import { sourceUrl } from '@renderer/utils/tools'
 import { computed, ref } from 'vue'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   /** 发送者装饰（来自 PocketChatMessage.decorations，随消息快照携带） */
   decorations: PocketSenderDecorations
-}>()
+  /** 是否展示专属/聚聚徽章槽（默认开启，仅普通发言显式关闭） */
+  showSpecial?: boolean
+}>(), {
+  showSpecial: true,
+})
 
-const plan = computed(() => resolveDanmakuBadgePlan(props.decorations))
+const plan = computed(() => resolveDanmakuBadgePlan(props.decorations, { showSpecial: props.showSpecial }))
 
 /** 本组件重算触发器：与模块级 failedBadgeUrls 配合，做到跨行共享失败缓存且触发本行重渲染 */
 const failedTick = ref(0)
