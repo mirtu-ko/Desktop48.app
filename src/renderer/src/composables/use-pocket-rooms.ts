@@ -670,6 +670,7 @@ export function usePocketRooms() {
     unlockSmall: gate.unlockSmall,
     openTemporaryRoom,
     closeTemporaryRoom: directory.closeTemporaryRoom,
+    pollRoomMessages: session.pollRoomMessages,
     applyRoomFollowSource: directory.applyRoomFollowSource,
     listNeedsReload: directory.listNeedsReload,
     loadMoreHistory: session.loadMoreHistory,

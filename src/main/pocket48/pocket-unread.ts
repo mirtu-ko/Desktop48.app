@@ -60,7 +60,6 @@ import {
   completeEntryPage,
   countableMessages,
   countNewer,
-  flushViewedMessages,
   markAllChannelsRead,
   markChannelRead,
   recordRealtimePush,
@@ -819,7 +818,6 @@ function updateAlertPreview(target: AlertTarget, message: PocketRoomMessage): vo
   if (!previewTimer) {
     previewTimer = setTimeout(() => {
       previewTimer = undefined
-      flushViewedMessages()
       persist()
       publish()
     }, 300)
@@ -835,7 +833,13 @@ export async function markRead(userId: number, target: 'room' | 'small' = 'room'
   alerts?.markRead(userId, target)
   return markChannelRead(userId, target, entryWindow, channelId => ({
     permissionPending: catchUp.get(channelId)?.reason === 'permission',
-    sharedPage: pendingProbe(channelId)?.page,
+    acceptSharedEntry: (entry, nextEpoch) => {
+      const shared = pendingProbe(channelId)?.page
+      if (shared?.entry !== entry)
+        return false
+      shared.epoch = nextEpoch
+      return true
+    },
   }))
 }
 

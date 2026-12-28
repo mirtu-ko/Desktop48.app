@@ -308,15 +308,32 @@ function debugRoomInfoEnvelope(channelId: string, caller: string, envelope: unkn
   debug('[pocket-auth] room/info 完整回包：', JSON.stringify({ channelId: String(channelId), caller, envelope }))
 }
 
+/** 仅对已确认的公开大房间允许调用方按需放宽推送复核缓存；小房间、门禁和已关闭频道始终走 5s 短缓存。 */
+function isOpenBigRoomEnvelope(channelId: string, envelope: PocketEnvelope<Record<string, unknown>>): boolean {
+  if (envelope.success === false || (envelope.status !== undefined && envelope.status !== 200))
+    return false
+  const content = envelope.content
+  if (!isRecord(content) || !isRecord(content.channelInfo))
+    return false
+  const meta = parseRoomInfoChannelMeta(channelId, content.channelInfo, content)
+  return meta.hasMsgBoard === true && meta.pocketAccessMode === 0 && meta.channelPocketType === 0
+}
+
 /**
  * room/info 统一出口：5s 短缓存 + 同频道在途合并。token 失效不缓存并上抛；网络异常不缓存。
  * 失败业务回包也缓存（门禁 / 频道不存在等），避免权限、门禁、题面三条链路对同一频道重复探测。
+ * bigRoomMaxAgeMs 仅供实时推送复核路径传入，且只对公开大房间成功回包放宽复用时长。
  */
-async function postRoomInfo(channelId: string, caller: string, force = false): Promise<PocketEnvelope<Record<string, unknown>>> {
+async function postRoomInfo(channelId: string, caller: string, force = false, bigRoomMaxAgeMs?: number): Promise<PocketEnvelope<Record<string, unknown>>> {
   if (!force) {
     const cached = roomInfoCache.get(channelId)
-    if (cached && Date.now() - cached.at < ROOM_INFO_TTL)
-      return cached.envelope
+    if (cached) {
+      const ttl = bigRoomMaxAgeMs && bigRoomMaxAgeMs > ROOM_INFO_TTL && isOpenBigRoomEnvelope(channelId, cached.envelope)
+        ? bigRoomMaxAgeMs
+        : ROOM_INFO_TTL
+      if (Date.now() - cached.at < ttl)
+        return cached.envelope
+    }
     const pending = roomInfoInflight.get(channelId)
     if (pending)
       return pending
@@ -359,12 +376,12 @@ async function postRoomInfo(channelId: string, caller: string, force = false): P
  */
 export async function inspectRoomChannel(
   channelId: string,
-  options: { force?: boolean } = {},
+  options: { force?: boolean, bigRoomMaxAgeMs?: number } = {},
 ): Promise<PocketRoomChannelState> {
   const token = getToken()
   if (!token || !channelId)
     return { status: 'missing', message: !token ? '未登录口袋48账号' : '频道 ID 无效' }
-  const envelope = await postRoomInfo(channelId, 'inspect', options.force === true)
+  const envelope = await postRoomInfo(channelId, 'inspect', options.force === true, options.bigRoomMaxAgeMs)
   // 只有仍是当前缓存回包的请求才允许通知门禁真相源：被 force 刷新/失效作废的旧在途回包
   // 仍可把旧结果返回给原调用方，但不得再改写主进程门禁 / 冷却状态（缓存写入已按同一身份守卫）。
   const isCurrentEnvelope = roomInfoCache.get(channelId)?.envelope === envelope

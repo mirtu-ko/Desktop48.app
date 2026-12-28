@@ -28,7 +28,7 @@ function setup(mainWindowFocused = () => false) {
   const ports = {
     watch: vi.fn<AlertPorts['watch']>(async () => stop),
     show: vi.fn(),
-    allowed: vi.fn(() => true),
+    allowed: vi.fn<AlertPorts['allowed']>(() => true),
     verifySmall,
     prepare: vi.fn<AlertPorts['prepare']>(entry => entry.kind === 'small' ? verifySmall() : true),
     preview: vi.fn(),
@@ -115,6 +115,77 @@ describe('主进程房间提醒', () => {
     expect(alerts.isRealtime('98')).toBe(true)
     expect(alerts.isRealtime('99')).toBe(true)
     expect(alerts.isRealtime('100')).toBe(true)
+  })
+
+  it('满额抢占时，优先频道已失效或订阅失败不会误踢末尾健康频道', async () => {
+    const { alerts, ports, stop } = setup()
+    const targets = Array.from({ length: 96 }, (_, i) => ({ ...target, room: false, live: false, channelId: String(i + 1), userId: i + 1 }))
+    alerts.sync(targets)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(alerts.isRealtime('95')).toBe(true)
+    expect(alerts.isRealtime('96')).toBe(false)
+
+    // 1) 优先频道在订阅前已不满足 allowed，不淘汰 95。
+    ports.allowed.mockImplementation(t => t.channelId !== '96')
+    targets[95] = { ...targets[95], room: true }
+    alerts.sync(targets)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(stop).not.toHaveBeenCalled()
+    expect(alerts.isRealtime('95')).toBe(true)
+    expect(ports.watch).toHaveBeenCalledTimes(95)
+
+    // 2) 恢复允许但本次 watch 失败，仍不淘汰 95，避免失败重试反复抖动。
+    ports.allowed.mockReturnValue(true)
+    ports.watch.mockRejectedValueOnce(new Error('网络波动'))
+    alerts.sync([...targets.slice(0, 95), { ...targets[95], visitor: true }])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(stop).not.toHaveBeenCalled()
+    expect(alerts.isRealtime('95')).toBe(true)
+    expect(alerts.isRealtime('96')).toBe(false)
+  })
+
+  it('95 后台 + 5 前台占满 100 槽位时，优先频道触发上限后可腾槽抢占，重试失败则立即恢复原频道', async () => {
+    const active = new Set<string>(['fg-1', 'fg-2', 'fg-3', 'fg-4', 'fg-5'])
+    let failChannel97 = false
+    const { alerts, ports } = setup()
+    ports.watch.mockImplementation(async (_serverId, channelId) => {
+      if (active.size >= 100 && !active.has(channelId))
+        throw new Error('云信频道订阅数已达上限')
+      if (failChannel97 && channelId === '97')
+        throw new Error('网络抖动')
+      active.add(channelId)
+      return () => {
+        active.delete(channelId)
+      }
+    })
+    const targets = Array.from({ length: 97 }, (_, i) => ({ ...target, room: false, live: false, channelId: String(i + 1), userId: i + 1 }))
+    alerts.sync(targets)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(active.size).toBe(100)
+    expect(alerts.isRealtime('95')).toBe(true)
+    expect(alerts.isRealtime('96')).toBe(false)
+
+    // 1) 满 100 槽位时开启 96 提醒：命中上限后腾出 95 并重试成功，不误踢 94。
+    targets[95] = { ...targets[95], room: true }
+    alerts.sync(targets)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(active.size).toBe(100)
+    expect(alerts.isRealtime('96')).toBe(true)
+    expect(alerts.isRealtime('95')).toBe(false)
+    expect(alerts.isRealtime('94')).toBe(true)
+
+    // 2) 满 100 槽位时开启 97 提醒但重试失败：腾出的 94 应立即重连恢复，不留空窗。
+    await vi.advanceTimersByTimeAsync(500)
+    failChannel97 = true
+    targets[96] = { ...targets[96], room: true }
+    alerts.sync(targets)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(alerts.isRealtime('97')).toBe(false)
+    expect(alerts.isRealtime('94')).toBe(false)
+    await vi.advanceTimersByTimeAsync(600)
+    expect(active.size).toBe(100)
+    expect(alerts.isRealtime('94')).toBe(true)
+    expect(alerts.isRealtime('96')).toBe(true)
   })
 
   it('排除粉丝、旧消息、礼物并按双 ID 去重，连续发言逐条立即提醒', async () => {

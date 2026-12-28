@@ -97,6 +97,7 @@ vi.mock('../src/main/pocket48/nim-qchat', async (importOriginal) => {
       connection = Symbol('QChat connection')
       options: Record<string, unknown>
       connectCalls = 0
+      subscriptions = new Set<string>()
       subscribeCalls: Array<{ serverId: string, channelId: string, preferVisitor: boolean }> = []
       unsubscribeCalls: Array<{ serverId: string, channelId: string }> = []
       sendCalls: unknown[] = []
@@ -126,12 +127,17 @@ vi.mock('../src/main/pocket48/nim-qchat', async (importOriginal) => {
       }
 
       async subscribeChannel(serverId: string, channelId: string, preferVisitor = false): Promise<void> {
+        const key = `${serverId}:${channelId}`
+        if (this.subscriptions.size >= 100 && !this.subscriptions.has(key))
+          throw new Error('云信频道订阅数已达上限')
         if (clientMock.subscribeImpl)
           await clientMock.subscribeImpl()
+        this.subscriptions.add(key)
         this.subscribeCalls.push({ serverId, channelId, preferVisitor })
       }
 
       async unsubscribeChannel(serverId: string, channelId: string): Promise<void> {
+        this.subscriptions.delete(`${serverId}:${channelId}`)
         if (clientMock.unsubscribeImpl)
           await clientMock.unsubscribeImpl()
         this.unsubscribeCalls.push({ serverId, channelId })
@@ -1494,5 +1500,45 @@ describe('房间提醒与窗口共享连接', () => {
     expect(defer('333', '444')).toBe(true)
     expect(interest.lost).toHaveBeenCalledTimes(1)
     expect(hasRoomQChatSubscription('111', '222', win)).toBe(true)
+  })
+
+  it('95 后台 + 5 前台占满 100 上限时，RoomAlerts 通过 watchRoomChannel 抢占末尾非优先频道', async () => {
+    const wins = Array.from({ length: 5 }, () => fakeSender())
+    for (let i = 0; i < 5; i++) {
+      expect(await handleRoomQChatEnter('fg', `fg-${i + 1}`, wins[i])).toEqual({ ok: true })
+    }
+    const alerts = new RoomAlerts({
+      watch: watchRoomChannel,
+      show: vi.fn(),
+      allowed: () => true,
+      prepare: () => true,
+      preview: vi.fn(),
+      hint: vi.fn(),
+      clear: vi.fn(),
+    }, () => false)
+    const targets = Array.from({ length: 96 }, (_, i) => ({
+      kind: 'room' as const,
+      serverId: 'bg',
+      channelId: `bg-${i + 1}`,
+      userId: i + 1,
+      visitor: false,
+      room: false,
+      live: false,
+    }))
+    alerts.sync(targets)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(alerts.isRealtime('bg-95')).toBe(true)
+    expect(alerts.isRealtime('bg-96')).toBe(false)
+
+    targets[95] = { ...targets[95], room: true }
+    alerts.sync(targets)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(alerts.isRealtime('bg-96')).toBe(true)
+    expect(alerts.isRealtime('bg-95')).toBe(false)
+    expect(alerts.isRealtime('bg-94')).toBe(true)
+    for (let i = 0; i < 5; i++) {
+      expect(hasRoomQChatSubscription('fg', `fg-${i + 1}`, wins[i])).toBe(true)
+    }
+    alerts.sync([])
   })
 })

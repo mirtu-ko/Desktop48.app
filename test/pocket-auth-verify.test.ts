@@ -1205,6 +1205,90 @@ describe('pocket-auth room/info 短缓存', () => {
     invalidateRoomInfoCache()
   })
 
+  it('bigRoomMaxAgeMs 仅对明确确认的公开大房间放宽至 60s，小房间、已关闭频道及字段缺失频道均保持 5s 短缓存', async () => {
+    invalidateRoomInfoCache()
+    let now = Date.now()
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      const before = env.requests.filter(r => r.url.includes('room/info')).length
+      env.replies['room/info'] = {
+        status: 200,
+        body: {
+          success: true,
+          content: {
+            channelInfo: {
+              channelId: 'cBig',
+              serverId: 's1',
+              ownerId: 1,
+              hasMsgBoard: 1,
+              pocketAccessMode: 0,
+              channelPocketType: 0,
+            },
+          },
+        },
+      }
+      await inspectRoomChannel('cBig', { bigRoomMaxAgeMs: 60_000 })
+      expect(env.requests.filter(r => r.url.includes('room/info')).length).toBe(before + 1)
+
+      // 超过 5s 默认短缓存但在 60s 内：明确确认的公开大房间命中缓存不重复请求。
+      now += 10_000
+      await inspectRoomChannel('cBig', { bigRoomMaxAgeMs: 60_000 })
+      expect(env.requests.filter(r => r.url.includes('room/info')).length).toBe(before + 1)
+
+      // 超过 60s 后重新请求。
+      now += 51_000
+      await inspectRoomChannel('cBig', { bigRoomMaxAgeMs: 60_000 })
+      expect(env.requests.filter(r => r.url.includes('room/info')).length).toBe(before + 2)
+
+      // 小房间（带 pocketAccessMode / channelPocketType）即使传入 bigRoomMaxAgeMs，超过 5s 仍必须重查。
+      env.replies['room/info'] = {
+        status: 200,
+        body: { success: true, content: { channelInfo: { channelId: 'cSmall', serverId: 's1', ownerId: 1, hasMsgBoard: 1, pocketAccessMode: 2, channelPocketType: 1 } } },
+      }
+      await inspectRoomChannel('cSmall', { bigRoomMaxAgeMs: 60_000 })
+      expect(env.requests.filter(r => r.url.includes('room/info')).length).toBe(before + 3)
+      now += 6_000
+      await inspectRoomChannel('cSmall', { bigRoomMaxAgeMs: 60_000 })
+      expect(env.requests.filter(r => r.url.includes('room/info')).length).toBe(before + 4)
+
+      // 已关闭频道（hasMsgBoard: 0）同样保持 5s 短缓存。
+      env.replies['room/info'] = {
+        status: 200,
+        body: { success: true, content: { channelInfo: { channelId: 'cClosed', serverId: 's1', ownerId: 1, hasMsgBoard: 0, pocketAccessMode: 0, channelPocketType: 0 } } },
+      }
+      await inspectRoomChannel('cClosed', { bigRoomMaxAgeMs: 60_000 })
+      expect(env.requests.filter(r => r.url.includes('room/info')).length).toBe(before + 5)
+      now += 6_000
+      await inspectRoomChannel('cClosed', { bigRoomMaxAgeMs: 60_000 })
+      expect(env.requests.filter(r => r.url.includes('room/info')).length).toBe(before + 6)
+
+      // 元数据字段缺失（未显式给出 hasMsgBoard / pocketAccessMode / channelPocketType）不得误判为大房间，必须保持 5s 短缓存。
+      env.replies['room/info'] = {
+        status: 200,
+        body: { success: true, content: { channelInfo: { channelId: 'cMissing', serverId: 's1', ownerId: 1 } } },
+      }
+      await inspectRoomChannel('cMissing', { bigRoomMaxAgeMs: 60_000 })
+      expect(env.requests.filter(r => r.url.includes('room/info')).length).toBe(before + 7)
+      now += 6_000
+      await inspectRoomChannel('cMissing', { bigRoomMaxAgeMs: 60_000 })
+      expect(env.requests.filter(r => r.url.includes('room/info')).length).toBe(before + 8)
+
+      env.replies['room/info'] = {
+        status: 200,
+        body: { success: true, content: { channelInfo: { channelId: 'cPartial', serverId: 's1', ownerId: 1, hasMsgBoard: 1 } } },
+      }
+      await inspectRoomChannel('cPartial', { bigRoomMaxAgeMs: 60_000 })
+      expect(env.requests.filter(r => r.url.includes('room/info')).length).toBe(before + 9)
+      now += 6_000
+      await inspectRoomChannel('cPartial', { bigRoomMaxAgeMs: 60_000 })
+      expect(env.requests.filter(r => r.url.includes('room/info')).length).toBe(before + 10)
+    }
+    finally {
+      nowSpy.mockRestore()
+      invalidateRoomInfoCache()
+    }
+  })
+
   it('权限 / 门禁 / 题面 / 房主反查 5s 内共用一次 room/info 回包', async () => {
     invalidateRoomInfoCache()
     env.replies['room/info'] = {

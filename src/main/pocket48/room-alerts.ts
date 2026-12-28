@@ -262,40 +262,47 @@ export class RoomAlerts {
       ?? (occupied < BACKGROUND_LIMIT ? values.find(e => !e.release && e.retryAt <= now) : undefined)
     if (!entry)
       return this.schedule()
-    if (occupied >= BACKGROUND_LIMIT) {
-      let victim: Entry | undefined
-      for (let i = values.length - 1; i >= 0; i--) {
-        if (values[i].release && !isPriority(values[i].target)) {
-          victim = values[i]
-          break
-        }
-      }
-      if (!victim)
-        return this.schedule()
-      const releaseVictim = victim.release
-      victim.release = undefined
-      victim.online = false
-      victim.interrupted = false
-      releaseVictim?.()
-    }
+    if (occupied >= BACKGROUND_LIMIT && !values.some(e => e.release && !isPriority(e.target)))
+      return this.schedule()
     const { serverId, channelId, visitor } = entry.target
     let active = true
     // 关注身份决定订阅的首选路径。保留已有订阅，在途请求则必须仍匹配当前身份。
     const wanted = () => active && (!!entry.release || entry.target.visitor === visitor) && this.allowed(entry)
     this.subscribing = entry
     this.nextStart = Date.now() + 500
+    const releaseVictim = (victim: Entry): void => {
+      const stop = victim.release
+      victim.release = undefined
+      victim.online = false
+      victim.interrupted = false
+      stop?.()
+    }
+    const restorePreempted = (victim: Entry | undefined): void => {
+      if (victim && this.entries.get(targetKey(victim.target)) === victim && !victim.release) {
+        victim.interrupted = true
+        victim.retryAt = 0
+      }
+    }
+    const findVictim = (): Entry | undefined => {
+      const current = [...this.entries.values()]
+      for (let i = current.length - 1; i >= 0; i--) {
+        if (current[i] !== entry && current[i].release && !isPriority(current[i].target))
+          return current[i]
+      }
+      return undefined
+    }
     try {
       if (!wanted()) {
         this.backoff(entry, true)
         return
       }
-      const release = await this.ports.watch(serverId, channelId, visitor, {
+      const interest = {
         wanted,
-        accepts: (message) => {
+        accepts: (message: PocketRoomQChatMessage) => {
           const msg = fromPush(message)
           return msg.userId === String(entry.target.userId) || /^LIVE_?PUSH$/i.test(msg.msgType)
         },
-        connectionChanged: (online) => {
+        connectionChanged: (online: boolean) => {
           if (!active || !entry.release || !wanted())
             return
           entry.online = online
@@ -307,11 +314,11 @@ export class RoomAlerts {
           if (entry.release && wanted())
             this.ports.catchUp?.(entry.target, 'permission')
         },
-        receive: (message) => {
+        receive: (message: PocketRoomQChatMessage) => {
           if (active && entry.release)
             this.accept(entry, fromPush(message), true)
         },
-        lost: (denied) => {
+        lost: (denied?: boolean) => {
           if (!active)
             return
           active = false
@@ -324,12 +331,46 @@ export class RoomAlerts {
             entry.retryAt = Date.now() + 1000
           this.schedule()
         },
-      })
+      }
+      let preempted: Entry | undefined
+      let release: () => void
+      try {
+        release = await this.ports.watch(serverId, channelId, visitor, interest)
+      }
+      catch (error) {
+        // 前台已占满预留的 5 个槽位导致单连接总数达 100 时，先腾出末尾非优先后台频道再重试一次。
+        const limitHit = error instanceof Error && error.message.includes('云信频道订阅数已达上限')
+        if (!limitHit || !wanted())
+          throw error
+        const victim = findVictim()
+        if (!victim)
+          throw error
+        releaseVictim(victim)
+        preempted = victim
+        try {
+          release = await this.ports.watch(serverId, channelId, visitor, interest)
+        }
+        catch (retryError) {
+          restorePreempted(victim)
+          throw retryError
+        }
+      }
       if (!wanted()) {
         release()
+        restorePreempted(preempted)
         if (active && entry.target.visitor === visitor)
           this.backoff(entry, true)
         return
+      }
+      // 先订阅成功再释放末尾非优先频道；若刚才因 100 上限已预先腾出槽位且未超额，不再多踢一个。
+      const current = [...this.entries.values()]
+      if (current.filter(e => e.release).length >= BACKGROUND_LIMIT) {
+        const victim = findVictim()
+        if (!victim) {
+          release()
+          return
+        }
+        releaseVictim(victim)
       }
       if (entry.denied) {
         // 从权限恢复起只接收新事件，不补发被拒期间的消息或仍在准备中的旧通知。

@@ -3419,6 +3419,33 @@ describe('房间提醒与未读校对', () => {
     }
   })
 
+  it('聚焦看房时 300ms 预览防抖不提前把在看推送转成未读，贴底延迟确认不闪角标，超时未确认再转未读', async () => {
+    const { mod, start } = await setupFocusedRoom()
+    vi.useFakeTimers()
+    try {
+      const push = await start()
+      mod.setAlertView(1, 'room')
+      push('m1')
+      // 超过 300ms 预览落盘防抖但仍在 2000ms 贴底确认窗口内：角标不闪。
+      await vi.advanceTimersByTimeAsync(500)
+      expect(mod.getState().total).toBe(0)
+      await expect(mod.markRead(1)).resolves.toMatchObject({ msgIdServer: 'old' })
+      expect(mod.getState().total).toBe(0)
+      expect(JSON.parse(fs.readFileSync(unreadFile(), 'utf8')).readMarks.c1.msgIdServer).toBe('m1')
+
+      // 翻历史未贴底确认：超过 2000ms 宽限窗口后自动转入未读并广播。
+      push('m2')
+      await vi.advanceTimersByTimeAsync(500)
+      expect(mod.getState().total).toBe(0)
+      await vi.advanceTimersByTimeAsync(1600)
+      expect(mod.getState().total).toBe(1)
+    }
+    finally {
+      mod.stopPocketUnread()
+      vi.useRealTimers()
+    }
+  })
+
   it('已读对齐请求晚于前台新推送的已读确认返回，不能回退水位', async () => {
     const { mod, auth, start, watch } = await setupFocusedRoom()
     vi.useFakeTimers()

@@ -32,10 +32,13 @@ export interface EntryPage {
 
 export interface EntryProbeContext {
   permissionPending: boolean
-  sharedPage?: { entry?: EntryPage, epoch: number }
+  /** 若当前在途补拉正共享这次进房首页，由调度层推进其世代号并返回 true */
+  acceptSharedEntry?: (entry: EntryPage, nextEpoch: number) => boolean
 }
 
 const ENTRY_CONFIRM_MS = 2000
+/** 聚焦在看房间时等待渲染层贴底确认已读的宽限窗口（与 previewTimer 的 300ms 预览防抖解耦） */
+const VIEWED_FLUSH_MS = 2000
 /** 一键已读后逐频道对齐水位的并发：与常态探测同量级，不因一次清很多房间同时打出一串消息页 */
 const MARK_ALL_ALIGN_CONCURRENCY = 3
 
@@ -44,9 +47,18 @@ let viewing: {
   kind: AlertTarget['kind']
   pending?: { channelId: string, mark: ReadMark, count: number }
 } | null = null
+let viewedFlushTimer: ReturnType<typeof setTimeout> | undefined
 let entryPages = new WeakMap<RoomWindow, EntryPage>()
 
+function clearViewedFlushTimer(): void {
+  if (!viewedFlushTimer)
+    return
+  clearTimeout(viewedFlushTimer)
+  viewedFlushTimer = undefined
+}
+
 export function resetReadMarkState(): void {
+  clearViewedFlushTimer()
   viewing = null
   entryPages = new WeakMap()
 }
@@ -79,12 +91,16 @@ export function countNewer(messages: PocketRoomMessage[], mark: ReadMark): numbe
 
 export function setAlertView(userId: number | null, kind: AlertTarget['kind'] = 'room'): void {
   if (!viewing || viewing.userId !== userId || viewing.kind !== kind) {
-    flushViewedMessages()
+    const flushed = flushViewedMessages()
     viewing = userId === null ? null : { userId, kind }
+    if (flushed) {
+      persist()
+      publish()
+    }
   }
 }
 
-function addUnread(channelId: string, pushed: ReadMark, count: number): void {
+function addUnread(channelId: string, pushed: ReadMark, count: number): boolean {
   const data = store()
   const entry = data.unreadChannels[channelId]
   // 初次访问为空房间时没有可用于锚定的历史消息，第一条实时发言也应计入。
@@ -92,7 +108,7 @@ function addUnread(channelId: string, pushed: ReadMark, count: number): void {
   const sameTime = pushed.msgTime === mark.msgTime
   if (alignPending.has(channelId) || pushed.msgTime < mark.msgTime
     || (sameTime && (!pushed.msgIdServer || !mark.msgIdServer || pushed.msgIdServer === mark.msgIdServer))) {
-    return
+    return false
   }
   const newest = pushed.msgTime >= (entry?.latestTime ?? 0)
   data.unreadChannels[channelId] = {
@@ -102,18 +118,21 @@ function addUnread(channelId: string, pushed: ReadMark, count: number): void {
   }
   data.unread = aggregate()
   markEpoch.set(channelId, (markEpoch.get(channelId) ?? 0) + 1)
+  return true
 }
 
 /** 前台翻历史时没有贴底确认，不能再依赖下一轮 HTTP 探测找回这批未读。 */
-export function flushViewedMessages(): void {
+export function flushViewedMessages(): boolean {
+  clearViewedFlushTimer()
   if (!viewing?.pending)
-    return
+    return false
   const { channelId, mark, count } = viewing.pending
   viewing.pending = undefined
   const data = store()
   const channel = (viewing.kind === 'small' ? data.smallChannels : data.channels)[viewing.userId]
   if (channel?.channelId === channelId)
-    addUnread(channelId, mark, count)
+    return addUnread(channelId, mark, count)
+  return false
 }
 
 export function recordRealtimePush(target: AlertTarget, message: PocketRoomMessage, mainWindowFocused: boolean): void {
@@ -128,6 +147,15 @@ export function recordRealtimePush(target: AlertTarget, message: PocketRoomMessa
       count: (prior?.count ?? 0) + 1,
     }
     markEpoch.set(channelId, (markEpoch.get(channelId) ?? 0) + 1)
+    // 独立于 300ms 预览防抖：留足贴底确认窗口，超时未确认（如正在翻历史）再转入未读并广播。
+    clearViewedFlushTimer()
+    viewedFlushTimer = setTimeout(() => {
+      viewedFlushTimer = undefined
+      if (flushViewedMessages()) {
+        persist()
+        publish()
+      }
+    }, VIEWED_FLUSH_MS)
   }
   else {
     addUnread(channelId, pushed, 1)
@@ -184,10 +212,8 @@ function takeEntryMark(
     return
   }
   // 仅这次进房确认的同一页可以按新水位重新计数。其他在途探测仍随 markEpoch 作废。
-  const shared = probe?.sharedPage
-  if (shared?.entry === page)
-    shared.epoch = page.epoch + 1
-  return page.unread?.count || shared?.entry === page ? page.mark : undefined
+  const sharedConfirmed = probe?.acceptSharedEntry?.(page, page.epoch + 1) ?? false
+  return page.unread?.count || sharedConfirmed ? page.mark : undefined
 }
 
 /**
@@ -264,6 +290,7 @@ export async function markChannelRead(
   if (viewing?.userId === userId && viewing.kind === target && viewing.pending?.channelId === channelId) {
     const pushed = viewing.pending.mark
     viewing.pending = undefined
+    clearViewedFlushTimer()
     if (pushed.msgTime >= Math.max(mark?.msgTime ?? 0, unread?.latestTime ?? 0))
       confirmed = pushed
   }

@@ -27,6 +27,8 @@ import { requestRoomHistory } from './room-qchat-history'
 
 /** 冷却下限；实际取 max(本值, 服务端房间级 cdTime)——cdTime 才是真限流窗口（常规房间 10s） */
 const SEND_INTERVAL_MS = 1500
+/** 实时推送复核时，已验证为公开大房间的 room/info 缓存放宽窗口（小房间与门禁频道仍沿用 5s 短缓存） */
+const PUSH_BIG_ROOM_INFO_TTL_MS = 60_000
 
 interface RoomSubscriber {
   onDestroyed: () => void
@@ -336,8 +338,8 @@ function isCurrentSubscriber(channel: ChannelState, sender: WebContents, subscri
 }
 
 /** 使用 room/info 短缓存与在途合并查询状态（写操作可 force 绕过短缓存）；ok 时校验字段归属当前频道/服务器 */
-async function inspectChannel(channel: ChannelState, force = false) {
-  const state = await inspectRoomChannel(channel.channelId, { force })
+async function inspectChannel(channel: ChannelState, force = false, bigRoomMaxAgeMs?: number) {
+  const state = await inspectRoomChannel(channel.channelId, bigRoomMaxAgeMs ? { force, bigRoomMaxAgeMs } : { force })
   if (state.status !== 'ok')
     return state
   if (state.permission.channelId !== channel.channelId || (state.permission.serverId && state.permission.serverId !== channel.serverId))
@@ -364,7 +366,7 @@ async function pushMessage(session: RoomSession, batch: Extract<PocketRoomBatch,
     return
   let event: PocketRoomBatch = batch
   try {
-    const state = await inspectChannel(channel)
+    const state = await inspectChannel(channel, false, PUSH_BIG_ROOM_INFO_TTL_MS)
     if (!state || state.status === 'missing')
       return
     if (state.status === 'ok' && state.closed)

@@ -124,6 +124,7 @@ const {
   handleSmallRoomAccessDenied,
   openTemporaryRoom,
   closeTemporaryRoom,
+  pollRoomMessages,
   applyRoomFollowSource,
   loadMoreHistory,
   openSharedLive,
@@ -211,10 +212,27 @@ const { findMemberByUserId } = useMemberDirectoryStore()
 const { followMember, unfollowMember } = useFollowedMembersStore()
 const { displayTeamOf } = useMemberTeamPromotionStore()
 const { isRoomPinned } = useRoomPinsStore()
+const { unreadRooms, roomAlerts } = usePocketUnreadStore()
 
 function onToggleRoomPin(userId: number, from: 'menu' | 'header') {
   const starName = rooms.value.find(room => room.userId === userId)?.nickname || ''
   emit('togglePin', userId, from, starName)
+}
+
+function roomAlertHint(room: PocketRoom, official: boolean): string {
+  if (room.temporary || official)
+    return ''
+  const prefs = roomAlerts.value[room.userId]
+  if (!prefs)
+    return ''
+  const enabled: string[] = []
+  if (prefs.room)
+    enabled.push('大房间消息')
+  if (prefs.small)
+    enabled.push('小房间消息')
+  if (prefs.live)
+    enabled.push('开播')
+  return enabled.length ? `已开启${enabled.join('、')}通知` : ''
 }
 
 function roomItemHint(room: PocketRoom): string {
@@ -230,6 +248,7 @@ function roomItemHint(room: PocketRoom): string {
 
 const displayRooms = computed(() => rooms.value.map((room) => {
   const unread = unreadCountOf(room.userId)
+  const official = isOfficialAccount(room.userId)
   return {
     userId: room.userId,
     nickname: room.nickname,
@@ -244,11 +263,12 @@ const displayRooms = computed(() => rooms.value.map((room) => {
     get preview() { return room.preview },
     get previewTime() { return room.previewTime },
     pinned: isRoomPinned(room.userId),
+    alertHint: roomAlertHint(room, official),
     displayTeam: displayTeamOf(room.userId, room.teamName, room.teamColor),
     unreadText: unread ? unreadBadgeText(unread) : '',
     hint: roomItemHint(room),
     closed: isRoomClosedOf(room.userId),
-    official: isOfficialAccount(room.userId),
+    official,
   }
 }))
 const selectedRoomTeam = computed(() => selectedRoom.value
@@ -258,9 +278,13 @@ const selectedRoomOfficial = computed(() =>
   !!selectedRoom.value && !selectedRoomTeam.value.teamName && isOfficialAccount(selectedRoom.value.userId))
 const selectedRoomPinned = computed(() => !!selectedRoom.value && isRoomPinned(selectedRoom.value.userId))
 
-const { unreadRooms, roomAlerts } = usePocketUnreadStore()
 const isDev = import.meta.env.DEV
 const selectedAlerts = computed(() => roomAlerts.value[selectedUserId.value ?? 0] ?? { room: false, live: false, small: false })
+const selectedAlertCount = computed(() =>
+  Number(selectedAlerts.value.room)
+  + Number(selectedAlerts.value.live)
+  + Number(smallAlertsAvailable.value && !!selectedAlerts.value.small),
+)
 const changingAlert = ref(false)
 
 async function toggleAlert(kind: 'room' | 'small' | 'live') {
@@ -720,19 +744,41 @@ function onRoomWrapDblClick(room: PocketRoom, event: MouseEvent) {
     scrollToBottom(true)
 }
 
+async function settleEnteredRoom(
+  userId: number,
+  hadUnread: { big: number, small: number },
+  from: 'list' | 'query',
+  smallChannelId?: string,
+) {
+  if (smallChannelId && viewMode.value === 'small')
+    await settleRoomEnter(userId, hadUnread.small, 'small')
+  else if (!smallChannelId && from === 'query' && viewMode.value === 'small')
+    await onViewModeChange('room')
+  else
+    await settleRoomEnter(userId, hadUnread.big)
+}
+
 async function enterRoom(userId: number, from: 'list' | 'query' = 'list', smallChannelId?: string) {
   trackRoomEnter(userId, from)
   const hadUnread = unreadChannelOf(userId)
+  const targetMode = smallChannelId ? 'small' : 'room'
+  const sameView = userId === selectedUserId.value && viewMode.value === targetMode && chatStatus.value === 'ready'
+  const targetUnread = targetMode === 'small' ? hadUnread.small : hadUnread.big
+  // 已停在目标房间且当前频道无剩余未读（如点通知唤回窗口时 readingRoom 监听刚截完锚点或正在截锚点）：
+  // 保留既有未读分割线，同时对通知跳转补拉一次最新消息，避免清空锚点或覆写为 0。
+  if (sameView && targetUnread <= 0) {
+    await selectRoom(userId, smallChannelId)
+    if (from === 'query')
+      void pollRoomMessages(true)
+    return
+  }
   resetUnreadAnchor()
   beginEntryMark()
   try {
     await selectRoom(userId, smallChannelId)
-    if (smallChannelId && viewMode.value === 'small')
-      await settleRoomEnter(userId, hadUnread.small, 'small')
-    else if (!smallChannelId && from === 'query' && viewMode.value === 'small')
-      await onViewModeChange('room')
-    else
-      await settleRoomEnter(userId, hadUnread.big)
+    if (sameView)
+      await pollRoomMessages(true)
+    await settleEnteredRoom(userId, hadUnread, from, smallChannelId)
   }
   finally {
     endEntryMark()
@@ -753,13 +799,22 @@ watch(() => route.query.member, async (value) => {
       void router.replace({ path: '/rooms' })
     return
   }
-  const result = await openTemporaryRoom(userId, smallChannelId)
-  if (result.ok) {
-    trackRoomEnter(userId, 'query')
-    return
+  const hadUnread = unreadChannelOf(userId)
+  resetUnreadAnchor()
+  beginEntryMark()
+  try {
+    const result = await openTemporaryRoom(userId, smallChannelId)
+    if (result.ok) {
+      trackRoomEnter(userId, 'query')
+      await settleEnteredRoom(userId, hadUnread, 'query', smallChannelId)
+      return
+    }
+    trackEvent('rooms:enter', { from: 'query', result: 'fail' })
+    ElMessage.warning(result.message || '未能打开该成员的大房间')
   }
-  trackEvent('rooms:enter', { from: 'query', result: 'fail' })
-  ElMessage.warning(result.message || '未能打开该成员的大房间')
+  finally {
+    endEntryMark()
+  }
 }, { immediate: true })
 
 function closeTempRoom() {
@@ -1367,23 +1422,41 @@ const statusText = computed(() => {
 
         <el-popover
           v-if="!selectedRoom.temporary && !isOfficialAccount(selectedRoom.userId)"
-          placement="bottom-end" trigger="click" :width="238"
+          placement="bottom-end"
+          trigger="click"
+          :width="232"
+          popper-class="room-alerts-popper"
         >
           <template #reference>
-            <button type="button" class="head-pin-btn" :class="{ 'is-on': selectedAlerts.room || selectedAlerts.live || (smallAlertsAvailable && selectedAlerts.small) }" title="管理这位成员的消息通知">
+            <button type="button" class="head-pin-btn" :class="{ 'is-on': selectedAlertCount > 0 }" title="管理这位成员的消息通知">
               <el-icon><Bell /></el-icon>消息通知
             </button>
           </template>
-          <div class="room-alerts">
-            <label>大房间消息通知<el-switch :model-value="selectedAlerts.room" :disabled="changingAlert" @change="toggleAlert('room')" /></label>
-            <label v-if="smallAlertsAvailable">小房间消息通知<el-switch :model-value="!!selectedAlerts.small" :disabled="changingAlert" @change="toggleAlert('small')" /></label>
-            <label>开播通知<el-switch :model-value="selectedAlerts.live" :disabled="changingAlert" @change="toggleAlert('live')" /></label>
+          <div class="room-alerts" :class="{ 'is-busy': changingAlert }">
+            <div class="room-alerts-head">
+              <span class="room-alerts-title">消息通知</span>
+              <span class="room-alerts-state" :class="{ 'is-on': selectedAlertCount > 0 }">
+                {{ selectedAlertCount ? `已开 ${selectedAlertCount} 项` : '未开启' }}
+              </span>
+            </div>
+            <label class="room-alert-row" :class="{ 'is-on': selectedAlerts.room }">
+              <span class="room-alert-label">大房间消息通知</span>
+              <el-switch size="small" :model-value="selectedAlerts.room" :disabled="changingAlert" @change="toggleAlert('room')" />
+            </label>
+            <label v-if="smallAlertsAvailable" class="room-alert-row" :class="{ 'is-on': !!selectedAlerts.small }">
+              <span class="room-alert-label">小房间消息通知</span>
+              <el-switch size="small" :model-value="!!selectedAlerts.small" :disabled="changingAlert" @change="toggleAlert('small')" />
+            </label>
+            <label class="room-alert-row" :class="{ 'is-on': selectedAlerts.live }">
+              <span class="room-alert-label">开播通知</span>
+              <el-switch size="small" :model-value="selectedAlerts.live" :disabled="changingAlert" @change="toggleAlert('live')" />
+            </label>
             <div v-if="isDev" class="room-alert-tests">
-              <el-button link type="primary" @click="sendTestNotification(selectedRoom.userId, viewMode === 'small' && smallAlertsAvailable ? 'small' : 'room')">
+              <el-button link size="small" type="primary" @click="sendTestNotification(selectedRoom.userId, viewMode === 'small' && smallAlertsAvailable ? 'small' : 'room')">
                 发送测试通知
               </el-button>
               <el-button
-                link type="primary" :loading="sendingLiveTest"
+                link size="small" type="primary" :loading="sendingLiveTest"
                 :title="selectedRoom.live ? '用本场直播测试，点击通知打开播放器' : '用最近一场直播测试，点击通知查看结束页'"
                 @click="sendTestLiveNotification(selectedRoom)"
               >
@@ -2065,23 +2138,5 @@ const statusText = computed(() => {
   border-top: 1px solid var(--el-border-color-lighter);
   font-size: 11px;
   color: var(--el-text-color-secondary);
-}
-</style>
-
-<style scoped lang="scss">
-.room-alerts {
-  display: grid;
-  gap: 6px;
-
-  label {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-
-  .room-alert-tests {
-    display: flex;
-    justify-content: space-between;
-  }
 }
 </style>
