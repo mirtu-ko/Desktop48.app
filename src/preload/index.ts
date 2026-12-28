@@ -236,7 +236,7 @@ const api = {
   pocketGetLiveResult: (liveId: string) => invokeIpc('pocketGetLiveResult', liveId),
   pocketVerifyLogin: () => invokeIpc('pocketVerifyLogin'),
   pocketCheckIn: () => invokeIpc('pocketCheckIn'),
-  pocketGetFollowedIds: (account: string) => invokeIpc('pocketGetFollowedIds', account),
+  pocketGetFollowedIds: (account: string, fresh?: boolean) => invokeIpc('pocketGetFollowedIds', account, fresh),
   pocketGetConversations: (lastTime?: number) => invokeIpc('pocketGetConversations', lastTime),
   pocketGetConversationMessages: (targetUserId: string, lastTime?: number) => invokeIpc('pocketGetConversationMessages', targetUserId, lastTime),
   pocketGetFanpaiCosts: (memberId: string) => invokeIpc('pocketGetFanpaiCosts', memberId),
@@ -248,6 +248,8 @@ const api = {
   pocketGetRoomChannel: (userId: number) => invokeIpc('pocketGetRoomChannel', userId),
   pocketGetRoomChannels: (userIds: number[]) => invokeIpc('pocketGetRoomChannels', userIds),
   pocketInspectRoomChannel: (channelId: string, force = false) => invokeIpc('pocketInspectRoomChannel', channelId, force),
+  pocketRoomHistory: (serverId: string, channelId: string, endTime: number, excludeMsgId: string) =>
+    invokeIpc('pocketRoomHistory', serverId, channelId, endTime, excludeMsgId),
   pocketGetRoomMessages: (channelId: string, serverId: string, nextTime?: number, scope?: 'member' | 'all') =>
     invokeIpc('pocketGetRoomMessages', channelId, serverId, nextTime, scope),
   pocketGetRoomEssenceMessages: (channelId: string, serverId: string, nextTime?: number) =>
@@ -287,12 +289,13 @@ const api = {
 
   // ===== 房间未读 =====
   // 对端：main/pocket48/pocket-unread.ts（主进程唯一真相，检测不受窗口失焦节流）
+  pocketAlertView: (userId: number | null, kind?: 'room' | 'small') => invokeIpc('pocketAlertView', userId, kind),
   pocketUnreadState: () => invokeIpc('pocketUnreadState'),
   pocketInvalidateSmallChannel: (userId: number) => invokeIpc('pocketInvalidateSmallChannel', userId),
   pocketRefreshSmallChannel: (userId: number, force = false) => invokeIpc('pocketRefreshSmallChannel', userId, force),
   pocketCheckRoomAnswer: (channelId: string, questionId: string, answer: string) =>
     invokeIpc('pocketCheckRoomAnswer', channelId, questionId, answer),
-  pocketMarkRead: (userId: number, target?: 'room' | 'small') => invokeIpc('pocketMarkRead', userId, target),
+  pocketMarkRead: (userId: number, target?: 'room' | 'small', entering?: boolean) => invokeIpc('pocketMarkRead', userId, target, entering),
   pocketMarkAllRead: () => invokeIpc('pocketMarkAllRead'),
   // pocketUnreadBatch / openRoomFromTray 由 IpcEventMap 自动派生，此处必须实现以满足 satisfies mainAPI
   pocketUnreadBatch: (callback: (_state: PocketUnreadBatch) => void) =>

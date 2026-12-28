@@ -480,17 +480,17 @@ export function useRoomDirectory(options: UseRoomDirectoryOptions) {
     }
   }
 
-  async function loadPocketFollowedIds(): Promise<number[]> {
-    if (await syncFollows())
+  async function loadPocketFollowedIds(fresh: boolean): Promise<number[]> {
+    if (await syncFollows(fresh))
       return [...pocketFollowIds.value]
     pocketFollowError.value = followSyncError.value
     return []
   }
 
-  async function loadFollowedIds(): Promise<{ ids: number[], followSourceOf: Map<number, PocketRoomFollowSource> }> {
+  async function loadFollowedIds(fresh: boolean): Promise<{ ids: number[], followSourceOf: Map<number, PocketRoomFollowSource> }> {
     await ensureBlockedLoaded()
     const [pocketIds, localEntries] = await Promise.all([
-      loadPocketFollowedIds(),
+      loadPocketFollowedIds(fresh),
       refreshFollowedMembers().then(() => followedMembers.value),
     ])
     return mergeFollowedIds(pocketIds, localEntries.map(entry => entry.userId), isBlocked)
@@ -572,7 +572,7 @@ export function useRoomDirectory(options: UseRoomDirectoryOptions) {
     saveSnapshotRooms()
   }
 
-  async function load(forceLive = false) {
+  async function load(force = false) {
     const requestId = ++loadRequestId
     loading.value = true
     loadError.value = ''
@@ -601,11 +601,11 @@ export function useRoomDirectory(options: UseRoomDirectoryOptions) {
         return
       hydrateRoomsFromSnapshot()
 
-      const livePromise = fetchLiveMap(forceLive).catch((error) => {
+      const livePromise = fetchLiveMap(force).catch((error) => {
         debugLog('pocket-rooms', '直播状态拉取失败（无开播标记降级）', error)
         return liveByUserId.value
       })
-      const { ids, followSourceOf } = await loadFollowedIds()
+      const { ids, followSourceOf } = await loadFollowedIds(force)
       if (requestId !== loadRequestId)
         return
       const usedSignature = followSignature()
@@ -658,17 +658,22 @@ export function useRoomDirectory(options: UseRoomDirectoryOptions) {
       if (!stillSelected && selectedId !== null)
         options.onSelectedRoomRemoved()
 
-      const lastMessageMap = await fetchLastMessageMap(resolved.map(item => item.channel.serverId))
+      // 主进程已有的频道预览可直接复用，缺少首屏数据时再按 server 批量补齐。
+      const missingServers = resolved.filter(item => !roomPreviews.value.has(item.channel.channelId))
+        .map(item => item.channel.serverId)
+      const lastMessageMap = await fetchLastMessageMap([...new Set(missingServers)])
       if (requestId !== loadRequestId)
         return
       for (const room of rooms.value) {
-        if (ownsBatchPreview(room))
+        if (ownsBatchPreview(room)) {
           applyRoomPreview(room, lastMessageMap)
+          applyRoomPreview(room, roomPreviews.value)
+        }
       }
       saveSnapshotRooms()
       listSignature = usedSignature
       listLoadedAt = Date.now()
-      if (forceLive) {
+      if (force) {
         const serverId = selectedRoom.value?.serverId
         if (serverId)
           void ensureChannelMeta(serverId, true)

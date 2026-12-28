@@ -6,6 +6,7 @@ import { registerDevPocketDanmakuIPC } from '../dev/pocket-danmaku-debug'
 import { registerDevRoomQChatHistoryIPC } from '../dev/room-qchat-history'
 import { registerDevTokenDebugIPC } from '../dev/token-debug'
 import { registerFfmpegDownloadIPC } from '../ffmpeg/ffmpeg-download'
+import { roomFollowsChanged } from '../pocket48/pocket-unread'
 import { registerRoomAlbumDownloadIPC } from '../pocket48/room-album-download'
 import { registerAlbumFavoritesIPC } from './register-album-favorites-ipc'
 import { registerConfigIPC } from './register-config-ipc'
@@ -21,7 +22,7 @@ import { registerWindowIPC } from './register-window-ipc'
 
 export function registerAllIPC(): void {
   registerConfigIPC()
-  registerDatabaseIPC()
+  registerDatabaseIPC(roomFollowsChanged)
   registerAlbumFavoritesIPC()
   registerWindowIPC()
   registerSystemIPC()

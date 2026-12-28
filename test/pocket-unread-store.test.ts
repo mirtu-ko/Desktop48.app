@@ -107,6 +107,16 @@ describe('pocket-unread store（未读镜像与已读标记）', () => {
     expect(calls).toEqual([[2, 'room']])
   })
 
+  it('进房确认带上进入标记，普通已读不借用首页', async () => {
+    const { store } = await setup({
+      1: { count: 5, bigCount: 2, smallCount: 3, latestTime: 100 },
+    })
+    await store.markRoomRead(1, 'small', true)
+    await store.markRoomRead(1)
+    expect(window.mainAPI.pocketMarkRead).toHaveBeenNthCalledWith(1, 1, 'small', true)
+    expect(window.mainAPI.pocketMarkRead).toHaveBeenNthCalledWith(2, 1, 'room', false)
+  })
+
   it('markRoomRead 原样带回主进程返回的清零前水位（分割线锚点）', async () => {
     const { store } = await setup({
       1: { count: 5, bigCount: 3, smallCount: 2, latestTime: 100 },

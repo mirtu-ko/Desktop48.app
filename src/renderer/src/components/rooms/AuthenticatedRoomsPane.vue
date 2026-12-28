@@ -50,7 +50,7 @@ import { computeMessageDividers, EMPTY_IMAGE_LIST_STATE, syncMessageImageList } 
 import { unreadBadgeText } from '@renderer/utils/room-unread'
 import { trackEvent } from '@renderer/utils/umami'
 import { pauseAllVideos } from '@renderer/utils/video-solo'
-import { useDocumentVisibility, useEventListener, useResizeObserver } from '@vueuse/core'
+import { useDocumentVisibility, useEventListener, useResizeObserver, useWindowFocus } from '@vueuse/core'
 import { ElMessage } from 'element-plus'
 import { computed, nextTick, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -98,6 +98,7 @@ const {
   smallGateConfirmed,
   smallLocked,
   smallPreviewMode,
+  smallAlertsAvailable,
   smallQuestion,
   smallQuestionLoading,
   smallGateNotice,
@@ -145,6 +146,9 @@ const {
 
 const docVisibility = useDocumentVisibility()
 const pageVisible = computed(() => pageActive.value && docVisibility.value === 'visible')
+// 切到别的应用时房间仍可能可见。只有窗口获得焦点时才按贴底状态自动已读。
+const windowFocused = useWindowFocus()
+const readingRoom = computed(() => pageVisible.value && windowFocused.value)
 
 // 房间页性能采样（仅开发模式）
 let roomPerfSampler: ReturnType<typeof startPerfSampler> | null = null
@@ -174,12 +178,8 @@ onUnmounted(() => {
 })
 
 // 切到房间页或切换账号时按需轻量拉取消息盒子首页，刷新「消息」切换红点
-watch([pageActive, loggedIn, () => pocketAccountKey(pocketAuthState.value)], ([active, isLoggedIn], [, , prevAccount]) => {
-  if (!isLoggedIn) {
-    hasUnreadPocketMessages.value = false
-    return
-  }
-  if (prevAccount !== undefined && prevAccount !== pocketAccountKey(pocketAuthState.value))
+watch([pageActive, () => pocketAccountKey(pocketAuthState.value)], ([active, account], [, prevAccount]) => {
+  if (prevAccount !== undefined && prevAccount !== account)
     hasUnreadPocketMessages.value = false
   if (active)
     void refreshUnreadPocketMessages()
@@ -257,6 +257,12 @@ const selectedRoomOfficial = computed(() =>
 const selectedRoomPinned = computed(() => !!selectedRoom.value && isRoomPinned(selectedRoom.value.userId))
 
 const { unreadRooms } = usePocketUnreadStore()
+
+// 按频道区分正在查看的房间，避免读大房间时漏计小房间未读。
+watch([pageVisible, selectedUserId, viewMode, chatStatus, smallAlertsAvailable], ([active, id, mode, status, small]) => {
+  void window.mainAPI.pocketAlertView(active && (mode === 'room' || small) && status === 'ready' ? id : null, mode)
+})
+onUnmounted(() => void window.mainAPI.pocketAlertView(null))
 const unreadRoomCount = computed(() => Object.values(unreadRooms.value).filter(entry => entry.count > 0).length)
 const markAllReadHint = computed(() => unreadRoomCount.value > 0
   ? `全部标为已读（${unreadRoomCount.value} 个房间有未读）`
@@ -430,7 +436,7 @@ const {
   messageTrimAllowed,
   selectedUserId,
   viewMode,
-  pageVisible,
+  pageVisible: readingRoom,
   loadingMore,
   historyExhausted,
   loadMoreHistory,
@@ -454,7 +460,7 @@ const {
   resetUnreadAnchor,
   setUnreadAnchorEl,
   markRoomReadCapturing,
-  settleBigRoomEnter,
+  settleRoomEnter,
   jumpToUnread,
 } = useRoomUnreadDivider({
   listRef,
@@ -466,7 +472,7 @@ const {
   roomClosed,
   historyExhausted,
   atBottom,
-  pageVisible,
+  pageVisible: readingRoom,
   getRouteMemberQuery: () => route.query.member,
   cancelSmoothScroll,
   scrollToBottom,
@@ -527,7 +533,7 @@ async function onViewModeChange(mode: 'room' | 'small') {
         else if (!smallLocked.value && chatStatus.value === 'ready') {
           const hasContent = messages.value.length > 0
           if (hasContent || messageScope.value === 'all') {
-            await markRoomReadCapturing(userId, 'small', hasContent ? hadUnread : 0)
+            await markRoomReadCapturing(userId, 'small', hasContent ? hadUnread : 0, hasContent)
             if (hasContent && selectedUserId.value === userId && viewMode.value === 'small') {
               await nextTick()
               scrollToBottom()
@@ -547,7 +553,7 @@ async function onViewModeChange(mode: 'room' | 'small') {
   try {
     await setViewMode(mode)
     if (userId !== null)
-      await settleBigRoomEnter(userId, hadUnread)
+      await settleRoomEnter(userId, hadUnread)
   }
   finally {
     endEntryMark()
@@ -695,7 +701,7 @@ async function enterRoom(userId: number, from: 'list' | 'query' = 'list') {
   beginEntryMark()
   try {
     await selectRoom(userId)
-    await settleBigRoomEnter(userId, hadUnread)
+    await settleRoomEnter(userId, hadUnread)
   }
   finally {
     endEntryMark()
@@ -912,7 +918,7 @@ watch([canSendGift, composerVisible], () => {
 function toggleGiftPanel() {
   if (giftPanel.value?.sending)
     return
-  if (!loggedIn.value || !composerVisible.value || !canSendGift.value || !currentChannelId.value)
+  if (!composerVisible.value || !canSendGift.value || !currentChannelId.value)
     return
   giftOpen.value = !giftOpen.value
 }
@@ -1412,10 +1418,10 @@ const statusText = computed(() => {
                 :class="{ 'is-active': messageScope === 'member' }"
                 :aria-selected="messageScope === 'member'"
                 :disabled="scopeSwitchDisabled"
-                title="只看房主：仅显示房主 / 成员发言，不含粉丝留言；切换后重新拉取"
+                title="查看该成员的发言，保留自己发送的消息"
                 @click="messageScope = 'member'"
               >
-                只看房主
+                只看成员
               </button>
               <button
                 type="button"

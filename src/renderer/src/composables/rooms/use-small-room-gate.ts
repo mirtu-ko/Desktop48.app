@@ -143,6 +143,12 @@ export function useSmallRoomGate(options: UseSmallRoomGateOptions) {
 
   const smallGateLocked = computed(() => smallRequiresAnswer.value || smallGateNotice.value !== null)
 
+  // 仅在已确认可读的频道同步小房间的阅读状态。
+  const smallAlertsAvailable = computed(() => !!smallChannel.value
+    && smallGateCache.get(smallChannel.value.channelId)?.gate === null
+    && !smallGateLocked.value && !smallRoomClosed.value && !options.getIsPreviewMode()
+    && (options.getViewMode() === 'room' || options.getChatStatus() === 'ready'))
+
   const smallGateConfirmed = computed(() => smallRequiresAnswer.value
     || (smallGateNotice.value !== null && smallGateNotice.value.kind !== 'unknown'))
 
@@ -591,6 +597,7 @@ export function useSmallRoomGate(options: UseSmallRoomGateOptions) {
     smallGateNotice,
     smallLocked,
     smallGateLocked,
+    smallAlertsAvailable,
     smallGateConfirmed,
     smallQuestion,
     smallQuestionLoading,

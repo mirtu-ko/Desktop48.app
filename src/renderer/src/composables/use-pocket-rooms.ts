@@ -15,7 +15,7 @@ import { pocketAccountKey } from '@common/pocket-accounts'
 import { createRoomQChatPreview } from '@renderer/dev/room-qchat-preview'
 import { resolveMemberRoomChannel } from '@renderer/services/room-channel'
 import { useMemberDirectoryStore } from '@renderer/stores/member-directory'
-import { pocketAuthState, refreshPocketAuthState } from '@renderer/stores/pocket-auth'
+import { pocketAuthState } from '@renderer/stores/pocket-auth'
 import { perfLog } from '@renderer/utils/debug'
 import { useDocumentVisibility } from '@vueuse/core'
 import { computed, getCurrentInstance, onActivated, onDeactivated, onMounted, onScopeDispose, ref, watch } from 'vue'
@@ -443,8 +443,7 @@ export function usePocketRooms() {
   }
 
   async function openTemporaryRoom(userId: number): Promise<{ ok: boolean, message?: string }> {
-    await refreshPocketAuthState()
-    if (!pocketAuthState.value.loggedIn)
+    if (!loggedIn.value)
       return { ok: false, message: '登录口袋48账号后才能查看房间' }
 
     const channel = await resolveMemberRoomChannel(userId)
@@ -626,6 +625,7 @@ export function usePocketRooms() {
     channelMetaLoading: directory.channelMetaLoading,
     smallRequiresAnswer: gate.smallRequiresAnswer,
     smallGateConfirmed: gate.smallGateConfirmed,
+    smallAlertsAvailable: gate.smallAlertsAvailable,
     smallLocked: gate.smallLocked,
     smallPreviewMode: session.smallPreviewMode,
     smallPreviewAvailable,

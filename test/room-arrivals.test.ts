@@ -15,7 +15,7 @@ describe('arrivalIdsAfter', () => {
   })
 
   it('整批替换：旧尾条恰好还在，也不能把它后面的全当成新到', () => {
-    // 「只看房主」→「全部」：房主发言在前、粉丝发言在后，旧尾条 'b' 仍在新列表中间
+    // 「只看成员」→「全部」：房主发言在前、粉丝发言在后，旧尾条 'b' 仍在新列表中间
     expect(arrivalIdsAfter('b', list('a', 'b', 'f1', 'f2', 'f3'), { replaced: true, atBottom: true })).toEqual([])
   })
 
