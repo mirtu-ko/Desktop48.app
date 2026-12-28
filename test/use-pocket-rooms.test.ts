@@ -1157,7 +1157,7 @@ describe('use-pocket-rooms / 官方频道', () => {
     expect(calls.channelFetched).toContain(63)
   })
 
-  it('官方号进房默认「全部消息」，普通成员仍默认「只看房主」', async () => {
+  it('官方号进房默认「全部消息」，普通成员仍默认「只看成员」', async () => {
     const { api, calls } = await setup({
       pocketIds: [63, 10001],
       directory: { 10001: { realName: '成员1', avatar: '', teamName: '', teamColor: '' } },
@@ -1460,7 +1460,7 @@ describe('use-pocket-rooms / 选中连房与消息流', () => {
     expect(api.messages.value.map(item => item.text)).toEqual(['older', 'first'])
     expect(calls.messageFetched.at(-1)).toEqual({ channelId: 'ch-10001', nextTime: 150, scope: 'member' })
 
-    // 形状二：只看房主时整页官方发言被口径滤空（views 非空但零新增）+ 游标前进 → 跟走不判死
+    // 形状二：只看成员时整页官方发言被口径滤空（views 非空但零新增）+ 游标前进 → 跟走不判死
     const officialMsg = {
       ...roomMsg('o', 150, '官方通知', '口袋官方'),
       extInfo: JSON.stringify({ user: { userId: 121569667, nickName: '口袋官方', level: 0 } }),
@@ -1748,7 +1748,7 @@ describe('use-pocket-rooms / 选中连房与消息流', () => {
     const { api } = await setup({
       pocketIds: [10001],
       roomPagesByScope: {
-        member: { 'ch-10001': { 0: { nextTime: 0, messages: [roomMsg('a', 100, '只看房主能看到的')] } } },
+        member: { 'ch-10001': { 0: { nextTime: 0, messages: [roomMsg('a', 100, '只看成员能看到的')] } } },
         all: { 'ch-10001': { 0: { nextTime: 0, messages: [] } } },
       },
     })
@@ -1768,7 +1768,7 @@ describe('use-pocket-rooms / 选中连房与消息流', () => {
     const { api } = await setup({
       pocketIds: [10001],
       messageFailScope: 'all',
-      roomPages: { 'ch-10001': { 0: { nextTime: 0, messages: [roomMsg('a', 100, '只看房主能看到的')] } } },
+      roomPages: { 'ch-10001': { 0: { nextTime: 0, messages: [roomMsg('a', 100, '只看成员能看到的')] } } },
       essencePages: { 'ch-10001': { 0: { nextTime: 0, messages: [roomMsg('e', 90, '精华留言')] } } },
     })
     await api.load()
@@ -1783,6 +1783,75 @@ describe('use-pocket-rooms / 选中连房与消息流', () => {
     expect(api.messages.value).toEqual([])
     expect(api.chatStatus.value).toBe('error')
     expect(api.essenceMessages.value.map(item => item.text)).toEqual(['精华留言'])
+  })
+
+  it('已解锁时在大房间直接显示小房间提醒开关，不需要先读取小房间消息', async () => {
+    const { api, calls } = await setup({
+      pocketIds: [10001],
+      smallChannels: { 10001: { serverId: 'srv-10001', channelId: 'ch-10001-small' } },
+    })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.viewMode.value).toBe('room')
+    expect(api.smallAlertsAvailable.value).toBe(true)
+    expect(calls.messageFetched.map(call => call.channelId)).toEqual(['ch-10001'])
+    await api.setViewMode('small')
+    expect(api.smallAlertsAvailable.value).toBe(true)
+    await api.setViewMode('room')
+    expect(api.smallAlertsAvailable.value).toBe(true)
+    const messages = api.messages.value
+    expect(api.handleSmallRoomAccessDenied({ channelId: 'ch-10001-small' }, new Error('暂无权限访问该频道'))).toBe(true)
+    expect(api.smallAlertsAvailable.value).toBe(false)
+    expect(api.messages.value).toBe(messages)
+    expect(api.chatStatus.value).toBe('ready')
+  })
+
+  it('在大房间解锁状态未知、门禁拦截或频道关闭时不显示小房间提醒开关', async () => {
+    const { api } = await setup({
+      pocketIds: [10001, 10002, 10003],
+      smallChannels: {
+        10001: { serverId: 's1', channelId: 'small1' },
+        10002: { serverId: 's2', channelId: 'small2' },
+        10003: { serverId: 's3', channelId: 'small3', closed: true },
+      },
+      roomGates: {
+        small1: { kind: 'unknown', status: 500, message: '未知' },
+        small2: { kind: 'chicken-leg', status: 2002, message: '未解锁' },
+      },
+    })
+    await api.load()
+    for (const id of [10001, 10002, 10003]) {
+      await api.selectRoom(id)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(api.viewMode.value).toBe('room')
+      expect(api.smallAlertsAvailable.value).toBe(false)
+    }
+  })
+
+  it('点击小房间通知只进入对应的已解锁频道，若重锁或换房则不打开小房间', async () => {
+    const roomGates: Record<string, PocketRoomGate | null> = {}
+    const { api, calls } = await setup({
+      pocketIds: [10001],
+      smallChannels: { 10001: { serverId: 'srv-10001', channelId: 'ch-10001-small' } },
+      roomGates,
+      roomPages: {
+        'ch-10001': { 0: { nextTime: 0, messages: [roomMsg('a', 100, '大房间留言')] } },
+        'ch-10001-small': { 0: { nextTime: 0, messages: [roomMsg('s', 300, '小房间密语')] } },
+      },
+    })
+    await api.load()
+    await api.selectRoom(10001, 'ch-10001-small')
+    expect(api.viewMode.value).toBe('small')
+    expect(api.smallAlertsAvailable.value).toBe(true)
+    expect(calls.messageFetched.map(c => c.channelId)).toEqual(['ch-10001-small'])
+    roomGates['ch-10001-small'] = { kind: 'chicken-leg', status: 2002, message: '需要权限' }
+    await api.selectRoom(10001, 'ch-10001-small')
+    expect(api.viewMode.value).toBe('room')
+    expect(api.smallAlertsAvailable.value).toBe(false)
+    await api.selectRoom(10001, 'old-channel')
+    expect(api.viewMode.value).toBe('room')
+    expect(calls.messageFetched.map(c => c.channelId)).toEqual(['ch-10001-small', 'ch-10001', 'ch-10001'])
   })
 
   it('小房间视图下切消息范围：留在小房间，只换拉取口径（回归：原先被弹回大房间）', async () => {
@@ -1866,6 +1935,32 @@ describe('use-pocket-rooms / 选中连房与消息流', () => {
     expect(api.viewMode.value).toBe('room')
     expect(api.chatStatus.value).toBe('ready')
     expect(digest()).toEqual([['粉丝甲', '大房间留言', 100]])
+  })
+
+  it('点击旧通知后原小房间在拉消息时失效：退回大房间，不读新频道，仍可手动进入', async () => {
+    const { api, calls, digest } = await setup({
+      pocketIds: [10001],
+      smallChannels: { 10001: { serverId: 'srv-10001', channelId: 'old-small' } },
+      refreshSmallChannels: { 10001: { serverId: 'srv-10001', channelId: 'new-small' } },
+      roomPages: {
+        'ch-10001': { 0: { nextTime: 0, messages: [roomMsg('a', 100, '大房间留言')] } },
+        'new-small': { 0: { nextTime: 0, messages: [roomMsg('n', 300, '新频道留言')] } },
+      },
+    })
+    await api.load()
+    roomMock.channelMissing.add('old-small')
+    await api.selectRoom(10001, 'old-small')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.viewMode.value).toBe('room')
+    expect(digest()).toEqual([['粉丝甲', '大房间留言', 100]])
+    expect(calls.messageFetched.map(call => call.channelId)).toEqual(['old-small', 'ch-10001'])
+    expect(calls.essenceFetched.map(call => call.channelId)).not.toContain('new-small')
+    expect(calls.qchatEntered.map(call => call.channelId)).toEqual(['ch-10001'])
+    expect(api.smallChannel.value?.channelId).toBe('new-small')
+
+    await api.setViewMode('small')
+    expect(api.viewMode.value).toBe('small')
+    expect(digest()).toEqual([['粉丝甲', '新频道留言', 300]])
   })
 
   it('小房间旧频道失效且房主已换新：作废后立刻重新发现，自动切到新频道', async () => {
@@ -2333,11 +2428,15 @@ describe('use-pocket-rooms / 选中连房与消息流', () => {
     expect(api.smallLocked.value).toBe(false)
     expect(digest()).toEqual([['粉丝甲', '小房间密语', 300]])
 
+    await api.setViewMode('room')
+    expect(api.smallAlertsAvailable.value).toBe(true)
     // 切到别的成员（其小房间另有暗号）再切回来：仍免校验，不该再要一次
     await api.selectRoom(10002)
     await vi.advanceTimersByTimeAsync(0)
+    expect(api.smallAlertsAvailable.value).toBe(false)
     await api.selectRoom(10001)
     await vi.advanceTimersByTimeAsync(0)
+    expect(api.smallAlertsAvailable.value).toBe(true)
     await api.setViewMode('small')
     expect(api.smallLocked.value).toBe(false)
     expect(calls.answerChecks.map(item => item.answer)).toEqual(['乱猜', 'open-sesame'])
@@ -2440,6 +2539,7 @@ describe('use-pocket-rooms / 选中连房与消息流', () => {
     await vi.advanceTimersByTimeAsync(15_000)
     expect(calls.messageFetched.length).toBe(afterDenied)
     expect(api.smallLocked.value).toBe(true)
+    expect(api.smallAlertsAvailable.value).toBe(false)
 
     // 服务端恢复后，下一轮 60s 定时重查应清掉 403 重锁并重新拉消息
     delete options.messageAccessDenied
@@ -2993,6 +3093,14 @@ describe('use-pocket-rooms / 刷新与卸载', () => {
     expect(api.selectedUserId.value).toBe(10001)
   })
 
+  it('自动加载复用关注列表，手动刷新要求主进程重拉', async () => {
+    const { api } = await setup({ pocketIds: [10001] })
+    await api.load()
+    expect(window.mainAPI.pocketGetFollowedIds).toHaveBeenLastCalledWith(expect.any(String), false)
+    await api.load(true)
+    expect(window.mainAPI.pocketGetFollowedIds).toHaveBeenLastCalledWith(expect.any(String), true)
+  })
+
   it('频道资料：手动刷新房间列表时强制重取当前 server 资料，频道名随之更新', async () => {
     const serverChannels = {
       'srv-10001': [{ channelId: 'ch-10001', channelName: '旧频道名' }],
@@ -3451,7 +3559,7 @@ describe('use-pocket-rooms / QChat 实时推送（24/11）', () => {
     expect(api.messages.value.map(item => item.text)).not.toContain('退房尾包')
   })
 
-  it('「只看房主」档：推送只收房主与自己，与轮询口径一致', async () => {
+  it('「只看成员」档：推送只收房主与自己，与轮询口径一致', async () => {
     const { api, emitRoomBatch } = await setup(pushFixture())
     await api.load()
     await api.selectRoom(10001)
@@ -3472,6 +3580,46 @@ describe('use-pocket-rooms / QChat 实时推送（24/11）', () => {
     await vi.advanceTimersByTimeAsync(0)
     emitRoomBatch({ kind: 'message', message: qchatMsg({ body: '别人的', ext: extOf(1, '粉丝甲'), msgIdClient: 'push-other-2' }) })
     expect(api.messages.value.map(item => item.msgIdClient)).toContain('push-other-2')
+  })
+
+  it('全部消息走已订阅频道的历史和排除游标，切回房主仍用 homeowner', async () => {
+    const { api, calls, emitRoomBatch } = await setup(pushFixture())
+    const first = qchatMsg({ msgIdServer: '123', body: '消息' })
+    const history = vi.fn().mockResolvedValueOnce({ messages: [first], nextTime: 1728000010000, hasMore: true }).mockResolvedValueOnce({ messages: [qchatMsg({ msgIdClient: 'older', msgIdServer: '122' })], nextTime: 0, hasMore: false })
+    window.mainAPI.pocketRoomHistory = history
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    api.messageScope.value = 'all'
+    emitRoomBatch({ kind: 'message', message: qchatMsg({ msgIdClient: 'arrived', time: first.time + 1 }) })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(history).toHaveBeenCalledWith('srv-10001', 'ch-10001', 0, '')
+    expect(api.messages.value.map(item => item.msgIdClient)).toEqual(['push-1', 'arrived'])
+    await api.loadMoreHistory()
+    expect(history).toHaveBeenLastCalledWith('srv-10001', 'ch-10001', 1728000010000, '123')
+    expect(api.historyExhausted.value).toBe(true)
+    expect(api.messages.value[0].msgIdClient).toBe('older')
+    api.messageScope.value = 'member'
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.messageFetched.map(v => v.scope)).toEqual(['member', 'member'])
+    expect(history).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['403', '暂无权限访问该频道'])('qChat 历史超时回退一次 HTTP，拒绝访问则停止（%s）', async (denial) => {
+    const { api, calls } = await setup(pushFixture())
+    window.mainAPI.pocketRoomHistory = vi.fn().mockRejectedValueOnce(new Error('timeout')).mockRejectedValueOnce(new Error(denial))
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    api.messageScope.value = 'all'
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.messageFetched.map(v => v.scope)).toEqual(['member', 'all'])
+    api.messageScope.value = 'member'
+    await vi.advanceTimersByTimeAsync(0)
+    api.messageScope.value = 'all'
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.chatStatus.value).toBe('error')
+    expect(calls.messageFetched.map(v => v.scope)).toEqual(['member', 'all', 'member'])
   })
 
   it('双源去重：推送与轮询回包同 msgIdClient 只显示一次', async () => {
@@ -3937,7 +4085,7 @@ describe('use-pocket-rooms / 关闭房间的判定与轮询', () => {
     expect(calls.messageFetched.length).toBe(before + 3)
   })
 
-  it('qChat 已订阅且连接正常：兜底轮询放宽到 30s，不再每 5s 打一次', async () => {
+  it('qChat 已订阅且连接正常：首屏补漏完成后不再定时请求消息', async () => {
     const { api, calls } = await setup({
       pocketIds: [10001],
       roomPermissions: { 'ch-10001': openPermission },
@@ -3950,10 +4098,33 @@ describe('use-pocket-rooms / 关闭房间的判定与轮询', () => {
     // 首个 tick（约 5s）会打一次兜底轮询，先吸收掉，再量稳态节奏
     await vi.advanceTimersByTimeAsync(6_000)
     const before = calls.messageFetched.length
-    await vi.advanceTimersByTimeAsync(23_000)
+    await vi.advanceTimersByTimeAsync(120_000)
     expect(calls.messageFetched.length).toBe(before)
-    await vi.advanceTimersByTimeAsync(6_000)
-    expect(calls.messageFetched.length).toBe(before + 1)
+  })
+
+  it.each([false, true])('首订超过 5 秒，订阅前发起的轮询不抵消订阅后的补查（旧请求在途：%s）', async (inFlight) => {
+    const { api } = await setup({ pocketIds: [10001] })
+    const subscription = Promise.withResolvers<{ ok: true }>()
+    vi.mocked(window.mainAPI.pocketRoomQChatEnter).mockReturnValueOnce(subscription.promise)
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(50)
+    const get = vi.mocked(window.mainAPI.pocketGetRoomMessages)
+    const before = get.mock.calls.length
+    const early = Promise.withResolvers<{ messages: [], nextTime: number }>()
+    if (inFlight)
+      get.mockReturnValueOnce(early.promise)
+    await vi.advanceTimersByTimeAsync(6900)
+    expect(get).toHaveBeenCalledTimes(before + 1)
+
+    subscription.resolve({ ok: true })
+    await vi.advanceTimersByTimeAsync(0)
+    early.resolve({ messages: [], nextTime: 0 })
+    await vi.advanceTimersByTimeAsync(0)
+    get.mockResolvedValueOnce({ messages: [roomMsg('gap', Date.now() - 500, '交接消息')], nextTime: 0 })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(get).toHaveBeenCalledTimes(before + 2)
+    expect(api.messages.value.map(m => m.msgIdClient)).toContain('gap')
   })
 
   it('兜底轮询失败不占用降频窗口：下一个 tick 立即重试', async () => {
@@ -3968,14 +4139,14 @@ describe('use-pocket-rooms / 关闭房间的判定与轮询', () => {
 
     const before = calls.messageFetched.length
     roomMock.messageFail.add('ch-10001')
-    // 失败不记入降频窗口：QChat 健康时也按 5s 节奏重试
+    // 补漏失败时按 5s 节奏重试
     await vi.advanceTimersByTimeAsync(12_000)
     const failed = calls.messageFetched.length
     expect(failed).toBe(before + 2)
     await vi.advanceTimersByTimeAsync(5_000)
     expect(calls.messageFetched.length).toBe(failed + 1)
 
-    // 恢复成功后重新用满 30s 窗口
+    // 恢复成功后停止轮询
     roomMock.messageFail.delete('ch-10001')
     await vi.advanceTimersByTimeAsync(5_000)
     const recovered = calls.messageFetched.length
@@ -3997,6 +4168,62 @@ describe('use-pocket-rooms / 关闭房间的判定与轮询', () => {
     emitRoomBatch({ kind: 'status', status: 'disconnected' })
     await vi.advanceTimersByTimeAsync(5_000)
     expect(calls.messageFetched.length).toBe(before + 1)
+  })
+
+  it.each(['自动', '手动'])('断线轮询还在途时，多次%s重连只追加一次补拉，并合并断线期间的新消息', async (mode) => {
+    const { api, emitRoomBatch } = await setup({ pocketIds: [10001] })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(50)
+    const get = vi.mocked(window.mainAPI.pocketGetRoomMessages)
+    const before = get.mock.calls.length
+    let finish!: () => void
+    get.mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve({ messages: [], nextTime: 0 })
+    }))
+    emitRoomBatch({ kind: 'status', status: 'disconnected' })
+    await vi.advanceTimersByTimeAsync(5000)
+    for (let i = 0; i < 2; i++) {
+      if (mode === '手动') {
+        await expect(api.retryQChatConnection()).resolves.toBe(true)
+      }
+      else {
+        emitRoomBatch({ kind: 'status', status: 'reconnecting' })
+        emitRoomBatch({ kind: 'status', status: 'connected' })
+      }
+    }
+    expect(get).toHaveBeenCalledTimes(before + 1)
+    get.mockResolvedValueOnce({ messages: [roomMsg('missed', Date.now(), '断线期间')], nextTime: 0 })
+    finish()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(get).toHaveBeenCalledTimes(before + 2)
+    expect(api.messages.value.map(item => item.msgIdClient)).toContain('missed')
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(get).toHaveBeenCalledTimes(before + 2)
+  })
+
+  it.each(['切房', '隐藏窗口'])('重连补拉排队时%s，旧频道的补拉请求作废', async (action) => {
+    const { api, emitRoomBatch } = await setup({ pocketIds: [10001, 10002] })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(50)
+    const get = vi.mocked(window.mainAPI.pocketGetRoomMessages)
+    let finish!: () => void
+    get.mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve({ messages: [], nextTime: 0 })
+    }))
+    emitRoomBatch({ kind: 'status', status: 'disconnected' })
+    await vi.advanceTimersByTimeAsync(5000)
+    emitRoomBatch({ kind: 'status', status: 'connected' })
+    if (action === '切房')
+      await api.selectRoom(10002)
+    else
+      visibilityMock.current!.value = 'hidden'
+    await vi.advanceTimersByTimeAsync(0)
+    const before = get.mock.calls.length
+    finish()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(get).toHaveBeenCalledTimes(before)
   })
 
   it.each([
@@ -4021,7 +4248,7 @@ describe('use-pocket-rooms / 关闭房间的判定与轮询', () => {
     expect(calls.messageFetched.length).toBe(before + 1)
   })
 
-  it('推送中断只影响当前频道：先复核权限，补拉成功后恢复 30s 节奏', async () => {
+  it('推送中断只影响当前频道：先复核权限，补拉成功后停止轮询', async () => {
     const channelId = 'ch-10001'
     const { api, calls, emitRoomBatch } = await setup({
       pocketIds: [10001],
@@ -4803,6 +5030,7 @@ describe('use-pocket-rooms / 开发调试：小房间 QChat 只读预览', () =>
     expect(api.smallLocked.value).toBe(true)
     expect(api.smallRequiresAnswer.value).toBe(true)
     expect(api.smallPreviewMode.value).toBe(true)
+    expect(api.smallAlertsAvailable.value).toBe(false)
     expect(api.chatStatus.value).toBe('ready')
     expect(calls.messageFetched.some(item => item.channelId === 'ch-10001-small')).toBe(false)
     expect(calls.qchatReadOnlyEntered).toContainEqual({ serverId: 'srv-10001', channelId: 'ch-10001-small' })
@@ -4813,7 +5041,7 @@ describe('use-pocket-rooms / 开发调试：小房间 QChat 只读预览', () =>
       endTime: 0,
       limit: 100,
     })
-    // 只看房主：仅房主本人发言，粉丝留言被过滤（与实时推送 visibleInScope 同口径）
+    // 只看成员：仅房主本人发言，粉丝留言被过滤（与实时推送 visibleInScope 同口径）
     expect(api.messages.value.map(item => item.text)).toEqual(['成员甲的小房间留言'])
 
     // 只读：回复 / 删除 / 发言全部禁止，实时推送丢弃

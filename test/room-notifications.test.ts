@@ -1,0 +1,309 @@
+import type { App, Notification, NotificationConstructorOptions } from 'electron'
+import { randomUUID } from 'node:crypto'
+import { EventEmitter } from 'node:events'
+import { expect, it, vi } from 'vitest'
+import { registerNotificationProtocol, RoomNotifications } from '../src/main/room-notifications'
+
+const create = vi.fn((options: NotificationConstructorOptions) => {
+  const toast = Object.assign(new EventEmitter(), {
+    ...options,
+    id: options.id ?? randomUUID(),
+    toastXml: '',
+    show: vi.fn(),
+    close: vi.fn(() => toast.emit('close', { reason: 'applicationHidden' })),
+  })
+  return toast as unknown as Notification
+})
+
+const message = {
+  type: 'room' as const,
+  kind: 'room' as const,
+  account: 'a',
+  userId: 1,
+  channelId: '42',
+  title: 'A & B',
+  body: '<图片> 😊',
+  msgTime: 100,
+}
+
+function setup(scheme?: string) {
+  const open = vi.fn()
+  const notifications = new RoomNotifications(create, open, scheme)
+  function send(notice: Parameters<RoomNotifications['show']>[0] = message) {
+    notifications.show(notice)
+    const toast = create.mock.results.at(-1)!.value as Notification
+    expect(toast.show).toHaveBeenCalledOnce()
+    return toast
+  }
+  return { notifications, open, send }
+}
+
+const live = { userId: 1, liveId: '1999000111222333444', startTime: 1798123456789, liveType: 2 }
+const liveNotice = { type: 'live' as const, channelId: '42', title: '开播了', live }
+
+function launchUrl(toast: Notification) {
+  return toast.toastXml.match(/launch="([^"]+)"/)![1]
+}
+
+it('同一房间每条都立即发声提示，复用通知标识，只保留最新正文和累计数', () => {
+  const { notifications, open, send } = setup('desktop48-alert-dev')
+  const first = send()
+  expect(first.title).toBe('A & B')
+  first.emit('close', { reason: 'timedOut' })
+  const second = send({ ...message, body: '第二条', msgTime: 102 })
+  expect(first.close).toHaveBeenCalledOnce()
+  expect(second.title).toBe('A & B（2）')
+  expect(second.id).toBe(first.id)
+  first.emit('failed', {}, '旧通知延迟失败')
+  first.emit('click')
+  expect(open).not.toHaveBeenCalled()
+  const third = send({ ...message, body: '第三条 <3', msgTime: 103 })
+  expect(second.close).toHaveBeenCalledOnce()
+  expect(third.id).toBe(first.id)
+  expect(third.title).toBe('A & B（3）')
+  expect(third.body).toBe('第三条 <3')
+  expect(third.toastXml).toContain('A &amp; B（3）')
+  expect(third.toastXml).toContain('第三条 &lt;3')
+  expect(third.toastXml).not.toContain('第二条')
+  for (const toast of [first, second, third]) {
+    expect(toast.silent).not.toBe(true)
+    expect(toast.toastXml).not.toContain('<audio')
+  }
+  const url = launchUrl(first)
+  expect(launchUrl(third)).toBe(url)
+  notifications.handleLaunch([url])
+  expect(open).toHaveBeenCalledExactlyOnceWith({ type: 'room', userId: 1 })
+  const next = send()
+  expect(next.title).toBe('A & B')
+  notifications.handleLaunch([url])
+  expect(open).toHaveBeenCalledOnce()
+})
+
+it('迟到的补漏只累计条数，不回退最新消息，时间相同时显示后到的一条', () => {
+  const { send } = setup()
+  send({ ...message, msgTime: 110, body: '最新' })
+  send({ ...message, msgTime: 90 })
+  const next = send({ ...message, msgTime: 100 })
+  expect(next.title).toBe('A & B（3）')
+  expect(next.body).toBe('最新')
+  expect(send({ ...message, msgTime: 110, body: '同毫秒' }).body).toBe('同毫秒')
+})
+
+it('不同账号、成员、大小房间、频道、试发、开播分别计数', () => {
+  const { send } = setup()
+  const first = send()
+  const others = [
+    { ...message, account: 'b' },
+    { ...message, userId: 2 },
+    { ...message, kind: 'small' as const },
+    { ...message, channelId: '43' },
+    { ...message, test: true },
+    liveNotice,
+    liveNotice,
+  ].map(notice => send(notice))
+  expect(send().title).toBe('A & B（2）')
+  expect(first.close).toHaveBeenCalledOnce()
+  for (const toast of others) {
+    expect(toast.title).toMatch(/^(?:A & B|开播了)$/)
+    expect(toast.id).not.toBe(first.id)
+    expect(toast.close).not.toHaveBeenCalled()
+  }
+})
+
+it('点击、系统关闭和标记已读各自终止本轮，旧事件不能清掉新一轮', () => {
+  const { notifications, send } = setup()
+  const first = send()
+  first.emit('click')
+  const second = send()
+  expect(second.title).toBe('A & B')
+  second.emit('close', { reason: 'userCanceled' })
+  const third = send()
+  expect(third.title).toBe('A & B')
+  notifications.clear('42', 'room')
+  const next = send()
+  expect(next.title).toBe('A & B')
+  third.emit('close', { reason: 'userCanceled' })
+  expect(send().title).toBe('A & B（2）')
+})
+
+it.each(['room', 'live'] as const)('%s 横幅超时后仍可从 Windows 通知中心点击一次', (type) => {
+  const { open, send } = setup()
+  const toast = send(type === 'room' ? message : liveNotice)
+  toast.emit('close', { reason: 'timedOut' })
+  expect(open).not.toHaveBeenCalled()
+  toast.emit('click')
+  toast.emit('click')
+  expect(open).toHaveBeenCalledOnce()
+})
+
+it('即时点击横幅后不再保留历史记录', () => {
+  const { notifications, open, send } = setup()
+  const toast = send()
+  toast.emit('click')
+  toast.emit('close', { reason: 'timedOut' })
+  notifications.clear('42')
+  expect(open).toHaveBeenCalledOnce()
+  expect(toast.close).not.toHaveBeenCalled()
+})
+
+it.each(['userCanceled', 'applicationHidden', undefined])('关闭原因 %s 时不再跳转', (reason) => {
+  const { open, send } = setup()
+  const toast = send()
+  toast.emit('close', { reason })
+  toast.emit('click')
+  expect(open).not.toHaveBeenCalled()
+})
+
+it('撤销房间提醒后旧通知失效，同频道开播提醒仍可点击', () => {
+  const { notifications, open, send } = setup()
+  const room = send()
+  const radio = send(liveNotice)
+  for (const toast of [room, radio])
+    toast.emit('close', { reason: 'timedOut' })
+  notifications.clear('42', 'room')
+  expect(room.close).toHaveBeenCalledOnce()
+  room.emit('click')
+  radio.emit('click')
+  expect(open).toHaveBeenCalledExactlyOnceWith({ type: 'live', live })
+})
+
+it('历史记录达到上限只淘汰最早超时的通知', () => {
+  const { send } = setup()
+  const banner = send()
+  const history = Array.from({ length: 129 }, () => {
+    const toast = send(liveNotice)
+    toast.emit('close', { reason: 'timedOut' })
+    return toast
+  })
+  expect(history[0].close).toHaveBeenCalledOnce()
+  expect(history[1].close).not.toHaveBeenCalled()
+  expect(banner.close).not.toHaveBeenCalled()
+})
+
+it('开发版注册协议带项目路径，打包版使用独立协议', () => {
+  const app = {
+    isPackaged: false,
+    getAppPath: () => 'C:/Dev Projects/Desktop48.app',
+    isDefaultProtocolClient: vi.fn(() => false),
+    setAsDefaultProtocolClient: vi.fn(() => true),
+  }
+  expect(registerNotificationProtocol(app as unknown as App)).toBe('desktop48-alert-dev')
+  expect(app.setAsDefaultProtocolClient).toHaveBeenCalledWith('desktop48-alert-dev', process.execPath, [app.getAppPath()])
+  app.isPackaged = true
+  expect(registerNotificationProtocol(app as unknown as App)).toBe('desktop48-alert')
+  expect(app.setAsDefaultProtocolClient).toHaveBeenLastCalledWith('desktop48-alert', process.execPath, [])
+})
+
+it('通过 Windows 协议只消费对应的通知一次，撤销后的链接失效', () => {
+  const { notifications, send, open } = setup('desktop48-alert-dev')
+  const room = send()
+  const radio = send(liveNotice)
+  expect(room.toastXml).toContain('activationType="protocol"')
+  expect(room.toastXml).toContain('A &amp; B')
+  expect(room.toastXml).toContain('&lt;图片&gt; 😊')
+  const url = launchUrl(room)
+  room.emit('close', { reason: 'timedOut' })
+  notifications.handleLaunch([`${url}x`])
+  expect(open).not.toHaveBeenCalled()
+  notifications.handleLaunch(['electron.exe', '.', url])
+  notifications.handleLaunch([url])
+  room.emit('click')
+  notifications.clear('42')
+  notifications.handleLaunch([launchUrl(radio)])
+  expect(open).toHaveBeenCalledExactlyOnceWith({ type: 'room', userId: 1 })
+})
+
+it('房间原生点击后的协议唤起只补聚焦一次，不消费同一成员的新一轮', () => {
+  const { notifications, send, open } = setup('desktop48-alert')
+  const first = send()
+  first.emit('close', { reason: 'timedOut' })
+  first.emit('click')
+  const next = send()
+  expect(launchUrl(next)).not.toBe(launchUrl(first))
+  notifications.handleLaunch([launchUrl(first)])
+  notifications.handleLaunch([launchUrl(first)])
+  expect(open.mock.calls).toEqual([[{ type: 'room', userId: 1 }], [{ type: 'main' }]])
+  notifications.handleLaunch([launchUrl(next)])
+  expect(open).toHaveBeenCalledTimes(3)
+  expect(open).toHaveBeenLastCalledWith({ type: 'room', userId: 1 })
+})
+
+it('通用测试通知在本次运行和重启后都只唤起主窗口', () => {
+  const { send, open } = setup('desktop48-alert')
+  const toast = send({ type: 'test', title: 'Desktop48', body: 'test', channelId: 'dev-test' })
+  toast.emit('click')
+  expect(open).toHaveBeenCalledExactlyOnceWith({ type: 'main' })
+  const current = setup('desktop48-alert')
+  current.notifications.handleLaunch([launchUrl(toast)])
+  expect(current.open).toHaveBeenCalledExactlyOnceWith({ type: 'main' })
+})
+
+it('重启后从命令行恢复大小房间和电台，链接不带账号、标题或消息内容', () => {
+  const previous = setup('desktop48-alert')
+  const channelId = '1999000111222333555'
+  const urls = [
+    previous.send({ ...message, account: 'private-account' }),
+    previous.send({ ...message, kind: 'small', channelId, test: true }),
+    previous.send({ ...liveNotice, live: { ...live, nickname: '甲', title: '晚间电台' } }),
+  ].map(launchUrl)
+  expect(urls[0]).toMatch(/^desktop48-alert:\/\/open\/room\/1\?t=\d+$/)
+  expect(urls[1]).toContain(`/room/1/${channelId}?`)
+  expect(urls[2]).toMatch(/^desktop48-alert:\/\/open\/live\/1\/1999000111222333444\/1798123456789\/2\?t=\d+$/)
+  const { notifications, open } = setup('desktop48-alert')
+  for (const url of urls) {
+    notifications.handleLaunch(['Desktop48.exe', url])
+    notifications.handleLaunch(['Desktop48.exe', url])
+  }
+  expect(open.mock.calls).toEqual([
+    [{ type: 'room', userId: 1 }],
+    [{ type: 'room', userId: 1, smallChannelId: channelId }],
+    [{ type: 'live', live }],
+  ])
+  expect(previous.open).not.toHaveBeenCalled()
+})
+
+it('忽略旧版随机编号和非法参数，普通启动单独处理', () => {
+  const { notifications, open } = setup('desktop48-alert')
+  const invalid = [
+    randomUUID(),
+    `live/${randomUUID()}`,
+    'room/0',
+    'room/9007199254740993',
+    'room/1/2?userId=1',
+    'room/1/../3',
+    'room/4/0',
+    'live/1/0/100/1',
+    'live/1/2/0/1',
+    'live/1/2/100/3',
+    'live/1/2/100/1#x',
+    'live/1/2/100/1?t=abc',
+  ]
+  for (const path of invalid)
+    expect(notifications.handleLaunch([`desktop48-alert://open/${path}`])).toBe(true)
+  expect(notifications.handleLaunch(['Desktop48.exe'])).toBe(false)
+  expect(open).not.toHaveBeenCalled()
+})
+
+it('本次运行已读或撤销的房间通知不能把主窗口从托盘拉回', () => {
+  const { notifications, open, send } = setup('desktop48-alert')
+  const toast = send()
+  toast.emit('close', { reason: 'timedOut' })
+  notifications.clear(message.channelId)
+  notifications.handleLaunch([launchUrl(toast)])
+  toast.emit('click')
+  expect(open).not.toHaveBeenCalled()
+})
+
+it.each(['click', 'protocol'])('开播通知先收到 %s 时，统一用链接定位，仅打开一次直播', (first) => {
+  const { notifications, open, send } = setup('desktop48-alert')
+  const toast = send({ ...liveNotice, live: { ...live, nickname: '甲', title: '仅供显示' } })
+  const launch = () => notifications.handleLaunch(['Desktop48.exe', '--allow-file-access-from-files', launchUrl(toast)])
+  if (first === 'click')
+    toast.emit('click')
+  else
+    launch()
+  expect(open).toHaveBeenCalledExactlyOnceWith({ type: 'live', live })
+  launch()
+  toast.emit('click')
+  expect(open).toHaveBeenCalledOnce()
+})

@@ -61,6 +61,8 @@ export interface RoomMessagePageResult {
   nextTime: number
   /** true = 游标归 0 即精确到底（不走 HTTP 的失速重试） */
   exactExhausted?: boolean
+  /** 已订阅频道的历史分页需要同时提交时间和上一页末条消息 ID */
+  excludeId?: string
 }
 
 /** 消息页数据源策略：默认 HTTP，DEV 门禁预览态可替换为只读 QChat 历史源 */

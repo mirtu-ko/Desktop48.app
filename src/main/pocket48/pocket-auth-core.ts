@@ -393,7 +393,7 @@ export async function postPocket<T>(
         const body = Buffer.concat(chunks).toString('utf8')
         if (status < 200 || status >= 300) {
           debug(`[pocket-auth] ✕ POST ${apiPath} HTTP ${status} ${(performance.now() - startedAt).toFixed(1)}ms:`, clipForLog(body))
-          reject(new Error(`接口异常（HTTP ${status}）`))
+          reject(Object.assign(new Error(`接口异常（HTTP ${status}）`), { httpStatus: status }))
           return
         }
         try {

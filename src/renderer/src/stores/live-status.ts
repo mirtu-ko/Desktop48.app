@@ -4,7 +4,9 @@
  * Rooms 用它匹配房间 LIVE 状态与分享消息的直播/回放选路；Lives 列表与空态检测也读它（一次拉全量，最多 10 页）。
  * 轮询按「最近一次实际刷新完成时刻」重排：任何来源触发的刷新（手动/自动/页面恢复）都会把下一次自动刷新延后 180s。
  */
+import type { PocketLiveAlert } from '@preload/ipc-contract'
 import type { LiveListItem } from '@renderer/services/api-types'
+import type { RequestOptions } from '@renderer/services/apis'
 import Apis from '@renderer/services/apis'
 import { debugLog } from '@renderer/utils/debug'
 import Tools from '@renderer/utils/tools'
@@ -54,12 +56,116 @@ const liveIdSet = computed<Set<string> | null>(() => {
   return new Set(liveItems.value.map(item => String(item.liveId)))
 })
 
+// 后台只确认首页，不覆盖全量缓存，不续订轮询。完整刷新也可以复用正在确认的首页。
+let hintPage: ReturnType<typeof Apis.lives> | undefined
+let hintRequests: number[] = []
+let alertSession = 0
+let inflightSession = 0
+let cachedSession = 0
+
+/** 换号后公开列表仍可用于展示。提醒只认本次登录发起的查询，后台请求限额跨账号累计。 */
+export function resetLiveHintSession(): void {
+  alertSession++
+  hintPage = undefined
+}
+
+export function canReportLiveStatus(): boolean {
+  return cachedSession === alertSession
+}
+
+function nextHintRequestAt(now: number): number {
+  hintRequests = hintRequests.filter(time => now - time < 3600_000)
+  return Math.max(
+    now,
+    hintRequests.length ? hintRequests[hintRequests.length - 1] + 60_000 : 0,
+    hintRequests.length >= 6 ? hintRequests[0] + 3600_000 : 0,
+  )
+}
+
+/** 仅限流或复用在途旧快照时，告知调用方未命中的线索最早何时能发起自己的请求。 */
+export async function confirmLiveHints(hints: Map<string, number>, defer?: (at: number) => void): Promise<LiveListItem[]> {
+  const session = alertSession
+  const matches = (item: LiveListItem) => hints.get(String(item.liveId)) === Number(item.userInfo?.userId)
+    && !removedLiveIds.has(String(item.liveId)) && Number(item.liveMode ?? 0) === 0
+  const now = Date.now()
+  if (inflight && inflightSession === session) {
+    defer?.(nextHintRequestAt(now))
+    const items = await inflight
+    return session === alertSession ? items.filter(matches) : []
+  }
+  const cached = canReportLiveStatus() && now - lastFetchedAt.value < LIVE_STATUS_POLL_MS ? liveItems.value.filter(matches) : []
+  if (cached.length === [...hints.keys()].filter(id => !removedLiveIds.has(id)).length)
+    return cached
+  const nextAt = nextHintRequestAt(now)
+  if (hintPage || nextAt > now) {
+    defer?.(nextAt)
+    if (!hintPage)
+      return cached
+  }
+  else {
+    hintRequests.push(now)
+    hintPage = Apis.lives('0', { silent: true, retries: 0 }).finally(() => {
+      if (session === alertSession)
+        hintPage = undefined
+    })
+  }
+  const { liveList } = await hintPage
+  if (session !== alertSession)
+    return []
+  const results = new Map(cached.map(item => [String(item.liveId), item]))
+  for (const item of liveList ?? []) {
+    if (matches(item))
+      results.set(String(item.liveId), item)
+  }
+  return [...results.values()]
+}
+
+/** 点击历史通知时单独查在播列表，避免读到 180 秒缓存或因点击再次触发开播提醒。 */
+export async function resolveAlertLive(original: PocketLiveAlert): Promise<PocketLiveAlert> {
+  let latest = original
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const items = await Promise.race([
+      inflight ?? fetchAllLiveItems({ silent: true, retries: 0 }),
+      new Promise<LiveListItem[]>((resolve) => {
+        timer = setTimeout(resolve, 2000, [])
+      }),
+    ])
+    for (const item of items) {
+      const liveId = String(item.liveId)
+      const startTime = Number(item.ctime)
+      if (Number(item.userInfo?.userId) !== original.userId || Number(item.liveMode ?? 0) !== 0
+        || !/^[1-9]\d{0,23}$/.test(liveId) || removedLiveIds.has(liveId)) {
+        continue
+      }
+      // 跨重启的通知链接不带直播标题，原场次仍在播时从这次查询补齐。
+      if (liveId === original.liveId) {
+        if (latest === original && !original.title && item.title?.trim())
+          latest = { ...original, title: item.title.trim() }
+        continue
+      }
+      if (!Number.isFinite(startTime) || startTime <= latest.startTime || startTime > Date.now() + 10_000)
+        continue
+      latest = { userId: original.userId, liveId, startTime, title: item.title?.trim(), liveType: Number(item.liveType) || 1 }
+    }
+  }
+  catch (error) {
+    debugLog('room-alerts', '查询最新直播失败，打开通知原场次', error)
+  }
+  finally {
+    clearTimeout(timer)
+  }
+  return latest
+}
+
 /** 拉取全站直播并分页去重。 */
-async function fetchAllLiveItems(silent = true): Promise<LiveListItem[]> {
+async function fetchAllLiveItems(options: RequestOptions): Promise<LiveListItem[]> {
   const items: LiveListItem[] = []
   let next = '0'
   for (let page = 0; page < MAX_LIVE_PAGES; page++) {
-    const content = await Apis.lives(next, { silent })
+    const content = page === 0 && hintPage
+      ? await hintPage.catch(() => Apis.lives(next, options))
+      : await Apis.lives(next, options)
     items.push(...(content.liveList || []))
     if (!content.next || content.next === '0' || !(content.liveList || []).length)
       break
@@ -98,13 +204,16 @@ async function refreshLiveStatus(force = false, options?: { silent?: boolean }):
     }
   }
 
+  const session = alertSession
+  inflightSession = session
   refreshing.value = true
   inflightSilent = silent
   inflight = (async () => {
     try {
-      const fetched = await fetchAllLiveItems(silent)
+      const fetched = await fetchAllLiveItems({ silent })
       // 请求发出后才收到下架广播时，回包仍可能带着那一场：按最新 removedLiveIds 再过滤
       const items = fetched.filter(item => !removedLiveIds.has(String(item.liveId)))
+      cachedSession = session
       liveItems.value = items
       loaded.value = true
       lastFetchedAt.value = Date.now()

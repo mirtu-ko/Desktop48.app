@@ -19,12 +19,12 @@ import {
  * 对外入口统一是 `./pocket-auth`（barrel），消费方不要直接引用本文件。
  */
 import { revivePocketId, toApiId, toMessageId } from '@common/pocket-ids'
-import { isRoomAccessDeniedMessage, ROOM_ACCESS_DENIED_CODE } from '@common/pocket-room-access'
+import { isRoomAccessDeniedMessage, ROOM_ACCESS_DENIED_CODE, RoomAccessChangedError } from '@common/pocket-room-access'
 import { ROOM_MESSAGE_LIMIT } from '@common/pocket-rooms'
 import { isRecord } from '@common/type-guards'
 import { debug, log } from '../logger'
 import { seineClientHeaders } from './client-profile'
-import { getToken, onSessionReset, postPocket, throwAuthExpired, TOKEN_INVALID_STATUSES } from './pocket-auth-core'
+import { getSessionGeneration, getToken, onSessionReset, postPocket, throwAuthExpired, TOKEN_INVALID_STATUSES } from './pocket-auth-core'
 
 /** 频道与 server 详情缓存：渲染层取频道名/图标/资料卡与主进程枚举小房间共用一次 server/detail；5 分钟减少重复请求，失效 / 新频道由 force 纠正 */
 const SERVER_CHANNEL_TTL = 5 * 60 * 1000
@@ -122,8 +122,48 @@ export function invalidateRoomInfoCache(channelId?: string): void {
 /** 同一成员并发 server/jump 合并：房间页批量解析、未读轮询与 IPC 共用一次在途请求 */
 const roomChannelInflight = new Map<number, Promise<PocketRoomChannel>>()
 
+// 只接受当前登录周期内普通消息接口确认过的频道。过期后下一页走原接口复核。
+const roomAccess = new Map<string, { until: number }>()
+const recentPages = new Map<string, Promise<PocketRoomMessages>>()
+const pendingPreviews = new Map<string, Promise<PocketRoomLastMessage[]>>()
+
+/** 首订或重连前已经发出的首页不能覆盖交接缺口。原调用仍可完成，新一次补拉单独合并。 */
+export function detachPendingRoomPages(serverId: string, channelId: string): void {
+  const key = `${serverId}:${channelId}`
+  recentPages.delete(`${key}:member`)
+  recentPages.delete(`${key}:all`)
+}
+
+export function invalidateRoomAccess(serverId: string, channelId: string): void {
+  roomAccess.delete(`${serverId}:${channelId}`)
+  invalidateRoomInfoCache(channelId)
+  detachPendingRoomPages(serverId, channelId)
+}
+
+export function hasSessionRoomAccess(serverId: string, channelId: string): boolean {
+  return !!roomAccess.get(`${serverId}:${channelId}`)?.until
+}
+
+export function hasRecentRoomAccess(serverId: string, channelId: string): boolean {
+  return Date.now() < (roomAccess.get(`${serverId}:${channelId}`)?.until ?? 0)
+}
+
+/** 只认本次登录的 room/info 正常回包。消息页可读和只读预览都不能证明已通过门禁。 */
+export function hasUnlockedRoomGate(serverId: string, channelId: string, userId: number): boolean {
+  const envelope = roomInfoCache.get(channelId)?.envelope
+  const info = envelope?.content?.channelInfo
+  if (!envelope?.success || !isRecord(info))
+    return false
+  const meta = parseRoomInfoChannelMeta(channelId, info)
+  return meta.channelId === channelId && (!meta.serverId || meta.serverId === serverId)
+    && meta.ownerId === userId && meta.hasMsgBoard !== false
+}
+
 // 换号后缓存必须失效：登出 / 失效时由 core 统一回调（onSessionReset）
 onSessionReset(() => {
+  roomAccess.clear()
+  recentPages.clear()
+  pendingPreviews.clear()
   serverChannelCache.clear()
   serverChannelInflight.clear()
   clearStarServerMapCache()
@@ -268,15 +308,32 @@ function debugRoomInfoEnvelope(channelId: string, caller: string, envelope: unkn
   debug('[pocket-auth] room/info 完整回包：', JSON.stringify({ channelId: String(channelId), caller, envelope }))
 }
 
+/** 仅对已确认的公开大房间允许调用方按需放宽推送复核缓存；小房间、门禁和已关闭频道始终走 5s 短缓存。 */
+function isOpenBigRoomEnvelope(channelId: string, envelope: PocketEnvelope<Record<string, unknown>>): boolean {
+  if (envelope.success === false || (envelope.status !== undefined && envelope.status !== 200))
+    return false
+  const content = envelope.content
+  if (!isRecord(content) || !isRecord(content.channelInfo))
+    return false
+  const meta = parseRoomInfoChannelMeta(channelId, content.channelInfo, content)
+  return meta.hasMsgBoard === true && meta.pocketAccessMode === 0 && meta.channelPocketType === 0
+}
+
 /**
  * room/info 统一出口：5s 短缓存 + 同频道在途合并。token 失效不缓存并上抛；网络异常不缓存。
  * 失败业务回包也缓存（门禁 / 频道不存在等），避免权限、门禁、题面三条链路对同一频道重复探测。
+ * bigRoomMaxAgeMs 仅供实时推送复核路径传入，且只对公开大房间成功回包放宽复用时长。
  */
-async function postRoomInfo(channelId: string, caller: string, force = false): Promise<PocketEnvelope<Record<string, unknown>>> {
+async function postRoomInfo(channelId: string, caller: string, force = false, bigRoomMaxAgeMs?: number): Promise<PocketEnvelope<Record<string, unknown>>> {
   if (!force) {
     const cached = roomInfoCache.get(channelId)
-    if (cached && Date.now() - cached.at < ROOM_INFO_TTL)
-      return cached.envelope
+    if (cached) {
+      const ttl = bigRoomMaxAgeMs && bigRoomMaxAgeMs > ROOM_INFO_TTL && isOpenBigRoomEnvelope(channelId, cached.envelope)
+        ? bigRoomMaxAgeMs
+        : ROOM_INFO_TTL
+      if (Date.now() - cached.at < ttl)
+        return cached.envelope
+    }
     const pending = roomInfoInflight.get(channelId)
     if (pending)
       return pending
@@ -319,12 +376,12 @@ async function postRoomInfo(channelId: string, caller: string, force = false): P
  */
 export async function inspectRoomChannel(
   channelId: string,
-  options: { force?: boolean } = {},
+  options: { force?: boolean, bigRoomMaxAgeMs?: number } = {},
 ): Promise<PocketRoomChannelState> {
   const token = getToken()
   if (!token || !channelId)
     return { status: 'missing', message: !token ? '未登录口袋48账号' : '频道 ID 无效' }
-  const envelope = await postRoomInfo(channelId, 'inspect', options.force === true)
+  const envelope = await postRoomInfo(channelId, 'inspect', options.force === true, options.bigRoomMaxAgeMs)
   // 只有仍是当前缓存回包的请求才允许通知门禁真相源：被 force 刷新/失效作废的旧在途回包
   // 仍可把旧结果返回给原调用方，但不得再改写主进程门禁 / 冷却状态（缓存写入已按同一身份守卫）。
   const isCurrentEnvelope = roomInfoCache.get(channelId)?.envelope === envelope
@@ -610,6 +667,20 @@ export interface PocketRoomPermission extends PocketRoomChannelMeta {
 
 // ===== 频道名 =====
 
+/** 桌面提醒沿用房间页的名称优先级，只读现有缓存，不额外请求频道资料。 */
+export function cachedRoomChannelName(serverId: string, channelId: string): string {
+  const channel = serverChannelCache.get(serverId)?.detail.channels.find(item => item.channelId === channelId)
+  if (channel?.channelName)
+    return channel.channelName
+  const info = roomInfoCache.get(channelId)?.envelope.content?.channelInfo
+  if (!isRecord(info))
+    return ''
+  const meta = parseRoomInfoChannelMeta(channelId, info)
+  if (meta.channelId !== channelId || (meta.serverId && meta.serverId !== serverId))
+    return ''
+  return meta.channelName || ''
+}
+
 /** team server 资料（seine server/detail 的 chatServerInfo；仅保留 UI 用到的字段） */
 export interface PocketServerDetail {
   serverId: string
@@ -753,7 +824,8 @@ export async function getServerDetail(serverId: string, force = false): Promise<
   if (pending)
     return pending
   const task = fetchServerDetail(serverId).then((detail) => {
-    serverChannelCache.set(serverId, { detail, at: Date.now() })
+    if (generation === serverIconGeneration)
+      serverChannelCache.set(serverId, { detail, at: Date.now() })
     rememberServerDetailIcon(detail, generation)
     return detail
   })
@@ -1014,7 +1086,40 @@ function roomMessageError(message: string | undefined, status: number | undefine
  * 拉取房间频道消息（按 msgTime 倒序，最新在前；nextTime 为更早历史的游标）。
  * nextTime 传 0 拉最近一页——轮询新消息同样传 0，由调用方按 msgTime 增量过滤。
  */
-export async function getRoomMessages(
+export function getRoomMessages(channelId: string, serverId: string, nextTime = 0, scope: RoomMessageScope = 'member'): Promise<PocketRoomMessages> {
+  const key = `${serverId}:${channelId}`
+  const pageKey = `${key}:${scope}`
+  const pending = !nextTime && recentPages.get(pageKey)
+  if (pending)
+    return pending
+  // 频道各自持有一个凭据对象，拒绝访问 / 换号即摘除，在途旧回包不能重新授权。
+  const generation = getSessionGeneration()
+  const access = roomAccess.get(key) ?? { until: 0 }
+  roomAccess.set(key, access)
+  const page = fetchRoomMessages(channelId, serverId, nextTime, scope).then((result) => {
+    if (roomAccess.get(key) !== access)
+      throw new RoomAccessChangedError()
+    access.until = Date.now() + 5 * 60_000
+    return result
+  }, (error) => {
+    if (generation !== getSessionGeneration())
+      throw error
+    if (roomAccess.get(key) !== access)
+      throw new RoomAccessChangedError()
+    const failure = error?.httpStatus === 403 ? roomMessageError('暂无权限访问该频道', 403, '获取房间消息失败') : error
+    if (failure?.status === 403)
+      invalidateRoomAccess(serverId, channelId)
+    throw failure
+  }).finally(() => {
+    if (recentPages.get(pageKey) === page)
+      recentPages.delete(pageKey)
+  })
+  if (!nextTime)
+    recentPages.set(pageKey, page)
+  return page
+}
+
+async function fetchRoomMessages(
   channelId: string,
   serverId: string,
   nextTime = 0,
@@ -1108,15 +1213,29 @@ export interface PocketRoomLastMessage {
  * 批量拉取各 server 下频道的最后一条消息（一次请求覆盖整个关注列表）；
  * 失败抛错，调用方静默降级（无预览）。
  */
-export async function getRoomLastMessages(serverIds: string[]): Promise<PocketRoomLastMessage[]> {
+export async function getRoomLastMessages(serverIds: string[], fresh = false): Promise<PocketRoomLastMessage[]> {
   const token = getToken()
   if (!token)
     throw new Error('未登录口袋48账号')
-  const ids = serverIds
+  const ids = [...new Set(serverIds
     .map(id => Number(id))
-    .filter(id => Number.isFinite(id) && id > 0)
+    .filter(id => Number.isFinite(id) && id > 0))]
   if (!ids.length)
     return []
+  // 房间列表首屏和后台初始化可能按不同顺序查询相同的一组 server。仅合并在途请求。
+  const key = [...ids].sort((a, b) => a - b).join(',')
+  const pending = !fresh && pendingPreviews.get(key)
+  if (pending)
+    return pending
+  const task = fetchRoomLastMessages(ids, token).finally(() => {
+    if (pendingPreviews.get(key) === task)
+      pendingPreviews.delete(key)
+  })
+  pendingPreviews.set(key, task)
+  return task
+}
+
+async function fetchRoomLastMessages(ids: number[], token: string): Promise<PocketRoomLastMessage[]> {
   debug('[pocket-auth] 获取频道预览列表请求：', JSON.stringify({ serverIds: ids }))
   const envelope = await postPocket<Record<string, unknown>>(
     ROOM_LAST_MESSAGE_URL,

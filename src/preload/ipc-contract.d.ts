@@ -748,8 +748,28 @@ export interface PocketMarkAllReadResult {
   /** 清掉未读的频道数（大 / 小房间各计一次） */
   channels: number
 }
+export interface PocketRoomAlerts {
+  room: boolean
+  small?: boolean
+  live: boolean
+}
+export interface PocketRoomAlertMember {
+  userId: number
+  name: string
+  smallUnlocked: boolean
+}
+export interface PocketLiveAlert {
+  userId: number
+  title?: string
+  nickname?: string
+  liveId: string
+  startTime: number
+  liveType: number
+}
+
 /** 未读全量快照 */
 export interface PocketUnreadBatch {
+  alerts?: Record<string, PocketRoomAlerts>
   rooms: Record<string, PocketUnreadRoomState>
   /** 全部房间未读总数（Dock tab / 任务栏角标用） */
   total: number
@@ -920,7 +940,7 @@ interface StaticIpcInvokeMap {
   /** 每日签到；重复签到 / 网络异常等失败以 reject 报错 */
   pocketCheckIn: InvokeSpec<[], PocketCheckInResult>
   /** 拉取账号关注成员 ID 列表；未登录空数组，过期 reject */
-  pocketGetFollowedIds: InvokeSpec<[account: string], number[]>
+  pocketGetFollowedIds: InvokeSpec<[account: string, fresh?: boolean], number[]>
   pocketGetConversations: InvokeSpec<[lastTime?: number], PocketMessagePage<PocketConversation>>
   pocketGetConversationMessages: InvokeSpec<[targetUserId: string, lastTime?: number], PocketMessagePage<PocketDirectMessage>>
   /** 拉取成员翻牌价格表（未开放返回空数组）；未登录 / 过期 reject */
@@ -945,6 +965,7 @@ interface StaticIpcInvokeMap {
   /** 房间频道状态统一查询（room/info：权限 / 门禁 / 暗号题面 / 关闭态）；force=true 绕过 5s 短缓存 */
   pocketInspectRoomChannel: InvokeSpec<[channelId: string, force?: boolean], PocketRoomChannelState>
   /** 拉取房间频道消息（msgTime 倒序最新在前；nextTime 为更早历史游标，轮询传 0 拉最新） */
+  pocketRoomHistory: InvokeSpec<[serverId: string, channelId: string, endTime: number, excludeMsgId: string], import('@common/room-qchat-history').RoomQChatHistoryPage | null>
   pocketGetRoomMessages: InvokeSpec<[channelId: string, serverId: string, nextTime?: number, scope?: 'member' | 'all'], PocketRoomMessages>
   /** 拉取房间精华消息（房主/管理员置顶的那批；与消息范围无关，nextTime 0 = 没有更多） */
   pocketGetRoomEssenceMessages: InvokeSpec<[channelId: string, serverId: string, nextTime?: number], PocketRoomMessages>
@@ -976,6 +997,10 @@ interface StaticIpcInvokeMap {
    */
   pocketEntryEffect: InvokeSpec<[url: string], Uint8Array | null>
   /** 房间未读全量快照（启动时回取一次；后续变化走 pocketUnreadBatch 事件） */
+  pocketRoomAlertMembers: InvokeSpec<[], PocketRoomAlertMember[]>
+  pocketSetRoomAlerts: InvokeSpec<[account: string, userId: number, alerts: PocketRoomAlerts], void>
+  pocketAlertView: InvokeSpec<[userId: number | null, kind?: 'room' | 'small'], void>
+  pocketConfirmLive: InvokeSpec<[account: string, live: PocketLiveAlert], void>
   pocketUnreadState: InvokeSpec<[], PocketUnreadBatch>
   /** 作废失效的小房间归属（房主更新后旧频道被删）；下一轮检测重新枚举该 server */
   pocketInvalidateSmallChannel: InvokeSpec<[userId: number], void>
@@ -984,8 +1009,8 @@ interface StaticIpcInvokeMap {
 
   /** 提交小房间暗号：ok 即解锁，失败 reason=wrong（服务端判错）/ unverified（接口不可达） */
   pocketCheckRoomAnswer: InvokeSpec<[channelId: string, questionId: string, answer: string], PocketRoomAnswerResult>
-  /** 标记房间已读：返回**清零前**水位（未解析/未锚定为 null），再清零目标频道并广播；不要拆成两次调用 */
-  pocketMarkRead: InvokeSpec<[userId: number, target?: 'room' | 'small'], PocketRoomReadMark | null>
+  /** 返回清零前的水位，再清零目标频道并广播。仅进房首屏就绪时传 entering，允许主进程复用该窗口的首页水位。 */
+  pocketMarkRead: InvokeSpec<[userId: number, target?: 'room' | 'small', entering?: boolean], PocketRoomReadMark | null>
   /** 一键已读：把所有有未读的频道（含大 / 小房间）一次清零、广播，并把水位推到当下；不返回分割线锚点 */
   pocketMarkAllRead: InvokeSpec<[], PocketMarkAllReadResult>
   /**
@@ -1088,7 +1113,9 @@ export type IpcEventMap = {
    */
   pocketUnreadBatch: [state: PocketUnreadBatch]
   /** 菜单栏 / 托盘点击未读房间：主窗口切到房间页并定位该成员（对端：main/app.ts） */
-  openRoomFromTray: [userId: number]
+  openRoomFromTray: [userId: number, smallChannelId?: string]
+  pocketLiveHint: [account: string, userId: number, liveId: string]
+  openAlertLive: [live: PocketLiveAlert, name: string]
   /** 登录凭证已因 token 失效被清除（对端：pocket-auth.ts），各窗镜像据此复位 */
   pocketAuthExpired: []
   pocketAuthChanged: [state: PocketAuthState]

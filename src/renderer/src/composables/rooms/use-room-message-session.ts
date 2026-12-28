@@ -9,19 +9,18 @@
  */
 import type { PocketRoomPermission } from '@preload/ipc-contract'
 import type { PocketRoomMessageView } from '@renderer/utils/pocket-room-message'
-import type { ChannelRef, PocketRoomChatStatus, PocketRoomMessageScope, PocketRoomViewMode, RoomMessagePageSource } from './types'
+import type { ChannelRef, PocketRoomChatStatus, PocketRoomMessageScope, PocketRoomViewMode, RoomMessagePageResult, RoomMessagePageSource } from './types'
+import { isRoomAccessDeniedError } from '@common/pocket-room-access'
 import { OFFICIAL_POCKET_USER_ID } from '@common/pocket-rooms'
 import { debugLog, perfLog } from '@renderer/utils/debug'
-import { normalizePocketRoomMessage } from '@renderer/utils/pocket-room-message'
+import { normalizePocketRoomMessage, normalizePocketRoomQChatMessage } from '@renderer/utils/pocket-room-message'
 import { advanceRoomHistoryState, mergeRoomMessageStream, resetHistoryStateAfterTrim, resolveMessageQueryCursor } from '@renderer/utils/room-message-stream'
 import { isRoomClosed } from '@renderer/utils/room-status'
 import { useIntervalFn } from '@vueuse/core'
 import { computed, nextTick, ref, shallowRef } from 'vue'
 
-/** 房间新消息轮询间隔（5s）：兼顾实时性与接口压力 */
+/** 每 5 秒检查一次是否需要补拉。正常接收推送时不轮询消息接口。 */
 const MESSAGE_POLL_MS = 5_000
-/** QChat 已订阅且连接正常时的兜底轮询间隔 */
-const MESSAGE_POLL_QCHAT_MS = 30_000
 /** 精华按频道缓存时长（5 分钟） */
 const ESSENCE_CACHE_MS = 5 * 60_000
 
@@ -32,8 +31,12 @@ export interface ChannelSession {
   readOnlyPreview: boolean
   seenKeys: Set<string>
   historyCursor: number
+  historyExcludeId: string
+  historyRetryAt: number
+  loadingMessages: PocketRoomMessageView[]
+  poll?: { catchUp: boolean }
   historyMissStreak: number
-  lastPollAt: number
+  needsCatchUp: boolean
 }
 
 export interface UseRoomMessageSessionOptions {
@@ -76,12 +79,51 @@ function createHttpMessageSource(): RoomMessagePageSource {
 }
 
 export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
-  const httpSource = createHttpMessageSource()
-
   /** 当前活跃频道会话（shallowRef 保留 channel 对象身份全等判定） */
   const activeSession = shallowRef<ChannelSession | null>(null)
   /** 统一取消代际：clearChat / reloadMessagesForScope / dispose 均递增 */
   let sessionEpoch = 0
+
+  const httpSource = createHttpMessageSource()
+
+  // 仅在已订阅的大房间读取全部消息历史。成员筛选与定期补拉仍由 HTTP 提供。
+  const historySource: RoomMessagePageSource = {
+    supportsAppend: false,
+    async fetchPage(params) {
+      const { channel, mode, cursor } = params
+      const session = activeSession.value
+      const epoch = sessionEpoch
+      if (!session || session.channel !== channel)
+        return { views: [], rawCount: 0, nextTime: 0 }
+      try {
+        const history = await window.mainAPI.pocketRoomHistory(
+          channel.serverId,
+          channel.channelId,
+          cursor,
+          mode === 'prepend' ? session.historyExcludeId : '',
+        )
+        if (history && (history.messages.length || mode === 'prepend')) {
+          const views = history.messages.map(normalizePocketRoomQChatMessage)
+            .filter((view): view is PocketRoomMessageView => !!view)
+          return {
+            views,
+            rawCount: history.messages.length,
+            nextTime: history.nextTime,
+            excludeId: history.messages.at(-1)?.msgIdServer ?? '',
+          }
+        }
+      }
+      catch (error) {
+        if (epoch !== sessionEpoch || isRoomAccessDeniedError(error) || /\b403\b|登录已过期|登录状态已变更|房间连接已变更/.test(String(error)))
+          throw error
+        session.historyRetryAt = Date.now() + 60_000
+        debugLog('pocket-rooms', 'QChat 历史暂不可用，改用 HTTP', error)
+      }
+      if (epoch !== sessionEpoch)
+        return { views: [], rawCount: 0, nextTime: 0 }
+      return httpSource.fetchPage(params)
+    },
+  }
 
   /** 内部消息范围：setDefaultScope 直接改写而不触发重拉 */
   const rawScope = ref<PocketRoomMessageScope>('member')
@@ -145,8 +187,12 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
       readOnlyPreview,
       seenKeys: new Set(),
       historyCursor: 0,
+      historyExcludeId: '',
+      historyRetryAt: 0,
+      loadingMessages: [],
       historyMissStreak: 0,
-      lastPollAt: 0,
+      // 首屏 HTTP 返回到窗口加入频道之间有空隙，首次检查时补一次。
+      needsCatchUp: true,
     }
     activeSession.value = session
     smallPreviewMode.value = readOnlyPreview
@@ -165,7 +211,7 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
   function resetPollThrottle(): void {
     const session = activeSession.value
     if (session)
-      session.lastPollAt = 0
+      session.needsCatchUp = true
   }
 
   function clearChat(): void {
@@ -192,6 +238,11 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
 
   function mergeMessages(incoming: PocketRoomMessageView[], mode: 'replace' | 'prepend' | 'append'): number {
     const session = activeSession.value
+    if (session && mode === 'append' && chatStatus.value === 'loading') {
+      // 切换消息范围时，先暂存同频道的实时消息，随首屏一起去重排序。
+      session.loadingMessages = [...session.loadingMessages, ...incoming].slice(-200)
+      return 0
+    }
     const seenIds = session?.seenKeys ?? new Set<string>()
     const merged = mergeRoomMessageStream({
       current: messages.value,
@@ -213,6 +264,7 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
           exhausted: historyExhausted.value,
         })
         session.historyCursor = reset.cursor
+        session.historyExcludeId = ''
         session.historyMissStreak = reset.missStreak
         historyExhausted.value = reset.exhausted
       }
@@ -257,14 +309,18 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
     const startedAt = performance.now()
     const cursor = resolveMessageQueryCursor(mode, nextTime, earliestHeldMsgTime())
     const session = activeSession.value
-    const source = session?.readOnlyPreview ? options.previewSource : httpSource
+    const useHistory = session && mode !== 'append' && scope === 'all' && options.getViewMode() === 'room'
+      && options.isQChatHealthyForChannel() && Date.now() >= session.historyRetryAt
+      && typeof window.mainAPI.pocketRoomHistory === 'function'
+    const source = session?.readOnlyPreview ? options.previewSource : useHistory ? historySource : httpSource
     if (mode === 'append' && !source.supportsAppend)
       return
-    const page = await source.fetchPage({ channel, mode, cursor, scope })
+    const page: RoomMessagePageResult = await source.fetchPage({ channel, mode, cursor, scope })
     if (epoch !== sessionEpoch)
       return
     const ipcDoneAt = performance.now()
-    const freshCount = mergeMessages(page.views, mode)
+    const incoming = mode === 'replace' && session ? page.views.concat(session.loadingMessages.splice(0)) : page.views
+    const freshCount = mergeMessages(incoming, mode)
     const mergeDoneAt = performance.now()
     const elapsedMs = Math.round(mergeDoneAt - startedAt)
     const ipcMs = Math.round(ipcDoneAt - startedAt)
@@ -319,9 +375,10 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
         responseNextTime: page.nextTime,
         freshCount,
       })
-      session.historyCursor = nextHistory.cursor
+      session.historyCursor = page.excludeId !== undefined ? page.nextTime : nextHistory.cursor
+      session.historyExcludeId = page.excludeId ?? ''
       session.historyMissStreak = nextHistory.missStreak
-      historyExhausted.value = page.exactExhausted ? page.nextTime === 0 : nextHistory.exhausted
+      historyExhausted.value = page.exactExhausted ? page.nextTime === 0 : nextHistory.exhausted || (page.excludeId !== undefined && page.nextTime === 0)
     }
     perfLog('room-fetch', {
       mode,
@@ -447,18 +504,25 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
     const session = activeSession.value
     if (!session || chatStatus.value !== 'ready' || options.isRoomClosed() || options.isSmallLocked() || smallPreviewMode.value)
       return
-    if (!force && options.isQChatHealthyForChannel() && Date.now() - session.lastPollAt < MESSAGE_POLL_QCHAT_MS)
+    if (session.poll) {
+      if (force)
+        session.poll.catchUp = true
+      return
+    }
+    if (!force && options.isQChatHealthyForChannel() && !session.needsCatchUp)
       return
     const channel = session.channel
+    const poll = { catchUp: false }
+    session.poll = poll
     const needsSync = options.getRoomSyncPending()
-    session.lastPollAt = Date.now()
+    session.needsCatchUp = false
     try {
       if (needsSync) {
         const state = await window.mainAPI.pocketInspectRoomChannel(channel.channelId)
-        if (activeSession.value !== session)
+        if (activeSession.value !== session || session.poll !== poll)
           return
         if (options.isSmallLocked() || options.isRoomClosed() || !options.messagePollAllowed()) {
-          session.lastPollAt = 0
+          session.needsCatchUp = true
           return
         }
         if (state.status !== 'ok')
@@ -468,15 +532,21 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
           throw new Error('无法确认房间访问权限')
       }
       await fetchRoomPage(channel, 0, 'append')
-      if (needsSync && activeSession.value === session && session.lastPollAt !== 0)
+      if (needsSync && activeSession.value === session && session.poll === poll && !session.needsCatchUp)
         options.clearRoomSyncPending()
     }
     catch (error) {
-      if (options.handleSmallRoomAccessDenied(channel, error))
+      if (activeSession.value !== session || session.poll !== poll || options.handleSmallRoomAccessDenied(channel, error))
         return
-      if (activeSession.value === session)
-        session.lastPollAt = 0
+      session.needsCatchUp = true
       debugLog('pocket-rooms', '房间新消息轮询失败', error)
+    }
+    finally {
+      if (session.poll === poll) {
+        session.poll = undefined
+        if (poll.catchUp && activeSession.value === session && options.messagePollAllowed())
+          void pollRoomMessages(true)
+      }
     }
   }
 
@@ -508,6 +578,10 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
     session.epoch = epoch
     session.seenKeys = new Set()
     session.historyCursor = 0
+    session.historyExcludeId = ''
+    session.historyRetryAt = 0
+    session.loadingMessages = []
+    session.poll = undefined
     session.historyMissStreak = 0
     essenceLoading.value = false
     historyExhausted.value = false

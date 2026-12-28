@@ -1,11 +1,14 @@
 /// <reference types="vite/client" />
 import type { PocketChatroomDevSession, PocketDanmakuCaptureDevState, PocketDanmakuDevInjectResult } from '@common/pocket-danmaku-dev'
 import type { RoomQChatHistoryPage, RoomQChatHistoryQuery } from '@common/room-qchat-history-dev'
+import type { PocketLiveAlert } from '@preload/ipc-contract'
 
 declare global {
   interface Window {
     /** 仅开发模式由 preload 注入的调试桥（生产构建不存在） */
     __desktop48Dev?: {
+      pocketAlertTest: (userId?: number, kind?: 'room' | 'small') => Promise<boolean>
+      pocketLiveAlertTest: (live: PocketLiveAlert) => Promise<boolean>
       pocketTokenShortcut: string
       copyPocketToken: () => Promise<{ ok: boolean, reason?: string }>
       /** 主进程在册的口袋聊天室会话快照（含独立播放窗里建立的会话） */

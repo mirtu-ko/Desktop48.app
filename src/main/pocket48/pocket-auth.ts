@@ -90,8 +90,10 @@ export { getConversationMessages, getConversations } from './pocket-message-api'
 
 // ===== 房间 =====
 export {
+  cachedRoomChannelName,
   checkRoomAnswer,
   classifyChannelGate,
+  detachPendingRoomPages,
   getRoomChannel,
   getRoomEssenceMessages,
   getRoomLastMessages,
@@ -100,7 +102,11 @@ export {
   getServerChannels,
   getServerDetail,
   getStarServerMap,
+  hasRecentRoomAccess,
+  hasSessionRoomAccess,
+  hasUnlockedRoomGate,
   inspectRoomChannel,
+  invalidateRoomAccess,
   invalidateRoomInfoCache,
   readChannelNumber,
   setRoomChannelInspectListener,

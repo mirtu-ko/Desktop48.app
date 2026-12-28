@@ -33,6 +33,7 @@ import {
   markEpoch,
   persist,
   publish,
+  refreshStoredAlerts,
   store,
   uncertainDiscoverServers,
 } from './pocket-unread-store'
@@ -265,7 +266,8 @@ async function resolveMissingChannels(missing: number[]): Promise<{ attempted: n
  */
 export async function ensureChannels(followedIds: number[]): Promise<{ dirty: boolean, unreadChanged: boolean }> {
   const data = store()
-  const known = new Set(Object.keys(data.channels))
+  // 另一个绑定身份可能已清掉共享的频道缓存，取关仍应清理当前身份的提醒。
+  const known = new Set([...Object.keys(data.channels), ...Object.keys(data.alerts)])
   let dirty = false
   let unreadChanged = false
 
@@ -274,10 +276,11 @@ export async function ensureChannels(followedIds: number[]): Promise<{ dirty: bo
   for (const key of known) {
     if (!followedIds.includes(Number(key))) {
       debug('[pocket-unread] 成员已取关，清理频道缓存与未读状态', key)
-      const hadUnread = !!data.unread[key]
+      const hadUnread = !!data.unread[key] || !!data.alerts[key]
       const channelIds = [data.channels[key]?.channelId, data.smallChannels[key]?.channelId]
         .filter((cid): cid is string => !!cid)
       delete data.channels[key]
+      delete data.alerts[key]
       delete data.smallChannels[key]
       delete data.unread[key]
       for (const channelId of channelIds) {
@@ -671,6 +674,19 @@ export async function discoverSmallChannels(
     setDiscoverAt(serverId, freshDiscoverAt(serverId))
     try {
       let list = await getServerChannels(serverId, force)
+      // 复用已有的频道枚举结果，重启后即使尚未打开房间，也能显示真实房名。
+      if (revision !== getAccountRevision())
+        return
+      for (const owner of owners) {
+        const main = data.channels[owner]
+        if (!main || main.serverId !== serverId)
+          continue
+        const name = list.find(item => item.channelId === main.channelId)?.channelName
+        if (name && main.channelName !== name) {
+          main.channelName = name
+          dirty = true
+        }
+      }
       if (!list.length) {
         // server/detail 对未加入 / 受限 server 可能回空频道列表，退回复用预览回包里同 server 的频道：
         // 至少能把「有新消息的门禁频道」探测出来，不至于整个 server 永远无法发现小房间
@@ -1228,8 +1244,10 @@ export async function refreshSmallChannel(userId: number, force = false): Promis
       debug('[pocket-unread] 临时成员大房间解析失败，跳过小房间发现', userId, error)
     }
   }
-  if (await discoverSmallChannels([userId], force, undefined, extraChannels))
+  if (await discoverSmallChannels([userId], force, undefined, extraChannels)) {
     persist()
+    refreshStoredAlerts()
+  }
   return getSmallChannel(userId)
 }
 
@@ -1241,10 +1259,12 @@ export function syncSmallChannelGate(channelId: string, gate: ChannelAccessGateK
   if (!channelId)
     return
   const data = store()
+  let matched = false
   let changed = false
   for (const channel of Object.values(data.smallChannels)) {
     if (channel.channelId !== channelId)
       continue
+    matched = true
     if (gate === null) {
       if (channel.gate !== undefined) {
         delete channel.gate
@@ -1256,10 +1276,14 @@ export function syncSmallChannelGate(channelId: string, gate: ChannelAccessGateK
       changed = true
     }
   }
+  if (!matched)
+    return
   if (gate === null)
     accessDeniedUntil.delete(channelId)
-  if (!changed)
+  if (!changed) {
+    refreshStoredAlerts()
     return
+  }
   data.unread = aggregate()
   persist()
   publish()
@@ -1270,6 +1294,7 @@ export function markSmallChannelAccessDenied(channelId: string): void {
   if (!channelId)
     return
   accessDeniedUntil.set(channelId, Date.now() + ACCESS_DENIED_COOLDOWN_MS)
+  refreshStoredAlerts()
 }
 
 /** 作废小房间归属：清该频道的未读 / 水位 / 触发锚，并让下一轮检测立即重枚举该 server（不占间隔） */

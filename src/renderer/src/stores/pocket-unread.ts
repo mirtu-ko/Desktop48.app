@@ -4,10 +4,11 @@
  * 检测轮的 lastMsgList 预览随同一份广播下来（roomPreviews），房间页左列预览据此更新。
  * markRead 走 invoke 由主进程推进已读水位后广播回来（本地乐观清零只为避免数字闪现）。
  */
-import type { PocketMarkAllReadResult, PocketRoomChannel, PocketRoomLastMessage, PocketRoomReadMark, PocketUnreadBatch, PocketUnreadRoomState } from '@preload/ipc-contract'
+import type { PocketMarkAllReadResult, PocketRoomAlerts, PocketRoomChannel, PocketRoomLastMessage, PocketRoomReadMark, PocketUnreadBatch, PocketUnreadRoomState } from '@preload/ipc-contract'
 import { computed, ref } from 'vue'
 
 /** 未读快照（字符串 userId → 单房间状态） */
+const roomAlerts = ref<Record<string, PocketRoomAlerts>>({})
 const unreadRooms = ref<Record<string, PocketUnreadRoomState>>({})
 
 /** 全部房间未读总数（Dock「房间」角标用） */
@@ -25,6 +26,7 @@ const closedChannels = ref<PocketRoomChannel[]>([])
 const roomPreviews = ref<Map<string, PocketRoomLastMessage>>(new Map())
 
 function applyState(state: PocketUnreadBatch): void {
+  roomAlerts.value = state.alerts ?? {}
   unreadRooms.value = state.rooms
   closedChannels.value = state.closedChannels ?? []
   roomPreviews.value = new Map(
@@ -68,9 +70,9 @@ export function latestUnreadTimeOf(userId: number): number {
 /**
  * 标记房间已读（点进房间 / 贴底看到新消息时调用）。target 区分大房间 / 小房间：各有查看入口，进哪个清哪个。
  * 返回**清零前**的已读水位（null = 频道未解析 / 从未锚定 / 调用失败）供分割线定位；主进程同一次调用里
- * 先截水位再推水位。只传 userId：不传渲染层消息 id——两侧取数不是同一次分页，混写会让已读复活。
+ * 先截水位再推水位。进房只告知主进程可复用刚取到的首页，不传渲染层消息 ID。
  */
-export async function markRoomRead(userId: number, target: 'room' | 'small' = 'room'): Promise<PocketRoomReadMark | null> {
+export async function markRoomRead(userId: number, target: 'room' | 'small' = 'room', entering = false): Promise<PocketRoomReadMark | null> {
   const key = String(userId)
   const entry = unreadRooms.value[key]
   // 乐观清零：只清目标频道，另一路保留（主进程同样按频道拆分，广播稍后到达，值一致）
@@ -91,7 +93,7 @@ export async function markRoomRead(userId: number, target: 'room' | 'small' = 'r
     unreadRooms.value = next
   }
   try {
-    return await window.mainAPI.pocketMarkRead(userId, target)
+    return await window.mainAPI.pocketMarkRead(userId, target, entering)
   }
   catch (error) {
     console.error('[pocket-unread] 标记已读失败:', error)
@@ -126,7 +128,7 @@ export async function markAllRoomsRead(): Promise<PocketMarkAllReadResult | null
 
 /** 房间未读全局镜像与已读标记（模块级单例） */
 export function usePocketUnreadStore() {
-  return { unreadRooms, closedChannels, roomPreviews, totalUnread, unreadCountOf, unreadChannelOf, latestUnreadTimeOf, markRoomRead, markAllRoomsRead }
+  return { roomAlerts, unreadRooms, closedChannels, roomPreviews, totalUnread, unreadCountOf, unreadChannelOf, latestUnreadTimeOf, markRoomRead, markAllRoomsRead }
 }
 
 export default usePocketUnreadStore

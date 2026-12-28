@@ -52,7 +52,7 @@ const missedDay = ref(false)
 /** 请求序号：日期 / 房间 / 口径变更后，在途回包一律作废 */
 let requestSeq = 0
 
-const scopeLabel = computed(() => props.scope === 'member' ? '只看房主' : '全部消息')
+const scopeLabel = computed(() => props.scope === 'member' ? '只看成员' : '全部消息')
 /** 起点来源：入团日晚于归档日时按入团日，否则说明更早已归档 */
 const fromJoin = computed(() => props.archiveStart !== ROOM_ARCHIVE_START)
 const archiveHint = computed(() => `可查 ${props.archiveStart} 起`)
@@ -79,7 +79,7 @@ function disableDate(date: Date): boolean {
   return !isRoomDateQueryable(date, Date.now(), props.archiveStart)
 }
 
-/** 接口原始消息 → 视图；只看房主时与消息流同口径剔除官方系统账号 */
+/** 接口原始消息 → 视图；只看成员时与消息流同口径剔除官方系统账号 */
 function normalizeViews(raw: unknown[]): PocketRoomMessageView[] {
   const views = raw
     .map(normalizePocketRoomMessage)

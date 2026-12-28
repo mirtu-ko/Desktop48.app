@@ -133,11 +133,11 @@ export function useRoomUnreadDivider(options: UseRoomUnreadDividerOptions) {
   )
   const unreadAnchorVisible = computed(() => unreadAnchorEl.value !== null && unreadAnchorIntersecting.value)
 
-  async function markRoomReadCapturing(userId: number, target: 'room' | 'small', count: number): Promise<boolean> {
+  async function markRoomReadCapturing(userId: number, target: 'room' | 'small', count: number, entering = false): Promise<boolean> {
     if (options.selectedUserId.value !== userId || options.viewMode.value !== target)
       return false
     unreadJumped.value = false
-    const prev = await markRoomRead(userId, target)
+    const prev = await markRoomRead(userId, target, entering && options.messageScope.value === 'member')
     if (options.selectedUserId.value !== userId || options.viewMode.value !== target)
       return false
     if (count <= 0 || !prev) {
@@ -155,8 +155,8 @@ export function useRoomUnreadDivider(options: UseRoomUnreadDividerOptions) {
     return true
   }
 
-  async function settleBigRoomEnter(userId: number, unreadCount: number): Promise<void> {
-    if (options.selectedUserId.value !== userId || options.viewMode.value !== 'room')
+  async function settleRoomEnter(userId: number, unreadCount: number, mode: PocketRoomViewMode = 'room'): Promise<void> {
+    if (options.selectedUserId.value !== userId || options.viewMode.value !== mode)
       return
     if (options.chatStatus.value !== 'ready') {
       unreadAnchor.value = null
@@ -168,7 +168,7 @@ export function useRoomUnreadDivider(options: UseRoomUnreadDividerOptions) {
       unreadAnchor.value = null
       return
     }
-    await markRoomReadCapturing(userId, 'room', hasContent ? unreadCount : 0)
+    await markRoomReadCapturing(userId, mode, hasContent ? unreadCount : 0, hasContent)
     if (unreadCount <= 0 || !hasContent)
       return
     if (options.selectedUserId.value !== userId)
@@ -270,7 +270,7 @@ export function useRoomUnreadDivider(options: UseRoomUnreadDividerOptions) {
     resetUnreadAnchor,
     setUnreadAnchorEl,
     markRoomReadCapturing,
-    settleBigRoomEnter,
+    settleRoomEnter,
     jumpToUnread,
   }
 }

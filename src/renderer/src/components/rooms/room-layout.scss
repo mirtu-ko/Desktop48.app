@@ -221,9 +221,95 @@
   }
 }
 
-/* 消息字号弹层：内容由 el-popover teleport 到 body，scoped 规则够不着。 */
-.msg-font-popper.el-popover.el-popper {
+/* 房间页弹层外壳（消息字号 / 消息通知）：内容由 el-popover teleport 到 body，scoped 规则够不着。 */
+.msg-font-popper.el-popover.el-popper,
+.room-alerts-popper.el-popover.el-popper {
   padding: 6px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: var(--radius-md);
+  background: var(--el-bg-color);
+  box-shadow: var(--shadow-md);
+}
+
+.room-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  --el-switch-on-color: var(--color-rooms);
+
+  &.is-busy .room-alert-row {
+    cursor: not-allowed;
+    opacity: 0.72;
+  }
+}
+
+.room-alerts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 6px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.room-alerts-title {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--el-text-color-primary);
+}
+
+.room-alerts-state {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--el-text-color-placeholder);
+
+  &.is-on {
+    font-weight: 500;
+    color: var(--color-rooms);
+  }
+}
+
+.room-alert-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--el-text-color-regular);
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+
+  &:hover {
+    background: var(--el-fill-color-light);
+  }
+
+  &.is-on {
+    font-weight: 500;
+    color: var(--el-text-color-primary);
+  }
+}
+
+.room-alert-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.room-alert-tests {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 6px 4px 2px;
+  border-top: 1px dashed var(--el-border-color-lighter);
 }
 
 .msg-font-menu {

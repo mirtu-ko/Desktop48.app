@@ -3,7 +3,7 @@ import type { PocketRoom } from '@renderer/composables/use-pocket-rooms'
 </script>
 
 <script setup lang="ts">
-import { Close } from '@element-plus/icons-vue'
+import { Bell, Close } from '@element-plus/icons-vue'
 import TeamBadge from '@renderer/components/rooms/TeamBadge.vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 
@@ -13,6 +13,8 @@ import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
  */
 export interface RoomListEntry extends PocketRoom {
   pinned: boolean
+  /** 消息通知提示文案；空串表示未开启通知 */
+  alertHint?: string
   displayTeam: { teamName: string, teamColor: string }
   /** 未读角标文案；空串表示不展示 */
   unreadText: string
@@ -80,6 +82,15 @@ const emit = defineEmits<{
             placement="top"
           >
             <MediaIcon class="room-pin-ico" name="pushpinFilled" :size="13" />
+          </el-tooltip>
+          <el-tooltip
+            v-if="room.alertHint"
+            :content="room.alertHint"
+            placement="top"
+          >
+            <el-icon class="room-alert-ico" :size="13" :aria-label="room.alertHint">
+              <Bell />
+            </el-icon>
           </el-tooltip>
           <span
             v-if="room.followSource === 'local'"
@@ -427,9 +438,10 @@ const emit = defineEmits<{
   margin-left: auto;
 }
 
-/* 置顶标记：图钉（实心壳，手写 SVG 见 MediaIcon），紧跟名字。
+/* 置顶与消息通知标记：紧跟名字，与右栏头部按钮复用同一套图标和房间主题色。
  * 13px 是下限——11px 时针脚缩到不足一个物理像素，糊成小圆点 */
-.room-pin-ico {
+.room-pin-ico,
+.room-alert-ico {
   flex: none;
   color: var(--color-rooms);
 }

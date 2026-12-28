@@ -19,18 +19,34 @@ function requireOwnerId(): string {
   return owner
 }
 
-export function registerDatabaseIPC(): void {
+export function registerDatabaseIPC(onFollowsChanged?: () => void): void {
   const db = () => Database.instance()
+  const changed = (kind: MemberFlagKind) => {
+    if (kind === 'followed' || kind === 'blocked')
+      onFollowsChanged?.()
+  }
 
   handleTraced('saveMemberData', async (_event, content) => db().saveMemberData(content))
   handleTraced('getAllMembers', async () => db().getAllMembers())
   handleTraced('hasMembers', async () => db().hasMembers())
   handleTraced('getMemberInfo', async (_event, userId) => db().getMemberInfo(userId))
   handleTraced('getMemberFlags', async (_event, kind: MemberFlagKind) => db().getMemberFlags(kind))
-  handleTraced('setMemberFlags', async (_event, kind: MemberFlagKind, ids: Array<number | string>) => db().setMemberFlags(kind, ids))
-  handleTraced('addMemberFlag', async (_event, kind: MemberFlagKind, userId: number) => db().addMemberFlag(kind, userId))
-  handleTraced('addMemberFlags', async (_event, kind: MemberFlagKind, userIds: number[]) => db().addMemberFlags(kind, userIds))
-  handleTraced('removeMemberFlag', async (_event, kind: MemberFlagKind, userId: number) => db().removeMemberFlag(kind, userId))
+  handleTraced('setMemberFlags', async (_event, kind: MemberFlagKind, ids: Array<number | string>) => {
+    db().setMemberFlags(kind, ids)
+    changed(kind)
+  })
+  handleTraced('addMemberFlag', async (_event, kind: MemberFlagKind, userId: number) => {
+    db().addMemberFlag(kind, userId)
+    changed(kind)
+  })
+  handleTraced('addMemberFlags', async (_event, kind: MemberFlagKind, userIds: number[]) => {
+    db().addMemberFlags(kind, userIds)
+    changed(kind)
+  })
+  handleTraced('removeMemberFlag', async (_event, kind: MemberFlagKind, userId: number) => {
+    db().removeMemberFlag(kind, userId)
+    changed(kind)
+  })
   handleTraced('getMemberTeamPromotions', async () => {
     const owner = promotionOwnerId(getAuthState())
     return owner ? db().getMemberTeamPromotions(owner) : []
