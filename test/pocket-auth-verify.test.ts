@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  cachedRoomChannelName,
   checkIn,
   checkRoomAnswer,
   detachPendingRoomPages,
@@ -1237,7 +1238,9 @@ describe('pocket-auth room/info 短缓存', () => {
       inspectRoomChannel('7079270'),
       inspectRoomChannel('7079270'),
     ])
+    expect(cachedRoomChannelName('s1', '7079270')).toBe('汗蒸房🧖')
     expect(hasUnlockedRoomGate('s1', '7079270', 1)).toBe(false)
+    expect(cachedRoomChannelName('s2', '7079270')).toBe('')
     expect(first).toEqual(second)
     expect(first).toEqual(third)
     expect(first).toMatchObject({

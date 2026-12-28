@@ -5,7 +5,7 @@
  * pocket-unread → pocket-room-registry → pocket-unread-store。
  * 口袋接口统一从 `./pocket-auth`（barrel）导入，确保单测 mock 生效。
  */
-import type { PocketRoomLastMessage, PocketUnreadBatch } from '@preload/ipc-contract'
+import type { PocketRoomAlerts, PocketRoomLastMessage, PocketUnreadBatch } from '@preload/ipc-contract'
 import type { OfficialInfoItem } from '../data'
 import type { TrayUnreadRoom } from '../tray'
 import type { ChannelAccessGateKind } from './pocket-room-api'
@@ -83,8 +83,9 @@ export interface ClosedChannelInfo {
   resolvedAt: number
 }
 
-/** pocket48-unread.json 持久化结构（userId 十进制字符串键，与接口返回一致） */
+/** 当前身份的未读状态，alerts 只包含当前登录者的提醒，按成员 ID 索引。 */
 export interface StoredUnread {
+  alerts: Record<string, PocketRoomAlerts>
   /**
    * 预览接口的身份键锚（**channelId 为键**，一个成员有小房间 + 大房间两个频道）：只作触发判据且
    * **探测成功后才推进**——被名额挤掉的下一轮仍是「有更新」。渲染层不写此字段。
@@ -125,10 +126,26 @@ export interface StoredUnread {
   unread: Record<string, UnreadRoomState>
 }
 
+/** 同一本机账号条目可以原地切换多个口袋身份，旧版只有一份平铺的 alerts。 */
+interface UnreadFile extends Omit<StoredUnread, 'alerts'> {
+  alertsByUserId?: Record<string, StoredUnread['alerts']>
+  pendingAlerts?: { savedAt: number, alerts: StoredUnread['alerts'] }
+  alerts?: StoredUnread['alerts']
+}
+
+export interface AccountIdentityChange {
+  previousUserId: string
+  sameSession: boolean
+}
+
 export type PreviewMessage = PocketRoomLastMessage & { serverId?: string, msgKey?: string }
 
-let storeFile: SafeJSONFileSync<StoredUnread> | null = null
+let storeFile: SafeJSONFileSync<UnreadFile> | null = null
 let stored: StoredUnread | null = null
+// 落盘必须沿用挂载时的身份，此时凭证仓库可能已经切到了另一个用户。
+let alertOwner = ''
+let alertSavedAt = 0
+let alertGroups = new Map<string, StoredUnread['alerts']>()
 /** 已进入探测阶段的轮次计数：用于 SMALL_PROBE_EVERY_ROUNDS 的小房间降频 */
 let probeRound = 0
 /** 清空账号状态时作废上一账号在途的轮询与水位写回 */
@@ -210,6 +227,7 @@ export function previewSignature(items: PreviewMessage[]): string {
 
 function emptyStored(): StoredUnread {
   return {
+    alerts: {},
     seenKeys: {},
     unreadChannels: {},
     readMarks: {},
@@ -232,11 +250,11 @@ function migrateLegacyUnread(targetPath: string): void {
     const legacyPath = path.join(app.getPath('userData'), 'pocket48-unread.json')
     if (existsSync(targetPath) || !existsSync(legacyPath))
       return
-    const legacyFile = new SafeJSONFileSync<StoredUnread>(legacyPath)
+    const legacyFile = new SafeJSONFileSync<UnreadFile>(legacyPath)
     const loaded = legacyFile.read()
     if (!loaded)
       return
-    const target = new SafeJSONFileSync<StoredUnread>(targetPath)
+    const target = new SafeJSONFileSync<UnreadFile>(targetPath)
     target.write(loaded)
     legacyFile.remove()
     log('[pocket-unread] 旧版未读文件已迁移到当前账号')
@@ -252,6 +270,9 @@ export function resetRuntimeState(accountId: string | null): void {
   currentAccountId = accountId
   storeFile = null
   stored = null
+  alertOwner = ''
+  alertSavedAt = 0
+  alertGroups.clear()
   probeRound = 0
   latestPreviews = []
   alignPending.clear()
@@ -281,8 +302,26 @@ export function activeAccountId(): string | null {
   return state.loggedIn && state.accountId ? state.accountId : null
 }
 
+function loadAlerts(loaded: UnreadFile | null, change?: AccountIdentityChange): StoredUnread['alerts'] {
+  const state = getAuthState()
+  alertOwner = state.loggedIn && state.accountId === currentAccountId ? state.userId || '' : ''
+  alertSavedAt = state.savedAt || 0
+  alertGroups = new Map(Object.entries(loaded?.alertsByUserId ?? {}))
+  // 升级后第一次读文件也可能已经切号，此时旧设置属于切换前的用户。
+  const legacyOwner = change ? change.previousUserId : alertOwner
+  if (legacyOwner && loaded?.alerts && !alertGroups.has(legacyOwner))
+    alertGroups.set(legacyOwner, loaded.alerts)
+
+  // 登录时可能尚未拿到用户资料。临时设置仅在同一次登录校验补齐身份时转给本人。
+  const pending = loaded?.pendingAlerts?.savedAt === alertSavedAt ? loaded.pendingAlerts.alerts : undefined
+  if (!alertOwner)
+    return change ? {} : pending ?? loaded?.alerts ?? {}
+  const alerts = alertGroups.get(alertOwner) ?? {}
+  return change?.sameSession && !change.previousUserId ? { ...alerts, ...(pending ?? loaded?.alerts) } : alerts
+}
+
 /** 惰性加载持久化状态（app.getPath 在应用 ready 前不可用，与 pocket-auth 同款时机） */
-export function store(): StoredUnread {
+export function store(change?: AccountIdentityChange): StoredUnread {
   ensureActiveAccount()
   if (!stored) {
     if (!currentAccountId) {
@@ -297,11 +336,12 @@ export function store(): StoredUnread {
       catch (error) {
         log('[pocket-unread] 创建未读目录失败', error)
       }
-      storeFile = new SafeJSONFileSync<StoredUnread>(filePath)
+      storeFile = new SafeJSONFileSync<UnreadFile>(filePath)
       migrateLegacyUnread(filePath)
     }
     const loaded = storeFile.read()
     stored = {
+      alerts: loadAlerts(loaded, change),
       seenKeys: loaded?.seenKeys ?? {},
       unreadChannels: loaded?.unreadChannels ?? {},
       readMarks: loaded?.readMarks ?? {},
@@ -311,15 +351,33 @@ export function store(): StoredUnread {
       smallDiscoverAt: loaded?.smallDiscoverAt ?? {},
       unread: loaded?.unread ?? {},
     }
+    if (change) {
+      // 先在内存隔离身份，再尝试落盘。写入失败也不能重新读出旧身份的未读。
+      clearUnreadData(stored)
+      persist()
+    }
+    else if (loaded?.alerts || (loaded?.pendingAlerts && (alertOwner || loaded.pendingAlerts.savedAt !== alertSavedAt))) {
+      persist()
+    }
   }
   return stored
 }
 
 export function persist(): void {
-  if (!currentAccountId)
+  if (!currentAccountId || !storeFile || !stored)
     return
   try {
-    storeFile?.write(store())
+    const { alerts, ...data } = stored
+    const enabled = Object.keys(alerts).length > 0
+    if (alertOwner && enabled)
+      alertGroups.set(alertOwner, alerts)
+    else if (alertOwner)
+      alertGroups.delete(alertOwner)
+    storeFile.write({
+      ...data,
+      alertsByUserId: Object.fromEntries(alertGroups),
+      pendingAlerts: !alertOwner && enabled ? { savedAt: alertSavedAt, alerts } : undefined,
+    })
   }
   catch (error) {
     log('[pocket-unread] 未读状态落盘失败（内存中不受影响）', error)
@@ -399,6 +457,7 @@ export function snapshot(): PocketUnreadBatch {
   return {
     rooms,
     total,
+    ...(Object.keys(store().alerts).length ? { alerts: store().alerts } : {}),
     // 同一 server 可能有多个已关闭频道（成员换过大房间）：按 lastMsgList 回包序号排，
     // 渲染层取首个即最新那个；不能依赖探测完成顺序。
     closedChannels: [...closedChannels.entries()]
@@ -462,31 +521,15 @@ export function publish(): void {
  * clearUnread=true 用于同一条目换身份（大/小号原地切换）：清掉旧身份的未读 / 水位 / 触发锚，
  * 但保留与账号身份无关的频道解析缓存。
  */
-export function setActiveAccount(accountId: string | null, force = false, clearUnread = false): void {
+export function setActiveAccount(accountId: string | null, force = false, clearUnread = false, identity?: AccountIdentityChange): void {
   const next = accountId || null
   if (!force && !clearUnread && next === currentAccountId && (storeFile !== null || next === null))
     return
   accountRevision++
-  if (clearUnread && next) {
-    try {
-      const file = new SafeJSONFileSync<StoredUnread>(unreadFilePath(next))
-      const loaded = file.read()
-      if (loaded) {
-        file.write({
-          ...loaded,
-          unread: {},
-          seenKeys: {},
-          unreadChannels: {},
-          readMarks: {},
-          smallDiscoverAt: {},
-        })
-      }
-    }
-    catch (error) {
-      log('[pocket-unread] 清理同条目换身份的未读状态失败', next, error)
-    }
-  }
+  const previousUserId = next === currentAccountId ? alertOwner : ''
   resetRuntimeState(next)
+  if (clearUnread && next)
+    store(identity ?? { previousUserId, sameSession: false })
   publish()
 }
 
@@ -495,7 +538,7 @@ export function removeAccountUnread(accountId: string): void {
   if (!accountId)
     return
   try {
-    new SafeJSONFileSync<StoredUnread>(unreadFilePath(accountId)).remove()
+    new SafeJSONFileSync<UnreadFile>(unreadFilePath(accountId)).remove()
   }
   catch (error) {
     log('[pocket-unread] 删除账号未读文件失败', accountId, error)
@@ -505,6 +548,14 @@ export function removeAccountUnread(accountId: string): void {
     resetRuntimeState(null)
     publish()
   }
+}
+
+function clearUnreadData(data: StoredUnread): void {
+  data.unread = {}
+  data.seenKeys = {}
+  data.unreadChannels = {}
+  data.readMarks = {}
+  data.smallDiscoverAt = {}
 }
 
 /** 清空账号相关未读（未读 / 水位 / 触发锚）：有变化时落盘，有未读或预览时广播归零；频道缓存与账号无关，保留 */
@@ -519,11 +570,7 @@ export function clearAccountUnread(): void {
     || Object.keys(data.unreadChannels).length > 0
     || Object.keys(data.readMarks).length > 0
     || Object.keys(data.smallDiscoverAt).length > 0
-  data.unread = {}
-  data.seenKeys = {}
-  data.unreadChannels = {}
-  data.readMarks = {}
-  data.smallDiscoverAt = {}
+  clearUnreadData(data)
   uncertainDiscoverServers.clear()
   latestPreviews = []
   alignPending.clear()

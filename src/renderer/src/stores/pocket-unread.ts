@@ -4,10 +4,11 @@
  * 检测轮的 lastMsgList 预览随同一份广播下来（roomPreviews），房间页左列预览据此更新。
  * markRead 走 invoke 由主进程推进已读水位后广播回来（本地乐观清零只为避免数字闪现）。
  */
-import type { PocketMarkAllReadResult, PocketRoomChannel, PocketRoomLastMessage, PocketRoomReadMark, PocketUnreadBatch, PocketUnreadRoomState } from '@preload/ipc-contract'
+import type { PocketMarkAllReadResult, PocketRoomAlerts, PocketRoomChannel, PocketRoomLastMessage, PocketRoomReadMark, PocketUnreadBatch, PocketUnreadRoomState } from '@preload/ipc-contract'
 import { computed, ref } from 'vue'
 
 /** 未读快照（字符串 userId → 单房间状态） */
+const roomAlerts = ref<Record<string, PocketRoomAlerts>>({})
 const unreadRooms = ref<Record<string, PocketUnreadRoomState>>({})
 
 /** 全部房间未读总数（Dock「房间」角标用） */
@@ -25,6 +26,7 @@ const closedChannels = ref<PocketRoomChannel[]>([])
 const roomPreviews = ref<Map<string, PocketRoomLastMessage>>(new Map())
 
 function applyState(state: PocketUnreadBatch): void {
+  roomAlerts.value = state.alerts ?? {}
   unreadRooms.value = state.rooms
   closedChannels.value = state.closedChannels ?? []
   roomPreviews.value = new Map(
@@ -126,7 +128,7 @@ export async function markAllRoomsRead(): Promise<PocketMarkAllReadResult | null
 
 /** 房间未读全局镜像与已读标记（模块级单例） */
 export function usePocketUnreadStore() {
-  return { unreadRooms, closedChannels, roomPreviews, totalUnread, unreadCountOf, unreadChannelOf, latestUnreadTimeOf, markRoomRead, markAllRoomsRead }
+  return { roomAlerts, unreadRooms, closedChannels, roomPreviews, totalUnread, unreadCountOf, unreadChannelOf, latestUnreadTimeOf, markRoomRead, markAllRoomsRead }
 }
 
 export default usePocketUnreadStore

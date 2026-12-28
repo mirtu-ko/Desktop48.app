@@ -1,11 +1,12 @@
-import type { PocketRoomReplyTarget } from '@preload/ipc-contract'
+import type { PocketLiveAlert, PocketRoomReplyTarget } from '@preload/ipc-contract'
 import type { IpcMainInvokeEvent } from 'electron'
 /**
  * 口袋48账号 IPC 通道注册：只接线，登录/凭证逻辑归 main/pocket48/pocket-auth.ts。
  */
 import { isRoomAccessDeniedError } from '@common/pocket-room-access'
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, ipcMain } from 'electron'
 import { pocketAccountKey } from '../../common/pocket-accounts'
+import { isDev } from '../electron-platform'
 import * as pocketAuth from '../pocket48/pocket-auth'
 import {
   handlePocketDanmakuSend,
@@ -32,10 +33,10 @@ function checkFollowAccount(account: string): void {
     throw new Error('口袋账号已切换，请重试')
 }
 
-function resetAccountConnections(accountId: string | null, force = false, clearUnread = false): void {
+function resetAccountConnections(accountId: string | null, identity?: pocketUnread.AccountIdentityChange): void {
   resetPocketDanmakuSessions()
   resetRoomQChatSessions()
-  pocketUnread.setActiveAccount(accountId, force, clearUnread)
+  pocketUnread.setActiveAccount(accountId, true, !!identity, identity)
 }
 
 function broadcastAccounts(): void {
@@ -59,7 +60,8 @@ function captureAuth(): AuthSnapshot {
  */
 function afterActiveAccountChanged(previous: AuthSnapshot, next: AuthState): AuthState {
   const previousState = previous.state
-  const changed = previous.generation !== pocketAuth.getSessionGeneration()
+  const sameGeneration = previous.generation === pocketAuth.getSessionGeneration()
+  const changed = !sameGeneration
     || previousState.accountId !== next.accountId
     || previousState.userId !== next.userId
     || previousState.savedAt !== next.savedAt
@@ -70,28 +72,35 @@ function afterActiveAccountChanged(previous: AuthSnapshot, next: AuthState): Aut
     // 同一条目内大/小号原地切换（userId 变、accountId 不变）沿用同一未读文件会把旧身份水位带过去，
     // 必须清未读但保留频道缓存；同账号重登（userId 不变）则保留未读。
     const identityChanged = previousState.accountId === next.accountId && previousState.userId !== next.userId
-    resetAccountConnections(next.accountId || null, true, identityChanged)
+    resetAccountConnections(next.accountId || null, identityChanged
+      ? { previousUserId: previousState.userId, sameSession: sameGeneration && previousState.loggedIn && next.loggedIn }
+      : undefined)
     broadcastIpc('pocketAuthChanged', next)
   }
   broadcastAccounts()
   return next
 }
 
-export function registerPocketIPC(): void {
+type TestAlert = { kind: 'room' | 'small', userId?: number } | { kind: 'live', live: PocketLiveAlert }
+
+export function registerPocketIPC(testAlert: (request: TestAlert) => Promise<boolean>): void {
   // token 失效：广播各窗口复位 pocket-auth 镜像（对端 stores/pocket-auth.ts），免得房间页已报
   // 「登录过期」而设置页仍显示已登录；未读归零复用同一钩子（setAuthExpiredNotifier 只能注册一次）。
   // 轮询对真失效不适用：它走「整轮冻结、未读不丢」，那是给瞬时网络故障的。
   pocketAuth.setAuthExpiredNotifier(() => {
-    resetAccountConnections(null, true)
+    resetAccountConnections(null)
     broadcastIpc('pocketAuthExpired')
     broadcastAccounts()
   })
   // room/info 单一出口同步小房间门禁真相源（权限 / 门禁 / 题面 / 房主反查共用同一监听）
   pocketAuth.setRoomChannelInspectListener((channelId, state) => {
-    if (state.status === 'ok')
+    if (state.status === 'ok') {
+      pocketUnread.rememberBigRoomNames({ channelId })
       pocketUnread.syncSmallChannelGate(channelId, null)
-    else if (state.status === 'gated')
+    }
+    else if (state.status === 'gated') {
       pocketUnread.syncSmallChannelGate(channelId, state.gate.kind)
+    }
   })
   handleTraced('pocketSendSms', (
     _event: IpcMainInvokeEvent,
@@ -300,8 +309,13 @@ export function registerPocketIPC(): void {
   handleTraced('pocketGetRoomLastMessages', (_event: IpcMainInvokeEvent, serverIds: string[]) =>
     pocketAuth.getRoomLastMessages(serverIds))
   // 频道与 server 资料（频道图标 / 房间资料卡）
-  handleTraced('pocketGetServerDetail', (_event: IpcMainInvokeEvent, serverId: string, force = false) =>
-    pocketAuth.getServerDetail(serverId, force))
+  handleTraced('pocketGetServerDetail', async (_event: IpcMainInvokeEvent, serverId: string, force = false) => {
+    const generation = pocketAuth.getSessionGeneration()
+    const detail = await pocketAuth.getServerDetail(serverId, force)
+    if (generation === pocketAuth.getSessionGeneration())
+      pocketUnread.rememberBigRoomNames({ serverId })
+    return detail
+  })
   // 房间服务器图标（team/server/list 的 serverIcon），左列头像用
   handleTraced('pocketGetRoomServerIcons', (_event: IpcMainInvokeEvent, serverIds: string[]) =>
     pocketAuth.getRoomServerIcons(serverIds))
@@ -313,7 +327,22 @@ export function registerPocketIPC(): void {
   handleTraced('pocketDanmakuSend', (_event, chatroomId: string, liveId: string, text: string) =>
     handlePocketDanmakuSend(chatroomId, liveId, text))
   // 房间未读（主进程 60s 轮询，见 pocket-unread.ts）：快照 + 小房间频道查询 + 标记已读
+  handleTraced('pocketRoomAlertMembers', () => pocketUnread.getRoomAlertMembers())
+  handleTraced('pocketSetRoomAlerts', (_event, account, userId, prefs) => {
+    checkFollowAccount(account)
+    return pocketUnread.setRoomAlerts(userId, prefs)
+  })
   handleTraced('pocketAlertView', (_event, userId, kind) => pocketUnread.setAlertView(userId, kind))
+  handleTraced('pocketConfirmLive', (_event, account, live) => {
+    checkFollowAccount(account)
+    pocketUnread.confirmAlertLive(live)
+  })
+  if (isDev) {
+    ipcMain.handle('dev:pocket-room-alert-test', (_event, userId?: number, kind?: 'small' | 'room') =>
+      testAlert({ kind: kind === 'small' ? 'small' : 'room', userId }))
+    ipcMain.handle('dev:pocket-live-alert-test', (_event, live: PocketLiveAlert) =>
+      testAlert({ kind: 'live', live }))
+  }
   handleTraced('pocketUnreadState', () => pocketUnread.getState())
   // 小房间失效（房主更新后旧频道被删）：打开失败即作废归属，不等下轮检测
   handleTraced('pocketInvalidateSmallChannel', (_event: IpcMainInvokeEvent, userId: number) =>

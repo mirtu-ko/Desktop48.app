@@ -700,8 +700,28 @@ export interface PocketMarkAllReadResult {
   /** 清掉未读的频道数（大 / 小房间各计一次） */
   channels: number
 }
+export interface PocketRoomAlerts {
+  room: boolean
+  small?: boolean
+  live: boolean
+}
+export interface PocketRoomAlertMember {
+  userId: number
+  name: string
+  smallUnlocked: boolean
+}
+export interface PocketLiveAlert {
+  userId: number
+  title?: string
+  nickname?: string
+  liveId: string
+  startTime: number
+  liveType: number
+}
+
 /** 未读全量快照 */
 export interface PocketUnreadBatch {
+  alerts?: Record<string, PocketRoomAlerts>
   rooms: Record<string, PocketUnreadRoomState>
   /** 全部房间未读总数（Dock tab / 任务栏角标用） */
   total: number
@@ -914,7 +934,10 @@ interface StaticIpcInvokeMap {
   /** 在已建立的聊天室会话上发送弹幕（云信聊天室 13/6，自定义消息）；未建连 / 内容为空或超长均 reject，不隐式建连 */
   pocketDanmakuSend: InvokeSpec<[chatroomId: string, liveId: string, text: string], PocketDanmakuSendResult>
   /** 房间未读全量快照（启动时回取一次；后续变化走 pocketUnreadBatch 事件） */
+  pocketRoomAlertMembers: InvokeSpec<[], PocketRoomAlertMember[]>
+  pocketSetRoomAlerts: InvokeSpec<[account: string, userId: number, alerts: PocketRoomAlerts], void>
   pocketAlertView: InvokeSpec<[userId: number | null, kind?: 'room' | 'small'], void>
+  pocketConfirmLive: InvokeSpec<[account: string, live: PocketLiveAlert], void>
   pocketUnreadState: InvokeSpec<[], PocketUnreadBatch>
   /** 作废失效的小房间归属（房主更新后旧频道被删）；下一轮检测重新枚举该 server */
   pocketInvalidateSmallChannel: InvokeSpec<[userId: number], void>
@@ -1023,7 +1046,9 @@ export type IpcEventMap = {
    */
   pocketUnreadBatch: [state: PocketUnreadBatch]
   /** 菜单栏 / 托盘点击未读房间：主窗口切到房间页并定位该成员（对端：main/app.ts） */
-  openRoomFromTray: [userId: number]
+  openRoomFromTray: [userId: number, smallChannelId?: string]
+  pocketLiveHint: [account: string, userId: number, liveId: string]
+  openAlertLive: [live: PocketLiveAlert, name: string]
   /** 登录凭证已因 token 失效被清除（对端：pocket-auth.ts），各窗镜像据此复位 */
   pocketAuthExpired: []
   pocketAuthChanged: [state: PocketAuthState]

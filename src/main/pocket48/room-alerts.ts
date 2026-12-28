@@ -1,15 +1,18 @@
-import type { PocketRoomQChatMessage } from '@preload/ipc-contract'
+import type { PocketLiveAlert, PocketRoomAlerts, PocketRoomQChatMessage } from '@preload/ipc-contract'
 import type { PocketRoomMessage } from './pocket-room-api'
 import type { watchRoomChannel } from './pocket-room-qchat'
 import { toMessageId } from '@common/pocket-ids'
 import { isRoomAccessDeniedError } from '@common/pocket-room-access'
-import { parseJson } from '@common/pocket-room-text'
+import { messageText, parseJson } from '@common/pocket-room-text'
 import { debug } from '../logger'
 
 // 单连接 100 个频道，前台进房、切房和临时房间预留 5 个。
 const BACKGROUND_LIMIT = 95
+const FRESH_MS = 120_000
 const DENIED_RETRY_MS = 5 * 60_000
-const UNREAD_TYPES = new Set([
+const ALERT_TYPES = ['room', 'live'] as const
+export type AlertType = typeof ALERT_TYPES[number]
+const SPEECH = new Set([
   'TEXT',
   'IMAGE',
   'EXPRESSIMAGE',
@@ -25,6 +28,10 @@ const UNREAD_TYPES = new Set([
   'FLIPCARD',
   'FLIPCARD_AUDIO',
   'FLIPCARD_VIDEO',
+])
+// 房主发的分享、投票和动态也要更新未读与预览，桌面发言提醒仍只认 SPEECH。
+const UNREAD_TYPES = new Set([
+  ...SPEECH,
   'SHARE_WEB',
   'VOTE',
   'POST_INFO',
@@ -34,7 +41,7 @@ const UNREAD_TYPES = new Set([
   'OPEN_LIVE',
 ])
 
-export interface AlertTarget {
+export interface AlertTarget extends Pick<PocketRoomAlerts, AlertType> {
   kind: 'room' | 'small'
   userId: number
   serverId: string
@@ -47,6 +54,8 @@ interface Entry {
   since: number
   online: boolean
   interrupted: boolean
+  room: { since: number }
+  live: { since: number }
   seen: Set<string>
   denied: boolean
   failures: number
@@ -59,6 +68,10 @@ export interface AlertPorts {
   catchUp?: (target: AlertTarget, reason: 'queue' | 'reconnect' | 'permission') => void
   allowed: (target: AlertTarget) => boolean
   preview: (target: AlertTarget, message: PocketRoomMessage) => void
+  hint: (userId: number, liveId: string) => void
+  prepare: (target: AlertTarget) => boolean | Promise<boolean>
+  show: (target: AlertTarget, content: string | PocketLiveAlert, msgTime?: number) => void
+  clear: (target: AlertTarget, type?: AlertType) => void
 }
 
 function record(raw: unknown): Record<string, unknown> {
@@ -92,7 +105,12 @@ function targetKey(target: AlertTarget): string {
   return `${target.userId}:${target.kind}`
 }
 
-/** 按关注订阅频道，预览和未读共享去重后的房主消息。 */
+export function liveAlertTitle(name: string, title?: string): string {
+  const text = title?.trim()
+  return text ? `${name}开播了：${text}` : `${name}开播了`
+}
+
+/** 关注决定订阅。预览和未读先消费去重后的消息，通知开关只控制最后的投递。 */
 export class RoomAlerts {
   private entries = new Map<string, Entry>()
   private byChannel = new Map<string, Entry>()
@@ -101,15 +119,25 @@ export class RoomAlerts {
   private timer?: ReturnType<typeof setTimeout>
   private subscribing?: Entry
   private nextStart = 0
+  private liveIds = new Set<string>()
 
-  constructor(private ports: AlertPorts) {}
+  constructor(private ports: AlertPorts, private mainWindowFocused: () => boolean) {}
 
   sync(targets: AlertTarget[]): void {
+    // 超出容量的频道也保留去重与通知状态，通过 HTTP 补漏。开关变化不调整队列。
     const desired = new Map(targets.map(t => [targetKey(t), t]))
     const since = Date.now()
     for (const [id, entry] of this.entries) {
       const target = desired.get(id)
       if (target && entry.target.channelId === target.channelId && entry.target.serverId === target.serverId) {
+        for (const type of ALERT_TYPES) {
+          if (target[type] === entry.target[type])
+            continue
+          // 用对象区分同一毫秒内的关停再开启，异步准备只对本次开启有效。
+          entry[type] = { since }
+          if (!target[type])
+            this.ports.clear(entry.target, type)
+        }
         if (entry.denied && target.visitor !== entry.target.visitor)
           entry.retryAt = 0
         entry.target = target
@@ -120,6 +148,7 @@ export class RoomAlerts {
       if (entry.denied)
         this.pause(entry)
       entry.release?.()
+      this.ports.clear(entry.target)
     }
     for (const [id, target] of desired) {
       if (this.entries.has(id))
@@ -132,6 +161,8 @@ export class RoomAlerts {
         since,
         online: false,
         interrupted: false,
+        room: { since },
+        live: { since },
         seen: new Set(),
         denied: !!paused,
         failures: paused?.failures ?? 0,
@@ -153,6 +184,20 @@ export class RoomAlerts {
     this.subscribing = undefined
     this.nextStart = 0
     this.paused.clear()
+    this.liveIds.clear()
+  }
+
+  /** 标为已读同时结束这轮房间提醒。正在补房名或复核门禁的旧消息也不能重新弹出。 */
+  markRead(userId?: number, kind: AlertTarget['kind'] = 'room'): void {
+    const since = Date.now()
+    for (const entry of this.entries.values()) {
+      const { target } = entry
+      if (userId !== undefined && (userId !== target.userId || kind !== target.kind))
+        continue
+      entry.room = { since }
+      if (target.room)
+        this.ports.clear(target, 'room')
+    }
   }
 
   private pause(entry: Entry): void {
@@ -215,7 +260,7 @@ export class RoomAlerts {
         wanted,
         accepts: (message) => {
           const msg = fromPush(message)
-          return msg.userId === String(entry.target.userId)
+          return msg.userId === String(entry.target.userId) || /^LIVE_?PUSH$/i.test(msg.msgType)
         },
         connectionChanged: (online) => {
           if (!active || !entry.release || !wanted())
@@ -254,9 +299,11 @@ export class RoomAlerts {
         return
       }
       if (entry.denied) {
-        // 从权限恢复起只接收新事件，不补发被拒期间的消息。
+        // 从权限恢复起只接收新事件，不补发被拒期间的消息或仍在准备中的旧通知。
         const since = Date.now()
         entry.since = since
+        entry.room = { since }
+        entry.live = { since }
         entry.denied = false
       }
       entry.release = release
@@ -300,17 +347,35 @@ export class RoomAlerts {
   reconcile(channelId: string, messages: PocketRoomMessage[]): void {
     const entry = this.byChannel.get(channelId)
     if (entry && this.canNotify(entry)) {
-      // homeowner 最新在前，补漏按发言顺序去重。
+      // homeowner 最新在前，补漏按发言顺序逐条通知。
       for (let i = messages.length - 1; i >= 0; i--)
         this.accept(entry, messages[i], false)
     }
   }
 
   private accept(entry: Entry, msg: PocketRoomMessage, realtime: boolean): void {
-    const { target, seen } = entry
+    const { target, room, seen } = entry
     if (!Number.isFinite(msg.msgTime) || msg.msgTime < entry.since || msg.msgTime > Date.now() + 10_000)
       return
+    const recent = Date.now() - msg.msgTime <= FRESH_MS
     const type = (msg.msgType || String(record(msg.bodys).messageType ?? '')).toUpperCase()
+    if (type === 'LIVEPUSH' || type === 'LIVE_PUSH') {
+      if (!recent || target.kind !== 'room' || !target.live || msg.msgTime < entry.live.since || !this.canNotify(entry))
+        return
+      const body = record(msg.bodys)
+      const info = record(body.livePushInfo ?? body)
+      const id = info.liveId ?? info.liveID ?? info.liveid ?? info.live_id
+      if (typeof id === 'number' && !Number.isSafeInteger(id))
+        return
+      const liveId = String(id ?? '')
+      if (!/^\d{1,24}$/.test(liveId) || liveId === '0' || info.type === 'playback'
+        || [info, body].some(v => [v.isPlayback, v.isReview, v.review, v.record].some(flag => Number(flag) > 0 || flag === 'true'))) {
+        return
+      }
+      if (!this.liveIds.has(liveId) && remember(seen, [`live:${liveId}`]))
+        this.ports.hint(target.userId, liveId)
+      return
+    }
     if (String(target.userId) !== msg.userId || !UNREAD_TYPES.has(type) || !this.canNotify(entry))
       return
     const keys = [toMessageId(msg.msgIdServer), toMessageId(msg.msgIdClient)].filter(Boolean)
@@ -318,5 +383,41 @@ export class RoomAlerts {
       return
     if (realtime)
       this.ports.preview(target, msg)
+    // 前台仍更新预览并去重，切到后台不补弹。后台每条发言立即更新对应房间的通知。
+    if (!target.room || !SPEECH.has(type) || !recent || msg.msgTime < room.since)
+      return
+    if (this.mainWindowFocused()) {
+      debug('[room-alerts] 主窗口前台，发言静默', target.channelId, type, msg.msgTime)
+      return
+    }
+    debug('[room-alerts] 收到房主发言', target.channelId, type, msg.msgTime, realtime ? 'QChat' : 'HTTP')
+    const body = parseJson(msg.bodys)
+    const displayType = type === 'REPLY_TEXT' || type === 'TEXT_REPLY' ? 'REPLY' : type
+    const text = messageText(displayType, { bodys: msg.bodys }, body).trim()
+    if (!text)
+      return
+    // 已有房名的大房间同步投递。补名或复核小房间门禁期间，切号、取消或回到前台都不补发。
+    const ready = this.ports.prepare(target)
+    if (typeof ready === 'boolean') {
+      if (ready)
+        this.ports.show(target, text, msg.msgTime)
+      return
+    }
+    void ready.then((allowed) => {
+      if (allowed && entry.room === room && entry.target.room && this.canNotify(entry) && !this.mainWindowFocused() && Date.now() - msg.msgTime <= FRESH_MS)
+        this.ports.show(entry.target, text, msg.msgTime)
+    }).catch(error => debug('[room-alerts] 提醒准备失败', target.channelId, String(error)))
+  }
+
+  /** 已确认在播的场次来自共享列表。老场次、重复卡片与换号前的回包均不补发。 */
+  confirm(live: PocketLiveAlert): void {
+    const entry = this.entries.get(`${live.userId}:room`)
+    if (!entry || !entry.target.live || !this.canNotify(entry) || !/^[1-9]\d{0,23}$/.test(live.liveId)
+      || !Number.isFinite(live.startTime) || live.startTime < entry.live.since
+      || live.startTime < Date.now() - FRESH_MS || live.startTime > Date.now() + 10_000) {
+      return
+    }
+    if (remember(this.liveIds, [live.liveId]))
+      this.ports.show(entry.target, live)
   }
 }

@@ -17,6 +17,7 @@ import EventBus from '@renderer/services/event-bus'
 import { ensureAlbumFavoritesLoaded } from '@renderer/stores/album-favorites'
 import { useMemberTeamPromotionStore } from '@renderer/stores/member-team-promotion'
 import { installPocketUnread, usePocketUnreadStore } from '@renderer/stores/pocket-unread'
+import { installRoomAlerts } from '@renderer/stores/room-alerts'
 import Constants from '@renderer/utils/constants'
 import { copyDevPocketToken } from '@renderer/utils/dev-token'
 import { scrollPageToTop } from '@renderer/utils/page-scroll'
@@ -76,11 +77,12 @@ let lastRoomPath = '/rooms'
 // 房间项带未读总数角标（主进程检测 → stores/pocket-unread 镜像，同下载入口角标语言）
 const { totalUnread } = usePocketUnreadStore()
 installPocketUnread()
+installRoomAlerts()
 
 // 菜单栏 / 托盘点未读房间：切到房间页并带上成员 query（Rooms.vue 的 watch 负责选中房间）
-window.mainAPI.openRoomFromTray((userId) => {
+window.mainAPI.openRoomFromTray((userId, smallChannelId) => {
   const member = String(userId)
-  const target = { path: Constants.Menu.ROOMS, query: { member } }
+  const target = { path: Constants.Menu.ROOMS, query: { member, small: smallChannelId } }
   // 已在同一个 ?member= 时 push 不触发 watch，先清空再带上，重复点击也能重新定位
   if (route.path === Constants.Menu.ROOMS && route.query.member === member)
     void router.replace({ path: Constants.Menu.ROOMS }).then(() => router.push(target))

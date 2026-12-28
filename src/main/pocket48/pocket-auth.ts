@@ -90,6 +90,7 @@ export { getConversationMessages, getConversations } from './pocket-message-api'
 
 // ===== 房间 =====
 export {
+  cachedRoomChannelName,
   checkRoomAnswer,
   classifyChannelGate,
   detachPendingRoomPages,

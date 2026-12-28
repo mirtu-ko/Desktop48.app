@@ -650,6 +650,20 @@ export interface PocketRoomPermission extends PocketRoomChannelMeta {
 
 // ===== 频道名 =====
 
+/** 桌面提醒沿用房间页的名称优先级，只读现有缓存，不额外请求频道资料。 */
+export function cachedRoomChannelName(serverId: string, channelId: string): string {
+  const channel = serverChannelCache.get(serverId)?.detail.channels.find(item => item.channelId === channelId)
+  if (channel?.channelName)
+    return channel.channelName
+  const info = roomInfoCache.get(channelId)?.envelope.content?.channelInfo
+  if (!isRecord(info))
+    return ''
+  const meta = parseRoomInfoChannelMeta(channelId, info)
+  if (meta.channelId !== channelId || (meta.serverId && meta.serverId !== serverId))
+    return ''
+  return meta.channelName || ''
+}
+
 /** team server 资料（seine server/detail 的 chatServerInfo；仅保留 UI 用到的字段） */
 export interface PocketServerDetail {
   serverId: string

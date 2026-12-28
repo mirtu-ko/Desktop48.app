@@ -4,7 +4,7 @@ import type { FeedbackInput } from '@common/feedback'
 import type { PocketAccountEntry } from '@common/pocket-accounts'
 import type { PocketChatroomDevSession, PocketDanmakuCaptureDevState, PocketDanmakuDevInjectResult } from '@common/pocket-danmaku-dev'
 import type { RoomQChatHistoryPage, RoomQChatHistoryQuery } from '@common/room-qchat-history-dev'
-import type { DanmakuBatch, FfmpegDownloadProgress, FloatPlayerKind, FloatPlayerPayload, IpcEventArgs, IpcEventChannel, IpcInvokeArgs, IpcInvokeChannel, IpcInvokeReturn, mainAPI, MemberDataContent, MemberFlagKind, MemberTeamPromotion, NetRequestOptions, PocketAuthState, PocketDanmakuBatch, PocketFanpaiCost, PocketFanpaiQuestionInput, PocketRoomBatch, PocketRoomReplyTarget, PocketUnreadBatch, RoomAlbumDownloadProgress, RoomAlbumDownloadSource, TaskSnapshot, UpdaterState } from './ipc-contract'
+import type { DanmakuBatch, FfmpegDownloadProgress, FloatPlayerKind, FloatPlayerPayload, IpcEventArgs, IpcEventChannel, IpcInvokeArgs, IpcInvokeChannel, IpcInvokeReturn, mainAPI, MemberDataContent, MemberFlagKind, MemberTeamPromotion, NetRequestOptions, PocketAuthState, PocketDanmakuBatch, PocketFanpaiCost, PocketFanpaiQuestionInput, PocketLiveAlert, PocketRoomAlerts, PocketRoomBatch, PocketRoomReplyTarget, PocketUnreadBatch, RoomAlbumDownloadProgress, RoomAlbumDownloadSource, TaskSnapshot, UpdaterState } from './ipc-contract'
 import { describeUncloneableIpcArgs } from '@common/ipc-clone-guard'
 import { contextBridge, ipcRenderer } from 'electron'
 
@@ -284,7 +284,10 @@ const api = {
 
   // ===== 房间未读 =====
   // 对端：main/pocket48/pocket-unread.ts（主进程唯一真相，检测不受窗口失焦节流）
+  pocketRoomAlertMembers: () => invokeIpc('pocketRoomAlertMembers'),
+  pocketSetRoomAlerts: (account: string, userId: number, alerts: PocketRoomAlerts) => invokeIpc('pocketSetRoomAlerts', account, userId, alerts),
   pocketAlertView: (userId: number | null, kind?: 'room' | 'small') => invokeIpc('pocketAlertView', userId, kind),
+  pocketConfirmLive: (account: string, live: PocketLiveAlert) => invokeIpc('pocketConfirmLive', account, live),
   pocketUnreadState: () => invokeIpc('pocketUnreadState'),
   pocketInvalidateSmallChannel: (userId: number) => invokeIpc('pocketInvalidateSmallChannel', userId),
   pocketRefreshSmallChannel: (userId: number, force = false) => invokeIpc('pocketRefreshSmallChannel', userId, force),
@@ -295,7 +298,9 @@ const api = {
   // pocketUnreadBatch / openRoomFromTray 由 IpcEventMap 自动派生，此处必须实现以满足 satisfies mainAPI
   pocketUnreadBatch: (callback: (_state: PocketUnreadBatch) => void) =>
     onIpc('pocketUnreadBatch', callback),
-  openRoomFromTray: (callback: (userId: number) => void) =>
+  pocketLiveHint: (callback: (account: string, userId: number, liveId: string) => void) => onIpc('pocketLiveHint', callback),
+  openAlertLive: (callback: (live: PocketLiveAlert, name: string) => void) => onIpc('openAlertLive', callback),
+  openRoomFromTray: (callback: (userId: number, smallChannelId?: string) => void) =>
     onIpc('openRoomFromTray', callback),
 
   // ===== B 站直播间信息 =====
@@ -310,6 +315,10 @@ contextBridge.exposeInMainWorld('mainAPI', api)
 // 仅开发模式暴露调试桥：生产构建中整段被剔除，不进入生产页面 API
 if (import.meta.env.DEV) {
   contextBridge.exposeInMainWorld('__desktop48Dev', {
+    pocketAlertTest: (userId?: number, kind?: 'room' | 'small') =>
+      ipcRenderer.invoke('dev:pocket-room-alert-test', userId, kind) as Promise<boolean>,
+    pocketLiveAlertTest: (live: PocketLiveAlert) =>
+      ipcRenderer.invoke('dev:pocket-live-alert-test', live) as Promise<boolean>,
     pocketTokenShortcut: process.platform === 'darwin' ? '⌘⇧T' : 'Ctrl+Shift+T',
     copyPocketToken: () => ipcRenderer.invoke('dev:pocket-token:copy') as Promise<{ ok: boolean, reason?: string }>,
     // 会话表在主进程：设置页（主窗口）经此读取独立播放窗建立的聊天室会话，并注入伪造报文

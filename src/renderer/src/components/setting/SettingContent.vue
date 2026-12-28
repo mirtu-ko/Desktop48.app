@@ -6,14 +6,13 @@ import { messageFontSize, setMessageFontSize } from '@renderer/stores/message-fo
 import { pocketAuthState } from '@renderer/stores/pocket-auth'
 import { confirmDanger } from '@renderer/utils/confirm'
 import Tools from '@renderer/utils/tools'
-import { computed } from 'vue'
+import SettingRoomAlerts from './SettingRoomAlerts.vue'
 
 /**
- * 内容与可见性组：屏蔽成员名单、消息字号。
+ * 内容与可见性组：屏蔽成员名单、消息字号、消息通知。
  * 名单是 stores/member-flags 的模块级共享状态（成员页也会改），
  * 这里只做展示，并提供清空 / 去成员页 / 解除单个屏蔽三个出口。
  * 字号住在 stores/message-font（房间页聊天工具条也改同一个值），这里只接线；
- * 消息字号只服务于已登录后的房间聊天，未登录整行连带卡片一起隐藏。
  */
 const props = defineProps<{ blockedMembers: MemberFlag[] }>()
 const emit = defineEmits<{
@@ -21,9 +20,7 @@ const emit = defineEmits<{
   goMembers: []
   clearAll: []
 }>()
-
-/** 登录态由设置页挂载时 refreshPocketAuthState 拉好；这里只读，登录/退出即时切换 */
-const loggedIn = computed(() => pocketAuthState.value.loggedIn)
+const isDev = import.meta.env.DEV
 
 /** 清空名单前二次确认 */
 async function onClear(): Promise<void> {
@@ -44,7 +41,7 @@ async function onPickMessageFont(value: string | number | boolean | undefined): 
   <h2 class="setting-group-label" data-setting-group="content">
     内容与可见性
   </h2>
-  <section v-if="loggedIn" class="setting-card glass-card">
+  <section class="setting-card glass-card">
     <div class="setting-row">
       <span
         class="row-icon icon-tile"
@@ -76,6 +73,7 @@ async function onPickMessageFont(value: string | number | boolean | undefined): 
       </div>
     </div>
   </section>
+  <SettingRoomAlerts v-if="isDev || pocketAuthState.loggedIn" />
   <section class="setting-card glass-card">
     <div class="setting-row">
       <span
