@@ -8,7 +8,7 @@ import type { FloatPlayerKind, FloatPlayerPayload, FloatWindowOpenResult } from 
 import type { WebContents } from 'electron'
 import { fileURLToPath } from 'node:url'
 import { isFloatTopmost } from '@common/app-config'
-import { computeInitialWindowSize, decideAutoFit, FLOAT_MIN_HEIGHT, FLOAT_MIN_WIDTH, FLOAT_WINDOW_HASH_PATH, initialFloatTopmost, MAX_FLOAT_WINDOWS, resolveFloatTopmost, resolveFloatWindowPosition, resolveFloatWindowScale, resolveInitialFloatAspect } from '@common/float-window'
+import { computeInitialWindowSize, decideAutoFit, FLOAT_MIN_HEIGHT, FLOAT_MIN_WIDTH, FLOAT_WINDOW_HASH_PATH, isFloatTopmostPinned, MAX_FLOAT_WINDOWS, resolveFloatWindowPosition, resolveFloatWindowScale, resolveInitialFloatAspect } from '@common/float-window'
 import { BrowserWindow, screen, shell } from 'electron'
 import iconWin from '../../../resources/icon-win.ico?asset'
 import icon from '../../../resources/icon.png?asset'
@@ -35,12 +35,10 @@ interface FloatWindowRecord {
   autoFitSettled: boolean
   /** 最近一次程序设置的尺寸（Linux 靠它反推用户缩放） */
   lastProgrammaticSize: WindowSize | null
-  /** 渲染端上报的播放状态，与置顶策略一起决定目标层级 */
-  playing: boolean
+  /** null 表示尚未上报，与标题栏图钉共用建窗时的判定 */
+  playing: boolean | null
   /** 本窗置顶策略：图钉改动只作用于本窗、不落盘 */
   topmost: FloatTopmost
-  /** 实际下发的 alwaysOnTop：仅用于幂等比对 */
-  applied: boolean
 }
 
 const records = new Map<string, FloatWindowRecord>()
@@ -79,22 +77,22 @@ function topmostPreference(): FloatTopmost {
 }
 
 /**
- * 置顶唯一写入口：策略 × 播放状态算出目标态，变了才下发 —— setAlwaysOnTop 每次都排 z-order，pause→play 不该空转。
- * Windows 上 Electron 对默认 'floating' 层的窗会先 SetWindowPos(HWND_TOPMOST) 再 MoveBehindTaskBarIfNeeded，
- * 最终停在任务栏正下方；需要置顶时再 moveTop 一次，把它抬回置顶带最上方。
+ * 以窗口实际层级做幂等判断。Windows 上 Electron 会把默认 floating 层排到任务栏之后，
+ * 任务栏自身未置顶时可能连带清掉窗口的置顶标记。仅在默认层失效时改用不依赖任务栏的层级。
  */
-function applyTopmost(record: FloatWindowRecord): void {
-  if (!isTopmostSupported())
+function applyTopmost({ win, topmost, playing }: FloatWindowRecord, raise = false): void {
+  if (!isTopmostSupported() || win.isDestroyed())
     return
-  const desired = resolveFloatTopmost(record.topmost, record.playing)
-  if (record.applied === desired)
-    return
-  record.applied = desired
-  if (record.win.isDestroyed())
-    return
-  record.win.setAlwaysOnTop(desired)
-  if (desired && record.win.isVisible())
-    record.win.moveTop()
+  const desired = isFloatTopmostPinned(topmost, playing)
+  const changed = win.isAlwaysOnTop() !== desired
+  if (changed) {
+    win.setAlwaysOnTop(desired)
+    if (desired && process.platform === 'win32' && !win.isAlwaysOnTop())
+      win.setAlwaysOnTop(true, 'pop-up-menu')
+  }
+  // 多个置顶窗重叠时，点击的那一扇要升到最前。普通失焦不重排。
+  if (desired && (changed || raise) && win.isVisible() && !win.isMinimized())
+    win.moveTop()
 }
 
 /** 改本窗策略：先回推渲染端（图钉跟手），再落层级 */
@@ -160,10 +158,6 @@ export function openFloatWindow(kind: FloatPlayerKind, payload: FloatPlayerPaylo
     resolveFloatWindowScale(payload.liveType),
   )
   const { x, y } = resolveFloatWindowPosition(workArea, { w: width, h: height }, alive)
-  // 建窗即按全局偏好定态（Linux 恒 false），避免打开瞬间被主窗口盖住
-  const preference = topmostPreference()
-  const initialTopmost = isTopmostSupported() && initialFloatTopmost(preference)
-
   const win = new BrowserWindow({
     width,
     height,
@@ -175,8 +169,6 @@ export function openFloatWindow(kind: FloatPlayerKind, payload: FloatPlayerPaylo
     resizable: true,
     maximizable: true, // 标题栏自带最大化 / 还原按钮，见 FloatWindowApp.vue
     fullscreenable: true, // 播放器容器全屏依赖它，关掉会被系统拒绝
-    // 初值随偏好（见 initialFloatTopmost）；之后的层级变化全部经 applyTopmost
-    alwaysOnTop: initialTopmost,
     show: false,
     autoHideMenuBar: true,
     backgroundColor: '#000000',
@@ -197,11 +189,12 @@ export function openFloatWindow(kind: FloatPlayerKind, payload: FloatPlayerPaylo
     userResized: false,
     autoFitSettled: false,
     lastProgrammaticSize: { w: width, h: height },
-    playing: false,
-    topmost: preference,
-    applied: initialTopmost,
+    playing: null,
+    topmost: topmostPreference(),
   }
   records.set(key, record)
+  // 首次显示前就应用并核对层级，避免加载时被主窗口盖住。
+  applyTopmost(record)
   wireRendererConsole(win, `float:${kind}`)
 
   win.once('ready-to-show', () => {
@@ -221,17 +214,15 @@ export function openFloatWindow(kind: FloatPlayerKind, payload: FloatPlayerPaylo
   win.on('maximize', takeOverSize)
   win.on('enter-full-screen', takeOverSize)
 
-  // Windows 的 alwaysOnTop（默认 floating 层）会在激活时被 Electron 的 MoveBehindTaskBarIfNeeded 挪到任务栏
-  // 正下方：普通点击随后会被 Chromium 的 Activate 抬回最前，但标题栏拖动结束的窗停在任务栏之上，之后点击
-  // 别的浮窗只落到任务栏下方，看起来像被拖过的窗「钉死」在最顶。聚焦时在置顶带内补一次 moveTop（HWND_TOP），
-  // 保证点击哪个哪个就在最顶；不改变 alwaysOnTop 状态，也不绕过 applied 的幂等判定。
-  win.on('focus', () => {
-    if (win.isDestroyed() || !record.applied)
-      return
-    win.moveTop()
-  })
-  // 置顶的布尔状态不跟 focus / blur 联动（层级见上面的 focus 兜底）；播放状态由渲染端上报（见 setFloatWindowPlaying）；will-resize 只在用户
-  // 手动缩放时触发（程序化设置不触发，Linux 不发射，漏掉的由 fitFloatWindowAspect 按尺寸比对兜底）
+  win.on('focus', () => applyTopmost(record, true))
+  // 切窗或还原时系统可能重新排列窗口，此时播放器仍在播放，不会再上报 play。
+  if (process.platform === 'win32') {
+    const syncTopmost = () => applyTopmost(record)
+    win.on('blur', syncTopmost)
+    win.on('restore', syncTopmost)
+    win.on('leave-full-screen', syncTopmost)
+  }
+  // will-resize 只在用户手动缩放时触发（程序化设置不触发，Linux 不发射，漏掉的由 fitFloatWindowAspect 按尺寸比对兜底）
   win.on('will-resize', () => {
     record.userResized = true
   })
