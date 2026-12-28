@@ -39,10 +39,14 @@ export function normalizeDanmakuColor(value: string | undefined, fallback: strin
 }
 
 /** 装饰字段 → 气泡徽章展示计划；无任何可展示项返回 undefined */
-export function resolveDanmakuBadgePlan(decorations: PocketSenderDecorations | undefined): DanmakuBadgePlan | undefined {
+export function resolveDanmakuBadgePlan(
+  decorations: PocketSenderDecorations | undefined,
+  options?: { /** 是否展示专属/聚聚徽章槽（默认开启，仅普通发言屏蔽） */ showSpecial?: boolean },
+): DanmakuBadgePlan | undefined {
   if (!decorations)
     return undefined
 
+  const showSpecial = options?.showSpecial ?? true
   const rankValue = decorations.liveRank ?? 0
   const rankLabel = rankValue > 0
     ? `榜${rankValue}`
@@ -58,9 +62,9 @@ export function resolveDanmakuBadgePlan(decorations: PocketSenderDecorations | u
     ? undefined
     : validNameplates.find(item => item.categoryId === 2)
 
-  // 2. 专属/聚聚徽章槽：优先口袋48主端 specialBadge，缺失时用 nameplateList(categoryId=1 等图片名牌) 兜底
-  const rawSpecialBadges = (decorations.specialBadges ?? []).filter(Boolean)
-  const specialFallbackNameplate = rawSpecialBadges.length > 0
+  // 2. 专属/聚聚徽章槽（仅 showSpecial=true 时展示）：优先口袋48主端 specialBadge，缺失时用 nameplateList(categoryId=1 等图片名牌) 兜底
+  const rawSpecialBadges = showSpecial ? (decorations.specialBadges ?? []).filter(Boolean) : []
+  const specialFallbackNameplate = !showSpecial || rawSpecialBadges.length > 0
     ? undefined
     : validNameplates.find(item => item.categoryId !== 2 && Boolean(item.img))
 

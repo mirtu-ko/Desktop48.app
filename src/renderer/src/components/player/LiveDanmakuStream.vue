@@ -474,7 +474,7 @@ onScopeDispose(() => {
                   />
                   <template v-else>
                     <LevelBadge v-if="item.level" :level="item.level" />
-                    <SenderBadges v-if="showBadges && item.decorations" :decorations="item.decorations" />
+                    <SenderBadges v-if="showBadges && item.decorations" :decorations="item.decorations" :show-special="Boolean(item.tone)" />
                     <span
                       v-if="item.username"
                       class="danmaku-author"
@@ -627,7 +627,7 @@ onScopeDispose(() => {
                 />
                 <template v-else>
                   <LevelBadge v-if="item.level" :level="item.level" />
-                  <SenderBadges v-if="showBadges && item.decorations" :decorations="item.decorations" />
+                  <SenderBadges v-if="showBadges && item.decorations" :decorations="item.decorations" :show-special="Boolean(item.tone)" />
                   <span
                     v-if="item.username"
                     class="danmaku-author"
