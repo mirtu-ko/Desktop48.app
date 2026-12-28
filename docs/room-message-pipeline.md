@@ -13,7 +13,7 @@
 | 编排层   | `src/renderer/src/composables/use-pocket-rooms.ts` / `composables/rooms/{types,use-room-directory,use-small-room-gate,use-room-message-session,use-room-qchat}.ts` | 薄门面组装名单排序、小房间门禁、一等 `ChannelSession` 分页轮询与 QChat 订阅 |
 | 协议归一 | `src/renderer/src/utils/pocket-room-message.ts`                      | HTTP 与 QChat 消息统一归一为 `PocketRoomMessageView`    |
 | 预加载桥 | `src/preload/ipc-contract.d.ts` / `src/preload/index.ts`             | 强类型 IPC 契约（与 `register-pocket-ipc.ts` 三处同步） |
-| 主进程   | `pocket-auth.ts` / `pocket-room-api.ts` / `pocket-unread-store.ts` / `pocket-room-registry.ts` / `pocket-unread.ts` / `pocket-room-qchat.ts` | 接口请求、未读持久化与广播、频道拓扑与小房间发现、未读水位引擎、QChat 长连接 |
+| 主进程   | `pocket-auth.ts` / `pocket-room-api.ts` / `pocket-unread-store.ts` / `pocket-room-registry.ts` / `pocket-room-alert-prefs.ts` / `pocket-unread-marks.ts` / `pocket-unread.ts` / `room-alerts.ts` / `pocket-room-qchat.ts` | 接口请求、未读持久化与广播、频道拓扑与小房间发现、提醒偏好与大房间名补齐、未读计数与水位对齐、调度门面、后台订阅提醒引擎、QChat 长连接 |
 
 ## 2. 核心接口（`pocketapi.48.cn`）
 
@@ -63,7 +63,7 @@
 
 ## 5. 未读检测与已读水位（主进程唯一真相）
 
-`main/pocket48/pocket-unread.ts` 持有全部未读状态并持久化至 `userData/pocket48-unread/<accountId>.json`（按账号拆分，原子写；旧版单文件 `pocket48-unread.json` 首次挂载时迁移并删除），变化经 `pocketUnreadBatch` 广播并同步 Dock / 托盘角标。
+`main/pocket48/pocket-unread.ts` 作为主进程调度门面（对外导出不变），与 `pocket-unread-store.ts`、`pocket-room-registry.ts`、`pocket-room-alert-prefs.ts`、`pocket-unread-marks.ts`、`room-alerts.ts` 构成无环单向分层；全部未读状态持久化至 `userData/pocket48-unread/<accountId>.json`（按账号拆分，原子写；旧版单文件 `pocket48-unread.json` 首次挂载时迁移并删除），变化经 `pocketUnreadBatch` 广播并同步 Dock / 托盘角标。
 
 - **实时计数**　口袋关注与本地关注取并集，剔除屏蔽成员。主进程按账号订阅可读的大房间和已解锁小房间。房主发言按频道、服务端和客户端消息 ID 去重，更新未读和大房间预览，再按提醒设置和窗口焦点决定是否弹窗。房主的网页分享、投票、动态、直播分享和回放分享也更新未读和大房间预览，但不弹出发言通知。小房间正文不进入全局预览。连续发言合并在 300 毫秒内落盘和刷新托盘。
 - **目录同步与 HTTP 补漏**　每分钟同步关注和频道目录。登录、重新登录或切换账号后立即同步并恢复订阅，无需等待旧会话的请求返回。启动、断线、权限异常、订阅排队或名额不足时，按需查批量预览和 `homeowner` 消息页。首订成功后合并校对批量预览，预览键未变时可跳过消息页，缺失或变化时补拉消息。已有实时覆盖的频道不再因同一 server 的其他频道触发常规消息拉取。恢复连接后即使预览键未变也会补查。HTTP 消息页按 `readMarks` 重算未读，单频道封顶 `ROOM_MESSAGE_LIMIT`。普通小房间补查每 5 轮一次，首见、已读对齐和重连补漏可提前执行。
