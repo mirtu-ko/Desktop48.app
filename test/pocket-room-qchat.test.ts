@@ -1091,14 +1091,20 @@ describe('房间提醒与窗口共享连接', () => {
     const alerts = new RoomAlerts({
       watch: watchRoomChannel,
       allowed: () => true,
+      show: vi.fn(),
+      prepare: () => true,
       preview: vi.fn(),
-    })
+      hint: vi.fn(),
+      clear: vi.fn(),
+    }, () => false)
     alerts.sync(Array.from({ length: count }, (_, i) => ({
       userId: i + 1,
       channelId: String(i + 500),
       kind: 'room',
       serverId: '111',
       visitor: false,
+      live: true,
+      room: true,
     })))
     return alerts
   }

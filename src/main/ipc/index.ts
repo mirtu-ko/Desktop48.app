@@ -20,7 +20,7 @@ import { registerTaskIPC } from './register-task-ipc'
 import { registerUpdaterIPC } from './register-updater-ipc'
 import { registerWindowIPC } from './register-window-ipc'
 
-export function registerAllIPC(): void {
+export function registerAllIPC(testAlert: Parameters<typeof registerPocketIPC>[0]): void {
   registerConfigIPC()
   registerDatabaseIPC(roomFollowsChanged)
   registerAlbumFavoritesIPC()
@@ -28,7 +28,7 @@ export function registerAllIPC(): void {
   registerSystemIPC()
   registerStreamIPC()
   registerDanmakuIPC()
-  registerPocketIPC()
+  registerPocketIPC(testAlert)
   registerRoomAlbumDownloadIPC()
   registerFloatWindowIPC()
   registerTaskIPC()

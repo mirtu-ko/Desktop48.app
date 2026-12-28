@@ -280,7 +280,7 @@ export function usePocketRooms() {
     }
   }
 
-  async function openChannel(userId: number, channel: ChannelRef): Promise<void> {
+  async function openChannel(userId: number, channel: ChannelRef, fromNotification = false): Promise<void> {
     if (session.smallPreviewMode.value)
       session.leaveSmallPreview()
     const epoch = session.captureEpoch()
@@ -304,9 +304,13 @@ export function usePocketRooms() {
             return
           if (next && next.channelId !== channel.channelId && selectedUserId.value === userId) {
             gate.smallChannel.value = next
-            viewMode.value = 'small'
-            await openChannel(userId, next)
-            return
+            if (!fromNotification) {
+              viewMode.value = 'small'
+              await openChannel(userId, next)
+              return
+            }
+            // 通知只指向原频道。换房后保留新入口和门禁状态，回到大房间等用户主动选择。
+            void gate.ensureSmallQuestion()
           }
           const bigChannel = directory.channelCache.get(userId)
           if (bigChannel) {
@@ -337,9 +341,9 @@ export function usePocketRooms() {
     void qchat.syncQChatChannel()
   }
 
-  async function selectRoom(userId: number | null): Promise<void> {
+  async function selectRoom(userId: number | null, smallChannelId?: string): Promise<void> {
     const showingGate = gate.smallLocked.value && session.chatStatus.value === 'idle'
-    if (userId === selectedUserId.value && (session.chatStatus.value === 'ready' || showingGate)) {
+    if (!smallChannelId && userId === selectedUserId.value && (session.chatStatus.value === 'ready' || showingGate)) {
       if (showingGate && gate.smallQuestionLoading.value)
         return
       if (userId !== null) {
@@ -359,7 +363,7 @@ export function usePocketRooms() {
       void qchat.syncQChatChannel()
       return
     }
-    void gate.ensureSmallChannel(userId)
+    const discovery = gate.ensureSmallChannel(userId, false, !!smallChannelId)
 
     const epoch = session.captureEpoch()
     session.chatStatus.value = 'loading'
@@ -388,6 +392,17 @@ export function usePocketRooms() {
     }
 
     void directory.ensureChannelMeta(channel.serverId)
+    if (smallChannelId) {
+      await discovery
+      if (!session.isCurrentEpoch(epoch) || selectedUserId.value !== userId)
+        return
+      if (gate.smallChannel.value?.channelId === smallChannelId && gate.smallAlertsAvailable.value) {
+        // 通知入口已强制复核过门禁，首屏拉取期间也不能自动跟随换房。
+        viewMode.value = 'small'
+        await openChannel(userId, gate.smallChannel.value, true)
+        return
+      }
+    }
     await openChannel(userId, channel)
   }
 
@@ -435,14 +450,15 @@ export function usePocketRooms() {
     if (viewMode.value === mode)
       return
     viewMode.value = mode
-    gate.smallAccessDeniedMessage.value = ''
+    if (mode === 'small')
+      gate.smallAccessDeniedMessage.value = ''
     if (selectedUserId.value === null)
       return
     session.clearChat()
     await reopenActiveView()
   }
 
-  async function openTemporaryRoom(userId: number): Promise<{ ok: boolean, message?: string }> {
+  async function openTemporaryRoom(userId: number, smallChannelId?: string): Promise<{ ok: boolean, message?: string }> {
     if (!loggedIn.value)
       return { ok: false, message: '登录口袋48账号后才能查看房间' }
 
@@ -454,7 +470,7 @@ export function usePocketRooms() {
 
     if (directory.rooms.value.some(room => room.userId === userId)) {
       directory.temporaryRoom.value = null
-      await selectRoom(userId)
+      await selectRoom(userId, smallChannelId)
       return { ok: true }
     }
 
@@ -476,7 +492,7 @@ export function usePocketRooms() {
     const temp = directory.temporaryRoom.value
     if (temp)
       void directory.refreshRoomAvatars([temp], false)
-    await selectRoom(userId)
+    await selectRoom(userId, smallChannelId)
     return { ok: true }
   }
 
@@ -626,6 +642,7 @@ export function usePocketRooms() {
     smallRequiresAnswer: gate.smallRequiresAnswer,
     smallGateConfirmed: gate.smallGateConfirmed,
     smallAlertsAvailable: gate.smallAlertsAvailable,
+    handleSmallRoomAccessDenied: gate.handleSmallRoomAccessDenied,
     smallLocked: gate.smallLocked,
     smallPreviewMode: session.smallPreviewMode,
     smallPreviewAvailable,

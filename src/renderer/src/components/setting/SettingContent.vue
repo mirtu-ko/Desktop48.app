@@ -10,9 +10,10 @@ import { confirmDanger } from '@renderer/utils/confirm'
 import Tools from '@renderer/utils/tools'
 import { ElMessage } from 'element-plus'
 import { computed } from 'vue'
+import SettingRoomAlerts from './SettingRoomAlerts.vue'
 
 /**
- * 内容与可见性组：弹幕显示、消息字号、屏蔽成员名单。
+ * 内容与可见性组：弹幕显示、消息字号、消息通知、屏蔽成员名单。
  * 弹幕显示开关住在 stores/danmaku-display（修改后主进程广播给所有播放窗实时生效）。
  * 名单是 stores/member-flags 的模块级共享状态（成员页也会改），
  * 这里只做展示，并提供清空 / 去成员页 / 解除单个屏蔽三个出口。
@@ -25,7 +26,7 @@ const emit = defineEmits<{
   goMembers: []
   clearAll: []
 }>()
-
+const isDev = import.meta.env.DEV
 /** 登录态由设置页挂载时 refreshPocketAuthState 拉好；这里只读，登录/退出即时切换 */
 const loggedIn = computed(() => pocketAuthState.value.loggedIn)
 
@@ -127,6 +128,7 @@ async function onToggleDanmakuDisplay(key: DanmakuDisplayKey, value: string | nu
       </div>
     </div>
   </section>
+  <SettingRoomAlerts v-if="isDev || loggedIn" />
   <section class="setting-card glass-card">
     <div class="setting-row">
       <span

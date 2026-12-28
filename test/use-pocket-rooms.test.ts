@@ -1785,6 +1785,75 @@ describe('use-pocket-rooms / 选中连房与消息流', () => {
     expect(api.essenceMessages.value.map(item => item.text)).toEqual(['精华留言'])
   })
 
+  it('已解锁时在大房间直接显示小房间提醒开关，不需要先读取小房间消息', async () => {
+    const { api, calls } = await setup({
+      pocketIds: [10001],
+      smallChannels: { 10001: { serverId: 'srv-10001', channelId: 'ch-10001-small' } },
+    })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.viewMode.value).toBe('room')
+    expect(api.smallAlertsAvailable.value).toBe(true)
+    expect(calls.messageFetched.map(call => call.channelId)).toEqual(['ch-10001'])
+    await api.setViewMode('small')
+    expect(api.smallAlertsAvailable.value).toBe(true)
+    await api.setViewMode('room')
+    expect(api.smallAlertsAvailable.value).toBe(true)
+    const messages = api.messages.value
+    expect(api.handleSmallRoomAccessDenied({ channelId: 'ch-10001-small' }, new Error('暂无权限访问该频道'))).toBe(true)
+    expect(api.smallAlertsAvailable.value).toBe(false)
+    expect(api.messages.value).toBe(messages)
+    expect(api.chatStatus.value).toBe('ready')
+  })
+
+  it('在大房间解锁状态未知、门禁拦截或频道关闭时不显示小房间提醒开关', async () => {
+    const { api } = await setup({
+      pocketIds: [10001, 10002, 10003],
+      smallChannels: {
+        10001: { serverId: 's1', channelId: 'small1' },
+        10002: { serverId: 's2', channelId: 'small2' },
+        10003: { serverId: 's3', channelId: 'small3', closed: true },
+      },
+      roomGates: {
+        small1: { kind: 'unknown', status: 500, message: '未知' },
+        small2: { kind: 'chicken-leg', status: 2002, message: '未解锁' },
+      },
+    })
+    await api.load()
+    for (const id of [10001, 10002, 10003]) {
+      await api.selectRoom(id)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(api.viewMode.value).toBe('room')
+      expect(api.smallAlertsAvailable.value).toBe(false)
+    }
+  })
+
+  it('点击小房间通知只进入对应的已解锁频道，若重锁或换房则不打开小房间', async () => {
+    const roomGates: Record<string, PocketRoomGate | null> = {}
+    const { api, calls } = await setup({
+      pocketIds: [10001],
+      smallChannels: { 10001: { serverId: 'srv-10001', channelId: 'ch-10001-small' } },
+      roomGates,
+      roomPages: {
+        'ch-10001': { 0: { nextTime: 0, messages: [roomMsg('a', 100, '大房间留言')] } },
+        'ch-10001-small': { 0: { nextTime: 0, messages: [roomMsg('s', 300, '小房间密语')] } },
+      },
+    })
+    await api.load()
+    await api.selectRoom(10001, 'ch-10001-small')
+    expect(api.viewMode.value).toBe('small')
+    expect(api.smallAlertsAvailable.value).toBe(true)
+    expect(calls.messageFetched.map(c => c.channelId)).toEqual(['ch-10001-small'])
+    roomGates['ch-10001-small'] = { kind: 'chicken-leg', status: 2002, message: '需要权限' }
+    await api.selectRoom(10001, 'ch-10001-small')
+    expect(api.viewMode.value).toBe('room')
+    expect(api.smallAlertsAvailable.value).toBe(false)
+    await api.selectRoom(10001, 'old-channel')
+    expect(api.viewMode.value).toBe('room')
+    expect(calls.messageFetched.map(c => c.channelId)).toEqual(['ch-10001-small', 'ch-10001', 'ch-10001'])
+  })
+
   it('小房间视图下切消息范围：留在小房间，只换拉取口径（回归：原先被弹回大房间）', async () => {
     const { api, calls, digest } = await setup({
       pocketIds: [10001],
@@ -1866,6 +1935,32 @@ describe('use-pocket-rooms / 选中连房与消息流', () => {
     expect(api.viewMode.value).toBe('room')
     expect(api.chatStatus.value).toBe('ready')
     expect(digest()).toEqual([['粉丝甲', '大房间留言', 100]])
+  })
+
+  it('点击旧通知后原小房间在拉消息时失效：退回大房间，不读新频道，仍可手动进入', async () => {
+    const { api, calls, digest } = await setup({
+      pocketIds: [10001],
+      smallChannels: { 10001: { serverId: 'srv-10001', channelId: 'old-small' } },
+      refreshSmallChannels: { 10001: { serverId: 'srv-10001', channelId: 'new-small' } },
+      roomPages: {
+        'ch-10001': { 0: { nextTime: 0, messages: [roomMsg('a', 100, '大房间留言')] } },
+        'new-small': { 0: { nextTime: 0, messages: [roomMsg('n', 300, '新频道留言')] } },
+      },
+    })
+    await api.load()
+    roomMock.channelMissing.add('old-small')
+    await api.selectRoom(10001, 'old-small')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.viewMode.value).toBe('room')
+    expect(digest()).toEqual([['粉丝甲', '大房间留言', 100]])
+    expect(calls.messageFetched.map(call => call.channelId)).toEqual(['old-small', 'ch-10001'])
+    expect(calls.essenceFetched.map(call => call.channelId)).not.toContain('new-small')
+    expect(calls.qchatEntered.map(call => call.channelId)).toEqual(['ch-10001'])
+    expect(api.smallChannel.value?.channelId).toBe('new-small')
+
+    await api.setViewMode('small')
+    expect(api.viewMode.value).toBe('small')
+    expect(digest()).toEqual([['粉丝甲', '新频道留言', 300]])
   })
 
   it('小房间旧频道失效且房主已换新：作废后立刻重新发现，自动切到新频道', async () => {

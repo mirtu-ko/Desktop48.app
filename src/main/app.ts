@@ -1,6 +1,9 @@
+import type { PocketLiveAlert } from '@preload/ipc-contract'
 import type { WebContents } from 'electron'
+import type { NotificationTarget } from './room-notifications'
 import { fileURLToPath } from 'node:url'
-import { app, BrowserWindow, powerSaveBlocker, screen, shell } from 'electron'
+import { pocketAccountKey } from '@common/pocket-accounts'
+import { app, BrowserWindow, Notification, powerSaveBlocker, screen, shell } from 'electron'
 import iconWin from '../../resources/icon-win.ico?asset'
 import icon from '../../resources/icon.png?asset'
 import trayIco from '../../resources/tray.ico?asset'
@@ -12,19 +15,21 @@ import { DISK_CACHE_LIMIT_BYTES, scheduleCacheAutoClean } from './cache-storage'
 import { ConfigStore } from './config-store'
 import { Database } from './database'
 import { isDev, setAppUserModelId, watchWindowShortcuts } from './electron-platform'
-import { stopAllFfmpegTasks } from './ffmpeg/ffmpeg-process'
+import { resolveFfmpegEnvironment, stopAllFfmpegTasks } from './ffmpeg/ffmpeg-process'
 import { startLocalStreamServer, stopLocalStreamServer } from './http-server'
 import { registerAllIPC } from './ipc'
 import { sendIpc } from './ipc/send'
-import { log } from './logger'
-import { ensureAuthLoaded } from './pocket48/pocket-auth'
+import { debug, log } from './logger'
+import { ensureAuthLoaded, getAuthState } from './pocket48/pocket-auth'
 import { cleanupPocketDanmakuSessions } from './pocket48/pocket-danmaku'
 import { cleanupRoomQChatSessions, watchRoomChannel } from './pocket48/pocket-room-qchat'
-import { installRoomAlerts, startPocketUnread, stopPocketUnread } from './pocket48/pocket-unread'
+import { installRoomAlerts, prepareBigRoomAlert, roomAlertTitle, smallAlertChannel, startPocketUnread, stopPocketUnread } from './pocket48/pocket-unread'
+import { liveAlertTitle } from './pocket48/room-alerts'
+import { registerNotificationProtocol, RoomNotifications } from './room-notifications'
 import { cleanupStreamSessions, createFlvStreamProcess } from './stream'
 import { destroyTray, installTray, isTrayActive } from './tray'
 import { initUpdater, scheduleStartupCheck, startPendingInstall } from './updater'
-import { closeAllFloatWindows } from './window/float-window'
+import { closeAllFloatWindows, getFloatWindowPayload } from './window/float-window'
 import { applyNativeThemeMode, currentWindowBackgroundColor, watchNativeThemeWindowBackground } from './window/native-theme'
 import { wireRendererConsole } from './window/renderer-console'
 import { closeSplashWindow, fadeInWindow, fadeOutSplashWindow, isSplashWindow, showSplashWindow } from './window/splash-window'
@@ -58,7 +63,77 @@ database.dropLegacyConfig()
 // 在创建任何窗口前同步 nativeTheme，保证首帧与启动画面颜色一致
 applyNativeThemeMode(ConfigStore.instance().getConfig('themeMode'))
 watchNativeThemeWindowBackground(activeWindow)
-registerAllIPC()
+const alertScheme = process.platform === 'win32' ? registerNotificationProtocol(app) : undefined
+if (process.platform === 'win32' && !alertScheme)
+  log('[room-alerts] 通知协议注册失败，回退到原生点击事件')
+const notifications = new RoomNotifications((options) => {
+  const toast = new Notification(options)
+  toast.once('show', () => debug('[room-alerts] 系统通知已发出', toast.id))
+  toast.once('failed', (_event, error) => log('[room-alerts] 系统通知失败', error))
+  return toast
+}, openNotification, alertScheme)
+
+function liveMemberName(live: PocketLiveAlert): string {
+  const member = database.getMemberInfo(live.userId)
+  return member?.realName || member?.nickname || live.nickname || `口袋成员 ${live.userId}`
+}
+
+// 冷启动和启动过程中收到的 second-instance 都等主窗口注册完 IPC 监听再分发。
+let pendingLaunches: NotificationTarget[] | undefined = []
+function openNotification(target: NotificationTarget): void {
+  if (pendingLaunches) {
+    pendingLaunches.push(target)
+    return
+  }
+  if (target.type === 'room') {
+    openRoomFromTray(target.userId, target.smallChannelId)
+    return
+  }
+  const win = activeWindow()
+  if (target.type === 'live') {
+    if (win)
+      sendIpc(win.webContents, 'openAlertLive', target.live, liveMemberName(target.live))
+    return
+  }
+  if (!win?.isVisible() || win.isMinimized() || !win.isFocused())
+    showMainWindow()
+}
+
+/** 试发与真实开播共用系统通知及点击入口。试发允许聚焦已经打开的播放器。 */
+function showLiveNotification(live: PocketLiveAlert, channelId: string, test = false): boolean {
+  if (!Notification.isSupported() || (!test && getFloatWindowPayload('live', live.liveId)))
+    return false
+  const title = liveAlertTitle(liveMemberName(live), live.title)
+  notifications.show({ type: 'live', live, channelId, title: test ? `【测试】${title}` : title })
+  return true
+}
+
+registerAllIPC(async (request) => {
+  if (request.kind === 'live')
+    return showLiveNotification(request.live, 'dev-live-test', true)
+  const { userId, kind } = request
+  if (!Notification.isSupported())
+    return false
+  if (userId === undefined) {
+    notifications.show({ type: 'test', channelId: 'dev-test', title: 'Desktop48', body: '这是一条测试通知，房间消息和开播提醒会在这里显示。' })
+    return true
+  }
+  const small = kind === 'small' ? smallAlertChannel(userId) : undefined
+  if (kind === 'small' ? !small : !await prepareBigRoomAlert(userId))
+    return false
+  notifications.show({
+    type: 'room',
+    test: true,
+    account: pocketAccountKey(getAuthState()),
+    userId,
+    kind,
+    channelId: small ?? 'dev-test',
+    title: roomAlertTitle(userId, kind),
+    body: '这是一条测试通知，房主的发言会显示在这里。',
+    msgTime: Date.now(),
+  })
+  return true
+})
 startLocalStreamServer(createFlvStreamProcess)
 
 log('[app.ts] 主进程路径:', process.execPath)
@@ -130,7 +205,7 @@ function showMainWindow(): BrowserWindow | null {
 }
 
 /** 托盘点未读房间：先唤回主窗口，再让渲染层切到房间页定位该成员 */
-function openRoomFromTray(userId: number): void {
+function openRoomFromTray(userId: number, smallChannelId?: string): void {
   const win = showMainWindow()
   if (!win)
     return
@@ -143,10 +218,10 @@ function openRoomFromTray(userId: number): void {
       app.focus({ steal: true })
     }, 150)
   }
-  const deliver = () => sendIpc(win.webContents, 'openRoomFromTray', userId)
-  // 窗口刚重建时渲染层还没加载完，直接 send 会丢，等它就绪再发一次
+  const deliver = () => sendIpc(win.webContents, 'openRoomFromTray', userId, smallChannelId)
+  // did-finish-load 回调中 isLoading() 仍可能为真，此时不能再等下一次主帧加载。
   if (win.webContents.isLoading())
-    win.webContents.once('did-finish-load', deliver)
+    win.webContents.once('did-stop-loading', deliver)
   else
     deliver()
 }
@@ -157,7 +232,7 @@ function openRoomFromTray(userId: number): void {
  */
 const appIcon = process.platform === 'win32' ? iconWin : icon
 
-function createWindow(): void {
+function createWindow(startHidden = false): void {
   // 初始尺寸随工作区伸缩；下限跟着收敛，否则 Electron 会把窗口强行抻出屏幕
   const { workArea } = screen.getPrimaryDisplay()
   const bounds = computeWindowBounds(workArea)
@@ -183,6 +258,11 @@ function createWindow(): void {
   })
   mainWindow = win
   wireRendererConsole(win, 'main')
+  win.webContents.once('did-finish-load', () => {
+    const launches = pendingLaunches
+    pendingLaunches = undefined
+    launches?.forEach(openNotification)
+  })
 
   // 托盘 / 菜单栏常驻：关闭主窗口时隐藏（不销毁），退出流程中照常关闭；只隐藏，不切程序坞显隐
   // （TransformProcessType 会强制重排菜单栏）
@@ -198,6 +278,8 @@ function createWindow(): void {
     if (shownOnce)
       return
     shownOnce = true
+    if (startHidden && isTrayActive())
+      return
     // 主窗口淡入 + 启动画面淡出同步进行，避免从动画直接切到静止页面的突兀感
     fadeInWindow(win)
     fadeOutSplashWindow()
@@ -269,14 +351,19 @@ export function activeWindow(): BrowserWindow | null {
   return null
 }
 
-// 运行第二个实例时显示并聚焦已有主窗口（单实例锁在 index.ts 中已获取）
-app.on('second-instance', () => {
-  showMainWindow()
+app.on('second-instance', (_event, argv) => {
+  if (!notifications.handleLaunch(argv))
+    openNotification({ type: 'main' })
 })
 
 app.whenReady().then(async () => {
+  notifications.handleLaunch(process.argv)
+  // 从开播通知启动时只显示播放器。播放环境缺失时仍显示主窗口的配置引导。
+  const startHidden = pendingLaunches?.[0]?.type === 'live'
+    && resolveFfmpegEnvironment(ConfigStore.instance().getConfig('ffmpegDirectory')).ok
   // 启动动画先行：覆盖凭证载入等异步阶段，主窗口就绪后由 ready-to-show 收尾
-  showSplashWindow()
+  if (!startHidden)
+    showSplashWindow()
 
   // 更新模块先就位：上次可能已把包下好，本次启动就地静默装掉；装成功时安装器接管进程，
   // 不再建窗口/托盘/轮询——否则会先闪一帧旧界面
@@ -296,7 +383,7 @@ app.whenReady().then(async () => {
     watchWindowShortcuts(window)
   })
 
-  createWindow()
+  createWindow(startHidden)
   screen.on('display-metrics-changed', refitMainWindowToDisplay)
 
   // macOS dev 模式运行的是原生 Electron.app，需手动设置 Dock 图标；打包版由 build/icon.icns 提供
@@ -314,8 +401,37 @@ app.whenReady().then(async () => {
     )
   }
 
+  // 提醒只持有当前账号的后台频道引用，退出 / 切号时随未读服务一同释放。
   installRoomAlerts({
     watch: watchRoomChannel,
+    clear(target, type) {
+      // 退出时释放订阅，保留 Windows 通知中心里可跨重启打开的历史通知。
+      if (!isQuitting || !alertScheme)
+        notifications.clear(target.channelId, type)
+    },
+    hint(userId, liveId) {
+      const win = activeWindow()
+      if (win)
+        sendIpc(win.webContents, 'pocketLiveHint', pocketAccountKey(getAuthState()), userId, liveId)
+    },
+    show({ userId, kind, channelId }, content, msgTime) {
+      if (typeof content !== 'string') {
+        showLiveNotification(content, channelId)
+        return
+      }
+      if (!Notification.isSupported())
+        return
+      notifications.show({
+        type: 'room',
+        account: pocketAccountKey(getAuthState()),
+        userId,
+        kind,
+        channelId,
+        title: roomAlertTitle(userId, kind),
+        body: content,
+        msgTime: msgTime ?? Date.now(),
+      })
+    },
   }, () => {
     const win = activeWindow()
     return !!win && win.isVisible() && !win.isMinimized() && win.isFocused()

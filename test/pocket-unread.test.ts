@@ -35,6 +35,7 @@ vi.mock('../src/main/ipc/send', () => ({
 }))
 
 vi.mock('../src/main/pocket48/pocket-auth', () => ({
+  cachedRoomChannelName: vi.fn(() => ''),
   detachPendingRoomPages: vi.fn(),
   getAuthState: vi.fn(() => ({ accountId: 'acc-test' })),
   getToken: vi.fn(),
@@ -71,6 +72,7 @@ vi.mock('../src/main/database', () => ({
 }))
 
 interface AuthMock {
+  cachedRoomChannelName: ReturnType<typeof vi.fn>
   detachPendingRoomPages: ReturnType<typeof vi.fn>
   getAuthState: ReturnType<typeof vi.fn>
   getToken: ReturnType<typeof vi.fn>
@@ -118,6 +120,7 @@ async function freshModule() {
   const mod = await import('../src/main/pocket48/pocket-unread')
   const auth = (await import('../src/main/pocket48/pocket-auth')) as unknown as AuthMock
   auth.getAuthState.mockReturnValue({ accountId: 'acc-test', loggedIn: true })
+  auth.cachedRoomChannelName.mockReturnValue('')
   auth.getStarServerMap.mockResolvedValue({})
   auth.hasSessionRoomAccess.mockReturnValue(true)
   auth.hasUnlockedRoomGate.mockReturnValue(false)
@@ -2437,6 +2440,115 @@ describe('pocket-unread / 多账号未读隔离', () => {
   })
 })
 
+describe('pocket-unread / 绑定大小号的提醒隔离', () => {
+  const main = '9007199254740992'
+  const alt = '9007199254740993'
+  const original = { 1: { room: true, live: true, small: true } }
+
+  async function session(initial = main) {
+    const { mod, auth } = await freshModule()
+    let current = initial
+    let savedAt = 100
+    const identify = () => auth.getAuthState.mockReturnValue({ accountId: 'acc-test', loggedIn: true, userId: current, savedAt })
+    identify()
+    function switchTo(userId: string, sameSession = false) {
+      const previousUserId = current
+      current = userId
+      if (!sameSession)
+        savedAt++
+      identify()
+      mod.setActiveAccount('acc-test', true, true, { previousUserId, sameSession })
+    }
+    return { mod, auth, switchTo }
+  }
+
+  it('首次读取前直接切号也能迁移旧开关，重启、切回和关闭最后一项都互不影响', async () => {
+    writeUnread({ alerts: original })
+    const first = await session()
+    first.switchTo(alt)
+    expect(first.mod.getState().alerts).toBeUndefined()
+    expect(first.mod.getRoomAlertMembers()).toEqual([])
+    const liveOnly = { room: false, live: true }
+    await first.mod.setRoomAlerts(1, liveOnly)
+    const { mod, switchTo } = await session(alt)
+    expect(mod.getState().alerts).toEqual({ 1: liveOnly })
+    switchTo(main)
+    expect(mod.getState().alerts).toEqual(original)
+    expect(mod.getState()).not.toHaveProperty('alertsByUserId')
+    await mod.setRoomAlerts(1, { room: false, live: false })
+    switchTo(alt)
+    expect(mod.getState().alerts).toEqual({ 1: liveOnly })
+    switchTo(main)
+    expect(mod.getState().alerts).toBeUndefined()
+  })
+
+  it('小号取关清掉共享频道缓存后，大号仍可独立保留和清理提醒', async () => {
+    writeUnread({ alerts: original, channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() } } })
+    const { mod, auth, switchTo } = await session()
+    expect(mod.getState().alerts).toEqual(original)
+    switchTo(alt)
+    await mod.setRoomAlerts(1, { room: true, live: false })
+    auth.getToken.mockReturnValue('tok')
+    auth.getFollowedIds.mockResolvedValue([])
+    async function syncUnfollow() {
+      mod.startPocketUnread()
+      try {
+        await vi.waitFor(() => expect(mod.getState().alerts).toBeUndefined())
+      }
+      finally {
+        mod.stopPocketUnread()
+      }
+    }
+    await syncUnfollow()
+    switchTo(main)
+    expect(mod.getState().alerts).toEqual(original)
+    await syncUnfollow()
+    switchTo(alt)
+    expect(mod.getState().alerts).toBeUndefined()
+  })
+
+  it.each([true, false])('首次登录缺少用户 ID，只有原会话补齐身份才能继承开关（同会话：%s）', async (sameSession) => {
+    const { mod, switchTo } = await session('')
+    await mod.setRoomAlerts(1, { room: true, live: false })
+    switchTo(main, sameSession)
+    expect(mod.getState().alerts).toEqual(sameSession ? { 1: { room: true, live: false } } : undefined)
+  })
+
+  it('切换身份后旧的小房间权限回包不能写入任何一方的设置', async () => {
+    writeUnread({ alerts: original, smallChannels: { 2: { serverId: 's1', channelId: 'c2', resolvedAt: Date.now() } } })
+    const { mod, auth, switchTo } = await session()
+    auth.hasUnlockedRoomGate.mockReturnValue(true)
+    auth.hasSessionRoomAccess.mockReturnValue(false)
+    const page = Promise.withResolvers<ReturnType<typeof pageOf>>()
+    auth.getRoomMessages.mockReturnValueOnce(page.promise)
+    const enabling = mod.setRoomAlerts(2, { room: false, live: false, small: true })
+    switchTo(alt)
+    page.resolve(pageOf('old'))
+    await expect(enabling).rejects.toThrow('已变化')
+    expect(mod.getState().alerts).toBeUndefined()
+    switchTo(main)
+    expect(mod.getState().alerts).toEqual(original)
+  })
+
+  it('游客和重登保留设置，移除账号清理主文件与备份', async () => {
+    writeUnread({ alerts: original })
+    const { mod, auth } = await session()
+    expect(mod.getState().alerts).toEqual(original)
+    auth.getAuthState.mockReturnValue({ accountId: '', loggedIn: false, userId: '' })
+    mod.setActiveAccount(null, true)
+    expect(mod.getState().alerts).toBeUndefined()
+    auth.getAuthState.mockReturnValue({ accountId: 'acc-test', loggedIn: true, userId: main })
+    mod.setActiveAccount('acc-test', true)
+    expect(mod.getState().alerts).toEqual(original)
+    expect(fs.existsSync(`${unreadFile()}.bak`)).toBe(true)
+    auth.getAuthState.mockReturnValue({ accountId: '', loggedIn: false, userId: '' })
+    mod.setActiveAccount(null, true)
+    mod.removeAccountUnread('acc-test')
+    expect(fs.existsSync(unreadFile())).toBe(false)
+    expect(fs.existsSync(`${unreadFile()}.bak`)).toBe(false)
+  })
+})
+
 describe('pocket-unread / 一键已读', () => {
   it('一次清掉所有房间的大小频道，只广播一次，并按频道把水位推到当下', async () => {
     writeUnread({
@@ -2578,17 +2690,18 @@ describe('pocket-unread / 一键已读', () => {
   })
 })
 
-describe('房间订阅与未读校对', () => {
+describe('房间提醒与未读校对', () => {
   it.each(['登录', '同账号重新登录'])('%s后立即恢复订阅，重复激活和登出不触发同步', async (scenario) => {
     const { mod, auth } = await freshModule()
     stubOnline(auth, lastOf('k1'))
     auth.getRoomMessages.mockResolvedValue(pageOf('old'))
+    writeUnread({ alerts: { 1: { room: true, live: true } } })
     if (scenario === '登录') {
       auth.getAuthState.mockReturnValue({ accountId: '', loggedIn: false })
       auth.getToken.mockReturnValue('')
     }
     const watch = vi.fn(async () => vi.fn())
-    mod.installRoomAlerts({ watch }, () => false)
+    mod.installRoomAlerts({ watch, show: vi.fn(), hint: vi.fn(), clear: vi.fn() }, () => false)
     vi.useFakeTimers()
     try {
       mod.startPocketUnread()
@@ -2621,7 +2734,7 @@ describe('房间订阅与未读校对', () => {
     const current = Promise.withResolvers<number[]>()
     auth.getFollowedIds.mockReturnValueOnce(previous.promise).mockReturnValueOnce(current.promise)
     const watch = vi.fn(async () => vi.fn())
-    mod.installRoomAlerts({ watch }, () => false)
+    mod.installRoomAlerts({ watch, show: vi.fn(), hint: vi.fn(), clear: vi.fn() }, () => false)
     vi.useFakeTimers()
     try {
       mod.startPocketUnread()
@@ -2642,9 +2755,263 @@ describe('房间订阅与未读校对', () => {
     }
   })
 
+  it('管理名单只读当前账号已设置的成员和解锁状态，不额外请求频道或消息', async () => {
+    writeUnread({
+      alerts: {
+        1: { room: true, live: false },
+        2: { room: false, live: true },
+        3: { room: false, live: false, small: true },
+        4: { room: false, live: false },
+      },
+      smallChannels: { 1: { serverId: 's1', channelId: 'small1', resolvedAt: Date.now() } },
+    })
+    const { mod, auth } = await freshModule()
+    auth.hasUnlockedRoomGate.mockReturnValue(true)
+    expect(mod.getRoomAlertMembers()).toEqual([
+      { userId: 1, name: '口袋用户 1', smallUnlocked: true },
+      { userId: 2, name: '口袋用户 2', smallUnlocked: false },
+      { userId: 3, name: '口袋用户 3', smallUnlocked: false },
+    ])
+    mod.markSmallChannelAccessDenied('small1')
+    expect(mod.getRoomAlertMembers()[0].smallUnlocked).toBe(false)
+    await mod.setRoomAlerts(3, { room: false, live: false, small: false })
+    expect(mod.getRoomAlertMembers().map(item => item.userId)).toEqual([1, 2])
+    expect(auth.getRoomMessages).not.toHaveBeenCalled()
+    expect(auth.getServerChannels).not.toHaveBeenCalled()
+    expect(auth.inspectRoomChannel).not.toHaveBeenCalled()
+    mod.setActiveAccount('other')
+    expect(mod.getRoomAlertMembers()).toEqual([])
+  })
+
+  it('标题用成员名和对应大房间的频道名，重启后保留，换房时不沿用旧名', async () => {
+    const { mod, auth } = await freshModule()
+    stubOnline(auth, lastOf('k1'))
+    auth.getRoomMessages.mockResolvedValue(pageOf('old'))
+    auth.getServerChannels.mockResolvedValue([
+      { channelId: 'other', channelName: '其他频道' },
+      { channelId: 'c1', channelName: '小熊的树屋' },
+    ])
+    const db = (await import('../src/main/database')).Database
+    const instance = db.instance()
+    vi.spyOn(db, 'instance').mockReturnValue(instance)
+    vi.spyOn(instance, 'getMemberInfo').mockReturnValue({ realName: '成员甲' } as NonNullable<ReturnType<typeof instance.getMemberInfo>>)
+    await runTick(auth, mod)
+    expect(mod.roomAlertTitle(1)).toBe('成员甲 · 小熊的树屋')
+    mod.setActiveAccount('acc-test', true)
+    expect(mod.roomAlertTitle(1)).toBe('成员甲 · 小熊的树屋')
+    mod.reconcileRoomChannel(1, { serverId: 's1', channelId: 'new' })
+    expect(mod.roomAlertTitle(1)).toBe('成员甲 · 大房间')
+    expect(auth.getServerChannels).toHaveBeenCalledTimes(1)
+  })
+
+  it('通知首次缺名时按频道补查，连续发言共用请求，重启后直接取本地名字', async () => {
+    writeUnread({ channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() } } })
+    const { mod, auth } = await freshModule()
+    auth.getServerChannels.mockResolvedValue([
+      { channelId: 'c2', channelName: '邻居' },
+      { channelId: 'c1', channelName: ' 星光屋 ' },
+    ])
+    await Promise.all([mod.prepareBigRoomAlert(1), mod.prepareBigRoomAlert(1)])
+    expect(auth.getServerChannels).toHaveBeenCalledExactlyOnceWith('s1')
+    expect(auth.inspectRoomChannel).not.toHaveBeenCalled()
+    mod.setActiveAccount('acc-test', true)
+    expect(mod.prepareBigRoomAlert(1)).toBe(true)
+    expect(mod.roomAlertTitle(1)).toBe('口袋用户 1 · 星光屋')
+    expect(auth.getServerChannels).toHaveBeenCalledTimes(1)
+  })
+
+  it('普通频道列表无名时用 room/info 补齐，进房拿到新名后也会落盘，空值不覆盖', async () => {
+    writeUnread({ channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() } } })
+    const { mod, auth } = await freshModule()
+    auth.getServerChannels.mockResolvedValue([])
+    auth.inspectRoomChannel.mockResolvedValue(okState({ serverId: 's1', channelId: 'c1', ownerId: 1, channelName: '晴天' }))
+    await mod.prepareBigRoomAlert(1)
+    expect(mod.roomAlertTitle(1)).toBe('口袋用户 1 · 晴天')
+    auth.cachedRoomChannelName.mockReturnValue('夏天')
+    mod.rememberBigRoomNames({ channelId: 'c1' })
+    auth.cachedRoomChannelName.mockReturnValue('')
+    mod.rememberBigRoomNames({ serverId: 's1' })
+    mod.setActiveAccount('acc-test', true)
+    expect(mod.roomAlertTitle(1)).toBe('口袋用户 1 · 夏天')
+  })
+
+  it('房名补查慢时先发通用标题，之后复用迟到的房名，换房时丢弃旧结果', async () => {
+    writeUnread({ channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() } } })
+    const { mod, auth } = await freshModule()
+    vi.useFakeTimers()
+    try {
+      let resolve!: (value: unknown) => void
+      auth.getServerChannels.mockImplementation(() => new Promise((done) => {
+        resolve = done
+      }))
+      const ready = mod.prepareBigRoomAlert(1)
+      await vi.advanceTimersByTimeAsync(1200)
+      expect(await ready).toBe(true)
+      expect(mod.roomAlertTitle(1)).toBe('口袋用户 1 · 大房间')
+      await mod.prepareBigRoomAlert(1)
+      expect(auth.getServerChannels).toHaveBeenCalledTimes(1)
+      resolve([{ channelId: 'c1', channelName: '晚到' }])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mod.roomAlertTitle(1)).toBe('口袋用户 1 · 晚到')
+      mod.reconcileRoomChannel(1, { serverId: 's1', channelId: 'c2' })
+      const changed = mod.prepareBigRoomAlert(1)
+      mod.reconcileRoomChannel(1, { serverId: 's2', channelId: 'c3' })
+      resolve([{ channelId: 'c2', channelName: '上一间' }])
+      expect(await changed).toBe(false)
+      expect(mod.roomAlertTitle(1)).toBe('口袋用户 1 · 大房间')
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('小房间只发给通过门禁且消息可读的账号，重锁时撤销提醒且不泄露正文', async () => {
+    const now = Date.now()
+    writeUnread({
+      channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: now } },
+      smallChannels: { 1: { serverId: 's1', channelId: 'c2', channelName: '秘密花园', resolvedAt: now, gate: 'question' } },
+      smallDiscoverAt: { s1: now },
+      readMarks: { c2: { msgTime: now - 10_000, msgIdServer: 'old' } },
+    })
+    const { mod, auth } = await freshModule()
+    stubOnline(auth, [])
+    const stop = vi.fn()
+    const watch = vi.fn<import('../src/main/pocket48/room-alerts').AlertPorts['watch']>(async () => stop)
+    const show = vi.fn()
+    const clear = vi.fn()
+    mod.installRoomAlerts({ watch, show, hint: vi.fn(), clear }, () => false)
+    const enable = () => mod.setRoomAlerts(1, { room: false, live: false, small: true })
+    vi.useFakeTimers()
+    try {
+      mod.startPocketUnread()
+      await vi.advanceTimersByTimeAsync(10)
+      await expect(enable()).rejects.toThrow('解锁')
+      mod.syncSmallChannelGate('c2', null)
+      await expect(enable()).rejects.toThrow('解锁')
+      auth.hasUnlockedRoomGate.mockReturnValue(true)
+      expect(auth.getRoomMessages).not.toHaveBeenCalled()
+      await enable()
+      expect(auth.getRoomMessages).not.toHaveBeenCalled()
+      expect(mod.roomAlertTitle(1, 'small')).toBe('口袋用户 1 · 秘密花园')
+      await vi.advanceTimersByTimeAsync(510)
+      expect(watch.mock.calls.map(c => c[1])).toEqual(['c1', 'c2'])
+      const interest = watch.mock.calls[1][3]
+      const send = (id: string) => interest.receive({
+        time: Date.now(),
+        serverId: 's1',
+        channelId: 'c2',
+        fromAccount: '1',
+        fromClientType: 0,
+        fromNick: '成员',
+        type: 0,
+        body: '私密文字',
+        attachment: '',
+        ext: '{}',
+        msgIdServer: id,
+        msgIdClient: id,
+      })
+      const sentAt = Date.now()
+      send('1')
+      await vi.advanceTimersByTimeAsync(310)
+      expect(show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ userId: 1, kind: 'small' }), '私密文字', sentAt)
+      expect(mod.getState().previews).toEqual([])
+      expect(mod.getState().rooms[1]).toMatchObject({ bigCount: 0, smallCount: 1 })
+      auth.inspectRoomChannel.mockImplementationOnce(async (channelId: string) => {
+        const state = gatedState('鸡腿门禁')
+        mod.syncSmallChannelGate(channelId, state.gate.kind)
+        return state
+      })
+      send('2')
+      await vi.advanceTimersByTimeAsync(10)
+      expect(stop).toHaveBeenCalledTimes(1)
+      expect(clear).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ channelId: 'c2' }))
+      expect(interest.wanted()).toBe(false)
+      send('3')
+      await vi.advanceTimersByTimeAsync(510)
+      expect(show).toHaveBeenCalledTimes(1)
+      mod.syncSmallChannelGate('c2', null)
+      await vi.advanceTimersByTimeAsync(510)
+      expect(watch).toHaveBeenCalledTimes(3)
+      mod.markSmallChannelAccessDenied('c2')
+      expect(stop).toHaveBeenCalledTimes(2)
+      expect(mod.smallAlertReady(1)).toBe(false)
+      await mod.setRoomAlerts(1, { room: false, live: false, small: false })
+      expect(mod.getState().alerts).toBeUndefined()
+    }
+    finally {
+      mod.stopPocketUnread()
+      vi.useRealTimers()
+    }
+  })
+
+  it('从大房间开启已解锁小房间提醒，按需确认读权限，保留小房间未读和大房间设置', async () => {
+    const mark = { msgTime: 100, msgIdServer: 'old' }
+    writeUnread({
+      alerts: { 1: { room: true, live: true } },
+      smallChannels: { 1: { serverId: 's1', channelId: 'c2', resolvedAt: Date.now() } },
+      readMarks: { c2: mark },
+      unread: { 1: { count: 2, bigCount: 0, smallCount: 2, latestTime: 300 } },
+    })
+    const { mod, auth } = await freshModule()
+    auth.hasUnlockedRoomGate.mockReturnValue(true)
+    auth.hasSessionRoomAccess.mockReturnValue(false)
+    auth.getRoomMessages.mockImplementationOnce(async () => {
+      auth.hasSessionRoomAccess.mockReturnValue(true)
+      return pageOf('latest')
+    })
+    const prefs = { room: true, live: true, small: true }
+    await mod.setRoomAlerts(1, prefs)
+    expect(auth.getRoomMessages).toHaveBeenCalledExactlyOnceWith('c2', 's1', 0, 'member')
+    expect(mod.getState().alerts?.[1]).toEqual(prefs)
+    expect(mod.getState().rooms[1].smallCount).toBe(2)
+    expect(JSON.parse(fs.readFileSync(unreadFile(), 'utf8')).readMarks.c2).toEqual(mark)
+    await mod.setRoomAlerts(1, { ...prefs, small: false })
+    await mod.setRoomAlerts(1, prefs)
+    expect(auth.getRoomMessages).toHaveBeenCalledTimes(1)
+  })
+
+  it('等待小房间权限期间关闭开播，稍后成功的请求只开启小房间', async () => {
+    writeUnread({
+      alerts: { 1: { room: false, live: true } },
+      smallChannels: { 1: { serverId: 's1', channelId: 'c2', resolvedAt: Date.now() } },
+    })
+    const { mod, auth } = await freshModule()
+    auth.hasUnlockedRoomGate.mockReturnValue(true)
+    auth.hasSessionRoomAccess.mockReturnValue(false)
+    const page = Promise.withResolvers<ReturnType<typeof pageOf>>()
+    auth.getRoomMessages.mockReturnValueOnce(page.promise)
+    const enabled = mod.setRoomAlerts(1, { room: false, live: true, small: true })
+    await mod.setRoomAlerts(1, { room: false, live: false })
+    auth.hasSessionRoomAccess.mockReturnValue(true)
+    page.resolve(pageOf('ok'))
+    await enabled
+    expect(mod.getState().alerts?.[1]).toEqual({ room: false, live: false, small: true })
+  })
+
+  it('从大房间开启时权限被拒或中途换房，不能保存小房间提醒', async () => {
+    writeUnread({ smallChannels: { 1: { serverId: 's1', channelId: 'c2', resolvedAt: Date.now() } } })
+    const { mod, auth } = await freshModule()
+    auth.hasUnlockedRoomGate.mockReturnValue(true)
+    auth.hasSessionRoomAccess.mockReturnValue(false)
+    const enable = () => mod.setRoomAlerts(1, { room: false, live: false, small: true })
+    auth.getRoomMessages.mockRejectedValueOnce(new Error('暂无权限访问该频道'))
+    await expect(enable()).rejects.toThrow('暂无权限')
+    expect(mod.getState().alerts).toBeUndefined()
+    await expect(enable()).rejects.toThrow('解锁')
+    expect(auth.getRoomMessages).toHaveBeenCalledTimes(1)
+    mod.syncSmallChannelGate('c2', null)
+    auth.getRoomMessages.mockImplementationOnce(async () => {
+      mod.invalidateSmallChannel(1)
+      return pageOf('latest')
+    })
+    await expect(enable()).rejects.toThrow('已变化')
+    expect(mod.getState().alerts).toBeUndefined()
+  })
+
   it.each(['网络超时', '门禁服务异常', '消息拉取失败'])('重启后小房间遇到%s，在后续检测轮内恢复且不反复查权限', async (failure) => {
     const now = Date.now()
     writeUnread({
+      alerts: { 1: { room: false, live: false, small: true } },
       seenKeys: { c1: 'stable' },
       channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: now } },
       smallChannels: { 1: { serverId: 's1', channelId: 'c2', resolvedAt: now } },
@@ -2668,7 +3035,7 @@ describe('房间订阅与未读校对', () => {
     else
       auth.getRoomMessages.mockRejectedValueOnce(new Error('timeout'))
     const watch = vi.fn(async () => vi.fn())
-    mod.installRoomAlerts({ watch }, () => false)
+    mod.installRoomAlerts({ watch, show: vi.fn(), hint: vi.fn(), clear: vi.fn() }, () => false)
     vi.useFakeTimers()
     try {
       mod.startPocketUnread()
@@ -2694,6 +3061,7 @@ describe('房间订阅与未读校对', () => {
   it('小房间过期探测回包不能缩短刚设定的拒绝冷却', async () => {
     const now = Date.now()
     writeUnread({
+      alerts: { 1: { room: false, live: false, small: true } },
       seenKeys: { c1: 'stable' },
       channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: now } },
       smallChannels: { 1: { serverId: 's1', channelId: 'c2', resolvedAt: now } },
@@ -2704,7 +3072,7 @@ describe('房间订阅与未读校对', () => {
     stubOnline(auth, lastOf('stable'))
     auth.hasUnlockedRoomGate.mockReturnValue(true)
     auth.hasSessionRoomAccess.mockImplementation((_server, channel) => channel === 'c1')
-    mod.installRoomAlerts({ watch: vi.fn(async () => vi.fn()) }, () => false)
+    mod.installRoomAlerts({ watch: vi.fn(async () => vi.fn()), show: vi.fn(), hint: vi.fn(), clear: vi.fn() }, () => false)
     auth.getRoomMessages.mockResolvedValue(pageOf('new')).mockImplementationOnce(async () => {
       mod.markSmallChannelAccessDenied('c2')
       throw new RoomAccessChangedError()
@@ -2723,9 +3091,10 @@ describe('房间订阅与未读校对', () => {
     }
   })
 
-  it('大房间被拒后即使预览没有变化也会在冷却结束后复核，成功再恢复订阅', async () => {
+  it('大房间被拒后即使预览没有变化也会在冷却结束后复核，成功再恢复提醒', async () => {
     const now = Date.now()
     writeUnread({
+      alerts: { 1: { room: true, live: true } },
       channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: now } },
       smallDiscoverAt: { s1: now },
     })
@@ -2735,7 +3104,7 @@ describe('房间订阅与未读校对', () => {
     auth.getRoomMessages.mockResolvedValue(pageOf('old'))
     const stop = vi.fn()
     const watch = vi.fn(async () => stop)
-    mod.installRoomAlerts({ watch }, () => false)
+    mod.installRoomAlerts({ watch, show: vi.fn(), hint: vi.fn(), clear: vi.fn() }, () => false)
     vi.useFakeTimers()
     try {
       mod.startPocketUnread()
@@ -2768,9 +3137,10 @@ describe('房间订阅与未读校对', () => {
     }
   })
 
-  it('重启后先复核门禁，旧解锁状态不能启动无权限订阅', async () => {
+  it('重启后先复核门禁，缓存的开关和旧解锁状态不能启动无权限订阅', async () => {
     const now = Date.now()
     writeUnread({
+      alerts: { 1: { room: false, live: false, small: true } },
       seenKeys: { c1: 'stable' },
       channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: now } },
       smallChannels: { 1: { serverId: 's1', channelId: 'c2', resolvedAt: now } },
@@ -2780,7 +3150,7 @@ describe('房间订阅与未读校对', () => {
     stubOnline(auth, lastOf('stable'))
     auth.inspectRoomChannel.mockResolvedValue(gatedState('{"questionId":"1","question":"暗号"}'))
     const watch = vi.fn(async () => vi.fn())
-    mod.installRoomAlerts({ watch }, () => false)
+    mod.installRoomAlerts({ watch, show: vi.fn(), hint: vi.fn(), clear: vi.fn() }, () => false)
     vi.useFakeTimers()
     try {
       mod.startPocketUnread()
@@ -2795,17 +3165,21 @@ describe('房间订阅与未读校对', () => {
     }
   })
 
-  it.each(['正常', '空房间', '窗口先补', '补查失败'])('首次订阅只耗时 2 秒也会补齐交接期间的未读（%s）', async (scenario) => {
+  it.each(['正常', '空房间', '窗口先补', '补查失败'])('首次订阅只耗时 2 秒也会补齐交接期间的未读和提醒（%s）', async (scenario) => {
     const { mod, auth } = await freshModule()
     stubOnline(auth, lastOf('k1'))
     const baseline = scenario === '空房间' ? pageOf() : pageOf('old')
     auth.getRoomMessages.mockResolvedValue(baseline)
+    auth.cachedRoomChannelName.mockReturnValue('大房间')
     const subscription = Promise.withResolvers<() => void>()
-    mod.installRoomAlerts({ watch: () => subscription.promise }, () => false)
+    const show = vi.fn()
+    mod.installRoomAlerts({ watch: () => subscription.promise, show, hint: vi.fn(), clear: vi.fn() }, () => false)
     vi.useFakeTimers()
     try {
       mod.startPocketUnread()
-      await vi.advanceTimersByTimeAsync(1010)
+      await vi.advanceTimersByTimeAsync(10)
+      await mod.setRoomAlerts(1, { room: true, live: false })
+      await vi.advanceTimersByTimeAsync(1000)
       const gap = { ...msg('gap', 0, '1'), msgTime: Date.now(), bodys: '交接消息' }
       auth.getRoomLastMessages.mockResolvedValue([{ ...lastOf('k2')[0], msgTime: gap.msgTime }])
       auth.getRoomMessages.mockResolvedValue({ messages: [gap, ...baseline.messages], nextTime: 0 })
@@ -2823,8 +3197,10 @@ describe('房间订阅与未读校对', () => {
         await vi.advanceTimersByTimeAsync(60_000)
       }
       expect(mod.getState().total).toBe(1)
+      expect(show).toHaveBeenCalledTimes(1)
       await vi.advanceTimersByTimeAsync(120_000)
       expect(auth.getRoomMessages).toHaveBeenCalledTimes(scenario === '补查失败' ? 3 : 2)
+      expect(show).toHaveBeenCalledTimes(1)
     }
     finally {
       mod.stopPocketUnread()
@@ -2838,9 +3214,12 @@ describe('房间订阅与未读校对', () => {
     auth.getRoomMessages.mockResolvedValue(pageOf('old'))
     const stop = vi.fn()
     const watch = vi.fn<import('../src/main/pocket48/room-alerts').AlertPorts['watch']>(async () => stop)
-    mod.installRoomAlerts({ watch }, () => true)
+    const show = vi.fn()
+    mod.installRoomAlerts({ watch, show, hint: vi.fn(), clear: vi.fn() }, () => true)
     const start = async () => {
       mod.startPocketUnread()
+      await vi.advanceTimersByTimeAsync(10)
+      await mod.setRoomAlerts(1, { room: true, live: false })
       await vi.advanceTimersByTimeAsync(1010) // 首订预览校对完成后再模拟前台新消息
       const push = (id: string) => watch.mock.calls[0][3].receive({
         time: Date.now(),
@@ -2858,7 +3237,7 @@ describe('房间订阅与未读校对', () => {
       })
       return push
     }
-    return { mod, auth, start, watch }
+    return { mod, auth, show, start, watch }
   }
 
   it.each([false, true])('启动时进房早于批量预览返回，首轮按已确认的首页对齐，更新的预览仍会触发补拉（有更新：%s）', async (newer) => {
@@ -3000,7 +3379,7 @@ describe('房间订阅与未读校对', () => {
   })
 
   it.each([true, false])('前台房主发言只在页面确认已读后推进水位（已确认：%s），离开后下一轮正确计数', async (read) => {
-    const { mod, auth, start, watch } = await setupFocusedRoom()
+    const { mod, auth, show, start, watch } = await setupFocusedRoom()
     vi.useFakeTimers()
     try {
       const push = await start()
@@ -3026,6 +3405,7 @@ describe('房间订阅与未读校对', () => {
       auth.getRoomMessages.mockResolvedValue({ messages: [fresh, msg('old', 1)] })
       await vi.advanceTimersByTimeAsync(60_000)
       expect(mod.getState().total).toBe(read ? 0 : 1)
+      expect(show).not.toHaveBeenCalled()
 
       // 之后的新消息仍要计数，包括同毫秒的另一条。
       auth.getRoomLastMessages.mockResolvedValue(lastOf('k4'))
@@ -3085,7 +3465,8 @@ describe('房间订阅与未读校对', () => {
       auth.hasSessionRoomAccess.mockReturnValue(true)
       return pageOf('old')
     })
-    mod.installRoomAlerts({ watch }, () => false)
+    const show = vi.fn()
+    mod.installRoomAlerts({ watch, show, hint: vi.fn(), clear: vi.fn() }, () => false)
     vi.useFakeTimers()
     try {
       mod.startPocketUnread()
@@ -3103,6 +3484,7 @@ describe('房间订阅与未读校对', () => {
       await vi.advanceTimersByTimeAsync(60_000)
       expect(auth.getRoomMessages).toHaveBeenCalledTimes(2)
       expect(mod.getState().total).toBe(1)
+      expect(show).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(60_000)
       expect(auth.getRoomMessages).toHaveBeenCalledTimes(2)
     }
@@ -3112,13 +3494,15 @@ describe('房间订阅与未读校对', () => {
     }
   })
 
-  it('空房间的第一条也计未读，已读和取关不重复拉消息', async () => {
+  it('空房间的第一条也计未读，提醒开关只影响通知，已读和取关不重复拉消息', async () => {
     const { mod, auth } = await freshModule()
     stubOnline(auth, lastOf('k1'))
     auth.getRoomMessages.mockResolvedValue(pageOf())
+    auth.cachedRoomChannelName.mockReturnValue('大房间')
     const stop = vi.fn()
     const watch = vi.fn<import('../src/main/pocket48/room-alerts').AlertPorts['watch']>(async () => stop)
-    mod.installRoomAlerts({ watch }, () => false)
+    const show = vi.fn()
+    mod.installRoomAlerts({ watch, show, hint: vi.fn(), clear: vi.fn() }, () => false)
     vi.useFakeTimers()
     try {
       mod.startPocketUnread()
@@ -3141,13 +3525,17 @@ describe('房间订阅与未读校对', () => {
       push('第一条')
       await vi.advanceTimersByTimeAsync(310)
       expect(mod.getState().total).toBe(1)
+      expect(show).not.toHaveBeenCalled()
+      await mod.setRoomAlerts(1, { room: true, live: false })
       push('第一条')
       push('第二条')
       await vi.advanceTimersByTimeAsync(310)
+      await mod.setRoomAlerts(1, { room: false, live: false })
       push('第三条')
       await vi.advanceTimersByTimeAsync(125_000)
       expect(mod.getState().total).toBe(3)
       expect(mod.getState().previews?.[0].msgContent).toBe('第三条')
+      expect(show.mock.calls.map(call => call[1])).toEqual(['第二条'])
       expect(auth.getRoomLastMessages).toHaveBeenCalledTimes(2) // 启动一次，首订成功后批量校对一次
       expect(watch).toHaveBeenCalledTimes(1)
       expect(stop).not.toHaveBeenCalled()
@@ -3171,7 +3559,7 @@ describe('房间订阅与未读校对', () => {
     }
   })
 
-  it('本地关注的大小房间均自动订阅，重连只补受影响的频道', async () => {
+  it('本地关注的大小房间均在无提醒时自动订阅，重连只补受影响的频道', async () => {
     const now = Date.now()
     writeUnread({
       channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: now } },
@@ -3185,7 +3573,8 @@ describe('房间订阅与未读校对', () => {
     auth.hasUnlockedRoomGate.mockReturnValue(true)
     auth.getRoomMessages.mockResolvedValue(pageOf('old'))
     const watch = vi.fn<import('../src/main/pocket48/room-alerts').AlertPorts['watch']>(async () => vi.fn<() => void>())
-    mod.installRoomAlerts({ watch }, () => false)
+    const show = vi.fn()
+    mod.installRoomAlerts({ watch, show, hint: vi.fn(), clear: vi.fn() }, () => false)
     vi.useFakeTimers()
     try {
       mod.startPocketUnread()
@@ -3204,6 +3593,7 @@ describe('房间订阅与未读校对', () => {
       expect(mod.getState().previews?.map(item => item.channelId)).toEqual(['c1'])
       await vi.advanceTimersByTimeAsync(120_000)
       expect(auth.getRoomMessages).toHaveBeenCalledTimes(1)
+      expect(show).not.toHaveBeenCalled()
     }
     finally {
       mod.stopPocketUnread()
@@ -3211,18 +3601,20 @@ describe('房间订阅与未读校对', () => {
     }
   })
 
-  it.each(['TEXT', 'SHARE_WEB', 'VOTE'])('实时消息与 HTTP 不双计，屏蔽后立即停止投递（%s）', async (msgType) => {
+  it.each(['TEXT', 'SHARE_WEB', 'VOTE'])('开关按账号保存，实时消息与 HTTP 不双计，屏蔽后立即停止投递（%s）', async (msgType) => {
     const { mod, auth } = await freshModule()
     stubOnline(auth, lastOf('k1'))
     auth.getRoomMessages.mockResolvedValue(pageOf('old'))
     const stop = vi.fn()
     const watch = vi.fn<import('../src/main/pocket48/room-alerts').AlertPorts['watch']>(async () => stop)
-    mod.installRoomAlerts({ watch }, () => false)
+    const show = vi.fn()
+    mod.installRoomAlerts({ watch, show, hint: vi.fn(), clear: vi.fn() }, () => false)
     vi.useFakeTimers()
     try {
       mod.startPocketUnread()
       await vi.advanceTimersByTimeAsync(10)
       expect(watch).toHaveBeenCalledTimes(1)
+      await mod.setRoomAlerts(1, { room: true, live: false })
       await vi.advanceTimersByTimeAsync(10)
       expect(watch).toHaveBeenCalledTimes(1)
       const interest = watch.mock.calls[0][3]
@@ -3245,17 +3637,26 @@ describe('房间订阅与未读校对', () => {
       })
       expect(mod.getState().previews?.[0].msgContent).toBe(bodys)
       expect(mod.getState().total).toBe(1)
+      if (isText)
+        expect(show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ userId: 1, kind: 'room' }), '实时消息', time)
+      else
+        expect(show).not.toHaveBeenCalled()
       auth.getRoomLastMessages.mockResolvedValue(lastOf('k2'))
       auth.getRoomMessages.mockResolvedValue({ messages: [{ ...msg('fresh', 0, '1'), msgTime: time, msgType, bodys }, msg('old', 1)] })
       interest.syncNeeded?.()
       await vi.advanceTimersByTimeAsync(65_000)
       expect(auth.getRoomMessages).toHaveBeenCalledTimes(2)
       expect(mod.getState().total).toBe(1)
+      expect(show).toHaveBeenCalledTimes(isText ? 1 : 0)
       expect(watch).toHaveBeenCalledTimes(1)
       blockedIds = [1]
       expect(interest.wanted()).toBe(false)
       mod.refreshAlertTargets()
       expect(stop).toHaveBeenCalledTimes(1)
+      mod.setActiveAccount('acc-2')
+      expect(mod.getState().alerts).toBeUndefined()
+      mod.setActiveAccount('acc-test')
+      expect(mod.getState().alerts?.[1]).toEqual({ room: true, live: false })
     }
     finally {
       mod.stopPocketUnread()

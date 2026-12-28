@@ -9,10 +9,10 @@
  * - pocket-room-registry.ts：频道解析、取关清理、归属自愈、小房间枚举与门禁同步
  * - 本文件：关注订阅、实时未读、HTTP 初始化与补漏、水位对齐
  */
-import type { PocketMarkAllReadResult, PocketRoomReadMark, PocketUnreadBatch } from '@preload/ipc-contract'
+import type { PocketLiveAlert, PocketMarkAllReadResult, PocketRoomAlertMember, PocketRoomAlerts, PocketRoomReadMark, PocketUnreadBatch } from '@preload/ipc-contract'
 import type { WebContents } from 'electron'
 import type { PocketRoomLastMessage, PocketRoomMessage, PocketRoomMessages, RoomMessageScope } from './pocket-auth'
-import type { ChannelUnread, PreviewMessage, ReadMark, StoredChannel } from './pocket-unread-store'
+import type { AccountIdentityChange, ChannelUnread, PreviewMessage, ReadMark, StoredChannel } from './pocket-unread-store'
 import type { AlertPorts, AlertTarget } from './room-alerts'
 import { mapWithConcurrency } from '@common/concurrency'
 import { toMessageId } from '@common/pocket-ids'
@@ -21,11 +21,13 @@ import { mergeFollowedIds, OFFICIAL_POCKET_USER_ID, ROOM_MESSAGE_LIMIT } from '@
 import { Database } from '../database'
 import { debug, log, perfLog } from '../logger'
 import {
+  cachedRoomChannelName,
   detachPendingRoomPages,
   getAuthState,
   getFollowedIds,
   getRoomLastMessages,
   getRoomMessages,
+  getServerChannels,
   getToken,
   hasSessionRoomAccess,
   hasUnlockedRoomGate,
@@ -442,7 +444,7 @@ async function tick(subscriptionCheck = false): Promise<void> {
         catchUp.delete(item.channelId)
       }
     }
-    // 访问确认按关注频道进行。门禁与消息页读权限分别确认。
+    // 访问确认按关注频道进行，与是否弹通知无关。门禁与消息页读权限分别确认。
     if (alerts) {
       for (const [key, c] of Object.entries(data.channels)) {
         if (c.channelId && !pending.has(c.channelId) && !closedChannels.has(c.channelId) && !c.closed && c.hasMsgBoard !== false
@@ -500,7 +502,7 @@ async function tick(subscriptionCheck = false): Promise<void> {
       }
     }
 
-    // 冷却到期只允许重试，成功读到消息页才解除限制。名额不足或超时都不能直接恢复订阅。
+    // 冷却到期只允许重试，成功读到消息页才解除限制。名额不足或超时都不能直接恢复提醒。
     const now = Date.now()
     for (const channelId of [...pending.keys()]) {
       const until = accessDeniedUntil.get(channelId)
@@ -718,11 +720,12 @@ export function setAlertView(userId: number | null, kind: AlertTarget['kind'] = 
   }
 }
 
-export function installRoomAlerts(ports: Omit<AlertPorts, 'preview' | 'allowed' | 'catchUp'>, focused: () => boolean): void {
+export function installRoomAlerts(ports: Omit<AlertPorts, 'preview' | 'allowed' | 'prepare' | 'catchUp'>, focused: () => boolean): void {
   alertFocused = focused
   alerts = new RoomAlerts({
     ...ports,
     allowed: alertAllowed,
+    prepare: target => target.kind === 'small' ? verifySmallAlert(target) : prepareBigRoomAlert(target.userId),
     preview: updateAlertPreview,
     catchUp: ({ serverId, channelId }, reason) => {
       // 多次中断合并，不能被较晚的普通重连降级为免复核补拉。
@@ -733,7 +736,14 @@ export function installRoomAlerts(ports: Omit<AlertPorts, 'preview' | 'allowed' 
         markEpoch.set(channelId, (markEpoch.get(channelId) ?? 0) + 1)
       scheduleRefresh(reason === 'queue')
     },
-  })
+  }, focused)
+}
+
+async function verifySmallAlert(target: AlertTarget): Promise<boolean> {
+  // room/info 自带 5 秒短缓存和同频道在途合并。只有后台新发言才需要复核。
+  const revision = getAccountRevision()
+  const state = await inspectRoomChannel(target.channelId)
+  return revision === getAccountRevision() && state.status === 'ok' && !state.closed && smallAlertReady(target.userId)
 }
 
 /** 门禁通过与消息权限分开确认。没有门禁记录不代表已经解锁。 */
@@ -847,13 +857,16 @@ export function refreshAlertTargets(): void {
     smallIds: new Set(Object.values(data.smallChannels).map(channel => channel.channelId)),
   }
   for (const key of Object.keys(data.channels)) {
+    const prefs = data.alerts[key]
     const userId = Number(key)
     const visitor = !alertFollows.has(userId)
     for (const kind of ['room', 'small'] as const) {
       const channel = kind === 'small' ? data.smallChannels[key] : data.channels[key]
+      const room = kind === 'small' ? !!prefs?.small : !!prefs?.room
+      const live = kind === 'room' && !!prefs?.live
       if (!channel?.channelId)
         continue
-      const target = { kind, userId, serverId: channel.serverId, channelId: channel.channelId, visitor }
+      const target = { kind, room, live, userId, serverId: channel.serverId, channelId: channel.channelId, visitor }
       if (alertAllowed(target, directory))
         targets.push(target)
     }
@@ -869,6 +882,142 @@ export function refreshAlertTargets(): void {
 export function removeAlertFollow(userId: number): void {
   alertFollows?.delete(userId)
   roomFollowsChanged()
+}
+
+/** 房间页的频道资料与权限可能晚于开关到达。只把同一频道的非空名称写回账号缓存。 */
+export function rememberBigRoomNames({ serverId, channelId }: { serverId?: string, channelId?: string }): void {
+  if (!getCurrentAccountId() || (!serverId && !channelId))
+    return
+  let changed = false
+  for (const channel of Object.values(store().channels)) {
+    if (!channel.channelId || (serverId && channel.serverId !== serverId) || (channelId && channel.channelId !== channelId))
+      continue
+    const name = cachedRoomChannelName(channel.serverId, channel.channelId)
+    if (name && name !== channel.channelName) {
+      channel.channelName = name
+      changed = true
+    }
+  }
+  if (changed)
+    persist()
+}
+
+// 记录绑定当前账号的频道对象。换号或换房后，旧请求不会写到新频道上。
+const roomNameLookups = new WeakMap<StoredChannel, { until: number, ready: Promise<boolean> }>()
+
+/** 只在真要发通知却缺名时查一次，复用房间页的 server/detail 缓存和在途请求。 */
+export function prepareBigRoomAlert(userId: number): boolean | Promise<boolean> {
+  const data = store()
+  const channel = data.channels[userId]
+  if (!channel?.channelId || !channel.serverId)
+    return true
+  const { serverId, channelId } = channel
+  if (channel.channelName || data.roomOwners[channelId]?.channelName || cachedRoomChannelName(serverId, channelId))
+    return true
+  const previous = roomNameLookups.get(channel)
+  if (previous && Date.now() < previous.until)
+    return previous.ready
+  const revision = getAccountRevision()
+  const current = () => revision === getAccountRevision() && data.channels[userId] === channel
+  const lookup = getServerChannels(serverId).then(async (list) => {
+    if (!current())
+      return
+    let name = list.find(item => item.channelId === channelId)?.channelName?.trim()
+    if (!name && !channel.channelName) {
+      // 部分 server 只给频道 ID，与房间页一样再取 room/info 的名称。
+      const state = await inspectRoomChannel(channelId)
+      if (state.status !== 'ok')
+        return
+      const info = state.meta
+      if (!current() || info.channelId !== channelId || (info.serverId && info.serverId !== serverId)
+        || (info.ownerId && info.ownerId !== userId)) {
+        return
+      }
+      name = info.channelName?.trim()
+    }
+    if (name && !channel.channelName) {
+      channel.channelName = name
+      persist()
+    }
+  }).catch(error => debug('[room-alerts] 获取大房间名失败', channelId, String(error)))
+  // 网络慢时先用通用标题，晚到的结果仍能供下一条使用。失败后五分钟内不重试。
+  const ready = new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(current()), 1200)
+    void lookup.then(() => {
+      clearTimeout(timer)
+      resolve(current())
+    })
+  })
+  roomNameLookups.set(channel, { until: Date.now() + 5 * 60_000, ready })
+  return ready
+}
+
+export function roomAlertTitle(userId: number, kind: AlertTarget['kind'] = 'room'): string {
+  const data = store()
+  const channel = kind === 'small' ? data.smallChannels[userId] : data.channels[userId]
+  const room = channel?.channelId && (cachedRoomChannelName(channel.serverId, channel.channelId)
+    || channel.channelName || data.roomOwners[channel.channelId]?.channelName)
+  return `${trayRoomLabel(userId, [])} · ${room || (kind === 'small' ? '小房间' : '大房间')}`
+}
+
+/** 设置弹窗打开时只读本地名单和本次登录的门禁缓存，不逐个访问成员房间。 */
+export function getRoomAlertMembers(): PocketRoomAlertMember[] {
+  return Object.entries(store().alerts)
+    .filter(([, prefs]) => prefs.room || prefs.small || prefs.live)
+    .map(([key]) => {
+      const userId = Number(key)
+      return { userId, name: trayRoomLabel(userId, []), smallUnlocked: !!unlockedSmallChannel(userId) }
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
+}
+
+export async function setRoomAlerts(userId: number, prefs: PocketRoomAlerts): Promise<void> {
+  const data = store()
+  if (!getCurrentAccountId() || !Number.isSafeInteger(userId) || userId <= 0 || typeof prefs?.room !== 'boolean'
+    || typeof prefs.live !== 'boolean' || (prefs.small !== undefined && typeof prefs.small !== 'boolean')) {
+    throw new Error('提醒设置无效')
+  }
+  if (prefs.small && !data.alerts[userId]?.small) {
+    const channel = unlockedSmallChannel(userId)
+    if (!channel)
+      throw new Error('请先解锁该成员的小房间')
+    // 从大房间首次开启时可能还没读过小房间。只确认普通消息接口可读，不推进已读水位。
+    if (!hasSessionRoomAccess(channel.serverId, channel.channelId)) {
+      const revision = getAccountRevision()
+      const before = data.alerts[userId]
+      const current = () => revision === getAccountRevision() && data.smallChannels[userId] === channel
+      try {
+        await getRoomMessages(channel.channelId, channel.serverId, 0, 'member')
+      }
+      catch (error) {
+        if (current() && isPermissionDenied(error))
+          markSmallChannelAccessDenied(channel.channelId)
+        throw error
+      }
+      if (!current() || !smallAlertReady(userId))
+        throw new Error('小房间或访问权限已变化，请重新确认解锁状态')
+      // 权限请求期间可能在另一个页面改了提醒，只把本次开启的小房间合入最新设置。
+      const latest = data.alerts[userId]
+      if (latest !== before)
+        prefs = { room: !!latest?.room, live: !!latest?.live, small: true }
+    }
+  }
+  if (prefs.room || prefs.live || prefs.small) {
+    for (const channel of [data.channels[userId], data.smallChannels[userId]]) {
+      if (channel?.channelId)
+        channel.channelName = cachedRoomChannelName(channel.serverId, channel.channelId) || channel.channelName
+    }
+    data.alerts[userId] = { room: prefs.room, live: prefs.live, ...(prefs.small ? { small: true } : {}) }
+  }
+  else {
+    delete data.alerts[userId]
+  }
+  persist()
+  publish()
+}
+
+export function confirmAlertLive(live: PocketLiveAlert): void {
+  alerts?.confirm(live)
 }
 
 function addUnread(channelId: string, pushed: ReadMark, count: number): void {
@@ -1010,6 +1159,7 @@ async function alignReadMark(channel: StoredChannel): Promise<void> {
  * 不是同一次取数，混写会让已读复活。
  */
 export async function markRead(userId: number, target: 'room' | 'small' = 'room', entryWindow?: RoomWindow): Promise<PocketRoomReadMark | null> {
+  alerts?.markRead(userId, target)
   const data = store()
   const key = String(userId)
   const entry = data.unread[key]
@@ -1065,6 +1215,7 @@ export async function markRead(userId: number, target: 'room' | 'small' = 'room'
  */
 export async function markAllRead(): Promise<PocketMarkAllReadResult> {
   flushViewedMessages()
+  alerts?.markRead()
   const data = store()
   const channelsById = new Map<string, StoredChannel>()
   for (const channel of [...Object.values(data.channels), ...Object.values(data.smallChannels)]) {
@@ -1126,9 +1277,9 @@ export async function markAllRead(): Promise<PocketMarkAllReadResult> {
 // ===== 生命周期（对端：app.ts） =====
 
 /** 登录或切换账号后立即同步关注和订阅，不等下一次定时轮询。 */
-export function setActiveAccount(accountId: string | null, force = false, clearUnread = false): void {
+export function setActiveAccount(accountId: string | null, force = false, clearUnread = false, identity?: AccountIdentityChange): void {
   const revision = getAccountRevision()
-  setStoredAccount(accountId, force, clearUnread)
+  setStoredAccount(accountId, force, clearUnread, identity)
   if (timer && revision !== getAccountRevision() && accountId && accountId === activeAccountId())
     void tick()
 }
@@ -1168,3 +1319,4 @@ export {
   syncSmallChannelGate,
 } from './pocket-room-registry'
 export { clearAccountUnread, removeAccountUnread } from './pocket-unread-store'
+export type { AccountIdentityChange } from './pocket-unread-store'

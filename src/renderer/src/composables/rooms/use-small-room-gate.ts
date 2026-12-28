@@ -143,7 +143,7 @@ export function useSmallRoomGate(options: UseSmallRoomGateOptions) {
 
   const smallGateLocked = computed(() => smallRequiresAnswer.value || smallGateNotice.value !== null)
 
-  // 仅在已确认可读的频道同步小房间的阅读状态。
+  // 提醒开关在两个页签共用，只有已确认可读的频道才能开启。
   const smallAlertsAvailable = computed(() => !!smallChannel.value
     && smallGateCache.get(smallChannel.value.channelId)?.gate === null
     && !smallGateLocked.value && !smallRoomClosed.value && !options.getIsPreviewMode()
@@ -291,11 +291,11 @@ export function useSmallRoomGate(options: UseSmallRoomGateOptions) {
     return task
   }
 
-  async function ensureSmallChannel(userId: number, refresh = false): Promise<void> {
+  async function ensureSmallChannel(userId: number, refresh = false, fromAlert = false): Promise<void> {
     const cached = smallChannelCache.get(userId)
     let channel = cached ?? null
     let discoveryId = smallDiscoveryId
-    if (!cached || refresh) {
+    if (!cached || refresh || fromAlert) {
       discoveryId = ++smallDiscoveryId
       try {
         channel = await window.mainAPI.pocketRefreshSmallChannel(userId, refresh)
@@ -311,6 +311,8 @@ export function useSmallRoomGate(options: UseSmallRoomGateOptions) {
         }
       }
       catch (error) {
+        if (fromAlert)
+          return
         debugLog('pocket-rooms', '小房间频道查询失败，保留上次结果', error)
       }
       if (discoveryId !== smallDiscoveryId || options.getSelectedUserId() !== userId)
@@ -343,8 +345,16 @@ export function useSmallRoomGate(options: UseSmallRoomGateOptions) {
       if (!channel)
         debugLog('pocket-rooms', '小房间入口隐藏：主进程未发现', userId, '强制重查', refresh)
     }
-    if (options.getSelectedUserId() === userId && smallChannel.value && !smallChannel.value.closed)
-      void ensureSmallQuestion()
+    if (options.getSelectedUserId() === userId && smallChannel.value && !smallChannel.value.closed) {
+      if (fromAlert) {
+        // 通知可能已经过期，重新验证原频道；网络失败时不沿用缓存的放行状态。
+        smallGateCache.delete(smallChannel.value.channelId)
+        await ensureSmallQuestion(true)
+      }
+      else {
+        void ensureSmallQuestion()
+      }
+    }
   }
 
   function recheckSameRoomSmallChannel(userId: number): void {
@@ -446,9 +456,7 @@ export function useSmallRoomGate(options: UseSmallRoomGateOptions) {
   }
 
   function handleSmallRoomAccessDenied(channel: { channelId: string }, error: unknown): boolean {
-    if (options.getViewMode() !== 'small'
-      || smallChannel.value?.channelId !== channel.channelId
-      || !isRoomAccessDeniedError(error)) {
+    if (smallChannel.value?.channelId !== channel.channelId || !isRoomAccessDeniedError(error)) {
       return false
     }
     const channelId = channel.channelId
@@ -461,9 +469,11 @@ export function useSmallRoomGate(options: UseSmallRoomGateOptions) {
     smallGateCache.delete(channelId)
     invalidateSmallGateRequest(channelId)
     smallQuestionLoading.value = false
-    options.clearChat()
-    options.syncMessagePoll()
-    void refreshLockedSmallGate()
+    if (options.getViewMode() === 'small') {
+      options.clearChat()
+      options.syncMessagePoll()
+      void refreshLockedSmallGate()
+    }
     return true
   }
 
