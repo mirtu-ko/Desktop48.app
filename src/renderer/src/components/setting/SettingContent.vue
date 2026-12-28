@@ -1,15 +1,19 @@
 <script setup lang="ts">
+import type { DanmakuDisplayKey } from '@common/app-config'
 import type { MemberFlag } from '@preload/ipc-contract'
 import { MESSAGE_FONT_TIERS } from '@common/app-config'
-import { ChatLineSquare, Hide } from '@element-plus/icons-vue'
+import { ChatLineSquare, Hide, MagicStick } from '@element-plus/icons-vue'
+import { DANMAKU_DISPLAY_OPTIONS, danmakuDisplay, setDanmakuDisplay } from '@renderer/stores/danmaku-display'
 import { messageFontSize, setMessageFontSize } from '@renderer/stores/message-font'
 import { pocketAuthState } from '@renderer/stores/pocket-auth'
 import { confirmDanger } from '@renderer/utils/confirm'
 import Tools from '@renderer/utils/tools'
+import { ElMessage } from 'element-plus'
 import { computed } from 'vue'
 
 /**
- * 内容与可见性组：屏蔽成员名单、消息字号。
+ * 内容与可见性组：弹幕显示、消息字号、屏蔽成员名单。
+ * 弹幕显示开关住在 stores/danmaku-display（修改后主进程广播给所有播放窗实时生效）。
  * 名单是 stores/member-flags 的模块级共享状态（成员页也会改），
  * 这里只做展示，并提供清空 / 去成员页 / 解除单个屏蔽三个出口。
  * 字号住在 stores/message-font（房间页聊天工具条也改同一个值），这里只接线；
@@ -38,12 +42,59 @@ async function onPickMessageFont(value: string | number | boolean | undefined): 
     return
   await setMessageFontSize(value)
 }
+
+async function onToggleDanmakuDisplay(key: DanmakuDisplayKey, value: string | number | boolean): Promise<void> {
+  const ok = await setDanmakuDisplay(key, Boolean(value))
+  if (!ok)
+    ElMessage.error('保存弹幕显示设置失败，请重试')
+}
 </script>
 
 <template>
   <h2 class="setting-group-label" data-setting-group="content">
     内容与可见性
   </h2>
+  <section class="setting-card glass-card">
+    <div class="setting-row">
+      <span
+        class="row-icon icon-tile"
+        :style="{ '--tile-color': 'var(--color-lives)' }"
+      >
+        <el-icon><MagicStick /></el-icon>
+      </span>
+      <div class="row-text row-text--fluid">
+        <div class="row-title">
+          弹幕显示
+        </div>
+        <div class="row-desc">
+          单独控制直播弹幕中的装饰与动效展示，修改后对已打开的播放窗实时生效
+        </div>
+      </div>
+    </div>
+    <div class="row-body">
+      <div class="danmaku-toggle-grid">
+        <div
+          v-for="item in DANMAKU_DISPLAY_OPTIONS"
+          :key="item.key"
+          class="danmaku-toggle-item"
+        >
+          <div class="danmaku-toggle-item__text">
+            <div class="danmaku-toggle-item__label">
+              {{ item.label }}
+            </div>
+            <div class="danmaku-toggle-item__desc">
+              {{ item.description }}
+            </div>
+          </div>
+          <el-switch
+            :model-value="danmakuDisplay[item.key]"
+            :aria-label="`显示${item.label}`"
+            @update:model-value="(val) => onToggleDanmakuDisplay(item.key, val)"
+          />
+        </div>
+      </div>
+    </div>
+  </section>
   <section v-if="loggedIn" class="setting-card glass-card">
     <div class="setting-row">
       <span
@@ -130,6 +181,46 @@ async function onPickMessageFont(value: string | number | boolean | undefined): 
 </template>
 
 <style scoped lang="scss">
+.danmaku-toggle-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+
+.danmaku-toggle-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--el-fill-color-light) 55%, transparent);
+  border: 1px solid color-mix(in srgb, var(--el-border-color-lighter) 80%, transparent);
+}
+
+.danmaku-toggle-item__text {
+  min-width: 0;
+}
+
+.danmaku-toggle-item__label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.danmaku-toggle-item__desc {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--el-text-color-secondary);
+}
+
+@media (max-width: 640px) {
+  .danmaku-toggle-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .tag-list {
   display: flex;
   flex-wrap: wrap;

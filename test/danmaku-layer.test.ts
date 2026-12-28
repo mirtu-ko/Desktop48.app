@@ -68,11 +68,12 @@ describe('useDanmakuLayer 字号', () => {
 describe('useDanmakuLayer 定位', () => {
   it('竖屏：横向锚渲染区（左右各内缩），纵向贴窗口底', () => {
     const { position } = setup(makeRect(422, 700))
-    // left = (1000-422)/2 + 内缩量；width 让出左右各一个内缩量；bottom 恒为控制条避让量
+    // left = (1000-422)/2 + 内缩量；width 让出左右各一个内缩量；bottom 恒为控制条避让量；高度按竖屏 30% 自适应
     expect(position.value).toEqual({
-      left: `calc(289.0px + ${DANMAKU_INSET})`,
-      bottom: DANMAKU_CONTROL_CLEARANCE,
-      width: `max(0px, calc(422.0px - 2 * ${DANMAKU_INSET}))`,
+      'left': `calc(289.0px + ${DANMAKU_INSET})`,
+      'bottom': DANMAKU_CONTROL_CLEARANCE,
+      'width': `max(0px, calc(422.0px - 2 * ${DANMAKU_INSET}))`,
+      '--dm-target-h': '210px',
     })
   })
 
@@ -84,7 +85,7 @@ describe('useDanmakuLayer 定位', () => {
 
   it('渲染区未就绪：left/bottom 走兜底，不注入 width（由 CSS 兜底宽度）', () => {
     const { position } = setup(null)
-    expect(position.value).toEqual({ left: DANMAKU_INSET, bottom: DANMAKU_CONTROL_CLEARANCE })
+    expect(position.value).toEqual({ 'left': DANMAKU_INSET, 'bottom': DANMAKU_CONTROL_CLEARANCE, '--dm-target-h': '34%' })
   })
 
   it('支持注入额外最大宽度', () => {

@@ -1,10 +1,10 @@
 import type { FavoriteTrack } from '@common/album-favorites'
-import type { AppConfig, ConfigKey, FloatTopmost } from '@common/app-config'
+import type { AppConfig, ConfigKey, DanmakuDisplayKey, DanmakuDisplayToggle, FloatTopmost } from '@common/app-config'
 import type { FeedbackInput } from '@common/feedback'
 import type { PocketAccountEntry } from '@common/pocket-accounts'
 import type { PocketChatroomDevSession, PocketDanmakuCaptureDevState, PocketDanmakuDevInjectResult } from '@common/pocket-danmaku-dev'
 import type { RoomQChatHistoryPage, RoomQChatHistoryQuery } from '@common/room-qchat-history-dev'
-import type { DanmakuBatch, FfmpegDownloadProgress, FloatPlayerKind, FloatPlayerPayload, IpcEventArgs, IpcEventChannel, IpcInvokeArgs, IpcInvokeChannel, IpcInvokeReturn, mainAPI, MemberDataContent, MemberFlagKind, MemberTeamPromotion, NetRequestOptions, PocketAuthState, PocketDanmakuBatch, PocketFanpaiCost, PocketFanpaiQuestionInput, PocketRoomBatch, PocketRoomReplyTarget, PocketUnreadBatch, RoomAlbumDownloadProgress, RoomAlbumDownloadSource, TaskSnapshot, UpdaterState } from './ipc-contract'
+import type { DanmakuBatch, FfmpegDownloadProgress, FloatPlayerKind, FloatPlayerPayload, IpcEventArgs, IpcEventChannel, IpcInvokeArgs, IpcInvokeChannel, IpcInvokeReturn, mainAPI, MemberDataContent, MemberFlagKind, MemberTeamPromotion, NetRequestOptions, PocketAuthState, PocketDanmakuBatch, PocketFanpaiCost, PocketFanpaiQuestionInput, PocketGiftEffectRequest, PocketRoomBatch, PocketRoomReplyTarget, PocketUnreadBatch, RoomAlbumDownloadProgress, RoomAlbumDownloadSource, TaskSnapshot, UpdaterState } from './ipc-contract'
 import { describeUncloneableIpcArgs } from '@common/ipc-clone-guard'
 import { contextBridge, ipcRenderer } from 'electron'
 
@@ -76,6 +76,7 @@ const api = {
   getConfig: <K extends ConfigKey>(key: K) => invokeIpc('getConfig', key) as Promise<AppConfig[K]>,
   setConfig: <K extends ConfigKey>(key: K, value: AppConfig[K]) => invokeIpc('setConfig', key, value),
   danmakuRetainedCountChanged: (callback: (count: number) => void) => onIpc('danmakuRetainedCountChanged', callback),
+  danmakuDisplayChanged: (callback: (payload: { key: DanmakuDisplayKey, value: DanmakuDisplayToggle }) => void) => onIpc('danmakuDisplayChanged', callback),
 
   // ===== 文件系统与目录 =====
   // 对端：main/ipc/register-system-ipc.ts（相册下载在 main/pocket48/room-album-download.ts）
@@ -257,6 +258,9 @@ const api = {
   pocketDanmakuStop: (chatroomId: string) => invokeIpc('pocketDanmakuStop', chatroomId),
   pocketDanmakuSend: (chatroomId: string, liveId: string, text: string) =>
     invokeIpc('pocketDanmakuSend', chatroomId, liveId, text),
+  pocketBubbleSkin: (url: string) => invokeIpc('pocketBubbleSkin', url),
+  pocketGiftEffect: (request: PocketGiftEffectRequest) => invokeIpc('pocketGiftEffect', request),
+  pocketEntryEffect: (url: string) => invokeIpc('pocketEntryEffect', url),
   // pocketDanmakuBatch 由 IpcEventMap 自动派生，此处必须实现以满足 satisfies mainAPI
   pocketDanmakuBatch: (callback: (_batch: PocketDanmakuBatch) => void) =>
     onIpc('pocketDanmakuBatch', callback),

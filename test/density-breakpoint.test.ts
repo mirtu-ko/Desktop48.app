@@ -31,6 +31,7 @@ const WIDTH_BREAKPOINTS = [
   'components/rooms/AuthenticatedRoomsPane.vue:520px',
   'components/rooms/AuthenticatedRoomsPane.vue:620px',
   'components/rooms/room-layout.scss:960px',
+  'components/setting/SettingContent.vue:640px',
   'pages/Setting.vue:1000px',
 ]
 
@@ -448,13 +449,14 @@ describe('独立播放窗浮层尺寸轴', () => {
     '--fp-inset',
   ]
 
-  it('步长锚在 320 → 900，各 token 都挂在这条曲线上', () => {
+  it('步长锚在 320 → 1200，各 token 都挂在这条曲线上', () => {
     const vars = declarations()
     const step = /^calc\(\(100vw - (\d+)px\) \/ (\d+)\)$/.exec(vars.get('--fp-step') ?? '')
     expect(step).not.toBeNull()
     const [, floor, span] = step!.map(Number)
     expect(floor).toBe(320)
-    expect(floor + span).toBe(900)
+    // 终点 1200：横屏常见宽度 680–900 落在曲线中段，不提前顶到上限
+    expect(floor + span).toBe(1200)
 
     /* 只认 fp(下限, 基准值)：续长上限由 $growth 统一推出，手写 clamp 要自己算第三参数、漏一处不报错 */
     const call = /^#\{fp\(([\d.]+)px, ([\d.]+)px\)\}$/
@@ -495,7 +497,7 @@ describe('独立播放窗浮层尺寸轴', () => {
     const vue = read('components/floats/FloatWindowApp.vue')
     expectSourceMatch(vue, /height:\s*var\(--bar-h\)/)
 
-    // 第三参数 1 = 到 900 宽就封顶：栏高若跟着 $growth 续长，CSS 会比主进程算的高，
+    // 第三参数 1 = 到 1200 宽就封顶：栏高若跟着 $growth 续长，CSS 会比主进程算的高，
     // 多出来的部分只能压视频区，画面比例就走样了
     const raw = /--bar-h:([^;]+);/.exec(vue)?.[1].replace(/\s+/g, ' ').trim() ?? ''
     const parsed = /^#\{fp\((\d+)px, (\d+)px, (\d+)\)\}$/.exec(raw)
@@ -508,7 +510,7 @@ describe('独立播放窗浮层尺寸轴', () => {
 })
 
 describe('尺寸轴续长端点', () => {
-  /* 两条轴在基准点（900 高 / 900 宽）之前逐像素不变，之后继续长到 $growth 倍才封顶。
+  /* 两条轴在基准点（900 高 / 1200 宽）之前逐像素不变，之后继续长到 $growth 倍才封顶。
    * 大窗口下元素不再停在基准值，想调只改这一个数。 */
   const FLUID = read('assets/css/_fluid.scss')
 

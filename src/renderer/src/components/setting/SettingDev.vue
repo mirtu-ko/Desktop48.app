@@ -169,6 +169,85 @@ const PRESETS = [
     },
   },
   {
+    key: 'eventEntryEffectVip',
+    label: 'EVENT_VIP_ENTER · 进场特效（VIP）',
+    raw: {
+      type: 'custom',
+      custom: {
+        messageType: 'EVENT_VIP_ENTER',
+        liveIntoPromptId: '670674533628006400',
+        liveIntoPromptIosUrl: '/backstage/2026/0819/m78x24cgt69f48bih1lqbg1.zip',
+        liveIntoPromptAndroidUrl: 'https://source.48.cn/bubble/20191128/vip_20211125_01.zip',
+        liveIntoPromptDescribe: '进入了房间',
+        liveIntoPromptNameTextColor: '#ffffff',
+        liveIntoPromptDescribeTextColor: '#ffffff',
+        specialBadge: ['/backstage/2026/0810/bqe95vkspp5qr9qbncr5334.png'],
+        user: {
+          userId: '1',
+          nickName: '开发测试用户',
+          level: 16,
+          vip: true,
+          badge: ['/mediasource/badge/small/shz_1_s.png'],
+        },
+      },
+    },
+  },
+  {
+    key: 'eventEntryEffectGold',
+    label: 'EVENT_NOHEAD_ENTER · 进场特效（金色）',
+    raw: {
+      type: 'custom',
+      custom: {
+        messageType: 'EVENT_NOHEAD_ENTER',
+        liveIntoPromptId: '1308429631977492480',
+        liveIntoPromptIosUrl: '/backstage/2026/0923/5zx8dvk46953q90p6nb97ca.zip',
+        liveIntoPromptAndroidUrl: '/backstage/2026/0923/p1yoenvi24cbuz3eq2nbi3y.zip',
+        liveIntoPromptDescribe: '来了',
+        liveIntoPromptNameTextColor: '#FFE3AC',
+        liveIntoPromptDescribeTextColor: '#FFE3AC',
+        specialBadge: ['/backstage/2026/0810/bqe95vkspp5qr9qbncr5334.png'],
+        user: {
+          userId: '1',
+          nickName: '开发测试用户',
+          level: 20,
+          vip: true,
+          badge: ['/mediasource/badge/small/shz_1_s.png'],
+        },
+      },
+    },
+  },
+  {
+    key: 'giftFullscreen',
+    label: 'PRESENT_FULLSCREEN_TWO · 全屏礼物特效（心锁）',
+    raw: {
+      type: 'custom',
+      custom: {
+        messageType: 'PRESENT_FULLSCREEN_TWO',
+        giftInfo: {
+          giftId: 1161700584686686200,
+          giftName: '心锁',
+          picPath: '/backstage/2025/0811/s40wvtlo0e434qjx0dr7dar.png',
+          giftNum: 1,
+          special: true,
+          click: false,
+          resourceType: 3,
+          playTime: 5,
+          money: 480,
+          zipPath: '/backstage/2025/0811/27ykzx93spf65vvmwf30iqe.zip',
+          zipMd5: '8fa3043911eaedcae0b36154f5eaa7d9',
+        },
+        specialBadge: ['/backstage/2026/0810/plpuit9w411wqqe727x04gb.png'],
+        user: {
+          userId: '1',
+          nickName: '开发测试用户',
+          level: 15,
+          vip: true,
+          badge: ['/mediasource/badge/small/shz_1_s.png'],
+        },
+      },
+    },
+  },
+  {
     key: 'eventEntryEmpty',
     label: 'EVENT_VIP_ENTER · 空进场',
     raw: {
@@ -265,6 +344,15 @@ async function onInjectRaw(): Promise<void> {
     ElMessage.error(`注入失败：${message}`)
   }
   await refreshSessions()
+}
+
+async function onQuickInjectPreset(key: string): Promise<void> {
+  const preset = PRESETS.find(item => item.key === key)
+  if (!preset?.raw)
+    return
+  presetKey.value = key
+  rawJson.value = JSON.stringify(preset.raw, null, 2)
+  await onInjectRaw()
 }
 
 onMounted(() => {
@@ -380,6 +468,18 @@ onActivated(refreshSessions)
           @click="onInjectRaw"
         >
           注入报文
+        </el-button>
+        <el-button
+          :disabled="!sessions.length"
+          @click="onQuickInjectPreset('eventEntryEffectGold')"
+        >
+          模拟入场特效
+        </el-button>
+        <el-button
+          :disabled="!sessions.length"
+          @click="onQuickInjectPreset('giftFullscreen')"
+        >
+          模拟礼物特效
         </el-button>
         <span
           v-if="lastResult"

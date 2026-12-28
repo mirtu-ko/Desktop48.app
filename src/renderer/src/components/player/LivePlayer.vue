@@ -24,6 +24,7 @@ import { useSleepBlocker } from '@renderer/composables/use-sleep-blocker'
 import { useVideoRotation } from '@renderer/composables/use-video-rotation'
 import EventBus from '@renderer/services/event-bus'
 import { loadLiveResult } from '@renderer/services/live-result'
+import { danmakuDisplay, ensureDanmakuDisplay } from '@renderer/stores/danmaku-display'
 import { danmakuPlacement, ensureDanmakuPlacement, setDanmakuPlacement } from '@renderer/stores/danmaku-placement'
 import { useLiveStatusStore } from '@renderer/stores/live-status'
 import { pocketAuthState } from '@renderer/stores/pocket-auth'
@@ -38,6 +39,8 @@ import { ElMessage } from 'element-plus'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import LiveDanmakuStream from './LiveDanmakuStream.vue'
 import LiveEndOverlay from './LiveEndOverlay.vue'
+import LiveEntryEffectBanner from './LiveEntryEffectBanner.vue'
+import LiveGiftEffectOverlay from './LiveGiftEffectOverlay.vue'
 import LiveGiftPanel from './LiveGiftPanel.vue'
 import LiveRankPanel from './LiveRankPanel.vue'
 import MiniControls from './MiniControls.vue'
@@ -169,6 +172,7 @@ const { roomId: bilibiliRoomId, exhausted: danmakuRoomExhausted } = useBilibiliR
 const danmakuRoomId = computed(() => (props.source === 'bilibili' ? props.bilibiliRoomId : bilibiliRoomId.value))
 const danmakuEnabled = ref(true)
 void ensureDanmakuPlacement()
+void ensureDanmakuDisplay()
 
 // ── 已播时长与在线人数 ────────────────────────────────────────────
 const elapsedTime = ref(0)
@@ -389,6 +393,10 @@ watch(() => cohostUsers.value.length, (len, prev) => {
 const rankVisible = useLivePanelVisibility(props.compact)
 const activePanelLabel = ref('互动榜')
 const hasPanelUsers = computed(() => rankUsers.value.length > 0 || cohostUsers.value.length > 0)
+/** 全屏礼物特效层（队列在组件内串行播放）；onGiftEffect 回调经它入队 */
+const giftEffectRef = ref<InstanceType<typeof LiveGiftEffectOverlay> | null>(null)
+/** 进场特效横幅层（队列在组件内串行播放）；onEntryEffect 回调经它入队 */
+const entryEffectRef = ref<InstanceType<typeof LiveEntryEffectBanner> | null>(null)
 
 const { danmakuItems, danmakuHistory, stop: stopDanmaku, sendBarrage, pocketStatus, setTrimAllowed } = useLiveDanmaku({
   roomId: () => danmakuRoomId.value,
@@ -405,6 +413,8 @@ const { danmakuItems, danmakuHistory, stop: stopDanmaku, sendBarrage, pocketStat
     cohostUsers.value = users
     debugLog('cohostUsers', users)
   },
+  onGiftEffect: effect => giftEffectRef.value?.enqueue(effect),
+  onEntryEffect: event => entryEffectRef.value?.enqueue(event),
   onLiveUpdate: ({ online, allMoney }) => {
     if (online !== undefined && online > 0)
       onlineNum.value = online
@@ -781,12 +791,27 @@ onUnmounted(() => {
         :compact="compact"
         :plain="danmakuFloating"
         :can-compose="canSendDanmaku && !roomMuted"
+        :show-badges="danmakuDisplay.danmakuShowBadges"
+        :show-skins="danmakuDisplay.danmakuShowSkins"
         :font-size="danmakuFontSize"
         :position="danmakuPosition"
         @trim-change="setTrimAllowed"
         @prefill="prefillDanmakuCompose"
         @expand="setDanmakuExpanded(true)"
         @collapse="setDanmakuExpanded(false)"
+      />
+
+      <!-- 进场特效横幅层（PAG 横幅，从窗口右上角 1/4 高度处飞入；pointer-events:none） -->
+      <LiveEntryEffectBanner
+        ref="entryEffectRef"
+        :enabled="showDanmaku && !mediaLoading && !liveEnded && danmakuDisplay.danmakuShowEntryEffects"
+        :compact="compact"
+      />
+
+      <!-- 全屏礼物特效层（PAG 动画，盖过弹幕、低于控制条；pointer-events:none，不挡操作） -->
+      <LiveGiftEffectOverlay
+        ref="giftEffectRef"
+        :enabled="!mediaLoading && !liveEnded && danmakuDisplay.danmakuShowGiftEffects"
       />
 
       <!-- 弹幕输入条：展开时压在控制条上方，气泡层随之抬起 -->

@@ -2,8 +2,8 @@
  * 应用配置相关 IPC 通道的集中注册。配置独立存放在 userData/app-config.json（见 main/config-store.ts），
  * 与成员库 database.json 分离：改一次设置只写 200 B 级的配置文件，不动 1 MB+ 成员库。
  */
-import type { ConfigKey } from '@common/app-config'
-import { parseConfigValue } from '@common/app-config'
+import type { ConfigKey, DanmakuDisplayToggle } from '@common/app-config'
+import { isDanmakuDisplayKey, parseConfigValue } from '@common/app-config'
 import { ConfigStore } from '../config-store'
 import { broadcastIpc } from './send'
 import { handleTraced } from './trace'
@@ -14,8 +14,11 @@ export function registerConfigIPC(): void {
   handleTraced('getConfig', async (_event, key: ConfigKey) => store().getConfig(key))
   // IPC 线格式仍是 string：入口处收窄一次，非法键/取值在此抛错，不落库
   handleTraced('setConfig', async (_event, key: ConfigKey, value: string) => {
-    store().setConfig(key, parseConfigValue(key, value))
+    const parsed = parseConfigValue(key, value)
+    store().setConfig(key, parsed)
     if (key === 'danmakuRetainedCount')
-      broadcastIpc('danmakuRetainedCountChanged', Number(value))
+      broadcastIpc('danmakuRetainedCountChanged', Number(parsed))
+    else if (isDanmakuDisplayKey(key))
+      broadcastIpc('danmakuDisplayChanged', { key, value: parsed as DanmakuDisplayToggle })
   })
 }

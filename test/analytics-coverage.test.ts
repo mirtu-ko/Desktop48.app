@@ -50,7 +50,7 @@ describe('埋点脚本不得阻塞首屏', () => {
     expectSourceNotContains(INDEX_HTML, 'log.v2ing.com')
     expectSourceNotMatch(INDEX_HTML, /data-website-id=/)
     expectSourceContains(INDEX_HTML, '<!-- umami-script -->')
-    expectSourceMatch(INDEX_HTML, /script-src 'self';/)
+    expectSourceMatch(INDEX_HTML, /script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval';/)
   })
 
   it('构建期注入的埋点脚本必须 async、无 defer，且关闭自动采集', () => {

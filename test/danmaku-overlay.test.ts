@@ -277,6 +277,23 @@ describe('useLiveDanmakuOverlay / tick', () => {
     expect(items.value[1].isSelf).toBe(true)
   })
 
+  it('push 透传发送者装饰到投放条目与历史缓冲（徽章/榜单身份随消息快照走）', () => {
+    const { items, history, push, tick } = useLiveDanmakuOverlay()
+    const decorations = {
+      badges: ['/mediasource/badge/small/jy_1_s.png'],
+      seineBadges: [],
+      specialBadges: [],
+      nameplates: [],
+      inTop: true,
+    }
+    push('上了榜', 'u', 0, { level: 12, decorations })
+    tick(0)
+
+    expect(items.value[0].level).toBe(12)
+    expect(items.value[0].decorations).toBe(decorations)
+    expect(history.value[0].decorations).toBe(decorations)
+  })
+
   it('中途调小补偿后新排的弹幕不会被先前排的挡住（乱序容忍）', () => {
     const { items, push, tick } = useLiveDanmakuOverlay()
     // 先按大补偿排一条远的，再把补偿调小排一条近的 —— 队列不再按 showAt 有序

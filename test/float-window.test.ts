@@ -21,8 +21,8 @@ describe('fitAspectInBox', () => {
 
 describe('computeInitialWindowSize', () => {
   it('横屏视频：受宽度比例约束，占屏宽 45%', () => {
-    // maxW = 1920*0.45 = 864；16:9 → 864x486；+36 标题栏
-    expect(computeInitialWindowSize(16 / 9, HD)).toEqual({ w: 864, h: 486 + FLOAT_BAR_HEIGHT })
+    // maxW = 1920*0.45 = 864；16:9 → 864x486；864 宽落在 320→1200 曲线中段，标题栏未到上限
+    expect(computeInitialWindowSize(16 / 9, HD)).toEqual({ w: 864, h: 486 + floatBarHeight(864) })
   })
 
   it('竖屏视频：受高度比例约束，回缩宽度以贴合 70% 高度上限', () => {
@@ -58,7 +58,8 @@ describe('computeInitialWindowSize', () => {
     const portraitRegular = computeInitialWindowSize(9 / 16, HD)
     const landscapeRegular = computeInitialWindowSize(16 / 9, HD)
 
-    expect(portrait).toEqual({ w: 370, h: 657 + floatBarHeight(370) })
+    // 工作区高 900：视频区顶满 70% 档位取整后的 688 减栏高，总高恒为 688
+    expect(portrait).toEqual({ w: 370, h: 688 })
     expect(landscape).toEqual({ w: 734, h: 413 + floatBarHeight(734) })
     // 竖屏只看高度，同高更宽不会反而缩小；横屏只看宽度，只宽不高的屏幕也不会缩小
     expect(computeInitialWindowSize(9 / 16, wider)).toEqual(portrait)
@@ -192,11 +193,13 @@ describe('floatBarHeight', () => {
   it('两端钳在 30 / 36，中间单调且逐档不跳变', () => {
     expect(floatBarHeight(240)).toBe(FLOAT_BAR_HEIGHT_MIN)
     expect(floatBarHeight(320)).toBe(FLOAT_BAR_HEIGHT_MIN)
-    expect(floatBarHeight(900)).toBe(FLOAT_BAR_HEIGHT)
+    // 曲线终点 1200：横屏常见宽度（如 900）仍在半程，不提前到 36
+    expect(floatBarHeight(900)).toBeLessThan(FLOAT_BAR_HEIGHT)
+    expect(floatBarHeight(1200)).toBe(FLOAT_BAR_HEIGHT)
     expect(floatBarHeight(1600)).toBe(FLOAT_BAR_HEIGHT)
 
     let prev = floatBarHeight(300)
-    for (let w = 300; w <= 950; w += 10) {
+    for (let w = 300; w <= 1250; w += 10) {
       const cur = floatBarHeight(w)
       expect(cur).toBeGreaterThanOrEqual(prev)
       expect(cur - prev).toBeLessThanOrEqual(1)

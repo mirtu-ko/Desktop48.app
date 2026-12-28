@@ -1,14 +1,20 @@
 <script setup lang="ts">
 import type { ExpandedDanmakuEntry } from '@renderer/composables/use-danmaku-expanded-window'
 import type { DanmakuOverlayItem } from '@renderer/composables/use-danmaku-overlay'
+import type { PocketEntryBanner, PocketSenderDecorations } from '@renderer/utils/pocket-chat-message'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { useLiveDanmakuScroll } from '@renderer/composables/live/use-live-danmaku-scroll'
 import { DANMAKU_CURRENT_FLASH_MS, useDanmakuExpandedWindow } from '@renderer/composables/use-danmaku-expanded-window'
 import { LIVE_DANMAKU_MAX_ITEMS } from '@renderer/composables/use-danmaku-overlay'
+import { ensureDanmakuBubbleSkin, getDanmakuBubbleSkin, isDanmakuBubbleSkinFailed } from '@renderer/stores/danmaku-bubble-skins'
+import { buildDanmakuBubbleSkinStyle } from '@renderer/utils/danmaku-bubble-skin'
+import { normalizeDanmakuColor } from '@renderer/utils/danmaku-decorations'
 import { debugLog } from '@renderer/utils/debug'
 import { formatMediaTime } from '@renderer/utils/time-format'
+import { sourceUrl } from '@renderer/utils/tools'
 import { useEventListener, useResizeObserver } from '@vueuse/core'
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
+import SenderBadges from './SenderBadges.vue'
 
 const props = withDefaults(defineProps<{
   /** 函数式取值：数组更新只在弹幕层内部订阅，不带动整个播放器重渲染 */
@@ -39,6 +45,10 @@ const props = withDefaults(defineProps<{
   expandedMeta?: string
   /** 底部控制条当前是否可见：录播 00:00 尚未播到第一条弹幕时用于在左下角露出展开入口 */
   controlsVisible?: boolean
+  /** 是否显示发送者徽章（粉丝牌/名牌/榜单标/头衔徽章） */
+  showBadges?: boolean
+  /** 是否显示自定义气泡皮肤 */
+  showSkins?: boolean
   /** 弹幕字号（px） */
   fontSize: number
   /** 弹幕层定位样式（left / bottom / width / maxWidth） */
@@ -55,6 +65,8 @@ const props = withDefaults(defineProps<{
   expandedTitle: '',
   expandedMeta: '',
   controlsVisible: false,
+  showBadges: true,
+  showSkins: true,
 })
 
 const emit = defineEmits<{
@@ -71,6 +83,85 @@ const allTotalCount = computed(() => props.getAllEntries?.().length ?? 0)
 const resolvedExpandedTitle = computed(() =>
   props.expandedTitle || (props.seekable ? '全部弹幕' : '互动弹幕'),
 )
+
+/** 气泡皮肤 URL：优先 Android .9.png 包（含 npTc 官方九宫格与移动端圆角），失败回退 iOS 包；进场横幅不套聊天气泡皮肤 */
+function bubbleSkinUrlsOf(item: { entry?: PocketEntryBanner, decorations?: PocketSenderDecorations }): { primary: string, fallback: string } {
+  if (item.entry)
+    return { primary: '', fallback: '' }
+  const androidUrl = item.decorations?.bubble?.androidUrl || ''
+  const iosUrl = item.decorations?.bubble?.iosUrl || ''
+  if (androidUrl)
+    return { primary: androidUrl, fallback: iosUrl }
+  return { primary: iosUrl, fallback: '' }
+}
+
+function bubbleSkinUrlOf(item: { entry?: PocketEntryBanner, decorations?: PocketSenderDecorations }): string {
+  const { primary, fallback } = bubbleSkinUrlsOf(item)
+  if (!primary)
+    return ''
+  if (fallback && isDanmakuBubbleSkinFailed(primary))
+    return fallback
+  return primary
+}
+
+/** 气泡容器内联样式：皮肤就绪才有值；plain 模式或关闭气泡皮肤时不显示，按桌面/紧凑比例等比缩放九宫格边角并收敛左右内边距 */
+function bubbleSkinStyleOf(item: DanmakuOverlayItem) {
+  if (props.plain || !props.showSkins || item.entry)
+    return undefined
+  const rawUrl = bubbleSkinUrlOf(item)
+  if (!rawUrl)
+    return undefined
+  return buildDanmakuBubbleSkinStyle(
+    getDanmakuBubbleSkin(rawUrl),
+    props.compact
+      ? { insetScale: 0.68, horizontalPaddingScale: 0.7, minHorizontalPadding: 6, minVerticalPadding: 3 }
+      : { insetScale: 0.85, horizontalPaddingScale: 0.7, minHorizontalPadding: 8, minVerticalPadding: 4 },
+  )
+}
+
+/** 进场横幅文字着色（liveIntoPromptNameTextColor / DescribeTextColor） */
+function entryNameStyleOf(item: { entry?: PocketEntryBanner }) {
+  const raw = item.entry?.nameColor
+  return raw ? { color: normalizeDanmakuColor(raw, '#ffffff') } : undefined
+}
+
+function entryDescribeStyleOf(item: { entry?: PocketEntryBanner }) {
+  const raw = item.entry?.describeColor
+  return raw ? { color: normalizeDanmakuColor(raw, '#ffffff') } : undefined
+}
+
+/** 等级徽章分档样式：实体渐变底替代「Lv」文字前缀，确保在深色与浅色皮肤上都清晰 */
+function levelBadgeTierOf(level: number): string {
+  if (level >= 20)
+    return 'is-tier-gold'
+  if (level >= 10)
+    return 'is-tier-purple'
+  return 'is-tier-blue'
+}
+
+const failedEntryMedia = ref<Set<string>>(new Set())
+function entryMediaUrl(raw?: string): string {
+  if (!raw)
+    return ''
+  const resolved = sourceUrl(raw)
+  return resolved && !failedEntryMedia.value.has(resolved) ? resolved : ''
+}
+function markEntryMediaFailed(url: string) {
+  if (!url || failedEntryMedia.value.has(url))
+    return
+  failedEntryMedia.value = new Set(failedEntryMedia.value).add(url)
+}
+
+// 列表里出现带皮肤的弹幕且开启气泡皮肤时懒加载对应 zip（store 内部幂等，最多按 URL 请求一次）
+watch([list, () => props.showSkins], ([items, skinsEnabled]) => {
+  if (!skinsEnabled)
+    return
+  for (const item of items) {
+    const { primary, fallback } = bubbleSkinUrlsOf(item)
+    if (primary)
+      ensureDanmakuBubbleSkin(primary, fallback)
+  }
+}, { immediate: true })
 
 const {
   scrollerRef,
@@ -168,6 +259,11 @@ function onEmoteError(item: DanmakuOverlayItem, index: number) {
   failedEmotes.value.add(emoteKey(item.id, index))
   if (segment && segment.type === 'emote')
     debugLog('live', `B站弹幕: 表情图加载失败 ${segment.url}`)
+}
+
+/** 榜单身份（互动榜 Top3 或已知名次）：作者名金色高亮，与徽章条里的榜标呼应 */
+function isRankedItem(item: { decorations?: PocketSenderDecorations }) {
+  return Boolean(item.decorations?.inTop || (item.decorations?.liveRank ?? 0) > 0)
 }
 
 const copiedKey = ref<string | null>(null)
@@ -397,35 +493,56 @@ onScopeDispose(() => {
                 :data-danmaku-index="windowStart + offset"
                 :title="seekable ? '点击跳转到该时刻 · 右键复制弹幕' : '右键复制弹幕'"
               >
-                <span v-if="item.level" class="danmaku-level">Lv{{ item.level }}</span>
-                <span
-                  v-if="item.username"
-                  class="danmaku-author"
-                  :class="item.tone ? `danmaku-author--${item.tone}` : undefined"
-                >{{ item.username }}</span>
-                <span class="danmaku-text">{{ item.content }}</span>
-
-                <span
-                  v-if="copiedKey === `all-${windowStart + offset}`"
-                  class="live-danmaku__expanded-copied"
-                >已复制</span>
-                <template v-else>
-                  <button
-                    v-if="!seekable && canCompose && !item.tone && !item.isSelf"
-                    type="button"
-                    class="live-danmaku__expanded-plus"
-                    title="填入输入框跟发"
-                    @click.stop="onPrefillText(item.content)"
+                <div class="live-danmaku__expanded-main">
+                  <span
+                    v-if="item.level"
+                    class="danmaku-level"
+                    :class="levelBadgeTierOf(item.level)"
+                    :title="`Lv${item.level}`"
+                    :aria-label="`Lv${item.level}`"
                   >
-                    +1
-                  </button>
-                  <span v-if="seekable && item.seconds !== undefined" class="live-danmaku__expanded-time">
-                    {{ formatMediaTime(item.seconds) }}
+                    <svg class="danmaku-level__icon" viewBox="0 0 12 12" aria-hidden="true">
+                      <path d="M6 0.8L7.6 4.4L11.2 6L7.6 7.6L6 11.2L4.4 7.6L0.8 6L4.4 4.4Z" fill="currentColor" />
+                    </svg>
+                    <span>{{ item.level }}</span>
                   </span>
-                  <span v-else-if="!seekable && item.receivedAt !== undefined" class="live-danmaku__expanded-time">
-                    {{ formatWallClockTime(item.receivedAt) }}
-                  </span>
-                </template>
+                  <SenderBadges v-if="showBadges && item.decorations" :decorations="item.decorations" />
+                  <span
+                    v-if="item.username"
+                    class="danmaku-author"
+                    :class="[
+                      item.tone ? `danmaku-author--${item.tone}` : undefined,
+                      isRankedItem(item) ? 'danmaku-author--ranked' : undefined,
+                      (item.tone || item.entry) ? 'is-no-colon' : undefined,
+                    ]"
+                    :style="entryNameStyleOf(item)"
+                  ><span class="danmaku-author__name">{{ item.username }}</span><span v-if="!item.tone && !item.entry" class="danmaku-author__colon">：</span></span>
+                  <span class="danmaku-text" :style="entryDescribeStyleOf(item)">{{ item.content }}</span>
+                </div>
+
+                <div class="live-danmaku__expanded-trail">
+                  <span
+                    v-if="copiedKey === `all-${windowStart + offset}`"
+                    class="live-danmaku__expanded-copied"
+                  >已复制</span>
+                  <template v-else>
+                    <button
+                      v-if="!seekable && canCompose && !item.tone && !item.isSelf"
+                      type="button"
+                      class="live-danmaku__expanded-plus"
+                      title="填入输入框跟发"
+                      @click.stop="onPrefillText(item.content)"
+                    >
+                      +1
+                    </button>
+                    <span v-if="seekable && item.seconds !== undefined" class="live-danmaku__expanded-time">
+                      {{ formatMediaTime(item.seconds) }}
+                    </span>
+                    <span v-else-if="!seekable && item.receivedAt !== undefined" class="live-danmaku__expanded-time">
+                      {{ formatWallClockTime(item.receivedAt) }}
+                    </span>
+                  </template>
+                </div>
               </div>
               <div
                 v-if="seekable && windowStart + offset === progressAnchorIndex"
@@ -524,17 +641,50 @@ onScopeDispose(() => {
             >
               <div
                 class="danmaku-bubble"
-                :class="{ 'is-self': item.isSelf }"
+                :class="{ 'is-self': item.isSelf, 'is-entry': !!item.entry, 'has-skin': !!bubbleSkinStyleOf(item) }"
+                :style="bubbleSkinStyleOf(item)"
                 title="右键复制弹幕"
                 @contextmenu.prevent="copyDanmaku(item)"
               >
-                <span v-if="item.level" class="danmaku-level">Lv{{ item.level }}</span>
+                <span
+                  v-if="item.level"
+                  class="danmaku-level"
+                  :class="levelBadgeTierOf(item.level)"
+                  :title="`Lv${item.level}`"
+                  :aria-label="`Lv${item.level}`"
+                >
+                  <svg class="danmaku-level__icon" viewBox="0 0 12 12" aria-hidden="true">
+                    <path d="M6 0.8L7.6 4.4L11.2 6L7.6 7.6L6 11.2L4.4 7.6L0.8 6L4.4 4.4Z" fill="currentColor" />
+                  </svg>
+                  <span>{{ item.level }}</span>
+                </span>
+                <SenderBadges v-if="showBadges && item.decorations" :decorations="item.decorations" />
+                <span v-if="item.entry && entryMediaUrl(item.avatar)" class="danmaku-entry-avatar">
+                  <img
+                    class="danmaku-entry-avatar__img"
+                    :src="entryMediaUrl(item.avatar)"
+                    alt=""
+                    draggable="false"
+                    referrerpolicy="no-referrer"
+                    @error="markEntryMediaFailed(entryMediaUrl(item.avatar))"
+                  >
+                  <img
+                    v-if="entryMediaUrl(item.decorations?.avatarFrame)"
+                    class="danmaku-entry-avatar__frame"
+                    :src="entryMediaUrl(item.decorations?.avatarFrame)"
+                    alt=""
+                    draggable="false"
+                    referrerpolicy="no-referrer"
+                    @error="markEntryMediaFailed(entryMediaUrl(item.decorations?.avatarFrame))"
+                  >
+                </span>
                 <span
                   v-if="item.username"
                   class="danmaku-author"
-                  :class="item.tone ? `danmaku-author--${item.tone}` : undefined"
-                >{{ item.username }}</span>
-                <span class="danmaku-text">
+                  :class="[item.tone ? `danmaku-author--${item.tone}` : undefined, isRankedItem(item) ? 'danmaku-author--ranked' : undefined]"
+                  :style="entryNameStyleOf(item)"
+                ><span class="danmaku-author__name">{{ item.username }}</span><span v-if="!item.tone && !item.entry" class="danmaku-author__colon">：</span></span>
+                <span class="danmaku-text" :style="entryDescribeStyleOf(item)">
                   <template v-for="(segment, index) in item.segments" :key="index">
                     <img
                       v-if="segment.type === 'emote' && !failedEmotes.has(emoteKey(item.id, index))"
@@ -609,7 +759,8 @@ onScopeDispose(() => {
   --dm-line-h: 1.35em;
   --dm-bubble-py: 4px;
   --dm-gap: 4px;
-  --dm-visible-rows: 6.5;
+  --dm-min-rows: 3.5;
+  --dm-min-h: calc(var(--dm-min-rows) * (var(--dm-line-h) + 2 * var(--dm-bubble-py) + var(--dm-gap)) - var(--dm-gap));
 
   position: absolute;
   /* top + bottom 双约束给出确定高度，展开态 max-height: 90% 才有参照；pointer-events: none 不挡画面交互 */
@@ -632,9 +783,13 @@ onScopeDispose(() => {
 
 .live-danmaku__box {
   position: relative;
+  display: flex;
+  flex-direction: column;
   /* 预留右侧悬停操作条通道，气泡上限仍保持 28em，避免满宽长弹幕 hover 时折行抖动 */
   width: min(100%, 34em);
   max-width: 100%;
+  /* 高度跟随视频渲染高度（--dm-target-h），保底 3.5 行，且留出 36px 给贴顶工具条 */
+  max-height: min(max(var(--dm-min-h), var(--dm-target-h, 42%)), calc(100% - 36px));
 
   &:hover .live-danmaku__top-bar,
   &:focus-within .live-danmaku__top-bar,
@@ -882,11 +1037,11 @@ onScopeDispose(() => {
 
 .live-danmaku__expanded-row {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
+  align-items: flex-start;
+  gap: 8px;
   padding: 5px 14px;
   font-size: 1em;
-  line-height: 1.4;
+  line-height: 1.45;
   color: rgba(255, 255, 255, 0.9);
   cursor: default;
 
@@ -906,17 +1061,65 @@ onScopeDispose(() => {
     }
   }
 
-  .danmaku-author {
-    max-width: calc(100% - 140px);
-  }
-
   &.is-current-flash {
     animation: danmaku-current-flash var(--danmaku-current-flash, 1200ms) ease-out both;
   }
 }
 
+.live-danmaku.is-compact .live-danmaku__expanded-row {
+  padding: 4px 10px;
+}
+
+/* 展开态正文区走行内流排版：徽章、长用户名与正文自然换行，避免 flex 并排把正文挤成单字竖列或让徽章悬浮在行中 */
+.live-danmaku__expanded-main {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+
+  .danmaku-level {
+    display: inline-flex;
+    top: 0;
+    margin-right: 0.35em;
+    vertical-align: 0.08em;
+  }
+
+  :deep(.sender-badges) {
+    top: 0;
+    margin-right: 0.35em;
+    vertical-align: -0.18em;
+  }
+
+  .danmaku-author {
+    display: inline;
+    max-width: none;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+
+    &.is-no-colon {
+      margin-right: 0.35em;
+    }
+  }
+
+  .danmaku-author__name {
+    display: inline;
+  }
+
+  .danmaku-author__colon {
+    margin-right: -0.05em;
+  }
+}
+
+.live-danmaku__expanded-trail {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-top: 0.1em;
+}
+
 .live-danmaku__expanded-plus {
-  margin-left: auto;
   flex-shrink: 0;
   padding: 1px 6px;
   border: none;
@@ -937,19 +1140,13 @@ onScopeDispose(() => {
 }
 
 .live-danmaku__expanded-time {
-  margin-left: auto;
   flex-shrink: 0;
   font-size: 0.85em;
   font-variant-numeric: tabular-nums;
   color: rgba(255, 255, 255, 0.5);
 }
 
-.live-danmaku__expanded-plus + .live-danmaku__expanded-time {
-  margin-left: 2px;
-}
-
 .live-danmaku__expanded-copied {
-  margin-left: auto;
   flex-shrink: 0;
   font-size: 0.82em;
   color: #6ee7b7;
@@ -981,10 +1178,8 @@ onScopeDispose(() => {
 }
 
 .live-danmaku__scroller {
-  max-height: min(
-    calc(var(--dm-visible-rows) * (var(--dm-line-h) + 2 * var(--dm-bubble-py) + var(--dm-gap)) - var(--dm-gap)),
-    46vh
-  );
+  flex: 0 1 auto;
+  min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
@@ -1055,6 +1250,69 @@ onScopeDispose(() => {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand-secondary) 58%, transparent);
 }
 
+/* 进场着色横幅：深暖金暗底 + 头像与头像框，高对比度避免亮色视频画面冲淡文字 */
+.danmaku-bubble.is-entry {
+  background: linear-gradient(90deg, rgba(66, 52, 24, 0.8), rgba(20, 22, 34, 0.78));
+  box-shadow: inset 0 0 0 1px rgba(255, 212, 121, 0.42);
+}
+
+.danmaku-bubble.is-entry .danmaku-author {
+  color: #ffe08a;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+
+.danmaku-bubble.is-entry .danmaku-text {
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.danmaku-entry-avatar {
+  position: relative;
+  top: 0.04em;
+  flex: none;
+  width: 1.25em;
+  height: 1.25em;
+}
+
+.danmaku-entry-avatar__img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.danmaku-entry-avatar__frame {
+  position: absolute;
+  inset: -16%;
+  width: 132%;
+  height: 132%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+/* 气泡皮肤：底板由 border-image 九宫格绘制（见 utils/danmaku-bubble-skin.ts），
+ * 去掉默认玻璃底/描边/圆角；文字色用皮肤配置（CSS 变量），榜单/礼物金标高亮优先于皮肤昵称色 */
+.danmaku-bubble.has-skin {
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+}
+
+.danmaku-bubble.has-skin .danmaku-text {
+  color: var(--dm-skin-text, inherit);
+}
+
+.danmaku-bubble.has-skin .danmaku-author {
+  color: var(--dm-skin-nick, var(--brand-secondary));
+}
+
+.danmaku-bubble.has-skin .danmaku-author--gift,
+.danmaku-bubble.has-skin .danmaku-author--ranked {
+  color: #ffd479;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+
 .live-danmaku.is-compact .danmaku-bubble {
   padding: var(--dm-bubble-py) 0.55em;
   border-radius: 1em;
@@ -1072,6 +1330,24 @@ onScopeDispose(() => {
   padding-left: 7px;
   border-radius: 0;
   box-shadow: inset 2px 0 0 var(--brand-secondary);
+}
+
+.danmaku-bubble .danmaku-author {
+  display: inline-flex;
+  align-items: baseline;
+  overflow: visible;
+}
+
+.danmaku-bubble .danmaku-author__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.danmaku-bubble .danmaku-author__colon {
+  flex-shrink: 0;
+  margin-right: -0.25em;
 }
 
 .danmaku-text {
@@ -1094,19 +1370,47 @@ onScopeDispose(() => {
   color: var(--brand-primary-light);
 }
 
+/* 榜单身份（inTop / liveRank）：与礼物金同色系，高亮作者名 */
+.danmaku-author--ranked {
+  color: #ffd479;
+}
+
 .danmaku-level {
   position: relative;
-  top: 0.09em;
+  top: 0.1em;
   flex: none;
-  padding: 0.05em 0.5em;
-  border-radius: 0.8em;
-  background: rgba(255, 212, 121, 0.16);
-  box-shadow: inset 0 0 0 1px rgba(255, 212, 121, 0.4);
-  color: #ffd479;
-  font-size: 0.7em;
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.18em;
+  min-width: 1.9em;
+  padding: 0.08em 0.42em 0.08em 0.28em;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #5ca9ff 0%, #3f78e0 100%);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+  font-size: 0.68em;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
-  line-height: 1.35;
+  line-height: 1.25;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.25);
+
+  &.is-tier-purple {
+    background: linear-gradient(135deg, #9d7dff 0%, #6f4ad8 100%);
+  }
+
+  &.is-tier-gold {
+    background: linear-gradient(135deg, #f6be52 0%, #d9821f 100%);
+  }
+}
+
+.danmaku-level__icon {
+  flex: none;
+  width: 0.85em;
+  height: 0.85em;
+  opacity: 0.92;
 }
 
 .danmaku-bubble__actions {

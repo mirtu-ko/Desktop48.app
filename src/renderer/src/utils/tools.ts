@@ -19,19 +19,21 @@ const SHY48_DOMAIN_REGEX = /^https?:\/\/www\.shy48\.com(?=[/?#]|$)/i
 /** 官网 http 地址直接升到 https：省掉一次 301 */
 const OFFICIAL_HTTP_REGEX = /^http:\/\/www\.snh48\.com(?=[/?#]|$)/i
 
-/** 将相对路径 / 相对图片路径归一化为 source.48.cn 完整 URL；已是完整 URL 时原样返回 */
+/** 将相对路径 / 相对图片路径归一化为 source.48.cn 完整 URL；已是完整 URL 时原样返回并收拢 host 后重复斜杠 */
 function toSourceUrl(path: string): string {
   // 空进空出：空串拼前缀会产出必然 404 的垃圾 URL（头像位碎图的根源）
-  if (!path)
+  const trimmed = (path ?? '').trim()
+  if (!trimmed)
     return ''
-  if (path.endsWith('.png.png'))
-    path = path.replace('.png.png', '.png')
-  if (path.includes('http')) {
-    return path
-      .replace(SHY48_DOMAIN_REGEX, 'https://www.snh48.com')
-      .replace(OFFICIAL_HTTP_REGEX, 'https://www.snh48.com')
-  }
-  return `https://source.48.cn${path}`
+  let normalized = trimmed
+  if (normalized.endsWith('.png.png'))
+    normalized = normalized.replace('.png.png', '.png')
+  const url = normalized.includes('http')
+    ? normalized
+        .replace(SHY48_DOMAIN_REGEX, 'https://www.snh48.com')
+        .replace(OFFICIAL_HTTP_REGEX, 'https://www.snh48.com')
+    : `https://source.48.cn${normalized}`
+  return url.replace(/^(https?:\/\/[^/]+)\/{2,}/, '$1/')
 }
 
 /** 逗号分隔的图片路径 → 完整 URL 数组 */

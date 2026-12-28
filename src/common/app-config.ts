@@ -21,6 +21,23 @@ export type MessageFontSize = 'compact' | 'normal' | 'large'
 /** 公演直播源：pocket = 48 官方流（默认）；bilibili = 优先 B 站官方直播间并回落 48 源 */
 export type ShowLiveSource = 'pocket' | 'bilibili'
 
+/** 弹幕显示开关取值：on = 显示（默认）；off = 隐藏/关闭 */
+export type DanmakuDisplayToggle = 'on' | 'off'
+
+/** 弹幕显示可单独控制的四项键名 */
+export type DanmakuDisplayKey
+  = | 'danmakuShowBadges'
+    | 'danmakuShowSkins'
+    | 'danmakuShowEntryEffects'
+    | 'danmakuShowGiftEffects'
+
+export const DANMAKU_DISPLAY_KEYS: readonly DanmakuDisplayKey[] = [
+  'danmakuShowBadges',
+  'danmakuShowSkins',
+  'danmakuShowEntryEffects',
+  'danmakuShowGiftEffects',
+]
+
 /**
  * 每个配置键的生效值类型。
  * 用映射类型而不是 `Record<ConfigKey, string>`：`getConfig('danmakuPlacement')` 直接拿到
@@ -35,6 +52,10 @@ export interface AppConfigTypes {
   floatTopmost: FloatTopmost
   messageFontSize: MessageFontSize
   showLiveSource: ShowLiveSource
+  danmakuShowBadges: DanmakuDisplayToggle
+  danmakuShowSkins: DanmakuDisplayToggle
+  danmakuShowEntryEffects: DanmakuDisplayToggle
+  danmakuShowGiftEffects: DanmakuDisplayToggle
 }
 
 /** 配置生效值类型：init() 补齐默认值后读取不会缺键 */
@@ -61,6 +82,14 @@ export const CONFIG_DEFAULTS: AppConfig = {
   messageFontSize: 'normal',
   /** 公演直播源：默认沿用 48 官方流 */
   showLiveSource: 'pocket',
+  /** 弹幕徽章（粉丝牌/名牌/榜单标/头衔徽章）：默认显示 */
+  danmakuShowBadges: 'on',
+  /** 弹幕气泡皮肤：默认显示 */
+  danmakuShowSkins: 'on',
+  /** 直播进场特效横幅：默认显示 */
+  danmakuShowEntryEffects: 'on',
+  /** 直播全屏礼物特效：默认显示 */
+  danmakuShowGiftEffects: 'on',
 }
 
 /** 枚举型配置的合法取值：载入与写入两侧共用，拦住脏值落盘 */
@@ -71,6 +100,10 @@ export const CONFIG_ENUMS: Partial<Record<ConfigKey, readonly string[]>> = {
   floatTopmost: ['always', 'playing', 'never'],
   messageFontSize: ['compact', 'normal', 'large'],
   showLiveSource: ['pocket', 'bilibili'],
+  danmakuShowBadges: ['on', 'off'],
+  danmakuShowSkins: ['on', 'off'],
+  danmakuShowEntryEffects: ['on', 'off'],
+  danmakuShowGiftEffects: ['on', 'off'],
 }
 
 /**
@@ -91,6 +124,10 @@ export function messageFontPx(value: unknown): number {
 /** 取值收窄：跨 IPC 传来的裸字符串与旧配置都靠它兜住 */
 export function isFloatTopmost(value: unknown): value is FloatTopmost {
   return value === 'always' || value === 'playing' || value === 'never'
+}
+
+export function isDanmakuDisplayKey(key: unknown): key is DanmakuDisplayKey {
+  return typeof key === 'string' && (DANMAKU_DISPLAY_KEYS as readonly string[]).includes(key)
 }
 
 /** 键校验。必须用 hasOwn：`in` 会沿原型链放行 `'toString'` 这类键 */

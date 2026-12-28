@@ -1,4 +1,5 @@
 import type { DanmakuAuthorTone } from '@renderer/composables/use-danmaku-overlay'
+import type { PocketEntryBanner, PocketSenderDecorations } from '@renderer/utils/pocket-chat-message'
 import { findBarrageIndex } from '@renderer/composables/use-danmaku-overlay'
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
 
@@ -28,6 +29,12 @@ export interface ExpandedDanmakuEntry {
   tone?: DanmakuAuthorTone
   level?: number
   isSelf?: boolean
+  /** 发送者头像（进场横幅用） */
+  avatar?: string
+  /** 进场横幅与着色配置 */
+  entry?: PocketEntryBanner
+  /** 发送者装饰（口袋直播弹幕才有，B 站 / 录播源不携带） */
+  decorations?: PocketSenderDecorations
 }
 
 export interface UseDanmakuExpandedWindowOptions {

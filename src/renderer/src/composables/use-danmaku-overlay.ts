@@ -1,5 +1,6 @@
 import type { DanmakuEmoteMap } from '@common/live-danmaku'
 import type { DanmakuSegment } from '@renderer/utils/danmaku-content'
+import type { PocketEntryBanner, PocketSenderDecorations } from '@renderer/utils/pocket-chat-message'
 import { splitDanmakuContent } from '@renderer/utils/danmaku-content'
 import { shallowRef } from 'vue'
 
@@ -28,6 +29,12 @@ export interface DanmakuOverlayItem {
   seconds?: number
   /** 直播弹幕收到时刻（墙钟毫秒）；供展开历史面板显示时间 */
   receivedAt?: number
+  /** 发送者头像 URL（进场横幅展示用） */
+  avatar?: string
+  /** 进场横幅与着色配置（仅进场事件携带） */
+  entry?: PocketEntryBanner
+  /** 发送者装饰（徽章/粉丝牌/名牌/榜单身份）；B 站源与缺省消息不携带 */
+  decorations?: PocketSenderDecorations
   segments: DanmakuSegment[]
 }
 
@@ -165,6 +172,9 @@ interface PendingDanmaku {
   tone?: DanmakuAuthorTone
   level?: number
   isSelf?: boolean
+  avatar?: string
+  entry?: PocketEntryBanner
+  decorations?: PocketSenderDecorations
   segments: DanmakuSegment[]
   showAt: number
 }
@@ -197,7 +207,7 @@ export function useLiveDanmakuOverlay(options: UseLiveDanmakuOverlayOptions = {}
     content: string,
     username: string,
     showAt: number,
-    meta?: { emots?: DanmakuEmoteMap, tone?: DanmakuAuthorTone, level?: number, isSelf?: boolean },
+    meta?: { emots?: DanmakuEmoteMap, tone?: DanmakuAuthorTone, level?: number, isSelf?: boolean, avatar?: string, entry?: PocketEntryBanner, decorations?: PocketSenderDecorations },
   ) {
     if (!content)
       return
@@ -209,6 +219,9 @@ export function useLiveDanmakuOverlay(options: UseLiveDanmakuOverlayOptions = {}
       tone: meta?.tone,
       level: meta?.level,
       isSelf: meta?.isSelf,
+      avatar: meta?.avatar,
+      entry: meta?.entry,
+      decorations: meta?.decorations,
       segments: splitDanmakuContent(content, meta?.emots),
       showAt,
     })
@@ -245,6 +258,9 @@ export function useLiveDanmakuOverlay(options: UseLiveDanmakuOverlayOptions = {}
           level: item.level,
           isSelf: item.isSelf,
           receivedAt: nowMs,
+          avatar: item.avatar,
+          entry: item.entry,
+          decorations: item.decorations,
           segments: item.segments,
         }))
         const next = [...items.value, ...spawned]

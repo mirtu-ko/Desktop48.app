@@ -7,8 +7,8 @@
     <!--
       真实生效的 CSP（此前是空的 http-equiv，等于没有策略）。
       口径说明：
-      - script：只允许自身；配置了 Umami 埋点时由 electron.vite.config.ts 把脚本源加入 script-src。
-        不放开 unsafe-eval（渲染层无 eval / wasm）
+      - script：只允许自身，并放行 'wasm-unsafe-eval' 与 'unsafe-eval'（libpag 的 Emscripten embind 运行时会用 new Function 动态生成 WASM 调用桩，仅放行 wasm-unsafe-eval 会触发 EvalError）；
+        配置了 Umami 埋点时由 electron.vite.config.ts 把脚本源加入 script-src。
       - style：'unsafe-inline' 是 Vue scoped 样式与 Element Plus 运行时注入样式所必需
       - img/media/connect：CDN 与直播中转地址由接口下发、无法枚举，http / https 都有
         （见 main/allowed-hosts.ts）；页面走 file://，不受混合内容限制，只放 https: 会被
@@ -18,7 +18,7 @@
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'self';
-        script-src 'self';
+        script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval';
         style-src 'self' 'unsafe-inline';
         img-src 'self' data: blob: https: http:;
         media-src 'self' blob: https: http:;

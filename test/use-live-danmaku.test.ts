@@ -97,11 +97,15 @@ function setup(options: { roomId?: number, pocketRoomId?: string, liveId?: strin
   const onAnnouncement = vi.fn()
   const onPocketReconnected = vi.fn()
   const onCohost = vi.fn()
+  const onGiftEffect = vi.fn()
+  const onEntryEffect = vi.fn()
   const scope = effectScope()
   const danmaku = scope.run(() => useLiveDanmaku({
     onAnnouncement,
     onPocketReconnected,
     onCohost,
+    onGiftEffect,
+    onEntryEffect,
     roomId: () => roomId.value,
     pocketRoomId: () => pocketRoomId.value,
     liveId: () => options.liveId ?? '',
@@ -115,6 +119,8 @@ function setup(options: { roomId?: number, pocketRoomId?: string, liveId?: strin
     onAnnouncement,
     onPocketReconnected,
     onCohost,
+    onGiftEffect,
+    onEntryEffect,
     danmakuItems: danmaku.danmakuItems,
     sendBarrage: danmaku.sendBarrage,
     setTrimAllowed: danmaku.setTrimAllowed,
@@ -601,5 +607,72 @@ describe('useLiveDanmaku / 自发弹幕回推认领', () => {
     vi.advanceTimersByTime(250)
 
     expect(danmakuItems.value).toHaveLength(2)
+  })
+
+  it('口袋消息携带的发送者装饰与等级一起透传到弹幕条目（徽章/榜单身份供展示层消费）', async () => {
+    const { danmakuItems } = setupPocket()
+    const decorations = {
+      badges: ['/mediasource/badge/small/jy_1_s.png'],
+      seineBadges: [],
+      specialBadges: ['/backstage/2026/0810/plpuit9w411wqqe727x04gb.png'],
+      fanBadge: { text: '沈馨', level: 23, img: '/backstage/2024/0918/dk6qqwacr4s09hqxyh4ag7l.png', levelColor: '7A6AE4', textColor: 'ffffff' },
+      nameplates: [],
+      inTop: true,
+    }
+    pocketStub.handlers[0]({ kind: 'barrage', uuid: 'deco-1', text: '来了', nick: '小河', userId: '711741', level: 12, decorations })
+    vi.advanceTimersByTime(250)
+
+    expect(danmakuItems.value).toHaveLength(1)
+    expect(danmakuItems.value[0].level).toBe(12)
+    expect(danmakuItems.value[0].decorations).toBe(decorations)
+  })
+
+  it('全屏礼物特效消息路由到 onGiftEffect 回调，礼物气泡仍照常入弹幕流', async () => {
+    const { danmakuItems, onGiftEffect } = setupPocket()
+    const giftEffect = {
+      giftName: '皇冠',
+      num: 1,
+      icon: '/backstage/2023/0815/vgm7b56j7hcfa4wx7bzxm6p.png',
+      zipPath: '/backstage/2023/1020/g7pccl8ymcmp5i6g194nf01.zip',
+      zipMd5: '13a3a8b6bdadfde8242fbc68fda5b711',
+      playTime: 7,
+      acceptName: '刘诗彤',
+    }
+    pocketStub.handlers[0]({ kind: 'gift', uuid: 'gift-1', text: '赠送 1 × 「皇冠」🎁', nick: '再见幽兰', userId: '112345', giftEffect })
+    vi.advanceTimersByTime(250)
+
+    expect(onGiftEffect).toHaveBeenCalledTimes(1)
+    expect(onGiftEffect).toHaveBeenCalledWith(giftEffect)
+    expect(danmakuItems.value.map(item => item.content)).toEqual(['赠送 1 × 「皇冠」🎁'])
+
+    // 普通礼物（无 giftEffect）只进气泡流，不触发特效回调
+    pocketStub.handlers[0]({ kind: 'gift', uuid: 'gift-2', text: '赠送 1 × 「荧光棒-NII」🎁', nick: '路人', userId: '1' })
+    vi.advanceTimersByTime(250)
+    expect(onGiftEffect).toHaveBeenCalledTimes(1)
+    expect(danmakuItems.value).toHaveLength(2)
+  })
+
+  it('进场事件透传 avatar/entry 到弹幕条目；携带特效 zip 时额外路由到 onEntryEffect', async () => {
+    const { danmakuItems, onEntryEffect } = setupPocket()
+    const entry = {
+      id: '1308429631977492480',
+      iosUrl: '/backstage/2026/0923/5zx8dvk46953q90p6nb97ca.zip',
+      nameColor: '#FFE3AC',
+      describeColor: '#FFE3AC',
+    }
+    pocketStub.handlers[0]({ kind: 'system', uuid: 'enter-1', text: '来了', nick: '零三', userId: '100', level: 7, avatar: '/avatar/a.jpg', entry })
+    vi.advanceTimersByTime(250)
+
+    expect(onEntryEffect).toHaveBeenCalledTimes(1)
+    expect(onEntryEffect).toHaveBeenCalledWith(expect.objectContaining({ nick: '零三', text: '来了', avatar: '/avatar/a.jpg', entry }))
+    expect(danmakuItems.value[0].avatar).toBe('/avatar/a.jpg')
+    expect(danmakuItems.value[0].entry).toEqual(entry)
+
+    // 无特效 zip 的进场事件只进气泡流，不触发 PAG 横幅回调
+    pocketStub.handlers[0]({ kind: 'system', uuid: 'enter-2', text: '进入了房间', nick: '普通VIP', userId: '101', entry: {} })
+    vi.advanceTimersByTime(250)
+    expect(onEntryEffect).toHaveBeenCalledTimes(1)
+    expect(danmakuItems.value).toHaveLength(2)
+    expect(danmakuItems.value[1].entry).toEqual({})
   })
 })

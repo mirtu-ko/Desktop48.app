@@ -1,5 +1,5 @@
 import type { PocketChatStatus } from '@renderer/services/pocket-chatroom'
-import type { LiveAnnouncement, PocketChatMessage, PocketCohostUser, PocketDisableNotice, PocketRankUser, SelfEchoClaim } from '@renderer/utils/pocket-chat-message'
+import type { LiveAnnouncement, PocketChatMessage, PocketCohostUser, PocketDisableNotice, PocketEntryBanner, PocketGiftEffect, PocketRankUser, SelfEchoClaim } from '@renderer/utils/pocket-chat-message'
 import { useLiveDanmakuOverlay } from '@renderer/composables/use-danmaku-overlay'
 import { connectPocketChatroom, disconnectPocketChatroom, sendPocketBarrage } from '@renderer/services/pocket-chatroom'
 import { ensurePocketAuthState, pocketAccountKey, pocketAuthState } from '@renderer/stores/pocket-auth'
@@ -15,6 +15,16 @@ import { onScopeDispose, ref, watch } from 'vue'
 const OVERLAY_TICK_MS = 250
 /** 自发弹幕的回推去重窗口：服务端若把自己发的消息回推，在此时长内认领（判据见 isSelfEcho） */
 const SELF_ECHO_TTL_MS = 10_000
+
+/** 进场特效横幅事件（由 LiveEntryEffectBanner 串行播放 PAG 横幅动效） */
+export interface PocketEntryEffectEvent {
+  nick: string
+  text: string
+  avatar?: string
+  level?: number
+  decorations?: PocketChatMessage['decorations']
+  entry: PocketEntryBanner
+}
 
 /**
  * 直播弹幕：订阅主进程下发的 B 站弹幕与口袋48聊天室消息，统一投放到左下角常驻滚动互动层。
@@ -35,6 +45,10 @@ export function useLiveDanmaku(options: {
   onRank?: (users: PocketRankUser[]) => void
   /** 多成员连麦贡献值（MICROPHONE_CONNECTION_SCORE）：路由到互动榜，不进气泡层；空数组 = 清空 */
   onCohost?: (users: PocketCohostUser[]) => void
+  /** 全屏礼物特效（PRESENT_FULLSCREEN_TWO 的 PAG 包）：宿主做全屏动画层；礼物气泡照常入流 */
+  onGiftEffect?: (effect: PocketGiftEffect) => void
+  /** 进场特效横幅（携带 liveIntoPromptIosUrl/AndroidUrl 的进场事件）：宿主播放横幅动效；进场气泡照常入流 */
+  onEntryEffect?: (event: PocketEntryEffectEvent) => void
   /** LIVEUPDATE 实时字段（在线人数 / 累计礼物流水），与榜单同报文 */
   onLiveUpdate?: (update: { online?: number, allMoney?: number }) => void
   /** 被禁言/拉黑（DISABLE_SPEAK）：宿主门控后按 op 动作 */
@@ -224,10 +238,27 @@ export function useLiveDanmaku(options: {
         // 自发回推已乐观上屏过，认领后丢弃，避免重复
         if (message.kind === 'barrage' && consumeSelfEcho(message))
           return
+        // 全屏礼物特效：宿主播放 PAG 动画层；礼物气泡仍照常入弹幕流
+        if (message.giftEffect)
+          options.onGiftEffect?.(message.giftEffect)
+        // 进场特效横幅：携带特效包 zip 时通知宿主播放 PAG 横幅动效；进场气泡仍照常入弹幕流
+        if (message.entry && (message.entry.iosUrl || message.entry.androidUrl)) {
+          options.onEntryEffect?.({
+            nick: message.nick,
+            text: message.text,
+            avatar: message.avatar,
+            level: message.level,
+            decorations: message.decorations,
+            entry: message.entry,
+          })
+        }
         // 互动消息统一「作者前缀 + 动作正文」；礼物/系统的作者名按类型着色，等级随作者名显示
         push(message.text, message.nick, nowSeconds(), {
           tone: message.kind === 'gift' ? 'gift' : message.kind === 'system' ? 'system' : undefined,
           level: message.level,
+          avatar: message.entry ? message.avatar : undefined,
+          entry: message.entry,
+          decorations: message.decorations,
         })
       },
     })
