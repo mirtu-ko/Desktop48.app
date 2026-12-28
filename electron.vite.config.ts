@@ -73,6 +73,14 @@ function libpagWasmPlugin(): Plugin {
       const wasm = readFileSync(fileURLToPath(new URL('./node_modules/libpag/lib/libpag.wasm', import.meta.url)))
       return `export default ${JSON.stringify(wasm.toString('base64'))}`
     },
+    generateBundle(_options, bundle) {
+      // libpag.esm.js 内含 new URL("libpag.wasm", import.meta.url) 回退分支，Vite 会额外产出未使用的 .wasm 资源；
+      // 运行时恒走 virtual:libpag-wasm 的 wasmBinary，直接删除重复产物
+      for (const fileName of Object.keys(bundle)) {
+        if (/^assets\/libpag-[^/]+\.wasm$/.test(fileName))
+          delete bundle[fileName]
+      }
+    },
   }
 }
 

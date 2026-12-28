@@ -1429,7 +1429,7 @@ const statusText = computed(() => {
         >
           <template #reference>
             <button type="button" class="head-pin-btn" :class="{ 'is-on': selectedAlertCount > 0 }" title="管理这位成员的消息通知">
-              <el-icon><Bell /></el-icon>消息通知
+              <el-icon><Bell /></el-icon>通知
             </button>
           </template>
           <div class="room-alerts" :class="{ 'is-busy': changingAlert }">

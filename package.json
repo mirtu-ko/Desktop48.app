@@ -1,7 +1,7 @@
 {
   "name": "Desktop48",
   "type": "module",
-  "version": "0.3.7-beta.2",
+  "version": "0.3.7",
   "description": "A cross-platform desktop application for Pocket48.",
   "author": "Zack",
   "license": "MIT",
@@ -34,7 +34,6 @@
   },
   "dependencies": {
     "electron-updater": "^6.8.11",
-    "libpag": "^4.5.106",
     "ws": "^8.23.2"
   },
   "devDependencies": {
@@ -53,6 +52,7 @@
     "eslint": "^10.17.0",
     "eslint-plugin-format": "^2.0.1",
     "hls.js": "^1.7.5",
+    "libpag": "^4.5.106",
     "mpegts.js": "^1.8.2",
     "sass-embedded": "^1.109.0",
     "typescript": "~6.0.3",
