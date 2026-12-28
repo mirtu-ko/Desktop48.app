@@ -6,6 +6,12 @@ export interface WindowSize {
   h: number
 }
 
+/** 直播数据源：个人直播 / 开放公演 / B 站关注直播间 */
+export type LiveSource = 'user' | 'open' | 'bilibili'
+
+/** 回放数据源：个人直播回放 / 开放公演回放 */
+export type PlaybackSource = 'user' | 'open'
+
 /**
  * 独立播放窗的 hash 路由路径（不含前导 #，也不含 query）。
  * 主进程拼 loadFile hash、渲染端判断挂载根组件共用；主窗口路由表不得占用 /float 前缀。
@@ -21,9 +27,10 @@ export const FLOAT_BAR_HEIGHT = 36
 /** 浮窗标题栏在窄窗（≤320 宽）下的高度：再低头像与点击目标就挤了 */
 export const FLOAT_BAR_HEIGHT_MIN = 30
 
-/** 栏高曲线的宽度区间，与渲染层 `--fp-step` 的 320 → 900 一致，两端之外钳住 */
+/** 栏高曲线的宽度区间，与渲染层 `--fp-step` 的 320 → 1200 一致，两端之外钳住
+ *  （终点 1200 而非 900：让横屏 16:9 常见宽度 680–900 落在曲线中段，标题栏与按钮不至于顶到上限） */
 const FLOAT_BAR_WIDTH_START = 320
-const FLOAT_BAR_WIDTH_END = 900
+const FLOAT_BAR_WIDTH_END = 1200
 
 /**
  * 浮窗标题栏高度：由窗口宽度决定，渲染层 .fw-bar 的 CSS 走同一条曲线。

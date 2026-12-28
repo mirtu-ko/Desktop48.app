@@ -1721,7 +1721,7 @@ const statusText = computed(() => {
   align-items: center;
   gap: 3px;
   font-weight: 600;
-  color: color-mix(in srgb, var(--color-follow) 62%, #000);
+  color: color-mix(in srgb, var(--color-follow) 62%, var(--ink-deep));
 }
 
 .essence-bar-nick {
@@ -1923,7 +1923,7 @@ const statusText = computed(() => {
   --msg-radius: 14px;
   --msg-radius-sm: 6px;
   --msg-radius-inner: calc(var(--msg-radius) - 4px);
-  --msg-gift-ink: color-mix(in srgb, var(--el-color-warning) 50%, #000);
+  --msg-gift-ink: color-mix(in srgb, var(--el-color-warning) 50%, var(--ink-deep));
   --msg-reply-ink: color-mix(in srgb, var(--el-text-color-regular) 62%, var(--el-text-color-secondary));
   --arrive-flash: 1200ms;
 }

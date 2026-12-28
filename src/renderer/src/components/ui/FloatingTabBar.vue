@@ -236,7 +236,7 @@ function dblClick(tab: FloatingTabItem) {
    * 再深会压掉深底上的文字对比；不在胶囊内叠环和光晕，激活态才用阴影浮起 */
   &:hover {
     background: rgba(var(--brand-rgb), 0.11);
-    color: var(--brand-primary-dark);
+    color: var(--brand-ink);
   }
 
   .tab-icon {

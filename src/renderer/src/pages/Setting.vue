@@ -2,9 +2,11 @@
 import { useAppConfig } from '@renderer/composables/use-app-config'
 import { useFfmpegSetup } from '@renderer/composables/use-ffmpeg-setup'
 import { usePocketFollowSync } from '@renderer/composables/use-pocket-follow'
+import { ensureDanmakuDisplay } from '@renderer/stores/danmaku-display'
 import { ensureFloatTopmost } from '@renderer/stores/float-topmost'
 import { useBlockedMembersStore } from '@renderer/stores/member-flags'
 import { refreshPocketAccounts, refreshPocketAuthState } from '@renderer/stores/pocket-auth'
+import { ensureThemeMode } from '@renderer/stores/theme-mode'
 import { useUpdater } from '@renderer/stores/use-updater'
 import Constants from '@renderer/utils/constants'
 import { countBucket, trackEvent } from '@renderer/utils/umami'
@@ -117,7 +119,9 @@ const settingRootRef = ref<HTMLElement | null>(null)
 
 onMounted(async () => {
   await appConfig.loadAppConfig()
+  await ensureThemeMode()
   await ensureFloatTopmost()
+  await ensureDanmakuDisplay()
   // FFmpeg 就绪状态每次都重新判定：目录可能在应用之外被删除或移动
   await ffmpeg.refresh()
   await refreshBlockedMembers()
@@ -327,7 +331,7 @@ onActivated(consumeUpdateFocus)
   gap: 2px;
   width: 152px;
   padding: 10px;
-  border: 1px solid color-mix(in srgb, var(--el-border-color) 55%, #ffffff);
+  border: 1px solid var(--glass-card-border);
   border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--el-bg-color) 78%, transparent);
   backdrop-filter: blur(16px) saturate(180%);

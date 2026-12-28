@@ -8,7 +8,7 @@
 import type { BilibiliRoomInfo } from '@common/bilibili-rooms'
 import { GROUP_ROOMS } from '@common/bilibili-rooms'
 import { debugLog } from '@common/log'
-import { BILIBILI_REFERER, BILIBILI_USER_AGENT } from './browser-headers'
+import { fetchBilibiliApiJson } from './api-client'
 
 const ROOM_INFO_URL = 'https://api.live.bilibili.com/room/v1/Room/get_info'
 const CACHE_TTL_MS = 5 * 60 * 1000
@@ -28,12 +28,10 @@ const entries = new Map<number, RoomInfoEntry>()
 const inflight = new Map<number, Promise<RoomInfoEntry>>()
 
 async function fetchRoomInfo(roomId: number): Promise<BilibiliRoomInfo> {
-  const response = await fetch(`${ROOM_INFO_URL}?room_id=${roomId}`, {
-    // 与弹幕握手同一个接口，标识必须一致（见 browser-headers.ts）
-    headers: { 'User-Agent': BILIBILI_USER_AGENT, 'Referer': BILIBILI_REFERER },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  })
-  const body = await response.json() as { code?: number, data?: { title?: string, live_status?: number } }
+  const body = await fetchBilibiliApiJson<{ code?: number, data?: { title?: string, live_status?: number } }>(
+    `${ROOM_INFO_URL}?room_id=${roomId}`,
+    { timeoutMs: REQUEST_TIMEOUT_MS },
+  )
   if (body.code !== 0 || !body.data)
     throw new Error(`code=${body.code}`)
   return {

@@ -4,7 +4,7 @@ import Apis from '@renderer/services/apis'
 import Tools from '@renderer/utils/tools'
 import { trackEvent } from '@renderer/utils/umami'
 import { ElMessage } from 'element-plus'
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 
 /** Tools.lyricsParse 的输出形态：[hh:mm:ss]用户名\t内容 */
 interface RawLyricLine {
@@ -13,10 +13,9 @@ interface RawLyricLine {
   content?: string
 }
 
-/** 录播弹幕编排：数据源 + 叠加层引擎的唯一入口；推进只走 onTimeUpdate，seek/重播只走 seekBarragesTo */
+/** 录播弹幕编排：数据源 + 正序常驻叠加层引擎的唯一入口；推进只走 onTimeUpdate，seek/重播只走 seekBarragesTo */
 export function usePlaybackDanmaku(options: {
   getMedia: () => HTMLMediaElement | null
-  getRetainedCount?: () => number
 }) {
   // 播放进度（秒）：进度条与弹幕游标的共同基准
   const currentTime = ref(0)
@@ -64,23 +63,30 @@ export function usePlaybackDanmaku(options: {
     }
   }
 
+  let trimAllowed = true
+  const danmakuSeekSeq = ref(0)
+
   const {
     items: danmakuOverlayItems,
     advanceTo: advanceOverlayTo,
     seekTo: seekOverlayTo,
+    trim: trimOverlay,
   } = useDanmakuOverlay({
     getEntries: () => barrageEntries.value,
-    getRetainedCount: options.getRetainedCount,
+    canTrim: () => trimAllowed,
   })
 
-  // 暂停时也按新条数恢复当前进度的弹幕。
-  if (options.getRetainedCount)
-    watch(options.getRetainedCount, () => seekOverlayTo(currentTime.value))
+  function setTrimAllowed(allowed: boolean) {
+    trimAllowed = allowed
+    if (allowed)
+      trimOverlay()
+  }
 
-  /** seek / 重播：游标二分定位 */
+  /** seek / 重播：游标二分定位并递增重置序号，通知滚动层立即贴底且不计未读 */
   function seekBarragesTo(time: number) {
     seekOverlayTo(time)
     currentTime.value = time
+    danmakuSeekSeq.value += 1
   }
 
   function onTimeUpdate(newTime: number) {
@@ -110,6 +116,8 @@ export function usePlaybackDanmaku(options: {
     barrageLoaded,
     barrageEntries,
     danmakuOverlayItems,
+    danmakuSeekSeq,
+    setTrimAllowed,
     seekBarragesTo,
     onTimeUpdate,
     ensureBarragesLoaded,

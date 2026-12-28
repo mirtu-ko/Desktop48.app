@@ -1,4 +1,5 @@
 import type { Plugin } from 'vite'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'electron-vite'
@@ -45,8 +46,32 @@ function umamiPlugin(): Plugin {
       const origin = new URL(config.scriptUrl).origin
       const scriptTag = `<script async src="${escapeHtmlAttribute(config.scriptUrl)}" data-website-id="${escapeHtmlAttribute(config.websiteId)}" data-auto-track="false"></script>`
       return html
-        .replace('script-src \'self\';', `script-src 'self' ${origin};`)
+        .replace(/script-src ([^;]+);/, `script-src $1 ${origin};`)
         .replace(UMAMI_SCRIPT_MARKER, scriptTag)
+    },
+  }
+}
+
+/**
+ * libpag WASM 注入（仅渲染层）：打包页是 file://，不能 fetch 本地 wasm 文件。
+ * 把 node_modules/libpag/lib/libpag.wasm 转成 base64 虚拟模块，运行时解码后作为 wasmBinary 传给 PAGInit
+ * （见 src/renderer/src/utils/pag-player.ts）。只被全屏礼物特效的懒加载链路引用，随其独立 chunk 加载。
+ */
+function libpagWasmPlugin(): Plugin {
+  const virtualId = 'virtual:libpag-wasm'
+  const resolvedId = `\0${virtualId}`
+  return {
+    name: 'desktop48-libpag-wasm',
+    resolveId(id) {
+      if (id === virtualId)
+        return resolvedId
+      return null
+    },
+    load(id) {
+      if (id !== resolvedId)
+        return null
+      const wasm = readFileSync(fileURLToPath(new URL('./node_modules/libpag/lib/libpag.wasm', import.meta.url)))
+      return `export default ${JSON.stringify(wasm.toString('base64'))}`
     },
   }
 }
@@ -65,7 +90,7 @@ export default defineConfig({
     resolve: {
       alias,
     },
-    plugins: [vue(), umamiPlugin()],
+    plugins: [vue(), umamiPlugin(), libpagWasmPlugin()],
     build: {
       // electron-vite 的默认值是 minify:false（面向调试），产物会保留注释与原始模块头，
       // 入口 chunk 曾因此达到 3.2 MB（element-plus 1.36 MB + hls.js 1.18 MB 全在里面）。

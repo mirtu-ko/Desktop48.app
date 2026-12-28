@@ -12,6 +12,13 @@ import { BilibiliLiveError, clearBilibiliLiveCache } from '../bilibili/live-play
 import { handleCreateBilibiliLiveStream, handleCreateLiveStream, handleStopLiveStream } from '../stream'
 import { handleTraced } from './trace'
 
+function resetAllBilibiliAuthCaches(): void {
+  clearBilibiliCookieValidationCache()
+  clearBilibiliLiveCache()
+  clearBilibiliFollowCache()
+  resetBilibiliDanmakuAuth()
+}
+
 export function registerStreamIPC(): void {
   handleTraced('createLiveStream', (_event, rtmpUrl: string, liveId: string) =>
     handleCreateLiveStream(rtmpUrl, liveId))
@@ -32,30 +39,20 @@ export function registerStreamIPC(): void {
     getBilibiliCookieStatus())
   handleTraced('openBilibiliCookieLogin', async () => {
     const status = await openBilibiliCookieLogin()
-    if (status) {
-      clearBilibiliCookieValidationCache()
-      clearBilibiliLiveCache()
-      clearBilibiliFollowCache()
-      resetBilibiliDanmakuAuth()
-    }
+    if (status)
+      resetAllBilibiliAuthCaches()
     return status
   })
   handleTraced('validateBilibiliCookie', () =>
     validateBilibiliCookie())
   handleTraced('saveBilibiliCookie', async (_event, cookie: string) => {
     const status = await saveBilibiliCookie(cookie)
-    clearBilibiliCookieValidationCache()
-    clearBilibiliLiveCache()
-    clearBilibiliFollowCache()
-    resetBilibiliDanmakuAuth()
+    resetAllBilibiliAuthCaches()
     return status
   })
   handleTraced('clearBilibiliCookie', async () => {
     const status = await clearBilibiliCookie()
-    clearBilibiliCookieValidationCache()
-    clearBilibiliLiveCache()
-    clearBilibiliFollowCache()
-    resetBilibiliDanmakuAuth()
+    resetAllBilibiliAuthCaches()
     return status
   })
   handleTraced('getBilibiliFollowedLiveRooms', (_event, force?: boolean) =>

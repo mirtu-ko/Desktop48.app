@@ -115,7 +115,7 @@ const cardStyle = computed(() => {
   /* 名次徽章的默认色：前三名由内联 --medal 覆盖成金银铜 */
   --medal: var(--el-text-color-secondary);
   /* 团体色的可读文字版：浅色团色（GNZ48 黄绿、CKG48 琥珀）白字或本色都读不出来，压深一半才达标 */
-  --gc-ink: color-mix(in srgb, var(--gc, var(--el-text-color-secondary)) 50%, #000);
+  --gc-ink: color-mix(in srgb, var(--gc, var(--el-text-color-secondary)) 50%, var(--ink-deep));
 
   /* backwards 而非 both：both 会让动画收尾值常驻，压掉 hover 的 transform */
   animation: rank-in 0.34s ease backwards;

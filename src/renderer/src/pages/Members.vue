@@ -649,7 +649,7 @@ useEventListener(window, 'keydown', onKeydown)
       box-shadow 0.18s ease;
 
     &:hover {
-      color: var(--brand-primary-dark);
+      color: var(--brand-ink);
       background: rgba(var(--brand-rgb), 0.1);
     }
 

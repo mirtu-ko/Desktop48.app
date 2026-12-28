@@ -22,6 +22,11 @@ export const DANMAKU_CONTROL_CLEARANCE
   = 'calc(var(--fp-capsule-btn) + 2 * var(--fp-capsule-pad) + var(--fp-control-gap))'
 // 左侧黑边最小宽度：低于 60px 难以形成独立栏，不如留在画面内
 const MIN_LEFT_BAR = 60
+// 收起态弹幕区目标高度占比：竖屏避让主播上半身、横屏保底阅读行数、左侧黑边栏不挡画面可更高
+const PORTRAIT_HEIGHT_RATIO = 0.3
+const LANDSCAPE_HEIGHT_RATIO = 0.36
+const FLOATING_TARGET_HEIGHT = '55%'
+const FALLBACK_TARGET_HEIGHT = '34%'
 
 export interface DanmakuLayerLayout {
   fontSize: number
@@ -29,6 +34,8 @@ export interface DanmakuLayerLayout {
   bottom: string
   /** 渲染区未知时不产出：交给 .danmaku-list 的 width 兜底 */
   width?: string
+  /** 收起态弹幕区目标高度（px 或相对可用高度的 %），交由 CSS 叠加最小行数与顶部避让护栏 */
+  targetHeight: string
   /** 生效中的摆放：请求 left 但黑边不够宽时回落画面内 */
   floating: boolean
   /** 当前画面能否提供左侧栏（黑边够宽），决定「移到左侧」入口是否可用 */
@@ -60,6 +67,7 @@ export function computeDanmakuLayout(
       fontSize,
       left: DANMAKU_INSET,
       bottom,
+      targetHeight: FALLBACK_TARGET_HEIGHT,
       floating,
       canFloatLeft,
     }
@@ -72,10 +80,14 @@ export function computeDanmakuLayout(
       bottom,
       // 起点贴屏幕最左、宽度铺满屏幕：长句不必在窄栏里折成多行（气泡左对齐，短句本就落在黑边内）
       width: `calc(100% - 2 * ${DANMAKU_INSET})`,
+      targetHeight: FLOATING_TARGET_HEIGHT,
       floating,
       canFloatLeft,
     }
   }
+
+  const heightRatio = rect.height > rect.width ? PORTRAIT_HEIGHT_RATIO : LANDSCAPE_HEIGHT_RATIO
+  const targetHeight = rect.height > 0 ? `${Math.round(rect.height * heightRatio)}px` : FALLBACK_TARGET_HEIGHT
 
   return {
     fontSize,
@@ -84,6 +96,7 @@ export function computeDanmakuLayout(
     // 宽度锚渲染区并让出两侧内缩量（竖屏下容器远宽于画面也不越黑边）；兜底 0，
     // 否则负宽度会被 CSS 整条忽略、反而退回兜底宽度
     width: `max(0px, calc(${rect.width.toFixed(1)}px - 2 * ${DANMAKU_INSET}))`,
+    targetHeight,
     floating,
     canFloatLeft,
   }
@@ -118,10 +131,11 @@ export function useDanmakuLayer(options: {
     const maxWidth = options.maxWidth?.()
     const extraBottom = options.extraBottom?.()
     return {
-      left: layout.value.left,
+      'left': layout.value.left,
       // 与布局同源的避让量叠加：调用方只负责给出「多了多高」，控制条那段不重复算
-      bottom: extraBottom ? `calc(${layout.value.bottom} + ${extraBottom})` : layout.value.bottom,
-      width: layout.value.width,
+      'bottom': extraBottom ? `calc(${layout.value.bottom} + ${extraBottom})` : layout.value.bottom,
+      ...(layout.value.width ? { width: layout.value.width } : {}),
+      '--dm-target-h': layout.value.targetHeight,
       ...(maxWidth ? { maxWidth } : {}),
     }
   })

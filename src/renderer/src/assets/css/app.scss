@@ -2,10 +2,13 @@
 
 /* ============ 精致浅色主题 ============ */
 :root {
+  color-scheme: light;
   /* 品牌色：轻盈紫罗兰，整体更柔和、不厚重 */
   --brand-primary: #6d5ae0;
   --brand-primary-light: #a89df6;
   --brand-primary-dark: #4f3fc4;
+  /* 品牌紫可读文字色：浅底用深紫，深底在 html:root.dark 下提亮 */
+  --brand-ink: var(--brand-primary-dark);
   --brand-secondary: #ec4899;
   /* 需要带透明度的品牌紫时用 rgba(var(--brand-rgb), α)，不要重复写三元组 */
   --brand-rgb: 109, 90, 224;
@@ -80,8 +83,8 @@
 
   /* ===== z-index 分层表：全项目堆叠层级一览，新增层先在此登记 =====
    * 1-9    组件内微层：卡片徽章/标签、播放器内 loading 与占位（局部堆叠，互不越界）
-   * 10-35  播放器浮层（相对 video-box 定位）：loading/封面层(10) ≈ 弹幕气泡(10) < MiniControls 控制条(20)
-   *        < 弹幕输入条(22) < 旋转提示(25) < 互动榜(29) < player-actions 悬浮按钮与倍速/音量面板(30)
+   * 10-35  播放器浮层（相对 video-box 定位）：loading/封面层(10) ≈ 弹幕气泡(10) < 进场特效横幅(12)
+   *        < 全屏礼物特效(15) < MiniControls 控制条(20) < 弹幕输入条(22) < 旋转提示(25) < 互动榜(29) < player-actions 悬浮按钮与倍速/音量面板(30)
    *        < 快捷键提示(31) < 进度时间气泡(32) < 下播结束卡(35)
    * 30-89  页内浮动件：弹幕侧栏开关(30)、页内磨砂浮动 Dock/TabBar(6 属容器内微层)
    * 90-99  全局固定浮层：FloatAudioBar 迷你播放条(99)、BackTopButton 回顶按钮(95)、DownloadsEntry 下载入口(96)
@@ -162,6 +165,37 @@
   --glass-edge-rgb: 120, 118, 160;
   --glass-shadow:
     0 0 0 1px rgba(var(--glass-edge-rgb), 0.07), 0 2px 6px -1px rgba(var(--shadow-rgb), 0.1), var(--shadow-lg);
+  --glass-card-border: color-mix(in srgb, var(--el-border-color) 55%, #ffffff);
+  /* 滚动条拇指：独立于 --shadow-rgb，避免深色下纯黑阴影让滚动条隐形 */
+  --scrollbar-thumb: rgba(var(--shadow-rgb), 0.16);
+  --scrollbar-thumb-hover: rgba(var(--shadow-rgb), 0.3);
+  /* 整窗画布与标题栏底色 */
+  --app-canvas-bg:
+    radial-gradient(640px 360px at 8% 0%, rgba(var(--brand-rgb), 0.085), transparent 72%),
+    radial-gradient(560px 340px at 92% 4%, rgba(236, 72, 153, 0.065), transparent 70%),
+    linear-gradient(180deg, #faf8fe 0%, #f4f1fb 100%);
+  --titlebar-bg:
+    radial-gradient(320px 90px at 12% -70%, rgba(var(--brand-rgb), 0.14), transparent 70%),
+    linear-gradient(90deg, #f1eefd, #eceefa);
+  /* 头像圆环与 Dock 磁贴高光 */
+  --avatar-ring-bg: radial-gradient(circle at 30% 20%, #fff, rgba(255, 255, 255, 0));
+  --avatar-sheen: linear-gradient(160deg, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0) 45%);
+  --dock-front-lip: rgba(255, 255, 255, 0.85);
+  --dock-board-bg: var(--glass-sheen), var(--glass-fill);
+  --dock-board-lip: inset 0 -1px 0 var(--dock-front-lip), var(--glass-lip);
+  --dock-tile-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.62));
+  --dock-tile-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 6px 12px -5px rgba(var(--shadow-rgb), 0.42);
+  --dock-tile-hover-base: #ffffff;
+  --dock-tile-hover-lip: rgba(255, 255, 255, 0.8);
+  --dock-badge-border: var(--el-bg-color);
+  --dock-badge-shadow: 0 0 0 0 transparent;
+  --dock-active-angle: 135deg;
+  --dock-active-start-ratio: 78%;
+  --dock-active-start-mix: #000000;
+  --dock-active-end-ratio: 55%;
+  --dock-active-end-mix: #ffffff;
+  --dock-active-lip: inset 0 0 0 0 transparent;
+  --dock-active-glow-alpha: 88%;
 
   /* ===== 视频区近黑底：直播 / 回放播放器的画面底、下播结束卡、失败卡与播放窗主体共用 =====
    * 取直播那一档偏紫的 #12131d（纯黑在紫调界面里显脏），改这一处三处同步 */
@@ -223,11 +257,11 @@
 html:root {
   --el-color-primary: var(--brand-primary);
   /* 浅 / 深阶由主色派生（与 EP 的 mix 比例一致）：改 --brand-primary 不必再手改这六个值 */
-  --el-color-primary-light-3: color-mix(in srgb, var(--brand-primary) 70%, #fff);
-  --el-color-primary-light-5: color-mix(in srgb, var(--brand-primary) 50%, #fff);
-  --el-color-primary-light-7: color-mix(in srgb, var(--brand-primary) 30%, #fff);
-  --el-color-primary-light-8: color-mix(in srgb, var(--brand-primary) 20%, #fff);
-  --el-color-primary-light-9: color-mix(in srgb, var(--brand-primary) 10%, #fff);
+  --el-color-primary-light-3: color-mix(in srgb, var(--brand-primary) 70%, var(--el-bg-color));
+  --el-color-primary-light-5: color-mix(in srgb, var(--brand-primary) 50%, var(--el-bg-color));
+  --el-color-primary-light-7: color-mix(in srgb, var(--brand-primary) 30%, var(--el-bg-color));
+  --el-color-primary-light-8: color-mix(in srgb, var(--brand-primary) 20%, var(--el-bg-color));
+  --el-color-primary-light-9: color-mix(in srgb, var(--brand-primary) 10%, var(--el-bg-color));
   --el-color-primary-dark-2: color-mix(in srgb, var(--brand-primary) 80%, #000);
 
   --el-border-radius-base: 10px;
@@ -258,6 +292,118 @@ html:root {
   --el-text-color-regular: #433d57;
   --el-text-color-secondary: #68617c;
   --el-text-color-placeholder: #8e87a3;
+}
+
+/* ============ 深色紫调主题 ============
+ * 特异性 html:root.dark (0,2,1) 压过 html:root (0,1,1) 与 EP 官方 html.dark (0,1,1)。
+ * 不要在此重复声明任何 --color-<word> 语义色，constants.test.ts 会检查唯一性。 */
+html:root.dark {
+  color-scheme: dark;
+  --brand-primary: #7c6bf0;
+  --brand-rgb: 124, 107, 240;
+  --brand-ink: #b8aff9;
+  /* 反转压深墨色为浅墨：全站 color-mix(accent, var(--ink-deep)) 自动转为暗底可读色 */
+  --ink-deep: #f0edfa;
+
+  --shadow-rgb: 0, 0, 0;
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.34), 0 6px 14px -3px rgba(0, 0, 0, 0.45);
+  --shadow-md: 0 6px 16px -3px rgba(0, 0, 0, 0.48), 0 16px 34px -8px rgba(0, 0, 0, 0.62);
+  --shadow-lg: 0 14px 32px -8px rgba(0, 0, 0, 0.58), 0 32px 64px -12px rgba(0, 0, 0, 0.74);
+  --shadow-glow: 0 6px 20px -5px rgba(var(--brand-rgb), 0.5);
+  --overlay-scrim-rgb: 6, 5, 12;
+
+  --scrollbar-thumb: rgba(184, 175, 249, 0.2);
+  --scrollbar-thumb-hover: rgba(184, 175, 249, 0.36);
+
+  --glass-fill: color-mix(in srgb, var(--el-bg-color-overlay) 72%, transparent);
+  --glass-sheen: linear-gradient(
+    170deg,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(255, 255, 255, 0.025) 44%,
+    rgba(255, 255, 255, 0) 72%,
+    rgba(255, 255, 255, 0.02) 100%
+  );
+  --glass-blur: blur(26px) saturate(180%) brightness(1.02);
+  --glass-lip:
+    inset 0 1px 0 rgba(255, 255, 255, 0.13), inset 0 -1px 0 rgba(255, 255, 255, 0.05),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --glass-shadow: 0 0 0 1px rgba(0, 0, 0, 0.48), 0 4px 12px -2px rgba(0, 0, 0, 0.42), var(--shadow-lg);
+  --glass-card-border: color-mix(in srgb, var(--el-border-color) 65%, rgba(255, 255, 255, 0.1));
+
+  --app-canvas-bg:
+    radial-gradient(680px 380px at 8% 0%, rgba(var(--brand-rgb), 0.13), transparent 72%),
+    radial-gradient(580px 350px at 92% 4%, rgba(236, 72, 153, 0.08), transparent 70%),
+    linear-gradient(180deg, #151320 0%, #100f18 100%);
+  --titlebar-bg:
+    radial-gradient(320px 90px at 12% -70%, rgba(var(--brand-rgb), 0.2), transparent 70%),
+    linear-gradient(90deg, #1a1728, #151420);
+
+  --avatar-ring-bg: radial-gradient(circle at 30% 20%, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0));
+  --avatar-sheen: linear-gradient(160deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0) 45%);
+  --dock-front-lip: rgba(255, 255, 255, 0.16);
+  --dock-board-bg: linear-gradient(180deg, rgba(26, 24, 39, 0.76) 0%, rgba(36, 33, 54, 0.9) 100%);
+  --dock-board-lip:
+    inset 0 -1px 0 var(--dock-front-lip), inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --dock-tile-bg: linear-gradient(180deg, rgba(50, 46, 73, 0.97) 0%, rgba(34, 31, 51, 0.95) 100%);
+  --dock-tile-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.15), inset 0 0 0 1px rgba(255, 255, 255, 0.07),
+    0 8px 16px -5px rgba(0, 0, 0, 0.62);
+  --dock-tile-hover-base: #2a2640;
+  --dock-tile-hover-lip: rgba(255, 255, 255, 0.24);
+  --dock-badge-border: #262338;
+  --dock-badge-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  --dock-active-angle: 145deg;
+  --dock-active-start-ratio: 76%;
+  --dock-active-start-mix: #ffffff;
+  --dock-active-end-ratio: 78%;
+  --dock-active-end-mix: #000000;
+  --dock-active-lip: inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  --dock-active-glow-alpha: 68%;
+
+  /* Element Plus 紫调深色中性阶梯 */
+  --el-color-primary: var(--brand-primary);
+  --el-color-primary-light-3: color-mix(in srgb, var(--brand-primary) 70%, var(--el-bg-color));
+  --el-color-primary-light-5: color-mix(in srgb, var(--brand-primary) 50%, var(--el-bg-color));
+  --el-color-primary-light-7: color-mix(in srgb, var(--brand-primary) 30%, var(--el-bg-color));
+  --el-color-primary-light-8: color-mix(in srgb, var(--brand-primary) 20%, var(--el-bg-color));
+  --el-color-primary-light-9: color-mix(in srgb, var(--brand-primary) 10%, var(--el-bg-color));
+  --el-color-primary-dark-2: color-mix(in srgb, var(--brand-primary) 80%, #fff);
+
+  --el-bg-color-page: #12111a;
+  --el-bg-color: #1a1826;
+  --el-bg-color-overlay: #211e30;
+
+  --el-fill-color-blank: #1a1826;
+  --el-fill-color-extra-light: #1e1c2b;
+  --el-fill-color-lighter: #221f31;
+  --el-fill-color-light: #272438;
+  --el-fill-color: #2d2940;
+  --el-fill-color-dark: #35304b;
+  --el-fill-color-darker: #3e3857;
+
+  --el-border-color-extra-light: #262336;
+  --el-border-color-lighter: #2f2b42;
+  --el-border-color-light: #393450;
+  --el-border-color: #464060;
+  --el-border-color-hover: #585078;
+  --el-border-color-dark: #544d73;
+  --el-border-color-darker: #635b86;
+
+  --el-text-color-primary: #f0edfa;
+  --el-text-color-regular: #ccc6e0;
+  --el-text-color-secondary: #9b93b5;
+  --el-text-color-placeholder: #726a8c;
+  --el-text-color-disabled: #554e6b;
+}
+
+/* 主题切换瞬间抑制全页过渡，防止大列表不同步闪烁 */
+html[data-theme-switching],
+html[data-theme-switching] *,
+html[data-theme-switching] *::before,
+html[data-theme-switching] *::after {
+  transition: none !important;
 }
 
 html,
@@ -301,8 +447,8 @@ body,
   left: 0;
 }
 
-/* 品牌渐变主按钮：全局唯一样式出处 */
-.el-button--primary {
+/* 品牌渐变主按钮：全局唯一样式出处（跳过 link / text / plain 轻量变体，避免 hover 刷出实心渐变底） */
+.el-button--primary:not(.is-link):not(.is-text):not(.is-plain) {
   background: var(--gradient-brand);
   border: none;
   box-shadow: var(--shadow-glow);
@@ -406,13 +552,13 @@ body,
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(var(--shadow-rgb), 0.16);
+  background: var(--scrollbar-thumb);
   border-radius: var(--radius-sm);
   border: 2px solid transparent;
   background-clip: content-box;
 
   &:hover {
-    background: rgba(var(--shadow-rgb), 0.3);
+    background: var(--scrollbar-thumb-hover);
     background-clip: content-box;
   }
 }
@@ -528,7 +674,7 @@ body,
 
 /* 磨砂玻璃卡片（设置页等内容卡片统一外观） */
 .glass-card {
-  border: 1px solid color-mix(in srgb, var(--el-border-color) 55%, #ffffff);
+  border: 1px solid var(--glass-card-border);
   background: color-mix(in srgb, var(--el-bg-color) 88%, transparent);
   backdrop-filter: blur(16px) saturate(180%);
   box-shadow: var(--shadow-sm);
@@ -549,9 +695,7 @@ body,
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  background:
-    radial-gradient(320px 90px at 12% -70%, rgba(var(--brand-rgb), 0.14), transparent 70%),
-    linear-gradient(90deg, #f1eefd, #eceefa);
+  background: var(--titlebar-bg);
   border-bottom: 1px solid var(--el-border-color-lighter);
   box-shadow: 0 1px 2px rgba(var(--shadow-rgb), 0.04);
   color: var(--el-text-color-primary);
@@ -732,7 +876,7 @@ body,
   aspect-ratio: 1;
   border-radius: 50%;
   padding: 3px;
-  background: radial-gradient(circle at 30% 20%, #fff, rgba(255, 255, 255, 0));
+  background: var(--avatar-ring-bg);
   transition: transform 0.25s ease;
   transform-origin: center;
 
@@ -769,7 +913,7 @@ body,
     position: absolute;
     inset: 0;
     border-radius: inherit;
-    background: linear-gradient(160deg, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0) 45%);
+    background: var(--avatar-sheen);
     pointer-events: none;
   }
 
@@ -1660,13 +1804,13 @@ body,
 }
 
 /* ===== 独立播放窗浮层尺寸轴 =====
- * 播放窗是独立 BrowserWindow，本窗 100vw 就是窗口内容宽：浮层尺寸按 320 → 900 线性插值
- * （竖屏 9:16 常见 320–430、横屏 16:9 常见 640–900），两端由 clamp 收住，900 以上继续长到
- * _fluid.scss 的 $growth 倍才封顶（标题栏那三条传 $grow = 1，因为栏高被主进程钉死）。
+ * 播放窗是独立 BrowserWindow，本窗 100vw 就是窗口内容宽：浮层尺寸按 320 → 1200 线性插值
+ * （竖屏 9:16 常见 320–430 落在低段、横屏 16:9 常见 680–900 落在中段），两端由 clamp 收住，
+ * 1200 以上继续长到 _fluid.scss 的 $growth 倍才封顶（标题栏那三条传 $grow = 1，因为栏高被主进程钉死）。
  * 这里只立跨文件共用的量；单点使用的间距就地写 fp()，不另立 token。
  * 挂在 .fw-root（FloatWindowApp）而非 :root：主窗口没有播放浮层，取不到也不会串味 */
 .fw-root {
-  --fp-step: calc((100vw - 320px) / 580);
+  --fp-step: calc((100vw - 320px) / 880);
   /* 圆钮直径：右上角动作钮 / 旋转组与底部控制条胶囊各一档 */
   --fp-btn: #{fp(28px, 40px)};
   --fp-capsule-btn: #{fp(25px, 34px)};
@@ -1804,33 +1948,6 @@ body,
 
   &:active {
     transform: scale(0.92);
-  }
-}
-
-/* ===== 弹幕层（直播 / 回放共用） =====
- * left / width 由组件脚本注入（锚视频实际渲染区，左右不越黑边）；bottom 恒为控制条避让量、top 见下方，
- * 纵向一律贴窗口——画面上下有黑边时气泡照旧铺到黑边上。top + bottom 双约束把盒子拉伸为确定高度，
- * 面板的 max-height:100% 才有参照。此处 width 仅为元数据未就绪时的兜底：百分比落在 shrink-to-fit 的
- * 绝对定位父上会解析成 auto，必须定死，面板宽度才不会随内容抖动 */
-.danmaku-list {
-  position: absolute;
-  /* 贴窗口顶：不跟画面渲染区顶边的黑边下沉；与互动榜锚点留同一内缩量，差几像素两者就错行 */
-  top: var(--fp-inset);
-  z-index: 10;
-  /* 盒子被拉伸到整个可用高度，必须显式声明，否则挡住视频的双击全屏 */
-  pointer-events: none;
-  width: min(90%, 37em);
-  margin-bottom: 6px;
-  display: flex;
-  flex-direction: column-reverse;
-  align-items: flex-start;
-  /* 与底部控制条淡入淡出同步缓动，控制条隐去时弹幕顺滑落回底边 */
-  transition: bottom 0.22s ease;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .danmaku-list {
-    transition: none;
   }
 }
 

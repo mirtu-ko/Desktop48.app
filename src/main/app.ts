@@ -25,6 +25,7 @@ import { cleanupStreamSessions, createFlvStreamProcess } from './stream'
 import { destroyTray, installTray, isTrayActive } from './tray'
 import { initUpdater, scheduleStartupCheck, startPendingInstall } from './updater'
 import { closeAllFloatWindows } from './window/float-window'
+import { applyNativeThemeMode, currentWindowBackgroundColor, watchNativeThemeWindowBackground } from './window/native-theme'
 import { wireRendererConsole } from './window/renderer-console'
 import { closeSplashWindow, fadeInWindow, fadeOutSplashWindow, isSplashWindow, showSplashWindow } from './window/splash-window'
 import { centerWindow, computeWindowBounds, fitWindowToWorkArea } from './window/window-bounds'
@@ -54,6 +55,9 @@ albumFavorites.init()
 // 升级迁移：先写新文件成功后再清旧字段；app-config.json 已存在时 ConfigStore 忽略 legacy，重复启动不会用旧值覆盖新值。
 ConfigStore.instance().init({ downloadDirectory: defaultDownloadDirectory() }, database.takeLegacyConfig())
 database.dropLegacyConfig()
+// 在创建任何窗口前同步 nativeTheme，保证首帧与启动画面颜色一致
+applyNativeThemeMode(ConfigStore.instance().getConfig('themeMode'))
+watchNativeThemeWindowBackground(activeWindow)
 registerAllIPC()
 startLocalStreamServer(createFlvStreamProcess)
 
@@ -168,6 +172,7 @@ function createWindow(): void {
     show: false,
     frame: false, // 纯自定义标题栏：去掉系统边框与默认按钮
     autoHideMenuBar: true,
+    backgroundColor: currentWindowBackgroundColor(ConfigStore.instance().getConfig('themeMode')),
     icon: appIcon,
     webPreferences: {
       preload: fileURLToPath(new URL('../preload/index.mjs', import.meta.url)),

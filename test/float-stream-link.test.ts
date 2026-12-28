@@ -28,7 +28,7 @@ function componentTag(source: string, tag: string): string {
 
 describe('子播放器上报原始播放地址', () => {
   it('直播会话声明 source 事件，且上报 activeRtmpUrl（不是本机 127.0.0.1 转流地址）', () => {
-    expectSourceMatch(LIVE_PLAYER, /defineEmits\(\[[^\]]*'source'[^\]]*\]\)/)
+    expectSourceMatch(LIVE_PLAYER, /defineEmits<\{[\s\S]*?\bsource:\s*\[url:\s*string\][\s\S]*?\}>\(\)/)
     expectSourceContains(LIVE_PLAYER, 'const { localPlaybackUrl, coverImage, realName, carousels, carouselTime, chatroomId, ownerUserId, activeRtmpUrl } = session')
     // 下播后 RTMP 已失效：结束态必须上报空串，否则按钮可复制出打不开的地址
     const watchBlock = LIVE_PLAYER.match(/watch\(\s*\[activeRtmpUrl, liveEnded\][\s\S]*?\n\)/)?.[0] ?? ''
@@ -37,7 +37,7 @@ describe('子播放器上报原始播放地址', () => {
   })
 
   it('回放会话声明 source 事件，并在详情解析出 playStreamPath 后立即上报', () => {
-    expectSourceMatch(PLAYBACK_PLAYER, /defineEmits\(\[[^\]]*'source'[^\]]*\]\)/)
+    expectSourceMatch(PLAYBACK_PLAYER, /defineEmits<\{[\s\S]*?\bsource:\s*\[url:\s*string\][\s\S]*?\}>\(\)/)
     const watchBlock = PLAYBACK_PLAYER.match(/watch\(playStreamPath[^\n]*\n/)?.[0] ?? ''
     expect(watchBlock).toContain('emit(\'source\', url)')
     expect(watchBlock).toContain('immediate: true')

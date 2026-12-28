@@ -1,4 +1,4 @@
-import type { PocketRoomReplyTarget } from '@preload/ipc-contract'
+import type { PocketGiftEffectRequest, PocketRoomReplyTarget } from '@preload/ipc-contract'
 import type { IpcMainInvokeEvent } from 'electron'
 /**
  * 口袋48账号 IPC 通道注册：只接线，登录/凭证逻辑归 main/pocket48/pocket-auth.ts。
@@ -7,12 +7,15 @@ import { isRoomAccessDeniedError } from '@common/pocket-room-access'
 import { BrowserWindow } from 'electron'
 import { pocketAccountKey } from '../../common/pocket-accounts'
 import * as pocketAuth from '../pocket48/pocket-auth'
+import { getPocketBubbleSkin } from '../pocket48/pocket-bubble-skin'
 import {
   handlePocketDanmakuSend,
   handlePocketDanmakuStart,
   handlePocketDanmakuStop,
   resetPocketDanmakuSessions,
 } from '../pocket48/pocket-danmaku'
+import { getPocketEntryEffect } from '../pocket48/pocket-entry-effect'
+import { getPocketGiftEffect } from '../pocket48/pocket-gift-effect'
 import {
   assertRoomWriteAllowed,
   handleRoomQChatEnter,
@@ -273,6 +276,12 @@ export function registerPocketIPC(): void {
   // 发弹幕：复用进房会话（13/6），不新建连接；未连接 reject 由渲染层提示
   handleTraced('pocketDanmakuSend', (_event, chatroomId: string, liveId: string, text: string) =>
     handlePocketDanmakuSend(chatroomId, liveId, text))
+  // 弹幕聊天气泡皮肤（liveBubbleIosUrl）：主进程下载解包 + 按 URL 缓存，渲染层消费九宫格切片参数
+  handleTraced('pocketBubbleSkin', (_event, url: string) => getPocketBubbleSkin(url))
+  // 全屏礼物特效（zipPath → giftpag.pag）：下载 + zipMd5 校验 + 解包 + 按 URL 缓存，渲染层用 libpag 播放
+  handleTraced('pocketGiftEffect', (_event, request: PocketGiftEffectRequest) => getPocketGiftEffect(request))
+  // 进场特效（liveIntoPromptIosUrl → giftpag.pag）：独立缓存表下载解包，渲染层叠加进场横幅播放
+  handleTraced('pocketEntryEffect', (_event, url: string) => getPocketEntryEffect(url))
   // 房间未读（主进程 60s 轮询，见 pocket-unread.ts）：快照 + 小房间频道查询 + 标记已读
   handleTraced('pocketUnreadState', () => pocketUnread.getState())
   // 小房间失效（房主更新后旧频道被删）：打开失败即作废归属，不等下轮检测

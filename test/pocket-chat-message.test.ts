@@ -414,6 +414,7 @@ describe('pocket-chat-message.normalizePocketChatMessage', () => {
       text: '进入了房间',
       nick: '许愿大',
       userId: '711741',
+      entry: {},
     })
   })
 
@@ -572,5 +573,304 @@ describe('pocket-chat-message.isSelfEcho', () => {
     const noId = { uuid: 'sent-1', userId: '', text: '666' }
     expect(isSelfEcho({ uuid: 'sent-1', userId: '', text: '666' }, noId)).toBe(true)
     expect(isSelfEcho({ uuid: 'other-9', userId: '', text: '666' }, noId)).toBe(false)
+  })
+})
+
+describe('pocket-chat-message 发送者装饰', () => {
+  /** 抓包富样本（docs/plan/live-chat-capture-analysis.md 附录 C①）字段子集 */
+  function makeDecoratedBarrage(overrides: Record<string, unknown> = {}) {
+    return {
+      type: 'custom',
+      uuid: 'deco-1',
+      custom: JSON.stringify({
+        messageType: 'BARRAGE_NORMAL',
+        sourceId: '1343662885311418368',
+        text: '那慢慢磨合吧',
+        inTop: false,
+        liveRank: -1,
+        specialBadge: ['/backstage/2026/0810/bqe95vkspp5qr9qbncr5334.png'],
+        monthCardBadge: { levelColor: '7A6AE4', textColor: 'ffffff', img: '/backstage/2024/0918/dk6qqwacr4s09hqxyh4ag7l.png', level: 23, setText: '沈馨' },
+        nameplateList: [
+          {
+            categoryId: 2,
+            img: '/backstage/2026/0804/1318ehj6kr318wzbcqarb3u.png',
+            level: 23,
+            levelColor: '7A6AE4',
+            levelImg: '/backstage/2026/0724/0pln9uha39pcz6rwbd56gjt.png',
+            setText: '沈馨',
+            starId: 161808466,
+            textColor: 'ffffff',
+          },
+          { categoryId: 1, img: '/backstage/2026/0818/d7gb1mv8nmnrf8rab6i608g.png', level: 0, levelColor: '', levelImg: '', setText: '沈馨', starId: 161808466, textColor: '' },
+        ],
+        user: {
+          avatar: '/avatar/2026/1109/146931741xlw21er57trt0mzsscs7qn7i.jpg',
+          badge: ['/mediasource/badge/small/cxjj_20171213_s.png', '/mediasource/badge/small/jy_1_s.png'],
+          level: 12,
+          nickName: '爱馨口粮⭐️',
+          pfUrl: '/backstage/2023/1227/khiyq0192xy9nrbmbe4e8y9.png',
+          roleId: 1,
+          seineBadge: ['/mediasource/badge/small/cxjj_20171213_s.png', '/mediasource/badge/small/jy_1_s.png', '/mediasource/badge/small/shz_1_s.png'],
+          teamLogo: '',
+          userId: '146931741',
+          vip: true,
+        },
+        ...overrides,
+      }),
+    }
+  }
+
+  it('富样本弹幕：通用/专属徽章、粉丝牌、名牌、头像框、VIP 全部提取', () => {
+    const result = normalizePocketChatMessage(makeDecoratedBarrage(), '1343662885311418368')
+    expect(result?.kind).toBe('barrage')
+    expect(result?.level).toBe(12)
+    expect(result?.decorations).toEqual({
+      badges: ['/mediasource/badge/small/cxjj_20171213_s.png', '/mediasource/badge/small/jy_1_s.png'],
+      seineBadges: ['/mediasource/badge/small/cxjj_20171213_s.png', '/mediasource/badge/small/jy_1_s.png', '/mediasource/badge/small/shz_1_s.png'],
+      specialBadges: ['/backstage/2026/0810/bqe95vkspp5qr9qbncr5334.png'],
+      fanBadge: { text: '沈馨', level: 23, img: '/backstage/2024/0918/dk6qqwacr4s09hqxyh4ag7l.png', levelColor: '7A6AE4', textColor: 'ffffff' },
+      nameplates: [
+        { starId: '161808466', text: '沈馨', level: 23, img: '/backstage/2026/0804/1318ehj6kr318wzbcqarb3u.png', categoryId: 2, levelImg: '/backstage/2026/0724/0pln9uha39pcz6rwbd56gjt.png', levelColor: '7A6AE4', textColor: 'ffffff' },
+        { starId: '161808466', text: '沈馨', level: 0, img: '/backstage/2026/0818/d7gb1mv8nmnrf8rab6i608g.png', categoryId: 1 },
+      ],
+      avatarFrame: '/backstage/2023/1227/khiyq0192xy9nrbmbe4e8y9.png',
+      vip: true,
+    })
+  })
+
+  it('榜单身份：inTop=true 与 liveRank>0 才携带，false/-1 不携带', () => {
+    const plain = normalizePocketChatMessage(makeDecoratedBarrage({ inTop: false, liveRank: -1 }))
+    expect(plain?.decorations?.inTop).toBeUndefined()
+    expect(plain?.decorations?.liveRank).toBeUndefined()
+
+    const ranked = normalizePocketChatMessage(makeDecoratedBarrage({ inTop: true, liveRank: 1 }))
+    expect(ranked?.decorations?.inTop).toBe(true)
+    expect(ranked?.decorations?.liveRank).toBe(1)
+  })
+
+  it('无任何装饰的消息不携带 decorations 字段（保持旧输出形状）', () => {
+    const result = normalizePocketChatMessage(makeTextMessage())
+    expect(result).toEqual({ kind: 'barrage', text: '今天也要加油鸭', nick: '小河', userId: '711741' })
+    expect(result?.decorations).toBeUndefined()
+  })
+
+  it('类型宽松：等级字符串、starId 字符串/数字都归一；空粉丝牌/空名牌被丢弃', () => {
+    const raw = makeDecoratedBarrage({
+      monthCardBadge: {},
+      specialBadge: [],
+      nameplateList: [
+        { starId: '161808466', img: '/backstage/2026/0827/163n3tgu64rdqgut080pf27.png', level: '0', categoryId: '1', setText: '沈馨' },
+        {},
+      ],
+      user: { userId: '7', nickName: '甲', level: '9', badge: [], seineBadge: [], pfUrl: '' },
+    })
+    const result = normalizePocketChatMessage(raw)
+    expect(result?.level).toBe(9)
+    expect(result?.decorations).toEqual({
+      badges: [],
+      seineBadges: [],
+      specialBadges: [],
+      nameplates: [{ starId: '161808466', text: '沈馨', level: 0, img: '/backstage/2026/0827/163n3tgu64rdqgut080pf27.png', categoryId: 1 }],
+    })
+  })
+
+  it('礼物与进场消息同样携带发送者装饰', () => {
+    const gift = normalizePocketChatMessage({
+      type: 'custom',
+      custom: JSON.stringify({
+        messageType: 'PRESENT_NORMAL',
+        giftInfo: { giftName: '共暖冬日', giftNum: 1 },
+        user: { userId: '1', nickName: '甲', vip: true, badge: ['/mediasource/badge/small/jy_1_s.png'] },
+        monthCardBadge: { img: '/x.png', level: 3, setText: '主播', levelColor: '7A6AE4', textColor: 'ffffff' },
+      }),
+    })
+    expect(gift?.kind).toBe('gift')
+    expect(gift?.decorations?.vip).toBe(true)
+    expect(gift?.decorations?.fanBadge?.level).toBe(3)
+    expect(gift?.decorations?.badges).toEqual(['/mediasource/badge/small/jy_1_s.png'])
+
+    const enter = normalizePocketChatMessage({
+      type: 'custom',
+      custom: JSON.stringify({
+        messageType: 'EVENT_VIP_ENTER',
+        sourceId: '1',
+        user: { userId: '2', nickName: '乙', vip: true, pfUrl: '/frame.png', level: '7' },
+        liveIntoPromptDescribe: '进入了房间',
+      }),
+    })
+    expect(enter?.kind).toBe('system')
+    expect(enter?.text).toBe('进入了房间')
+    expect(enter?.level).toBe(7)
+    expect(enter?.decorations).toMatchObject({ avatarFrame: '/frame.png', vip: true })
+  })
+})
+
+describe('pocket-chat-message 气泡皮肤引用', () => {
+  it('弹幕携带 liveBubbleId 与双端 zip URL 时进入 decorations.bubble', () => {
+    const result = normalizePocketChatMessage({
+      type: 'custom',
+      custom: JSON.stringify({
+        messageType: 'BARRAGE_NORMAL',
+        text: '来了',
+        liveBubbleId: '338785331586000001',
+        liveBubbleIosUrl: '/backstage/2026/0730/p759dia9xx9o86bp1zhmna8.zip',
+        liveBubbleAndroidUrl: '/backstage/2021/1213/em83m40fnvfwm0iuxw6ljsf.zip',
+        user: { userId: '1', nickName: '甲' },
+      }),
+    })
+    expect(result?.decorations).toEqual({
+      badges: [],
+      seineBadges: [],
+      specialBadges: [],
+      nameplates: [],
+      bubble: {
+        id: '338785331586000001',
+        iosUrl: '/backstage/2026/0730/p759dia9xx9o86bp1zhmna8.zip',
+        androidUrl: '/backstage/2021/1213/em83m40fnvfwm0iuxw6ljsf.zip',
+      },
+    })
+  })
+
+  it('默认皮肤（id "0" 且无 URL）不携带 bubble；仅有 URL 无 id 仍携带（id 兜底 "0"）', () => {
+    const base = { messageType: 'BARRAGE_NORMAL', text: '默认', user: { userId: '1', nickName: '甲' } }
+    expect(normalizePocketChatMessage({ type: 'custom', custom: JSON.stringify({ ...base, liveBubbleId: '0' }) })?.decorations).toBeUndefined()
+
+    const urlOnly = normalizePocketChatMessage({ type: 'custom', custom: JSON.stringify({ ...base, liveBubbleIosUrl: '/b.zip' }) })
+    expect(urlOnly?.decorations?.bubble).toEqual({ id: '0', iosUrl: '/b.zip', androidUrl: '' })
+  })
+})
+
+describe('pocket-chat-message 全屏礼物特效', () => {
+  /** 抓包真实样本：PRESENT_FULLSCREEN_TWO「皇冠」（刘诗彤直播） */
+  function makeFullscreenGift(overrides: Record<string, unknown> = {}) {
+    return {
+      type: 'custom',
+      uuid: 'gift-1',
+      custom: JSON.stringify({
+        messageType: 'PRESENT_FULLSCREEN_TWO',
+        sourceId: '1344104414496755712',
+        giftInfo: {
+          giftId: 266592614883344400,
+          giftName: '皇冠',
+          picPath: '/backstage/2023/0815/vgm7b56j7hcfa4wx7bzxm6p.png',
+          switchTime: 0,
+          click: false,
+          special: true,
+          giftNum: 1,
+          zipPath: '/backstage/2023/1020/g7pccl8ymcmp5i6g194nf01.zip',
+          sourceId: '1344104414496755712',
+          acceptUser: { userId: 159711309, userAvatar: '/avatar/a.jpg', userName: 'SNH48-刘诗彤', starName: '刘诗彤' },
+          resourceType: 3,
+          playTime: 7,
+          effectStartTime: 0,
+          money: 5000,
+          zipMd5: '13a3a8b6bdadfde8242fbc68fda5b711',
+        },
+        user: { userId: '112345', nickName: '再见幽兰' },
+        ...overrides,
+      }),
+    }
+  }
+
+  it('全屏礼物：正文保持「赠送 N × 「礼物名」🎁」，并携带 giftEffect 全部字段', () => {
+    const result = normalizePocketChatMessage(makeFullscreenGift(), '1344104414496755712')
+    expect(result?.kind).toBe('gift')
+    expect(result?.text).toBe('赠送 1 × 「皇冠」🎁')
+    expect(result?.nick).toBe('再见幽兰')
+    expect(result?.giftEffect).toEqual({
+      giftName: '皇冠',
+      num: 1,
+      icon: '/backstage/2023/0815/vgm7b56j7hcfa4wx7bzxm6p.png',
+      zipPath: '/backstage/2023/1020/g7pccl8ymcmp5i6g194nf01.zip',
+      zipMd5: '13a3a8b6bdadfde8242fbc68fda5b711',
+      playTime: 7,
+      acceptName: '刘诗彤',
+    })
+  })
+
+  it('普通礼物（无 zipPath）不携带 giftEffect', () => {
+    const result = normalizePocketChatMessage({
+      type: 'custom',
+      custom: JSON.stringify({
+        messageType: 'PRESENT_NORMAL',
+        giftInfo: { giftName: '荧光棒-NII', giftNum: 1, picPath: '/x.png', click: true, special: false, zipPath: '' },
+        user: { userId: '1', nickName: '甲' },
+      }),
+    })
+    expect(result?.kind).toBe('gift')
+    expect(result?.text).toBe('赠送 1 × 「荧光棒-NII」🎁')
+    expect(result?.giftEffect).toBeUndefined()
+  })
+
+  it('playTime 缺失/非法兜底 5；zipMd5 缺失不携带；acceptName 回退 userName；缺 picPath 为空串', () => {
+    const result = normalizePocketChatMessage(makeFullscreenGift({
+      giftInfo: {
+        giftName: '大饼',
+        giftNum: '1',
+        zipPath: '/backstage/2023/1020/zio2d2xaurf2lwuzjkv6wbs.zip',
+        acceptUser: { userName: 'SNH48-某成员' },
+        playTime: 0,
+      },
+    }))
+    expect(result?.giftEffect).toEqual({
+      giftName: '大饼',
+      num: 1,
+      icon: '',
+      zipPath: '/backstage/2023/1020/zio2d2xaurf2lwuzjkv6wbs.zip',
+      playTime: 5,
+      acceptName: 'SNH48-某成员',
+    })
+  })
+})
+
+describe('pocket-chat-message 进场特效与着色横幅', () => {
+  it('进场事件提取 liveIntoPrompt* 特效包与文字着色；空特效资源仍标记 entry={}；普通弹幕不挂 entry', () => {
+    const rich = normalizePocketChatMessage({
+      type: 'custom',
+      custom: JSON.stringify({
+        messageType: 'EVENT_VIP_ENTER',
+        liveIntoPromptId: '1308429631977492480',
+        liveIntoPromptIosUrl: '/backstage/2026/0923/5zx8dvk46953q90p6nb97ca.zip',
+        liveIntoPromptAndroidUrl: '/backstage/2026/0923/p1yoenvi24cbuz3eq2nbi3y.zip',
+        liveIntoPromptDescribe: '来了',
+        liveIntoPromptNameTextColor: '#FFE3AC',
+        liveIntoPromptDescribeTextColor: '#FFE3AC',
+        user: { userId: '100', nickName: '爱馨口粮', avatar: '/avatar/a.jpg', level: '12', vip: true },
+      }),
+    })
+    expect(rich?.kind).toBe('system')
+    expect(rich?.text).toBe('来了')
+    expect(rich?.avatar).toBe('/avatar/a.jpg')
+    expect(rich?.entry).toEqual({
+      id: '1308429631977492480',
+      iosUrl: '/backstage/2026/0923/5zx8dvk46953q90p6nb97ca.zip',
+      androidUrl: '/backstage/2026/0923/p1yoenvi24cbuz3eq2nbi3y.zip',
+      nameColor: '#FFE3AC',
+      describeColor: '#FFE3AC',
+    })
+
+    const plain = normalizePocketChatMessage({
+      type: 'custom',
+      custom: JSON.stringify({
+        messageType: 'EVENT_VIP_ENTER',
+        user: { userId: '101', nickName: '路人', vip: true },
+      }),
+    })
+    expect(plain?.text).toBe('进入了房间')
+    expect(plain?.entry).toEqual({})
+
+    const barrageWithPrompt = normalizePocketChatMessage({
+      type: 'custom',
+      custom: JSON.stringify({
+        messageType: 'BARRAGE_NORMAL',
+        text: '晚上好',
+        liveIntoPromptId: '670674533628006400',
+        liveIntoPromptIosUrl: '/backstage/2026/0819/m78x24cgt69f48bih1lqbg1.zip',
+        liveIntoPromptNameTextColor: '#ffffff',
+        user: { userId: '102', nickName: '甲' },
+      }),
+    })
+    expect(barrageWithPrompt?.kind).toBe('barrage')
+    expect(barrageWithPrompt?.entry).toBeUndefined()
   })
 })

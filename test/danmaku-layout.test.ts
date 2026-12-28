@@ -92,6 +92,19 @@ describe('computeDanmakuLayout', () => {
     const mini: DanmakuLayerRect = { left: 0, top: 0, width: 300, height: 200, bottom: 0 }
     expect(layout(mini, 'video', true).fontSize).toBe(10)
   })
+
+  it('弹幕区目标高度随视频方向与摆放模式自适应', () => {
+    // 画面内竖屏 30%（1080 × 0.30 = 324px，760 × 0.30 = 228px）
+    expect(layout(PORTRAIT, 'video').targetHeight).toBe('324px')
+    expect(layout(PORTRAIT_WINDOW, 'video').targetHeight).toBe('228px')
+    // 画面内横屏 36%（1080 × 0.36 = 389px，720 × 0.36 = 259px）
+    expect(layout(LANDSCAPE, 'video').targetHeight).toBe('389px')
+    expect(layout(LETTERBOX, 'video').targetHeight).toBe('259px')
+    // 左侧黑边模式不遮挡画面，放开至 55%
+    expect(layout(PORTRAIT, 'left').targetHeight).toBe('55%')
+    // 渲染区未知时回退 34%
+    expect(layout(null, 'video').targetHeight).toBe('34%')
+  })
 })
 
 describe('useDanmakuLayer', () => {

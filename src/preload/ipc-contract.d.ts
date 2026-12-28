@@ -3,7 +3,7 @@
  * 漏改任一侧都会 typecheck 报错；返回值以主进程真实 handler 为准（成员树 main/domain/member-tree.ts）。
  */
 import type { FavoriteTrack } from '@common/album-favorites'
-import type { AppConfig, ConfigKey, FloatTopmost } from '@common/app-config'
+import type { AppConfig, ConfigKey, DanmakuDisplayKey, DanmakuDisplayToggle, FloatTopmost, ThemeMode } from '@common/app-config'
 import type { BilibiliLiveErrorInfo } from '@common/bilibili-rooms'
 import type { FeedbackInput, FeedbackMetaResponse } from '@common/feedback'
 import type { LiveDanmaku } from '@common/live-danmaku'
@@ -267,7 +267,7 @@ export interface FloatPlayerPayload {
   /** 0=直播 1=录屏 */
   liveMode?: number
   /** 数据源：user=用户直播(getLiveOne)，open=开放公演(getOpenLiveOne)，bilibili=B 站关注直播间 */
-  source?: string
+  source?: import('../common/float-window').LiveSource
   /** open 模式下的顶部头像（公演封面，完整 URL） */
   avatar?: string
   /** 首帧加载态封面兜底（相对路径或完整 URL）：在详情接口返回前即可展示背景图 */
@@ -673,6 +673,54 @@ export interface PocketDanmakuBatch {
   items?: PocketRawChatMessage[]
 }
 
+/**
+ * 直播弹幕聊天气泡皮肤（主进程解出 Android .9.png 或 iOS 皮肤包后的可渲染形状）。
+ * `slice` 为底板图物理像素九宫格切片（Android 取 npTc 拉伸区间、iOS 取中心点切片）；
+ * `insets` 为内容文字内边距（CSS px）；textColor/nickColor 覆写文字色。
+ */
+export interface PocketBubbleSkin {
+  /** 气泡底板图 data URL（MIME 按内容嗅探：image/png 或 image/webp） */
+  image: string
+  /** 图片倍率（Android .9.png 按 xxhdpi=3；iOS 按 @2x=2 / @3x=3 / 缺省=1） */
+  scale: number
+  /** 正文文字色（原始色值，渲染层 normalizeDanmakuColor 校验） */
+  textColor: string
+  /** 昵称文字色 */
+  nickColor: string
+  /** 内容文字内边距（CSS px，top/left/bottom/right） */
+  insets: { top: number, left: number, bottom: number, right: number }
+  /** 九宫格切片（底板图物理像素，top/right/bottom/left；与内容内边距分离，保证边角图案不被拉伸） */
+  slice?: { top: number, right: number, bottom: number, left: number }
+  /** 底板图原始像素尺寸（用于九宫格切片安全上限校验，防止切片重叠导致中心区塌陷） */
+  imageSize?: { width: number, height: number }
+  /** 官方气泡最小尺寸（CSS px；缺省 0） */
+  minSize: { width: number, height: number }
+  /** 是否为官方默认灰底皮肤（渲染层跳过皮肤并回落本地默认气泡背景与用户名色） */
+  isDefault?: boolean
+}
+
+/** 全屏礼物特效请求（PRESENT_FULLSCREEN_TWO → giftpag.pag） */
+export interface PocketGiftEffectRequest {
+  /** 特效包 zip 完整 URL（渲染层 Tools.sourceUrl 归一后传入；主进程再校验白名单） */
+  zipPath: string
+  /** 包 MD5（zipMd5；提供则校验，不匹配返回 null） */
+  zipMd5?: string
+  /** 播放时长秒（playTime，归一 1~30，缺省 5） */
+  playTime?: number
+  /** 礼物名（仅日志/调试标识） */
+  giftName?: string
+}
+
+/** 解包后的全屏礼物 PAG 动画（渲染层用 libpag Web SDK 播放） */
+export interface PocketGiftEffectAsset {
+  /** giftpag.pag 二进制（Uint8Array，经 IPC 结构化克隆传输） */
+  pag: Uint8Array
+  /** 播放时长秒（已归一 1~30） */
+  playTime: number
+  /** 礼物名 */
+  giftName: string
+}
+
 // ===== 房间未读 =====
 
 // 对端：main/pocket48/pocket-unread.ts；未读状态归主进程（唯一真相），渲染层 stores/pocket-unread.ts 只做镜像。
@@ -912,6 +960,21 @@ interface StaticIpcInvokeMap {
   pocketDanmakuStop: InvokeSpec<[chatroomId: string], void>
   /** 在已建立的聊天室会话上发送弹幕（云信聊天室 13/6，自定义消息）；未建连 / 内容为空或超长均 reject，不隐式建连 */
   pocketDanmakuSend: InvokeSpec<[chatroomId: string, liveId: string, text: string], PocketDanmakuSendResult>
+  /**
+   * 直播弹幕聊天气泡皮肤：传皮肤包 zip 完整 URL（source.48.cn 等白名单域，由渲染层 Tools.sourceUrl 归一）。
+   * 主进程下载解包并按 URL 缓存；不支持的包型（纯 Android 9-patch）/坏包返回 null，渲染层回落默认气泡。
+   */
+  pocketBubbleSkin: InvokeSpec<[url: string], PocketBubbleSkin | null>
+  /**
+   * 全屏礼物特效（giftInfo.zipPath）：主进程下载 zip、按 zipMd5 校验、解出 giftpag.pag 并按 URL 缓存；
+   * 坏包/校验失败/不支持包型返回 null，下载失败 reject（渲染层静默跳过该特效）。
+   */
+  pocketGiftEffect: InvokeSpec<[request: PocketGiftEffectRequest], PocketGiftEffectAsset | null>
+  /**
+   * 进场特效（liveIntoPromptIosUrl）：主进程下载 zip、解出 giftpag.pag 并独立缓存（与皮肤/全屏礼物分表）；
+   * 不支持包型/坏包返回 null，下载失败 reject（渲染层回落着色横幅）。
+   */
+  pocketEntryEffect: InvokeSpec<[url: string], Uint8Array | null>
   /** 房间未读全量快照（启动时回取一次；后续变化走 pocketUnreadBatch 事件） */
   pocketUnreadState: InvokeSpec<[], PocketUnreadBatch>
   /** 作废失效的小房间归属（房主更新后旧频道被删）；下一轮检测重新枚举该 server */
@@ -1001,6 +1064,10 @@ type TaskEventMap = {
 
 export type IpcEventMap = {
   danmakuRetainedCountChanged: [count: number]
+  /** 弹幕显示开关变化（对端：main/ipc/register-config-ipc.ts，广播到主窗与独立播放窗实时生效） */
+  danmakuDisplayChanged: [payload: { key: DanmakuDisplayKey, value: DanmakuDisplayToggle }]
+  /** 外观主题模式变化（对端：main/ipc/register-config-ipc.ts，兼容无 portal 的 Linux 环境跨窗同步） */
+  themeModeChanged: [mode: ThemeMode]
   ffmpegDownloadProgress: [progress: FfmpegDownloadProgress]
   /** 相册批量下载逐张进度，仅回推发起窗口 */
   roomAlbumDownloadProgress: [progress: RoomAlbumDownloadProgress]

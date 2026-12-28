@@ -7,6 +7,7 @@ import type { BilibiliLiveErrorCode, BilibiliLiveQuality } from '../../common/bi
 import { DEFAULT_BILIBILI_LIVE_QN, formatBilibiliQnLabel } from '../../common/bilibili-rooms'
 import { debug } from '../logger'
 import { isAllowedBilibiliMediaUrl } from '../net/allowed-hosts'
+import { BilibiliApiHttpError, fetchBilibiliApiJson, isBilibiliRiskCode } from './api-client'
 import { BILIBILI_USER_AGENT } from './browser-headers'
 import { ensureBuvidCookie } from './buvid'
 import { getBilibiliCookie } from './cookie-store'
@@ -350,29 +351,35 @@ async function orderCandidatesByCdnHealth(candidates: string[], referer: string)
   return orderedHosts.flatMap(host => hostCandidates.get(host) ?? [])
 }
 
+function extractRefererFromHeaders(headers: Record<string, string>): string | undefined {
+  return headers.Referer || headers.referer
+}
+
 async function fetchBilibiliJson(url: string, headers: Record<string, string>): Promise<any> {
-  let response: Response
   try {
-    response = await fetch(url, { headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
+    return await fetchBilibiliApiJson(url, {
+      cookie: headers.Cookie,
+      referer: extractRefererFromHeaders(headers),
+      accept: headers.Accept,
+      timeoutMs: REQUEST_TIMEOUT_MS,
+    })
   }
   catch (err) {
+    if (err instanceof BilibiliApiHttpError) {
+      if (err.kind === 'risk')
+        throw apiRiskError()
+      if (err.kind === 'http')
+        throw new BilibiliLiveError('network', `B 站接口异常（HTTP ${err.status}）`)
+      if (err.kind === 'invalid_json')
+        throw new BilibiliLiveError('network', 'B 站接口返回内容异常')
+    }
     debug('[bilibili-live] 接口请求失败:', err)
     throw new BilibiliLiveError('network', 'B 站接口请求失败，请检查网络后重试')
-  }
-  if (response.status === 412)
-    throw apiRiskError()
-  if (!response.ok)
-    throw new BilibiliLiveError('network', `B 站接口异常（HTTP ${response.status}）`)
-  try {
-    return await response.json()
-  }
-  catch {
-    throw new BilibiliLiveError('network', 'B 站接口返回内容异常')
   }
 }
 
 function isRiskCode(code: unknown): boolean {
-  return code === -352 || code === -412
+  return isBilibiliRiskCode(code)
 }
 
 async function getWbiKey(headers: Record<string, string>): Promise<string> {

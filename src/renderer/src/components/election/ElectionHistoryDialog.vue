@@ -324,7 +324,7 @@ function onVisibilityChange(visible: boolean) {
 <style scoped lang="scss">
 .history-card {
   /* 团体色的可读文字版：与领奖台 / 名次卡同一公式 */
-  --gc-ink: color-mix(in srgb, var(--gc, var(--el-text-color-secondary)) 50%, #000);
+  --gc-ink: color-mix(in srgb, var(--gc, var(--el-text-color-secondary)) 50%, var(--ink-deep));
   --accent: var(--color-elections);
   /* 卡面是浅底，关闭钮改用浅灰底深色图标 */
   --detail-close-bg: var(--el-fill-color);
@@ -559,7 +559,7 @@ function onVisibilityChange(visible: boolean) {
   font-size: 14px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  color: color-mix(in srgb, var(--medal, var(--el-text-color-primary)) 70%, #000);
+  color: color-mix(in srgb, var(--medal, var(--el-text-color-primary)) 70%, var(--ink-deep));
 }
 
 .row-section,
@@ -574,7 +574,7 @@ function onVisibilityChange(visible: boolean) {
   font-size: 10px;
   font-weight: 600;
   line-height: 1.7;
-  color: color-mix(in srgb, var(--brand-primary) 75%, #000);
+  color: color-mix(in srgb, var(--brand-primary) 75%, var(--ink-deep));
   background: color-mix(in srgb, var(--brand-primary) 13%, transparent);
 }
 

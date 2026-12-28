@@ -205,7 +205,7 @@ const summary = computed(() => {
   cursor: pointer;
 
   &:hover .bday__toggle {
-    color: var(--brand-primary-dark);
+    color: var(--brand-ink);
   }
 }
 

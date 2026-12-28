@@ -349,8 +349,8 @@ function onVisibilityChange(value: boolean) {
     border-radius: 12px;
     background: linear-gradient(
       135deg,
-      color-mix(in srgb, var(--accent) 18%, #fff),
-      color-mix(in srgb, var(--accent) 8%, #fff)
+      color-mix(in srgb, var(--accent) 18%, var(--el-bg-color)),
+      color-mix(in srgb, var(--accent) 8%, var(--el-bg-color))
     );
     border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
     color: var(--accent);

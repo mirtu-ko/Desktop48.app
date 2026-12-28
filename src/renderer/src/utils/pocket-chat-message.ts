@@ -32,6 +32,12 @@ export interface PocketChatMessage {
   level?: number
   /** 发送者头像 URL（扩展 user.avatar）；服务端未给时不携带 */
   avatar?: string
+  /** 发送者装饰（徽章/粉丝牌/名牌/头像框/榜单身份）；无任何装饰时不携带 */
+  decorations?: PocketSenderDecorations
+  /** 进场横幅与特效（EVENT_VIP_ENTER / EVENT_NOHEAD_ENTER 等进场事件携带；普通弹幕即使带 liveIntoPrompt* 也不挂此字段） */
+  entry?: PocketEntryBanner
+  /** 全屏礼物特效（PRESENT_FULLSCREEN_TWO：zipPath 指向 PAG 特效包）；普通礼物不携带 */
+  giftEffect?: PocketGiftEffect
   /** kind='rank' 时的互动榜单用户（按名次升序）；其余 kind 不携带 */
   rankUsers?: PocketRankUser[]
   /** kind='cohost' 时的多成员连麦数据（按贡献值降序；空数组 = 清空）；其余 kind 不携带 */
@@ -90,6 +96,112 @@ export interface PocketCohostUser {
   liveId?: string
   /** 连麦分组 ID（multiMicId） */
   multiMicId?: string
+}
+
+/** 粉丝牌（monthCardBadge）：对该场主播的粉丝等级牌，实测字段为底板图 + 主播名 + 等级 + 配色 */
+export interface PocketFanBadge {
+  /** 牌面文字（实测为主播名） */
+  text: string
+  /** 粉丝等级（样本 1~33） */
+  level: number
+  /** 牌面底板/图标（相对/完整路径混杂，展示前过 Tools.sourceUrl） */
+  img: string
+  /** 等级区文字色（无 # 前缀，如 "7A6AE4"） */
+  levelColor: string
+  /** 牌面文字色（无 # 前缀，如 "ffffff"） */
+  textColor: string
+}
+
+/**
+ * 名牌（nameplateList 单条）：categoryId=1 为图片名牌（图片自带文字，只渲图）；
+ * categoryId=2 为等级名牌（纯色底板，需叠文字与等级图标）。
+ */
+export interface PocketNameplate {
+  /** 所属主播 userId；服务端数字/字符串混排，统一为字符串 */
+  starId: string
+  /** 名牌文字（实测为主播名） */
+  text: string
+  /** 等级（categoryId=2 时 4~26；categoryId=1 恒 0） */
+  level: number
+  /** 名牌图片（相对/完整路径） */
+  img: string
+  /** 1=图片名牌（自带文字）；2=等级名牌（底板需叠字） */
+  categoryId: number
+  /** 等级图标（categoryId=2 才有） */
+  levelImg?: string
+  /** 等级文字色（categoryId=2 才有，无 # 前缀） */
+  levelColor?: string
+  /** 牌面文字色（categoryId=2 才有，无 # 前缀） */
+  textColor?: string
+}
+
+/** 聊天气泡皮肤引用（liveBubbleId + 双端 zip URL）；id "0"/空串 = 默认皮肤，不携带 */
+export interface PocketBubbleRef {
+  /** 皮肤 id（大整数雪花 ID，保持字符串原文；同 id 可能对应多套资源，不能当缓存键） */
+  id: string
+  /** iOS 皮肤包 zip 路径（桌面端优先消费；config.json + @2x/@3x 底板） */
+  iosUrl: string
+  /** Android 皮肤包 zip 路径（.9.png；桌面端暂不支持，仅保留字段） */
+  androidUrl: string
+}
+
+/**
+ * 发送者装饰：每条消息附带的当条快照（实测同一用户可能中途升级/换徽章，不能按用户缓存）。
+ * 数组字段始终存在（可为空数组）；可选字段只在有值时出现，避免污染无装饰消息的精确断言。
+ */
+export interface PocketSenderDecorations {
+  /** 通用徽章（user.badge，0~2 枚） */
+  badges: string[]
+  /** seine 平台徽章（user.seineBadge，常为 badges 的超集） */
+  seineBadges: string[]
+  /** 专属徽章（specialBadge，按主播房间维度，弹幕中 0~1 枚） */
+  specialBadges: string[]
+  /** 粉丝牌（monthCardBadge） */
+  fanBadge?: PocketFanBadge
+  /** 名牌（nameplateList，可多条） */
+  nameplates: PocketNameplate[]
+  /** 头像框（user.pfUrl，相对/完整 URL 混杂） */
+  avatarFrame?: string
+  /** VIP 会员 */
+  vip?: boolean
+  /** 当前在互动榜 Top3（实测 inTop=true ⟺ 发送者出现在 LIVEUPDATE topList） */
+  inTop?: boolean
+  /** 当前互动榜名次（liveRank，1=榜一；-1=未上榜不携带） */
+  liveRank?: number
+  /** 聊天气泡皮肤引用（liveBubbleId + 双端 zip；默认皮肤不携带） */
+  bubble?: PocketBubbleRef
+}
+
+/** 进场横幅与特效（EVENT_VIP_ENTER / EVENT_NOHEAD_ENTER 等）；缺省特效资源时为空对象 {}（仍按进场横幅样式渲染） */
+export interface PocketEntryBanner {
+  /** 进场特效 id（大整数雪花 ID，保持字符串原文） */
+  id?: string
+  /** iOS 进场特效包 zip 路径（实测内含 giftpag.pag 横幅动效） */
+  iosUrl?: string
+  /** Android 进场特效包 zip 路径（保留字段） */
+  androidUrl?: string
+  /** 昵称文字色（liveIntoPromptNameTextColor，如 #ffffff / #FFE3AC） */
+  nameColor?: string
+  /** 描述文字色（liveIntoPromptDescribeTextColor，如 #ffffff / #FFE3AC） */
+  describeColor?: string
+}
+
+/** 全屏礼物特效（PRESENT_FULLSCREEN_TWO）：zipPath 指向 PAG 动画包（zip 内 giftpag.pag） */
+export interface PocketGiftEffect {
+  /** 礼物名（如 心锁） */
+  giftName: string
+  /** 礼物数量 */
+  num: number
+  /** 礼物图标路径（giftInfo.picPath，相对/完整路径） */
+  icon: string
+  /** 特效包 zip 路径（giftInfo.zipPath） */
+  zipPath: string
+  /** 特效包 MD5（giftInfo.zipMd5；缺省不校验） */
+  zipMd5?: string
+  /** 播放时长（秒，giftInfo.playTime，样本 5/7） */
+  playTime: number
+  /** 收礼主播/成员名（acceptUser.starName → userName，可空） */
+  acceptName: string
 }
 
 const BARRAGE_PREFIX = 'BARRAGE_'
@@ -306,6 +418,147 @@ function extractGift(extension: Record<string, unknown>): { name: string, num: n
   return { name, num }
 }
 
+/**
+ * 全屏礼物特效：giftInfo 带 zipPath（实测仅 PRESENT_FULLSCREEN_TWO：special=true / resourceType=3）才触发。
+ * playTime 为设计播放秒数（样本 5/7；缺失兜底 5）；zipMd5 缺失时不校验。
+ */
+function extractGiftEffect(extension: Record<string, unknown>, gift: { name: string, num: number }): PocketGiftEffect | undefined {
+  const giftInfo = parseJson(extension.giftInfo) || parseJson(extension.presentInfo)
+    || parseJson(extension.present) || parseJson(extension.gift) || {}
+  const zipPath = str(giftInfo.zipPath)
+  if (!zipPath)
+    return undefined
+  const zipMd5 = str(giftInfo.zipMd5)
+  const acceptUser = parseJson(giftInfo.acceptUser)
+    || (giftInfo.acceptUser && typeof giftInfo.acceptUser === 'object' ? giftInfo.acceptUser as Record<string, unknown> : {})
+  const playTimeRaw = toFiniteCount(giftInfo.playTime)
+  const effect: PocketGiftEffect = {
+    giftName: gift.name,
+    num: gift.num,
+    icon: str(giftInfo.picPath),
+    zipPath,
+    playTime: playTimeRaw !== undefined && playTimeRaw > 0 ? playTimeRaw : 5,
+    acceptName: str(acceptUser.starName) || str(acceptUser.userName),
+  }
+  if (zipMd5)
+    effect.zipMd5 = zipMd5
+  return effect
+}
+
+/** URL 列表：数组逐项取非空字符串（badge 数组实测混入过头像路径，交给渲染层加载失败兜底），单字符串也兼容 */
+function extractUrlList(value: unknown): string[] {
+  const list = Array.isArray(value) ? value : [value]
+  return list.map(str).filter(Boolean)
+}
+
+/** 粉丝牌：{ img, setText, level, levelColor, textColor }；空对象/空值返回 undefined */
+function extractFanBadge(value: unknown): PocketFanBadge | undefined {
+  const raw = parseJson(value)
+  if (!raw)
+    return undefined
+  const fan: PocketFanBadge = {
+    text: str(raw.setText),
+    level: toFiniteCount(raw.level) ?? 0,
+    img: str(raw.img),
+    levelColor: str(raw.levelColor),
+    textColor: str(raw.textColor),
+  }
+  return fan.text || fan.img || fan.level > 0 ? fan : undefined
+}
+
+/** 名牌列表：过滤缺图缺字的条目；数值字段统一宽松转数（服务端 starId 数/串混排） */
+function extractNameplates(value: unknown): PocketNameplate[] {
+  if (!Array.isArray(value))
+    return []
+  const nameplates: PocketNameplate[] = []
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object')
+      continue
+    const raw = entry as Record<string, unknown>
+    const img = str(raw.img)
+    const text = str(raw.setText)
+    if (!img && !text)
+      continue
+    const levelImg = str(raw.levelImg)
+    const levelColor = str(raw.levelColor)
+    const textColor = str(raw.textColor)
+    nameplates.push({
+      starId: strLoose(raw.starId),
+      text,
+      level: toFiniteCount(raw.level) ?? 0,
+      img,
+      categoryId: toFiniteCount(raw.categoryId) ?? 0,
+      ...(levelImg ? { levelImg } : {}),
+      ...(levelColor ? { levelColor } : {}),
+      ...(textColor ? { textColor } : {}),
+    })
+  }
+  return nameplates
+}
+
+/** 气泡皮肤引用：liveBubbleIosUrl/AndroidUrl + liveBubbleId；默认皮肤（id "0"/空且无 URL）返回 undefined */
+function extractBubbleRef(extension: Record<string, unknown>): PocketBubbleRef | undefined {
+  const id = strLoose(extension.liveBubbleId)
+  const iosUrl = str(extension.liveBubbleIosUrl)
+  const androidUrl = str(extension.liveBubbleAndroidUrl)
+  if (!iosUrl && !androidUrl)
+    return undefined
+  return { id: id || '0', iosUrl, androidUrl }
+}
+
+/** 进场横幅与特效字段：仅用于进场事件；缺失全部字段仍返回空对象 {} 以标识进场横幅 */
+function extractEntryBanner(extension: Record<string, unknown>): PocketEntryBanner {
+  const rawId = strLoose(extension.liveIntoPromptId)
+  const id = rawId && rawId !== '0' ? rawId : undefined
+  const iosUrl = str(extension.liveIntoPromptIosUrl)
+  const androidUrl = str(extension.liveIntoPromptAndroidUrl)
+  const nameColor = str(extension.liveIntoPromptNameTextColor)
+  const describeColor = str(extension.liveIntoPromptDescribeTextColor)
+  return {
+    ...(id ? { id } : {}),
+    ...(iosUrl ? { iosUrl } : {}),
+    ...(androidUrl ? { androidUrl } : {}),
+    ...(nameColor ? { nameColor } : {}),
+    ...(describeColor ? { describeColor } : {}),
+  }
+}
+
+/**
+ * 发送者装饰：从扩展顶层（specialBadge/monthCardBadge/nameplateList/inTop/liveRank）与 user
+ * （badge/seineBadge/pfUrl/vip）提取。全部为空返回 undefined —— 普通消息不带 decorations 字段。
+ * 只做字段提取不做合并/截断（去重与展示上限归展示计划 `danmaku-decorations.ts`）。
+ */
+export function extractSenderDecorations(extension: Record<string, unknown>): PocketSenderDecorations | undefined {
+  const user = parseJson(extension.user) || (extension.user && typeof extension.user === 'object' ? extension.user as Record<string, unknown> : {})
+  const badges = extractUrlList(user.badge)
+  const seineBadges = extractUrlList(user.seineBadge)
+  const specialBadges = extractUrlList(extension.specialBadge)
+  const fanBadge = extractFanBadge(extension.monthCardBadge)
+  const nameplates = extractNameplates(extension.nameplateList)
+  const bubble = extractBubbleRef(extension)
+  const avatarFrame = str(user.pfUrl)
+  const vip = user.vip === true
+  const inTop = extension.inTop === true
+  const liveRankRaw = toFiniteCount(extension.liveRank)
+  const liveRank = liveRankRaw !== undefined && liveRankRaw > 0 ? liveRankRaw : undefined
+  if (!badges.length && !seineBadges.length && !specialBadges.length && !fanBadge && !nameplates.length
+    && !bubble && !avatarFrame && !vip && !inTop && liveRank === undefined) {
+    return undefined
+  }
+  return {
+    badges,
+    seineBadges,
+    specialBadges,
+    nameplates,
+    ...(fanBadge ? { fanBadge } : {}),
+    ...(avatarFrame ? { avatarFrame } : {}),
+    ...(vip ? { vip } : {}),
+    ...(inTop ? { inTop } : {}),
+    ...(liveRank !== undefined ? { liveRank } : {}),
+    ...(bubble ? { bubble } : {}),
+  }
+}
+
 /** 剥离通知横幅里的 HTML 标签并解码常见实体，避免原始 <div>/<span> 源码上屏 */
 function stripHtmlText(html: string): string {
   return html
@@ -425,6 +678,7 @@ function normalizePocketMessage(
   }
 
   const user = extractUser(msg, extension)
+  const decorations = extractSenderDecorations(extension)
   const hasGiftPayload = !!(extension.giftInfo || extension.presentInfo || extension.present || extension.gift)
   // 进场装扮字段也会随聊天、礼物等消息下发。只有无类型、无正文的旧报文才靠它推断进场。
   const intoDescribe = str(extension.liveIntoPromptDescribe)
@@ -438,6 +692,8 @@ function normalizePocketMessage(
       userId: user.userId,
       level: user.level || undefined,
       avatar: user.avatar || undefined,
+      entry: extractEntryBanner(extension),
+      ...(decorations ? { decorations } : {}),
     }
   }
 
@@ -445,6 +701,7 @@ function normalizePocketMessage(
     && (GIFT_PREFIXES.some(prefix => messageType.startsWith(prefix)) || hasGiftPayload)
   if (isGift) {
     const gift = extractGift(extension)
+    const effect = extractGiftEffect(extension, gift)
     return {
       kind: 'gift',
       text: `赠送 ${gift.num} × 「${gift.name}」🎁`,
@@ -452,6 +709,8 @@ function normalizePocketMessage(
       userId: user.userId,
       level: user.level || undefined,
       avatar: user.avatar || undefined,
+      ...(decorations ? { decorations } : {}),
+      ...(effect ? { giftEffect: effect } : {}),
     }
   }
 
@@ -476,7 +735,15 @@ function normalizePocketMessage(
     const text = extractBarrageText(msg, extension)
     if (!text)
       return null
-    return { kind: 'barrage', text, nick: user.nick, userId: user.userId, level: user.level || undefined, avatar: user.avatar || undefined }
+    return {
+      kind: 'barrage',
+      text,
+      nick: user.nick,
+      userId: user.userId,
+      level: user.level || undefined,
+      avatar: user.avatar || undefined,
+      ...(decorations ? { decorations } : {}),
+    }
   }
 
   // 未知类型兜底：带正文的以系统气泡上屏（用户接受噪音），完全无文本只能丢弃

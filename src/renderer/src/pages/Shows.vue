@@ -181,22 +181,16 @@ const showSkeleton = computed(() =>
             即将开始
           </h2>
           <div class="shows-list">
-            <el-tooltip
+            <div
               v-for="show in todayShows"
               :key="show.liveId"
-              :content="showLockedHint(show)"
-              :disabled="isShowLive(show)"
-              placement="top"
-              :show-after="300"
+              class="show-item lift-card"
+              :class="isShowLive(show) ? 'clickable' : 'is-disabled'"
+              :title="showLockedHint(show)"
+              @click="onShowClick(show)"
             >
-              <div
-                class="show-item lift-card"
-                :class="isShowLive(show) ? 'clickable' : 'is-disabled'"
-                @click="onShowClick(show)"
-              >
-                <ShowCard :show="show" :hint="showLockedHint(show)" />
-              </div>
-            </el-tooltip>
+              <ShowCard :show="show" :hint="showLockedHint(show)" />
+            </div>
           </div>
         </template>
 
@@ -205,22 +199,16 @@ const showSkeleton = computed(() =>
             最近公演
           </h2>
           <div class="shows-list">
-            <el-tooltip
+            <div
               v-for="show in recentShows"
               :key="show.liveId"
-              :content="showLockedHint(show)"
-              :disabled="isShowLive(show)"
-              placement="top"
-              :show-after="300"
+              class="show-item lift-card"
+              :class="isShowLive(show) ? 'clickable' : 'is-disabled'"
+              :title="showLockedHint(show)"
+              @click="onShowClick(show)"
             >
-              <div
-                class="show-item lift-card"
-                :class="isShowLive(show) ? 'clickable' : 'is-disabled'"
-                @click="onShowClick(show)"
-              >
-                <ShowCard :show="show" :hint="showLockedHint(show)" />
-              </div>
-            </el-tooltip>
+              <ShowCard :show="show" :hint="showLockedHint(show)" />
+            </div>
           </div>
         </template>
 
@@ -276,13 +264,6 @@ const showSkeleton = computed(() =>
   display: grid;
   gap: var(--show-gap);
   grid-template-columns: repeat(auto-fill, minmax(var(--show-min), 1fr));
-}
-
-/* 排期卡片外层的 el-tooltip 包裹层承接 grid 列宽，卡片自己撑满 */
-.shows-list :deep(.el-tooltip__trigger) {
-  display: block;
-  min-width: 0;
-  height: 100%;
 }
 
 .show-item {

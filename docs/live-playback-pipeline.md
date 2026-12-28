@@ -9,11 +9,13 @@
 | 层级       | 模块                                                                 | 职责                                                       |
 | ---------- | -------------------------------------------------------------------- | ---------------------------------------------------------- |
 | 入口与汇聚 | `Shows.vue` / `Lives.vue` / `Playbacks.vue` → `stores/float-players` | 载荷归一、开播前唯一 FFmpeg 守卫（`checkLiveReady`）       |
-| 播放器编排 | `LivePlayer.vue` / `PlaybackPlayer.vue` 及 `composables/use-live-*`  | 详情拉取、播放器实例、断流重试、结束态复盘、弹幕与快捷键   |
+| 浮窗与公告 | `FloatWindowApp.vue` / `FloatAnnouncementPopover.vue`                | 独立播放窗壳、置顶/复制地址、标题栏直播公告胶囊与锚定浮层  |
+| 播放器编排 | `LivePlayer.vue` / `PlaybackPlayer.vue` 及 `composables/live/*`      | 详情拉取、实例、恢复/禁言编排、榜与结束态子组件、弹幕快捷键 |
 | 预加载桥   | `src/preload/index.ts` / `src/preload/ipc-contract.d.ts`             | 将主进程能力暴露为 `window.mainAPI.*`                      |
-| 主进程转流 | `main/stream.ts` / `main/http-server.ts` / `main/stream-idle-guard`  | 会话登记、延迟 spawn FFmpeg、本机回环 HTTP-FLV、空闲守卫   |
+| 主进程转流 | `main/stream.ts` / `main/http-server.ts` / `main/ffmpeg/graceful-stop` | 会话登记、延迟 spawn FFmpeg、本机回环 HTTP-FLV、优雅退出   |
 | 主进程窗口 | `main/window/float-window.ts` / `common/float-window.ts`             | 独立播放窗去重、载荷回取、自适应尺寸定形与生命周期         |
-| 主进程弹幕 | `main/bilibili/danmaku-session.ts` / `main/pocket48/pocket-danmaku`  | 双源长连接会话管理、订阅者生命周期与批量下发               |
+| 主进程请求 | `main/bilibili/api-client.ts` / `main/net/allowed-hosts.ts`          | B 站 API 白名单校验、统一请求头、超时与风控状态码识别      |
+| 主进程弹幕 | `main/ipc/subscriber-batch-hub.ts` 及双源会话模块                    | 双源长连接会话管理、订阅者生命周期与 150ms 攒批下发        |
 
 主进程边界：`main/stream.ts` 只导出纯业务函数，由 `main/ipc/register-stream-ipc.ts` 经 `handleTraced` 统一接线；任何交给 FFmpeg 的地址都必须先过 `main/net/allowed-hosts.ts` 白名单（48 源走 `isAllowedStreamUrl`，B 站源走 `isAllowedBilibiliMediaUrl`）。
 
@@ -54,18 +56,23 @@ mpegts 解析 FLV → MSE → <video> oncanplay → 解除 loading
 
 ## 4. 播放器编排、故障恢复与结束态
 
-`LivePlayer.vue` 组合多个核心 composable（下表列主要 8 项，`session` / `retry` / `player` 环状引用靠函数声明提升解耦）：
+`LivePlayer.vue` 组合多个核心 composable 与展示子组件（`LiveRankPanel.vue` / `LiveEndOverlay.vue` / `PlayerPopupSelect.vue`）：
 
-| composable           | 负责                                                       | 不负责                             |
-| -------------------- | ---------------------------------------------------------- | ---------------------------------- |
-| `use-live-session`   | 拉详情、补拉聊天室 ID、开/停转流会话、界面状态同步         | 播放器实例、重试节奏、弹幕订阅     |
-| `use-live-player`    | mpegts 实例创建/销毁、媒体元素复位                         | 地址来源、错误处理策略             |
-| `use-stream-retry`   | 重试节奏（默认 2s × 3，决策走纯函数 `nextRetryAttempt`）   | 具体恢复逻辑（由 `attempt` 注入）  |
-| `use-video-rotation` | 旋转 / 容器全屏 / 播放暂停 / 音量                          | 地址、重试                         |
-| `use-sleep-blocker`  | 播放期间阻止系统休眠                                       | 播放行为                           |
-| `use-media-download` | 录制发起（仅 48 源原始 RTMP 直存，不经本地转封装；B 站源禁用） | 页面播放链路                       |
-| `use-live-danmaku`   | 双源弹幕订阅、投放节拍与自发回推认领                       | 播放行为、气泡层渲染               |
-| `use-danmaku-layer`  | 弹幕层锚定（画面内 / 左侧黑边）、字号与宽度上限计算        | 弹幕内容与生命周期                 |
+| composable                          | 负责                                                            | 不负责                             |
+| ----------------------------------- | --------------------------------------------------------------- | ---------------------------------- |
+| `use-live-session`                  | 拉详情、补拉聊天室 ID、开/停转流会话、界面状态同步              | 播放器实例、重试节奏、弹幕订阅     |
+| `use-live-player`                   | mpegts 实例创建/销毁、媒体元素复位                              | 地址来源、错误处理策略             |
+| `composables/live/use-live-recovery` | 重试节奏、15s 看门狗、风控倒计时、换流合并与重试耗尽下播复核    | 播放器实例创建、UI 渲染            |
+| `composables/live/use-live-danmaku-compose` | 弹幕输入草稿、禁言检测、`DISABLE_SPEAK` 竞态隔离与发送节流 | 弹幕订阅、气泡层渲染               |
+| `use-stream-retry`                  | 重试节奏（默认 2s × 3，决策走纯函数 `nextRetryAttempt`）        | 具体恢复逻辑（由 `attempt` 注入）  |
+| `use-video-rotation`                | 旋转 / 容器全屏 / 播放暂停 / 音量                               | 地址、重试                         |
+| `use-sleep-blocker`                 | 播放期间阻止系统休眠                                            | 播放行为                           |
+| `use-media-download`                | 录制发起（仅 48 源原始 RTMP 直存，不经本地转封装；B 站源禁用）  | 页面播放链路                       |
+| `use-live-danmaku`                  | 双源弹幕订阅、正序常驻缓冲（含 3000 条本场历史）、裁剪门控与自发回推认领 | 播放行为、滚动交互、视图渲染       |
+| `composables/live/use-live-danmaku-scroll` | 弹幕收起态滚动状态机（6–7 行定高配合、10s 无操作自动回底、未读统计与自发回底） | 弹幕订阅、播放器实例               |
+| `use-danmaku-expanded-window`       | 直播与录播共用展开检索面板的窗口渲染、搜索、直播贴底未读与录播播放头锚定 | 弹幕订阅、播放器实例               |
+| `use-danmaku-layer`                 | 弹幕层锚定（画面内 / 左侧黑边）、字号与宽度上限计算             | 弹幕内容与生命周期                 |
+| `composables/live/use-live-companion-feeds` | 直播页伴随公演排期缓存与 B 站关注直播预览（空态与少直播共用） | 页面布局、列表主请求               |
 
 ### 关键约束与状态流转
 
@@ -103,7 +110,7 @@ mpegts 解析 FLV → MSE → <video> oncanplay → 解除 loading
 
 ## 6. 录播（回放）链路与调试
 
-- **回放链路**：`openPlayback(payload)` → `PlaybackPlayer.vue`，直连 VOD 地址不经 FFmpeg。`usePlaybackEngine` 通过 `isHlsSourceUrl`（按 `URL.pathname` 识别，兼容带防盗链 query/hash 的 `.m3u8`）选择 `hls.js` 或原生 `<video>`；`usePlaybackDanmaku` 维护递增请求序号 `loadSeq`，在 `loadBarrages` 与 `resetBarrageSource` 拦截切源/重置后的过期回包。
+- **回放链路**：`openPlayback(payload)` → `PlaybackPlayer.vue`，直连 VOD 地址不经 FFmpeg。`usePlaybackEngine` 通过 `isHlsSourceUrl`（按 `URL.pathname` 识别，兼容带防盗链 query/hash 的 `.m3u8`）选择 `hls.js` 或原生 `<video>`；`usePlaybackDanmaku` 维护递增请求序号 `loadSeq`（在 `loadBarrages` 与 `resetBarrageSource` 拦截切源/重置后的过期回包）及重置序号 `danmakuSeekSeq`（供 `LiveDanmakuStream` 在 seek/换源后立即复位贴底）。直播与录播共用 `LiveDanmakuStream`（收起态 6–7 行常驻可滚动流，面板顶部轻浮出入口可原地展开为窗口渲染搜索面板；控制条 `chat` 按钮两边统一为弹幕显隐开关，录播展开态支持点击跳转、进度分隔线与拖进度跟随锚定）。
 - **调试日志**：scope 定义见 `utils/debug.ts`（播放相关：`live` / `show` / `playback` / `net` / `list`）。渲染层由 `import.meta.env.DEV` 门控，主进程仅由 `isDev` 门控，IPC 由 `handleTraced` 自动记录耗时与错误。
 
 ### 6.1 按开播日期查找回放

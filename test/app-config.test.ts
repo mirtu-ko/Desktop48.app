@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
-import { CONFIG_DEFAULTS, CONFIG_ENUMS, isConfigKey, isConfigValueAllowed, isFloatTopmost, MESSAGE_FONT_TIERS, messageFontPx, parseConfigValue } from '../src/common/app-config'
+import { CONFIG_DEFAULTS, CONFIG_ENUMS, DANMAKU_DISPLAY_KEYS, isConfigKey, isConfigValueAllowed, isDanmakuDisplayKey, isFloatTopmost, isThemeMode, MESSAGE_FONT_TIERS, messageFontPx, parseConfigValue, THEME_MODE_OPTIONS } from '../src/common/app-config'
 
 describe('parseConfigValue（配置值运行时收窄）', () => {
   it('枚举型键：登记过的取值原样返回，并收窄成精确类型', () => {
@@ -89,5 +89,39 @@ describe('消息字号档位', () => {
     expect(() => parseConfigValue('messageFontSize', 'huge')).toThrow('Invalid config value for messageFontSize')
     expect(isConfigValueAllowed('messageFontSize', 'compact')).toBe(true)
     expect(isConfigValueAllowed('messageFontSize', '15px')).toBe(false)
+  })
+})
+
+describe('弹幕显示独立开关配置', () => {
+  it('四项开关默认全开且仅接受 on / off', () => {
+    for (const key of DANMAKU_DISPLAY_KEYS) {
+      expect(isDanmakuDisplayKey(key)).toBe(true)
+      expect(CONFIG_DEFAULTS[key]).toBe('on')
+      expect(CONFIG_ENUMS[key]).toEqual(['on', 'off'])
+      expect(parseConfigValue(key, 'off')).toBe('off')
+      expect(parseConfigValue(key, 'on')).toBe('on')
+      expect(() => parseConfigValue(key, 'yes')).toThrow(`Invalid config value for ${key}`)
+    }
+    expect(isDanmakuDisplayKey('danmakuPlacement')).toBe(false)
+  })
+})
+
+describe('外观主题配置（themeMode）', () => {
+  it('默认跟随系统，选项顺序与 CONFIG_ENUMS 一致', () => {
+    expect(CONFIG_DEFAULTS.themeMode).toBe('system')
+    expect(THEME_MODE_OPTIONS.map(item => item.value)).toEqual(['system', 'light', 'dark'])
+    expect(CONFIG_ENUMS.themeMode).toEqual(THEME_MODE_OPTIONS.map(item => item.value))
+  })
+
+  it('isThemeMode 与 parseConfigValue 严格收窄合法值', () => {
+    expect(isThemeMode('system')).toBe(true)
+    expect(isThemeMode('light')).toBe(true)
+    expect(isThemeMode('dark')).toBe(true)
+    expect(isThemeMode('auto')).toBe(false)
+    expect(isThemeMode(null)).toBe(false)
+
+    expect(parseConfigValue('themeMode', 'dark')).toBe('dark')
+    expect(parseConfigValue('themeMode', 'light')).toBe('light')
+    expect(() => parseConfigValue('themeMode', 'auto')).toThrow('Invalid config value for themeMode')
   })
 })

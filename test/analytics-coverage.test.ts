@@ -15,7 +15,11 @@ function readSource(relativePath: string): string {
 
 const INDEX_HTML = readSource('../src/renderer/index.html')
 const VITE_CONFIG = readSource('../electron.vite.config.ts')
-const LIVE_PLAYER = readSource('../src/renderer/src/components/player/LivePlayer.vue')
+const LIVE_PLAYER = [
+  readSource('../src/renderer/src/components/player/LivePlayer.vue'),
+  readSource('../src/renderer/src/composables/live/use-live-recovery.ts'),
+  readSource('../src/renderer/src/composables/live/use-live-danmaku-compose.ts'),
+].join('\n')
 const STREAM_RETRY = readSource('../src/renderer/src/composables/use-stream-retry.ts')
 const INITIALIZE = readSource('../src/renderer/src/components/app/Initialize.vue')
 const LIVE_GUARD = readSource('../src/renderer/src/composables/use-live-guard.ts')
@@ -46,7 +50,7 @@ describe('埋点脚本不得阻塞首屏', () => {
     expectSourceNotContains(INDEX_HTML, 'log.v2ing.com')
     expectSourceNotMatch(INDEX_HTML, /data-website-id=/)
     expectSourceContains(INDEX_HTML, '<!-- umami-script -->')
-    expectSourceMatch(INDEX_HTML, /script-src 'self';/)
+    expectSourceMatch(INDEX_HTML, /script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval';/)
   })
 
   it('构建期注入的埋点脚本必须 async、无 defer，且关闭自动采集', () => {
@@ -147,7 +151,7 @@ describe('房间入口与关注要能分清来源', () => {
 
 describe('弹幕上报要能看清成败与来源', () => {
   it('发弹幕带房主名与结果，且不再保留恒定的 source', () => {
-    expectSourceMatch(LIVE_PLAYER, /trackEvent\('danmaku:send', \{ starName: realName\.value, result/)
+    expectSourceMatch(LIVE_PLAYER, /trackEvent\('danmaku:send', \{ starName: (?:options\.)?realName\.value, result/)
     expectSourceNotMatch(LIVE_PLAYER, /trackEvent\('danmaku:send', \{ source:/)
     // 未连接与服务端拒绝两条失败路径都要上报
     expectSourceContains(LIVE_PLAYER, 'trackDanmakuSend(\'fail\', \'not-connected\')')
@@ -316,8 +320,8 @@ describe('b 站直播新增功能埋点', () => {
     expectSourceContains(LIVE_PLAYER, 'qn: qn ?? \'auto\'')
     expectSourceContains(LIVE_PLAYER, 'actual: activeBilibiliQn.value')
     expectSourceMatch(LIVE_PLAYER, /trackEvent\('live:play', \{[\s\S]{0,240}stream: activeStreamSource\.value/)
-    expectSourceContains(LIVE_PLAYER, 'trackEvent(\'live:load-failed\', { by: resolved, source: props.source })')
-    expectSourceMatch(LIVE_PLAYER, /trackEvent\('player:error', \{[\s\S]{0,240}source: props\.source,[\s\S]{0,80}stream: activeStreamSource\.value/)
+    expectSourceContains(LIVE_PLAYER, 'trackEvent(\'live:load-failed\', { by: resolved, source: options.source() })')
+    expectSourceMatch(LIVE_PLAYER, /trackEvent\('player:error', \{[\s\S]{0,240}source: options\.source\(\),[\s\S]{0,80}stream: options\.activeStreamSource\.value/)
     expectSourceContains(LIVE_PLAYER, 'trackEvent(\'live:end\', { by, auth: pocketAuthState.value.loggedIn ? \'in\' : \'guest\', source: props.source })')
   })
 

@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { error } from '../logger'
+import { gracefulStopFfmpegChild } from './graceful-stop'
 
 /**
  * 全局并发上限（下载 + 录制共用）：转封装很吃 CPU、磁盘与带宽，无上限时连点 N 个回放会同时跑
@@ -242,33 +243,11 @@ export class FfmpegProcess {
   gracefulStop(): boolean {
     if (!this.running)
       return false
-    try {
-      this.child.stdin?.write('q')
-      this.scheduleForceKill()
-      return true
-    }
-    catch (e) {
-      // 写 q 失败（stdin 已关闭 / 管道断开）只能回退到信号终止；不打日志，上层只看到「已强杀」
-      error('[ffmpeg-process] 写 q 失败，回退 SIGINT:', e)
-      this.child.kill('SIGINT')
-      return false
-    }
-  }
-
-  /** 超时未自行退出则强杀兜底；正常退出（close）时取消 */
-  private scheduleForceKill(): void {
-    const timer = setTimeout(() => {
-      if (!this.running)
-        return
-      error('[ffmpeg-process]ffmpeg 优雅退出超时，强制结束进程')
-      try {
-        this.child.kill('SIGKILL')
-      }
-      catch (err) {
-        error('[ffmpeg-process]强制结束 ffmpeg 失败:', err)
-      }
-    }, GRACEFUL_STOP_TIMEOUT_MS)
-    timer.unref()
-    this.child.once('close', () => clearTimeout(timer))
+    return gracefulStopFfmpegChild(this.child, {
+      quitTimeoutMs: GRACEFUL_STOP_TIMEOUT_MS,
+      fallbackSignal: 'SIGINT',
+      onQuitTimeout: () => error('[ffmpeg-process]ffmpeg 优雅退出超时，强制结束进程'),
+      onError: (message, err) => error(`[ffmpeg-process] ${message}`, err),
+    })
   }
 }

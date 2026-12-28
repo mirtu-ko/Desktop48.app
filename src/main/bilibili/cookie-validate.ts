@@ -2,7 +2,7 @@
  * B 站 Cookie 有效性校验：用已保存的 Cookie 请求 nav 接口，isLogin=true 才算有效。
  * 只返回脱敏状态与用户名，不回传 Cookie 本身。
  */
-import { BILIBILI_REFERER, BILIBILI_USER_AGENT } from './browser-headers'
+import { BilibiliApiHttpError, fetchBilibiliApiJson, isBilibiliRiskCode } from './api-client'
 import { ensureBuvidCookie } from './buvid'
 import { getBilibiliCookie } from './cookie-store'
 
@@ -42,24 +42,15 @@ export async function validateBilibiliCookie(): Promise<BilibiliCookieValidation
 
   try {
     const cookieHeader = await ensureBuvidCookie(cookie)
-    const response = await fetch(NAV_URL, {
-      headers: {
-        'User-Agent': BILIBILI_USER_AGENT,
-        'Referer': BILIBILI_REFERER,
-        'Cookie': cookieHeader,
-        'Accept': 'application/json, text/plain, */*',
-      },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    })
-    if (response.status === 412)
-      return cacheValidation(cookie, { state: 'error', message: 'B 站接口触发风控，请稍后重试' })
-    if (!response.ok)
-      return cacheValidation(cookie, { state: 'error', message: `B 站接口异常（HTTP ${response.status}）` })
-    const body = await response.json() as {
+    const body = await fetchBilibiliApiJson<{
       code?: number
       message?: string
       data?: { isLogin?: boolean, mid?: number | string, uname?: string }
-    }
+    }>(NAV_URL, {
+      cookie: cookieHeader,
+      accept: 'application/json, text/plain, */*',
+      timeoutMs: REQUEST_TIMEOUT_MS,
+    })
     if (body?.code === 0 && body?.data?.isLogin === true) {
       const userName = typeof body.data.uname === 'string' && body.data.uname ? body.data.uname : undefined
       const rawMid = body.data.mid
@@ -75,7 +66,7 @@ export async function validateBilibiliCookie(): Promise<BilibiliCookieValidation
     }
     if (body?.code === -101 || body?.data?.isLogin === false)
       return cacheValidation(cookie, { state: 'invalid', message: 'Cookie 已失效或登录信息不完整，请重新登录' })
-    if (body?.code === -352 || body?.code === -412)
+    if (isBilibiliRiskCode(body?.code))
       return cacheValidation(cookie, { state: 'error', message: 'B 站接口触发风控，请稍后重试' })
     // 非 -101 的未知业务码（含风控码）不能断言 Cookie 失效：按临时错误处理，
     // 避免一次风控就隐藏 Bilibili tab 或提示用户重新登录（error 只缓存 10 秒）
@@ -83,7 +74,13 @@ export async function validateBilibiliCookie(): Promise<BilibiliCookieValidation
       return cacheValidation(cookie, { state: 'error', message: body?.message ? `Cookie 校验失败（临时错误）：${body.message}` : `Cookie 校验失败（临时错误，code=${String(body?.code)}）` })
     return cacheValidation(cookie, { state: 'invalid', message: 'Cookie 校验失败' })
   }
-  catch {
+  catch (err) {
+    if (err instanceof BilibiliApiHttpError) {
+      if (err.kind === 'risk')
+        return cacheValidation(cookie, { state: 'error', message: 'B 站接口触发风控，请稍后重试' })
+      if (err.kind === 'http')
+        return cacheValidation(cookie, { state: 'error', message: `B 站接口异常（HTTP ${err.status}）` })
+    }
     return cacheValidation(cookie, { state: 'error', message: '无法连接 B 站校验接口，请检查网络后重试' })
   }
 }

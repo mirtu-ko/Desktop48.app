@@ -83,7 +83,7 @@
     color: var(--el-text-color-primary);
 
     &.is-member {
-      color: color-mix(in srgb, var(--color-rooms) 78%, #000);
+      color: color-mix(in srgb, var(--color-rooms) 78%, var(--ink-deep));
     }
   }
 
@@ -96,7 +96,7 @@
     font-size: var(--msg-font-2xs);
     font-weight: 600;
     line-height: $owner-height;
-    color: color-mix(in srgb, var(--color-rooms) 72%, #000);
+    color: color-mix(in srgb, var(--color-rooms) 72%, var(--ink-deep));
     background: color-mix(in srgb, var(--color-rooms) 14%, transparent);
   }
 

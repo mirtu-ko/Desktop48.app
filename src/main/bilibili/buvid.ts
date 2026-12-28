@@ -33,6 +33,17 @@ function hasBuvid3(cookie: string): boolean {
   return /(?:^|;\s*)buvid3=[^;]+/i.test(cookie)
 }
 
+/** 从归一化 Cookie 串里读取指定键的值；找不到返回空串 */
+export function readCookieValue(cookie: string, name: string): string {
+  for (const part of cookie.split(';')) {
+    const piece = part.trim()
+    const index = piece.indexOf('=')
+    if (index > 0 && piece.slice(0, index).trim() === name)
+      return piece.slice(index + 1).trim()
+  }
+  return ''
+}
+
 /** 已带 buvid3 时沿用；否则向指纹接口取一次（失败回退本地随机），全局缓存 6 小时 */
 export async function getBilibiliBuvid(): Promise<string> {
   if (cachedBuvid && cachedBuvid.expiresAt > Date.now())

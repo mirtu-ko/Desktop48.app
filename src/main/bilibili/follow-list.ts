@@ -8,8 +8,7 @@
  */
 import type { BilibiliFollowedRoom } from '@common/bilibili-rooms'
 import { debug } from '../logger'
-import { isAllowedBilibiliApiUrl } from '../net/allowed-hosts'
-import { BILIBILI_REFERER, BILIBILI_USER_AGENT } from './browser-headers'
+import { BilibiliApiHttpError, fetchBilibiliApiJson, isBilibiliRiskCode } from './api-client'
 import { ensureBuvidCookie } from './buvid'
 import { getBilibiliCookie } from './cookie-store'
 
@@ -162,19 +161,10 @@ export function parseBilibiliFollowListPayload(body: unknown): BilibiliFollowedR
   return rooms
 }
 
-function headersWithCookie(cookie: string): Record<string, string> {
-  return {
-    'User-Agent': BILIBILI_USER_AGENT,
-    'Referer': BILIBILI_REFERER,
-    'Accept': 'application/json, text/plain, */*',
-    'Cookie': cookie,
-  }
-}
-
 function errorForCode(code: number | undefined): BilibiliFollowListError {
   if (code === -101 || code === -400)
     return new BilibiliFollowListError('cookie_invalid', 'B 站 Cookie 已失效，请在设置中重新登录')
-  if (code === -352 || code === -412)
+  if (isBilibiliRiskCode(code))
     return new BilibiliFollowListError('api_risk', 'B 站接口触发风控，请稍后重试')
   return new BilibiliFollowListError('api_error', `获取 B 站关注直播失败（错误码 ${code ?? '未知'}）`)
 }
@@ -191,29 +181,27 @@ function buildFollowPageUrl(page: number): string {
 
 async function fetchFollowPage(page: number, cookie: string): Promise<FollowPageResult> {
   const url = buildFollowPageUrl(page)
-  if (!isAllowedBilibiliApiUrl(url))
-    throw new BilibiliFollowListError('network', 'B 站接口地址不在允许范围内')
-  let response: Response
+  let body: FollowListResponse
   try {
-    response = await fetch(url, {
-      headers: headersWithCookie(cookie),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    body = await fetchBilibiliApiJson<FollowListResponse>(url, {
+      cookie,
+      accept: 'application/json, text/plain, */*',
+      timeoutMs: REQUEST_TIMEOUT_MS,
     })
   }
   catch (error) {
-    debug('bilibili', '关注直播列表请求失败:', error instanceof Error ? error.message : error)
+    if (error instanceof BilibiliApiHttpError) {
+      if (error.kind === 'disallowed')
+        throw new BilibiliFollowListError('network', 'B 站接口地址不在允许范围内')
+      if (error.kind === 'risk')
+        throw new BilibiliFollowListError('api_risk', 'B 站接口触发风控，请稍后重试')
+      if (error.kind === 'http')
+        throw new BilibiliFollowListError('network', `获取 B 站关注直播失败（HTTP ${error.status}）`)
+      if (error.kind === 'invalid_json')
+        throw new BilibiliFollowListError('network', '解析 B 站关注直播数据失败')
+      debug('bilibili', '关注直播列表请求失败:', error.cause instanceof Error ? error.cause.message : error.message)
+    }
     throw new BilibiliFollowListError('network', '获取 B 站关注直播失败，请检查网络后重试')
-  }
-  if (response.status === 412)
-    throw new BilibiliFollowListError('api_risk', 'B 站接口触发风控，请稍后重试')
-  if (!response.ok)
-    throw new BilibiliFollowListError('network', `获取 B 站关注直播失败（HTTP ${response.status}）`)
-  let body: FollowListResponse
-  try {
-    body = await response.json() as FollowListResponse
-  }
-  catch {
-    throw new BilibiliFollowListError('network', '解析 B 站关注直播数据失败')
   }
   if (body.code !== 0)
     throw errorForCode(body.code)
