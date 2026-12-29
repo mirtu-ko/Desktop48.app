@@ -7,8 +7,16 @@ import { defineConfig } from 'electron-vite'
 import { macDevElectron } from './scripts/mac-dev-electron'
 import { resolveUmamiConfig } from './src/common/umami-config'
 
-if (process.platform === 'darwin' && process.env.NODE_ENV_ELECTRON_VITE === 'development' && !process.env.ELECTRON_EXEC_PATH)
-  process.env.ELECTRON_EXEC_PATH = macDevElectron(fileURLToPath(new URL('.', import.meta.url)))
+// 仅处理 macOS 开发启动，优先使用开发者指定的 Electron 可执行文件。
+if (process.platform === 'darwin' && process.env.NODE_ENV_ELECTRON_VITE === 'development' && !process.env.ELECTRON_EXEC_PATH) {
+  try {
+    process.env.ELECTRON_EXEC_PATH = macDevElectron(fileURLToPath(new URL('.', import.meta.url)))
+  }
+  catch (error) {
+    // 未设置路径时 electron-vite 会自行解析原始 Electron，通知调试失败不应阻断其他开发工作。
+    console.error('[macOS] 开发版签名副本准备失败，回退到默认 Electron，系统通知可能不可用。', error instanceof Error ? error.message : error)
+  }
+}
 
 // 跨树别名。一律相对本配置文件解析，不用 resolve()：后者相对 CWD，从子目录启动会指到错误位置。
 // 三个 target 与 tsconfig.node.json / tsconfig.web.json / vitest.config.ts 的同名目标保持一致，
