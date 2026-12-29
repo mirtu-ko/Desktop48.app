@@ -395,10 +395,6 @@ app.whenReady().then(async () => {
   createWindow(startHidden)
   screen.on('display-metrics-changed', refitMainWindowToDisplay)
 
-  // macOS dev 模式运行的是原生 Electron.app，需手动设置 Dock 图标；打包版由 build/icon.icns 提供
-  if (process.platform === 'darwin' && app.dock && icon && isDev)
-    app.dock.setIcon(icon)
-
   // 系统托盘 / 菜单栏常驻：Windows 用 ico；macOS 两张纯黑模板图，颜色由系统按菜单栏明暗反色
   if (process.platform === 'win32') {
     installTray({ icon: trayIco }, { showWindow: showMainWindow, openRoom: openRoomFromTray })

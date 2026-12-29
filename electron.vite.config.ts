@@ -1,9 +1,14 @@
 import type { Plugin } from 'vite'
 import { readFileSync } from 'node:fs'
+import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'electron-vite'
+import { macDevElectron } from './scripts/mac-dev-electron'
 import { resolveUmamiConfig } from './src/common/umami-config'
+
+if (process.platform === 'darwin' && process.env.NODE_ENV_ELECTRON_VITE === 'development' && !process.env.ELECTRON_EXEC_PATH)
+  process.env.ELECTRON_EXEC_PATH = macDevElectron(fileURLToPath(new URL('.', import.meta.url)))
 
 // 跨树别名。一律相对本配置文件解析，不用 resolve()：后者相对 CWD，从子目录启动会指到错误位置。
 // 三个 target 与 tsconfig.node.json / tsconfig.web.json / vitest.config.ts 的同名目标保持一致，
