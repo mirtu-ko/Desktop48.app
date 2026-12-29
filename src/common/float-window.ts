@@ -20,9 +20,9 @@ export const FLOAT_WINDOW_HASH_PATH = '/float'
 
 /**
  * 浮窗标题栏高度的上端值，同时是主窗口标题栏（.app-title-bar）的固定高度。
- * 浮窗按窗口宽度在 30–36 之间取（见 floatBarHeight），主窗口不参与该曲线。
+ * 浮窗按窗口宽度在 30–34 之间取（见 floatBarHeight），主窗口不参与该曲线。
  */
-export const FLOAT_BAR_HEIGHT = 36
+export const FLOAT_BAR_HEIGHT = 34
 
 /** 浮窗标题栏在窄窗（≤320 宽）下的高度：再低头像与点击目标就挤了 */
 export const FLOAT_BAR_HEIGHT_MIN = 30

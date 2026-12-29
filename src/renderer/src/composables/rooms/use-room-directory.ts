@@ -422,6 +422,10 @@ export function useRoomDirectory(options: UseRoomDirectoryOptions) {
       .map(row => ({ ...row, previewTime: 0, live: null }))
     if (!hydrated.length)
       return
+    for (const room of hydrated) {
+      if (room.serverId && room.channelId && !channelCache.has(room.userId))
+        channelCache.set(room.userId, { serverId: room.serverId, channelId: room.channelId })
+    }
     rooms.value = hydrated
     sortedUnreadIds = collectUnreadIds(hydrated)
     debugLog('pocket-rooms', `首帧水合：${hydrated.length} 个房间（快照）`)

@@ -332,3 +332,70 @@ it.each(['click', 'protocol'])('开播通知先收到 %s 时，统一用链接�
   toast.emit('click')
   expect(open).toHaveBeenCalledOnce()
 })
+
+it('macOS 同房间原地替换后，click 命中旧同 id 实例仍能跳转并清理同轮其余实例', () => {
+  const { open, send } = setup()
+  const first = send()
+  const second = send({ ...message, body: '第二条', msgTime: 102 })
+  const third = send({ ...message, body: '第三条', msgTime: 103 })
+  expect(second.id).toBe(first.id)
+  expect(third.id).toBe(first.id)
+
+  // macOS NotificationPresenterMac 按 id 查找可能命中最早的未关闭实例。
+  first.emit('click')
+  expect(open).toHaveBeenCalledExactlyOnceWith({ type: 'room', userId: 1 })
+  expect(first.close).not.toHaveBeenCalled()
+  expect(second.close).toHaveBeenCalledOnce()
+  expect(third.close).toHaveBeenCalledOnce()
+
+  // 同轮后续重复点击不再重复触发，新一轮重新从 1 计数。
+  third.emit('click')
+  expect(open).toHaveBeenCalledOnce()
+  expect(send().title).toBe('A & B')
+})
+
+it('无协议原地替换后，旧实例收到非顶替类 close 终止本轮，applicationHidden 不影响新通知', () => {
+  const { notifications, open, send } = setup()
+  const first = send()
+  const second = send({ ...message, body: '第二条', msgTime: 102 })
+  first.emit('close', { reason: 'applicationHidden' })
+  // Windows 无协议回退下顶替发出的 applicationHidden 不应终止本轮。
+  expect(second.close).not.toHaveBeenCalled()
+
+  const third = send({ ...message, body: '第三条', msgTime: 103 })
+  expect(third.title).toBe('A & B（3）')
+  // 防御性清理：旧同 id 实例若收到非 applicationHidden / timedOut 的 close（如外部调用 close()），应结束本轮并清理其余实例。
+  second.emit('close', {})
+  expect(third.close).toHaveBeenCalledOnce()
+  third.emit('click')
+  expect(open).not.toHaveBeenCalled()
+  expect(send().title).toBe('A & B')
+
+  // clear 撤销本轮时应关闭同轮所有未关闭的同 id 实例。
+  const a = send()
+  const b = send({ ...message, body: '新二条', msgTime: 104 })
+  notifications.clear('42', 'room')
+  expect(a.close).toHaveBeenCalledOnce()
+  expect(b.close).toHaveBeenCalledOnce()
+})
+
+it('macOS 同轮原地替换达到上限时换新 id 轮转并回收旧批次，延续计数与点击跳转', () => {
+  const { open, send } = setup()
+  const batch = Array.from({ length: 64 }, (_, i) =>
+    send({ ...message, body: `第 ${i + 1} 条`, msgTime: 100 + i }))
+  expect(batch.every(item => item.id === batch[0].id)).toBe(true)
+  expect(batch.every(item => (item.close as ReturnType<typeof vi.fn>).mock.calls.length === 0)).toBe(true)
+
+  const rotated = send({ ...message, body: '第 65 条', msgTime: 200 })
+  expect(rotated.id).not.toBe(batch[0].id)
+  expect(rotated.title).toBe('A & B（65）')
+  expect(rotated.body).toBe('第 65 条')
+  for (const item of batch)
+    expect(item.close).toHaveBeenCalledOnce()
+
+  // 旧批次迟到事件不能影响新批次，新批次点击正常跳转。
+  batch[0].emit('click')
+  expect(open).not.toHaveBeenCalled()
+  rotated.emit('click')
+  expect(open).toHaveBeenCalledExactlyOnceWith({ type: 'room', userId: 1 })
+})
