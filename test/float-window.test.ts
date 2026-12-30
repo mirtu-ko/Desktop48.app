@@ -26,8 +26,8 @@ describe('computeInitialWindowSize', () => {
   })
 
   it('竖屏视频：受高度比例约束，回缩宽度以贴合 70% 高度上限', () => {
-    // maxW = 864，9:16 下高度会到 1536 > 1080*0.7-31 = 725 → 回缩到 408x725
-    expect(computeInitialWindowSize(9 / 16, HD)).toEqual({ w: 408, h: 725 + floatBarHeight(408) })
+    // maxW = 864，9:16 下高度会到 1536 > 1080*0.7 的 756 档位 → 总高贴 756，视频区 726 + 栏高 30
+    expect(computeInitialWindowSize(9 / 16, HD)).toEqual({ w: 408, h: 726 + floatBarHeight(408) })
   })
 
   it('横屏视频不会被竖屏兜底比例压成窄窗', () => {
@@ -134,7 +134,7 @@ describe('computeInitialWindowSize（电台缩放）', () => {
     const normal = computeInitialWindowSize(9 / 16, HD)
     const radio = computeInitialWindowSize(9 / 16, HD, resolveFloatWindowScale(2))
     expect(radio.w).toBe(Math.round(normal.w * 0.8))
-    // 栏高是宽度的阶梯函数：窄窗栏矮 6px，那 6px 归视频区，缩后最多差几个像素
+    // 栏高是宽度的阶梯函数：窄窗栏矮几 px，那几 px 归视频区，缩后最多差几个像素
     expect(Math.abs(videoHeight(radio) - Math.round(videoHeight(normal) * 0.8))).toBeLessThanOrEqual(5)
     expect(Math.abs(radio.w / videoHeight(radio) - normal.w / videoHeight(normal))).toBeLessThan(0.01)
     // 标题栏不缩：总高比 80% 略高，但仍明显小于普通窗
@@ -190,10 +190,10 @@ describe('resolveInitialFloatAspect', () => {
 })
 
 describe('floatBarHeight', () => {
-  it('两端钳在 30 / 36，中间单调且逐档不跳变', () => {
+  it('两端钳在 30 / 34，中间单调且逐档不跳变', () => {
     expect(floatBarHeight(240)).toBe(FLOAT_BAR_HEIGHT_MIN)
     expect(floatBarHeight(320)).toBe(FLOAT_BAR_HEIGHT_MIN)
-    // 曲线终点 1200：横屏常见宽度（如 900）仍在半程，不提前到 36
+    // 曲线终点 1200：横屏常见宽度（如 900）仍在半程，不提前到 34
     expect(floatBarHeight(900)).toBeLessThan(FLOAT_BAR_HEIGHT)
     expect(floatBarHeight(1200)).toBe(FLOAT_BAR_HEIGHT)
     expect(floatBarHeight(1600)).toBe(FLOAT_BAR_HEIGHT)

@@ -274,6 +274,7 @@ export function usePocketRooms() {
     }
     catch (error) {
       if (session.isCurrentEpoch(epoch) && session.getActiveChannel() === channel && session.smallPreviewMode.value) {
+        session.messages.value = []
         session.chatStatus.value = 'error'
         session.chatStatusText.value = error instanceof Error ? error.message : String(error)
       }
@@ -289,16 +290,22 @@ export function usePocketRooms() {
     qchat.notifyChannelSwitching()
     session.chatStatus.value = 'loading'
     session.chatStatusText.value = ''
-    void session.fetchEssencePage(channel, 'replace')
+    session.restoreCachedMessages(channel)
+    // 首屏消息最先发出，权限与精华随后并发，避免辅助请求抢占同域首屏连接。
+    const pageRequest = session.fetchRoomPage(channel, 0, 'replace')
     void session.loadRoomPermission(userId, channel.channelId)
+    void session.fetchEssencePage(channel, 'replace')
     try {
-      await session.fetchRoomPage(channel, 0, 'replace')
+      await pageRequest
     }
     catch (error) {
       if (session.isCurrentEpoch(epoch)) {
-        if (gate.handleSmallRoomAccessDenied(channel, error))
+        if (gate.handleSmallRoomAccessDenied(channel, error)) {
+          session.invalidateChannelCache(channel.serverId, channel.channelId)
           return
+        }
         if (viewMode.value === 'small' && gate.smallChannel.value?.channelId === channel.channelId && isChannelMissing(error)) {
+          session.invalidateChannelCache(channel.serverId, channel.channelId)
           const next = await gate.refreshAfterDrop(userId, channel.channelId, channel.serverId)
           if (!session.isCurrentEpoch(epoch))
             return
@@ -320,6 +327,7 @@ export function usePocketRooms() {
           await selectRoom(userId)
           return
         }
+        session.messages.value = []
         session.chatStatus.value = 'error'
         session.chatStatusText.value = error instanceof Error ? error.message : String(error)
       }
@@ -363,7 +371,6 @@ export function usePocketRooms() {
       void qchat.syncQChatChannel()
       return
     }
-    const discovery = gate.ensureSmallChannel(userId, false, !!smallChannelId)
 
     const epoch = session.captureEpoch()
     session.chatStatus.value = 'loading'
@@ -391,8 +398,9 @@ export function usePocketRooms() {
       directory.channelCache.set(userId, channel)
     }
 
-    void directory.ensureChannelMeta(channel.serverId)
     if (smallChannelId) {
+      const discovery = gate.ensureSmallChannel(userId, false, true)
+      void directory.ensureChannelMeta(channel.serverId)
       await discovery
       if (!session.isCurrentEpoch(epoch) || selectedUserId.value !== userId)
         return
@@ -402,8 +410,15 @@ export function usePocketRooms() {
         await openChannel(userId, gate.smallChannel.value, true)
         return
       }
+      await openChannel(userId, channel)
+      return
     }
-    await openChannel(userId, channel)
+
+    // 普通切房让首屏消息最先上路，小房间发现与频道资料随后并发补齐。
+    const opening = openChannel(userId, channel)
+    void gate.ensureSmallChannel(userId, false, false)
+    void directory.ensureChannelMeta(channel.serverId)
+    await opening
   }
 
   async function reopenActiveView(): Promise<void> {

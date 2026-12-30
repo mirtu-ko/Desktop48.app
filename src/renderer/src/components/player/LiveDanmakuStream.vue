@@ -626,8 +626,10 @@ onScopeDispose(() => {
                   :ranked="isRankedItem(item)"
                 />
                 <template v-else>
-                  <LevelBadge v-if="item.level" :level="item.level" />
-                  <SenderBadges v-if="showBadges && item.decorations" :decorations="item.decorations" :show-special="Boolean(item.tone)" />
+                  <span v-if="item.level || (showBadges && item.decorations)" class="danmaku-prefix">
+                    <LevelBadge v-if="item.level" :level="item.level" />
+                    <SenderBadges v-if="showBadges && item.decorations" :decorations="item.decorations" :show-special="Boolean(item.tone)" />
+                  </span>
                   <span
                     v-if="item.username"
                     class="danmaku-author"
@@ -1027,17 +1029,11 @@ onScopeDispose(() => {
   overflow-wrap: anywhere;
   word-break: break-word;
 
-  :deep(.danmaku-level) {
-    display: inline-flex;
-    top: 0;
-    margin-right: 0.35em;
-    vertical-align: 0.08em;
-  }
-
+  :deep(.danmaku-level),
   :deep(.sender-badges) {
-    top: 0;
     margin-right: 0.35em;
-    vertical-align: -0.18em;
+    vertical-align: middle;
+    transform: translateY(-0.06em);
   }
 
   .danmaku-author {
@@ -1255,6 +1251,19 @@ onScopeDispose(() => {
   padding-left: 7px;
   border-radius: 0;
   box-shadow: inset 2px 0 0 var(--brand-secondary);
+}
+
+/* 前缀徽章槽：定高为首行行高并垂直居中，避免不同高度的徽章在 flex-start 下偏上或彼此错位 */
+.danmaku-prefix {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  height: var(--dm-line-h, 1.35em);
+
+  &:empty {
+    display: none;
+  }
 }
 
 .danmaku-bubble .danmaku-author {

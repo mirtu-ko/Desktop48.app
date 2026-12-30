@@ -5285,3 +5285,216 @@ describe('use-pocket-rooms / 开发调试：小房间 QChat 只读预览', () =>
     expect(api.messages.value.map(item => item.text)).toEqual(['大房间留言'])
   })
 })
+
+describe('use-pocket-rooms / 房间消息内存缓存', () => {
+  it('切回已访问房间：请求在途时先立即展示缓存消息，回包后无缝替换为最新消息', async () => {
+    const { api } = await setup({
+      pocketIds: [10001, 10002],
+      roomPages: {
+        'ch-10001': { 0: { nextTime: 0, messages: [roomMsg('a1', 1000, '成员甲旧消息', '成员甲')] } },
+        'ch-10002': { 0: { nextTime: 0, messages: [roomMsg('b1', 1000, '成员乙消息', '成员乙')] } },
+      },
+    })
+    await api.load()
+    await api.selectRoom(10001)
+    expect(api.messages.value.map(item => item.text)).toEqual(['成员甲旧消息'])
+
+    await api.selectRoom(10002)
+    expect(api.messages.value.map(item => item.text)).toEqual(['成员乙消息'])
+
+    // 切回成员甲时挂起首屏请求：此时应已同步恢复缓存消息，避免出现「正在加载房间消息…」占位。
+    let resolveFresh!: (value: { messages: ReturnType<typeof roomMsg>[], nextTime: number }) => void
+    const pending = new Promise<{ messages: ReturnType<typeof roomMsg>[], nextTime: number }>((resolve) => {
+      resolveFresh = resolve
+    })
+    vi.mocked(window.mainAPI.pocketGetRoomMessages).mockImplementationOnce(() => pending)
+
+    const switching = api.selectRoom(10001)
+    expect(api.chatStatus.value).toBe('loading')
+    expect(api.messages.value.map(item => item.text)).toEqual(['成员甲旧消息'])
+
+    resolveFresh({
+      messages: [
+        roomMsg('a2', 2000, '成员甲新消息', '成员甲'),
+        roomMsg('a1', 1000, '成员甲旧消息', '成员甲'),
+      ],
+      nextTime: 0,
+    })
+    await switching
+
+    expect(api.chatStatus.value).toBe('ready')
+    expect(api.messages.value.map(item => item.text)).toEqual(['成员甲旧消息', '成员甲新消息'])
+  })
+
+  it('登出清空房间消息缓存：重新登录后不展示旧会话缓存', async () => {
+    const { api } = await setup({
+      pocketIds: [10001, 10002],
+      roomPages: {
+        'ch-10001': { 0: { nextTime: 0, messages: [roomMsg('a1', 1000, '旧会话消息', '成员甲')] } },
+        'ch-10002': { 0: { nextTime: 0, messages: [roomMsg('b1', 1000, '成员乙消息', '成员乙')] } },
+      },
+    })
+    await api.load()
+    await api.selectRoom(10001)
+    await api.selectRoom(10002)
+
+    authMock.setLoggedIn(false)
+    await api.load()
+    authMock.setLoggedIn(true)
+    await nextTick()
+    await api.load()
+
+    let resolveFresh!: (value: { messages: ReturnType<typeof roomMsg>[], nextTime: number }) => void
+    const pending = new Promise<{ messages: ReturnType<typeof roomMsg>[], nextTime: number }>((resolve) => {
+      resolveFresh = resolve
+    })
+    vi.mocked(window.mainAPI.pocketGetRoomMessages).mockImplementationOnce(() => pending)
+
+    const switching = api.selectRoom(10001)
+    expect(api.messages.value).toEqual([])
+
+    resolveFresh({ messages: [roomMsg('a3', 3000, '新会话消息', '成员甲')], nextTime: 0 })
+    await switching
+    expect(api.messages.value.map(item => item.text)).toEqual(['新会话消息'])
+  })
+
+  it('普通切房时首屏消息最先发出，先于权限、精华、小房间发现与频道资料', async () => {
+    const { api } = await setup({
+      pocketIds: [10001],
+      roomPages: {
+        'ch-10001': { 0: { nextTime: 0, messages: [roomMsg('a1', 1000, '成员甲消息', '成员甲')] } },
+      },
+    })
+    await api.load()
+
+    const order: string[] = []
+    const wrapOrder = <T extends (...args: never[]) => unknown>(fn: T, label: string) => {
+      const mock = vi.mocked(fn)
+      const prev = mock.getMockImplementation()
+      mock.mockImplementation(((...args: never[]) => {
+        order.push(label)
+        return prev?.(...args)
+      }) as T)
+    }
+    wrapOrder(window.mainAPI.pocketGetRoomMessages, 'messages')
+    wrapOrder(window.mainAPI.pocketInspectRoomChannel, 'inspect')
+    wrapOrder(window.mainAPI.pocketGetRoomEssenceMessages, 'essence')
+    wrapOrder(window.mainAPI.pocketRefreshSmallChannel, 'small')
+    wrapOrder(window.mainAPI.pocketGetServerDetail, 'detail')
+
+    await api.selectRoom(10001)
+    expect(order).toEqual(['messages', 'inspect', 'essence', 'small', 'detail'])
+  })
+
+  it('缓存恢复后首屏 loading 期间禁止上翻历史，避免与首屏 replace 竞态', async () => {
+    const { api } = await setup({
+      pocketIds: [10001, 10002],
+      roomPages: {
+        'ch-10001': {
+          0: { nextTime: 1000, messages: [roomMsg('a1', 1000, '成员甲首屏旧消息', '成员甲')] },
+          1000: { nextTime: 0, messages: [roomMsg('a0', 500, '更早历史消息', '成员甲')] },
+        },
+        'ch-10002': { 0: { nextTime: 0, messages: [roomMsg('b1', 1000, '成员乙消息', '成员乙')] } },
+      },
+    })
+    await api.load()
+    await api.selectRoom(10001)
+    await api.selectRoom(10002)
+
+    let resolveFresh!: (value: { messages: ReturnType<typeof roomMsg>[], nextTime: number }) => void
+    const pending = new Promise<{ messages: ReturnType<typeof roomMsg>[], nextTime: number }>((resolve) => {
+      resolveFresh = resolve
+    })
+    vi.mocked(window.mainAPI.pocketGetRoomMessages).mockClear()
+    vi.mocked(window.mainAPI.pocketGetRoomMessages).mockImplementationOnce(() => pending)
+
+    const switching = api.selectRoom(10001)
+    expect(api.chatStatus.value).toBe('loading')
+    expect(api.messages.value.map(item => item.text)).toEqual(['成员甲首屏旧消息'])
+
+    // 首屏在途期间调用 loadMoreHistory 必须被拦截，不能发出 prepend 请求。
+    await api.loadMoreHistory()
+    expect(window.mainAPI.pocketGetRoomMessages).toHaveBeenCalledTimes(1)
+
+    resolveFresh({
+      messages: [
+        roomMsg('a2', 2000, '成员甲新消息', '成员甲'),
+        roomMsg('a1', 1000, '成员甲首屏旧消息', '成员甲'),
+      ],
+      nextTime: 1000,
+    })
+    await switching
+
+    // 首屏就绪后才允许正常上翻历史。
+    expect(api.chatStatus.value).toBe('ready')
+    await api.loadMoreHistory()
+    expect(window.mainAPI.pocketGetRoomMessages).toHaveBeenCalledTimes(2)
+    expect(api.messages.value.map(item => item.text)).toEqual(['更早历史消息', '成员甲首屏旧消息', '成员甲新消息'])
+  })
+
+  it('视口控制器在 chatStatus 为 loading（缓存恢复）期间不触发自动已读，就绪后才标已读', async () => {
+    const { computed } = await import('vue')
+    const { useRoomViewportScroll } = await import('../src/renderer/src/composables/rooms/use-room-viewport-scroll')
+    const { api } = await setup({
+      pocketIds: [10001, 10002],
+      roomPages: {
+        'ch-10001': { 0: { nextTime: 0, messages: [roomMsg('a1', 1000, '成员甲旧消息', '成员甲')] } },
+        'ch-10002': { 0: { nextTime: 0, messages: [roomMsg('b1', 1000, '成员乙消息', '成员乙')] } },
+      },
+    })
+    await api.load()
+    await api.selectRoom(10001)
+    await api.selectRoom(10002)
+
+    const markRead = vi.fn(async () => {})
+    const scrollScope = effectScope()
+    scrollScope.run(() => {
+      useRoomViewportScroll({
+        messages: api.messages,
+        messageTrimAllowed: api.messageTrimAllowed,
+        selectedUserId: api.selectedUserId,
+        viewMode: api.viewMode,
+        chatStatus: api.chatStatus,
+        pageVisible: computed(() => true),
+        loadingMore: api.loadingMore,
+        historyExhausted: api.historyExhausted,
+        loadMoreHistory: api.loadMoreHistory,
+        markRead,
+        isEntryBusy: () => false,
+        onUserScrollUp: () => {},
+        onMeasureNewMessages: () => {},
+        onResetCardState: () => {},
+      })
+    })
+    try {
+      let resolveFresh!: (value: { messages: ReturnType<typeof roomMsg>[], nextTime: number }) => void
+      const pending = new Promise<{ messages: ReturnType<typeof roomMsg>[], nextTime: number }>((resolve) => {
+        resolveFresh = resolve
+      })
+      vi.mocked(window.mainAPI.pocketGetRoomMessages).mockImplementationOnce(() => pending)
+
+      const switching = api.selectRoom(10001)
+      await nextTick()
+      // 缓存已预填但首屏仍在 loading：即使 isEntryBusy() 为 false 也不能提前标已读。
+      expect(api.chatStatus.value).toBe('loading')
+      expect(api.messages.value.map(item => item.text)).toEqual(['成员甲旧消息'])
+      expect(markRead).not.toHaveBeenCalled()
+
+      resolveFresh({
+        messages: [
+          roomMsg('a2', 2000, '成员甲新消息', '成员甲'),
+          roomMsg('a1', 1000, '成员甲旧消息', '成员甲'),
+        ],
+        nextTime: 0,
+      })
+      await switching
+      await nextTick()
+
+      expect(api.chatStatus.value).toBe('ready')
+      expect(markRead).toHaveBeenCalledExactlyOnceWith(10001, 'room')
+    }
+    finally {
+      scrollScope.stop()
+    }
+  })
+})

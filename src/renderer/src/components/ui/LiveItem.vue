@@ -38,7 +38,7 @@ const liveBadge = computed(() => {
   if (props.item.liveType === 1) {
     return props.item.liveMode === 1
       ? { text: '录屏', type: 'Screen' }
-      : { text: '直播', type: 'live' }
+      : { text: '视频', type: 'live' }
   }
   return { text: '电台', type: 'radio' }
 })

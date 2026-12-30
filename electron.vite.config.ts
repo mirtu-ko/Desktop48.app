@@ -1,9 +1,22 @@
 import type { Plugin } from 'vite'
 import { readFileSync } from 'node:fs'
+import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'electron-vite'
+import { macDevElectron } from './scripts/mac-dev-electron'
 import { resolveUmamiConfig } from './src/common/umami-config'
+
+// 仅处理 macOS 开发启动，优先使用开发者指定的 Electron 可执行文件。
+if (process.platform === 'darwin' && process.env.NODE_ENV_ELECTRON_VITE === 'development' && !process.env.ELECTRON_EXEC_PATH) {
+  try {
+    process.env.ELECTRON_EXEC_PATH = macDevElectron(fileURLToPath(new URL('.', import.meta.url)))
+  }
+  catch (error) {
+    // 未设置路径时 electron-vite 会自行解析原始 Electron，通知调试失败不应阻断其他开发工作。
+    console.error('[macOS] 开发版签名副本准备失败，回退到默认 Electron，系统通知可能不可用。', error instanceof Error ? error.message : error)
+  }
+}
 
 // 跨树别名。一律相对本配置文件解析，不用 resolve()：后者相对 CWD，从子目录启动会指到错误位置。
 // 三个 target 与 tsconfig.node.json / tsconfig.web.json / vitest.config.ts 的同名目标保持一致，
@@ -72,6 +85,14 @@ function libpagWasmPlugin(): Plugin {
         return null
       const wasm = readFileSync(fileURLToPath(new URL('./node_modules/libpag/lib/libpag.wasm', import.meta.url)))
       return `export default ${JSON.stringify(wasm.toString('base64'))}`
+    },
+    generateBundle(_options, bundle) {
+      // libpag.esm.js 内含 new URL("libpag.wasm", import.meta.url) 回退分支，Vite 会额外产出未使用的 .wasm 资源；
+      // 运行时恒走 virtual:libpag-wasm 的 wasmBinary，直接删除重复产物
+      for (const fileName of Object.keys(bundle)) {
+        if (/^assets\/libpag-[^/]+\.wasm$/.test(fileName))
+          delete bundle[fileName]
+      }
     },
   }
 }

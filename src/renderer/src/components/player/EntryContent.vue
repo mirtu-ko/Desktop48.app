@@ -97,16 +97,11 @@ const describeStyle = computed(() => {
   line-height: inherit;
 }
 
-.entry-content__level {
-  top: 0;
-  margin-right: 0.35em;
-  vertical-align: 0.08em;
-}
-
+.entry-content__level,
 .entry-content__badges {
-  top: 0;
   margin-right: 0.35em;
-  vertical-align: -0.18em;
+  vertical-align: middle;
+  transform: translateY(-0.06em);
 }
 
 .entry-content__avatar {
@@ -116,7 +111,8 @@ const describeStyle = computed(() => {
   width: 1.25em;
   height: 1.25em;
   margin-right: 0.35em;
-  vertical-align: -0.22em;
+  vertical-align: middle;
+  transform: translateY(-0.06em);
 }
 
 .entry-content__avatar-img {
@@ -163,6 +159,7 @@ const describeStyle = computed(() => {
   .entry-content__nick {
     margin-right: 0;
     vertical-align: middle;
+    transform: none;
   }
 
   .entry-content__avatar {

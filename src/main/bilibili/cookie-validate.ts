@@ -2,6 +2,7 @@
  * B 站 Cookie 有效性校验：用已保存的 Cookie 请求 nav 接口，isLogin=true 才算有效。
  * 只返回脱敏状态与用户名，不回传 Cookie 本身。
  */
+import { debug } from '../logger'
 import { BilibiliApiHttpError, fetchBilibiliApiJson, isBilibiliRiskCode } from './api-client'
 import { ensureBuvidCookie } from './buvid'
 import { getBilibiliCookie } from './cookie-store'
@@ -75,11 +76,16 @@ export async function validateBilibiliCookie(): Promise<BilibiliCookieValidation
     return cacheValidation(cookie, { state: 'invalid', message: 'Cookie 校验失败' })
   }
   catch (err) {
+    debug('[bilibili-cookie] 校验接口失败:', err)
     if (err instanceof BilibiliApiHttpError) {
       if (err.kind === 'risk')
         return cacheValidation(cookie, { state: 'error', message: 'B 站接口触发风控，请稍后重试' })
       if (err.kind === 'http')
         return cacheValidation(cookie, { state: 'error', message: `B 站接口异常（HTTP ${err.status}）` })
+      if (err.kind === 'invalid_json')
+        return cacheValidation(cookie, { state: 'error', message: 'B 站校验接口返回内容异常，请稍后重试' })
+      if (err.kind === 'disallowed')
+        return cacheValidation(cookie, { state: 'error', message: 'B 站校验接口不在允许范围内' })
     }
     return cacheValidation(cookie, { state: 'error', message: '无法连接 B 站校验接口，请检查网络后重试' })
   }

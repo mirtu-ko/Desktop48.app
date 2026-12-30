@@ -8,7 +8,7 @@ import type { MessageImageMeta } from '@renderer/utils/room-message-layout'
 import type { Component } from 'vue'
 import { MESSAGE_FONT_TIERS } from '@common/app-config'
 import { pocketAccountKey } from '@common/pocket-accounts'
-import { ArrowRight, Bell, Calendar, ChatDotRound, Delete, DocumentCopy, Link, Lock, Microphone, Picture, Refresh, StarFilled, VideoCamera } from '@element-plus/icons-vue'
+import { ArrowRight, BellFilled, Calendar, ChatDotRound, Delete, DocumentCopy, Link, Lock, Microphone, Picture, Refresh, StarFilled, VideoCamera } from '@element-plus/icons-vue'
 import LiveGiftPanel from '@renderer/components/player/LiveGiftPanel.vue'
 import FanpaiComposer from '@renderer/components/rooms/FanpaiComposer.vue'
 import RoomAlbum from '@renderer/components/rooms/RoomAlbum.vue'
@@ -486,6 +486,7 @@ const {
   messageTrimAllowed,
   selectedUserId,
   viewMode,
+  chatStatus,
   pageVisible: readingRoom,
   loadingMore,
   historyExhausted,
@@ -1429,7 +1430,7 @@ const statusText = computed(() => {
         >
           <template #reference>
             <button type="button" class="head-pin-btn" :class="{ 'is-on': selectedAlertCount > 0 }" title="管理这位成员的消息通知">
-              <el-icon><Bell /></el-icon>消息通知
+              <el-icon><BellFilled /></el-icon>通知
             </button>
           </template>
           <div class="room-alerts" :class="{ 'is-busy': changingAlert }">

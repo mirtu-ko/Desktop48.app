@@ -6,6 +6,8 @@ import type { AlertTarget, AlertType } from './pocket48/room-alerts'
 const MAX_HISTORY = 128
 // 同房间短时间连发时保持卡片原地更新，但 5s 内静音避免连续响铃。
 const SOUND_COOLDOWN_MS = 5_000
+// macOS 同 id 原地替换会累积原生与 JS 实例；达到上限时换新 id 轮转并回收旧批次，延续计数。
+const MAX_MERGED_TOASTS = 64
 
 export type NotificationTarget
   = | { type: 'main' }
@@ -20,6 +22,12 @@ type Notice = { channelId: string, title: string } & (
 
 interface ActiveNotice {
   toast: Notification
+  /**
+   * 同一轮原地替换且未走协议唤起时保留所有同 id 实例引用：
+   * macOS 的 NotificationPresenterMac 按 id 查找并派发事件时可能命中较早的未关闭实例，
+   * 若丢弃旧引用会被 GC 置空原生 delegate 导致 click 彻底丢失；保留并共享同轮事件即可稳定跳转。
+   */
+  toasts: Notification[]
   channelId: string
   type: Notice['type']
   count: number
@@ -117,11 +125,23 @@ export class RoomNotifications {
     this.history.delete(link)
   }
 
+  private get keepReplaced(): boolean {
+    return !this.scheme && !this.closeReplaced
+  }
+
+  private closeToasts(toasts: Notification[], exclude?: Notification) {
+    for (const item of toasts) {
+      if (item !== exclude)
+        item.close()
+    }
+  }
+
   private dismiss(link: string) {
     const notice = this.active.get(link)
     this.forget(link)
     this.markHandled(link)
-    notice?.toast.close()
+    if (notice)
+      this.closeToasts(notice.toasts)
   }
 
   clear(channelId: string, type?: AlertType) {
@@ -151,27 +171,55 @@ export class RoomNotifications {
     const body = previous && previous.msgTime > msgTime ? previous.toast.body : type === 'live' ? undefined : notice.body
     const title = count > 1 ? `${notice.title}（${count}）` : notice.title
     // Windows 和 macOS 复用系统标识原地替换；仅 Linux 缺少 id 替换能力才先关掉旧通知。
-    const toast = this.create({ id: previous?.toast.id, title, body, ...(silent ? { silent: true } : {}) })
+    // macOS 长轮次达到上限时换新 id 并关闭旧批次，避免同 id 实例无限累积。
+    const rotate = this.keepReplaced && !!previous && previous.toasts.length >= MAX_MERGED_TOASTS
+    const toast = this.create({ id: rotate ? undefined : previous?.toast.id, title, body, ...(silent ? { silent: true } : {}) })
     if (this.scheme) {
       const text = body ? `<text>${xmlText(body)}</text>` : ''
       const audio = silent ? '<audio silent="true"/>' : ''
       toast.toastXml = `<toast activationType="protocol" launch="${this.scheme}://open/${xmlText(link)}"><visual><binding template="ToastGeneric"><text>${xmlText(title)}</text>${text}</binding></visual>${audio}</toast>`
     }
     // close 可能同步触发。先换成新通知，旧事件就不会影响新一轮。
+    const toasts = this.keepReplaced && previous && !rotate ? [...previous.toasts, toast] : [toast]
     this.history.delete(link)
-    this.active.set(link, { toast, group, channelId, type, count, msgTime: Math.max(previous?.msgTime ?? 0, msgTime), lastSoundAt })
-    if (this.closeReplaced)
+    this.active.set(link, { toast, toasts, group, channelId, type, count, msgTime: Math.max(previous?.msgTime ?? 0, msgTime), lastSoundAt })
+    if (rotate)
+      this.closeToasts(previous.toasts)
+    else if (this.closeReplaced)
       previous?.toast.close()
+    const activeNotice = () => {
+      const info = this.active.get(link)
+      return info?.toasts.includes(toast) ? info : undefined
+    }
     const current = () => this.active.get(link)?.toast === toast
     toast.once('click', () => {
-      if (current())
-        this.openLink(link, true)
+      const info = activeNotice()
+      if (!info)
+        return
+      this.openLink(link, true)
+      this.closeToasts(info.toasts, toast)
     })
     toast.on('close', (event) => {
-      if (!current())
+      const info = activeNotice()
+      if (!info)
         return
-      if (event.reason !== 'timedOut')
-        return this.forget(link)
+      const reason = event?.reason
+      if (info.toast !== toast) {
+        // 无协议回退下，系统顶替旧通知会发 applicationHidden / timedOut；只摘除旧实例，不终止本轮。
+        if (reason === 'applicationHidden' || reason === 'timedOut') {
+          info.toasts = info.toasts.filter(item => item !== toast)
+          return
+        }
+        // 防御性清理：旧同 id 实例若收到非 applicationHidden / timedOut 的 close（如外部调用 close() 或其他平台），同步终止本轮并清理其余实例。
+        this.forget(link)
+        this.closeToasts(info.toasts, toast)
+        return
+      }
+      if (reason !== 'timedOut') {
+        this.forget(link)
+        this.closeToasts(info.toasts, toast)
+        return
+      }
       this.history.add(link)
       if (this.history.size > MAX_HISTORY) {
         const oldest = this.history.values().next().value
@@ -180,8 +228,12 @@ export class RoomNotifications {
       }
     })
     toast.once('failed', () => {
-      if (current())
+      if (current()) {
+        const info = this.active.get(link)
         this.forget(link)
+        if (info)
+          this.closeToasts(info.toasts, toast)
+      }
     })
     toast.show()
   }

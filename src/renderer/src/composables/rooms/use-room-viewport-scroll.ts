@@ -6,18 +6,19 @@
  * - KeepAlive onDeactivated / onActivated 视口还原；
  * - 容器内原生 <video> 互斥播放与离屏暂停。
  */
-import type { PocketRoomViewMode } from '@renderer/composables/rooms/types'
+import type { PocketRoomChatStatus, PocketRoomViewMode } from '@renderer/composables/rooms/types'
 import type { PocketRoomMessageView } from '@renderer/utils/pocket-room-message'
 import type { ComputedRef, Ref, ShallowRef } from 'vue'
 import { claimVideoSolo, pauseOffscreenVideos, releaseVideoSolo } from '@renderer/utils/video-solo'
 import { ElMessage } from 'element-plus'
-import { nextTick, onActivated, onDeactivated, ref, watch } from 'vue'
+import { getCurrentInstance, nextTick, onActivated, onDeactivated, ref, watch } from 'vue'
 
 export interface UseRoomViewportScrollOptions {
   messages: ShallowRef<PocketRoomMessageView[]>
   messageTrimAllowed: Ref<boolean>
   selectedUserId: Ref<number | null>
   viewMode: Ref<PocketRoomViewMode>
+  chatStatus: Ref<PocketRoomChatStatus>
   pageVisible: ComputedRef<boolean>
   loadingMore: Ref<boolean>
   historyExhausted: Ref<boolean>
@@ -71,6 +72,7 @@ export function useRoomViewportScroll(options: UseRoomViewportScrollOptions) {
     atBottom.value = true
     newCount.value = 0
     if (!wasAtBottom && options.pageVisible.value && !options.isEntryBusy()
+      && options.chatStatus.value === 'ready'
       && options.selectedUserId.value !== null && options.messages.value.length) {
       void options.markRead(options.selectedUserId.value, options.viewMode.value)
     }
@@ -219,8 +221,10 @@ export function useRoomViewportScroll(options: UseRoomViewportScrollOptions) {
     }
     if (atBottom.value)
       newCount.value = 0
-    if (!preservingScroll && smoothRaf === 0 && el.scrollTop < 60 && !options.loadingMore.value && !options.historyExhausted.value)
+    if (!preservingScroll && smoothRaf === 0 && el.scrollTop < 60
+      && options.chatStatus.value === 'ready' && !options.loadingMore.value && !options.historyExhausted.value) {
       void onLoadMore()
+    }
   }
 
   function onListScroll(): void {
@@ -274,6 +278,7 @@ export function useRoomViewportScroll(options: UseRoomViewportScrollOptions) {
     }
     newCount.value = 0
     if (options.pageVisible.value && !options.isEntryBusy()
+      && options.chatStatus.value === 'ready'
       && options.selectedUserId.value !== null && options.messages.value.length) {
       void options.markRead(options.selectedUserId.value, options.viewMode.value)
     }
@@ -281,31 +286,44 @@ export function useRoomViewportScroll(options: UseRoomViewportScrollOptions) {
     scrollToBottom()
   })
 
-  onDeactivated(() => {
-    const el = listRef.value
-    savedAtBottom = atBottom.value
-    savedScrollTop = el && el.isConnected ? el.scrollTop : lastSeenScrollTop
-    flushPendingScroll()
-    cancelSmoothScroll()
-    options.onResetCardState()
+  // 首屏 replace 在 chatStatus 置为 ready 之前写入 messages；对不走 beginEntryMark 的路径
+  // （如小房间解锁、切换消息范围），等首屏真正就绪后再补标已读，避免缓存预填提前吞掉未读。
+  watch(options.chatStatus, (status, prev) => {
+    if (status !== 'ready' || prev === 'ready' || !atBottom.value || preservingScroll)
+      return
+    if (options.pageVisible.value && !options.isEntryBusy()
+      && options.selectedUserId.value !== null && options.messages.value.length) {
+      void options.markRead(options.selectedUserId.value, options.viewMode.value)
+    }
   })
 
-  onActivated(async () => {
-    restoringScroll = true
-    try {
-      await nextTick()
+  if (getCurrentInstance()) {
+    onDeactivated(() => {
       const el = listRef.value
-      if (!el || !el.isConnected)
-        return
-      el.scrollTop = savedAtBottom ? el.scrollHeight : savedScrollTop
-      lastSeenScrollTop = el.scrollTop
-      if (savedAtBottom)
-        markBottomReached()
-    }
-    finally {
-      restoringScroll = false
-    }
-  })
+      savedAtBottom = atBottom.value
+      savedScrollTop = el && el.isConnected ? el.scrollTop : lastSeenScrollTop
+      flushPendingScroll()
+      cancelSmoothScroll()
+      options.onResetCardState()
+    })
+
+    onActivated(async () => {
+      restoringScroll = true
+      try {
+        await nextTick()
+        const el = listRef.value
+        if (!el || !el.isConnected)
+          return
+        el.scrollTop = savedAtBottom ? el.scrollHeight : savedScrollTop
+        lastSeenScrollTop = el.scrollTop
+        if (savedAtBottom)
+          markBottomReached()
+      }
+      finally {
+        restoringScroll = false
+      }
+    })
+  }
 
   return {
     listRef,

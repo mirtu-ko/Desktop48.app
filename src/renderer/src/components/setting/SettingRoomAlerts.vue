@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bell } from '@element-plus/icons-vue'
+import { BellFilled } from '@element-plus/icons-vue'
 import DetailDialog from '@renderer/components/ui/DetailDialog.vue'
 import { useRoomAlertManager } from '@renderer/composables/use-room-alert-manager'
 import { sendTestNotification } from '@renderer/utils/room-alert-test'
@@ -17,7 +17,7 @@ const columns = [
   <section class="setting-card glass-card">
     <div class="setting-row">
       <span class="row-icon icon-tile" :style="{ '--tile-color': 'var(--color-rooms)' }">
-        <el-icon><Bell /></el-icon>
+        <el-icon><BellFilled /></el-icon>
       </span>
       <div class="row-text row-text--fluid">
         <div class="row-title">

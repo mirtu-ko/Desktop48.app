@@ -3,7 +3,7 @@ import type { PocketRoom } from '@renderer/composables/use-pocket-rooms'
 </script>
 
 <script setup lang="ts">
-import { Bell, Close } from '@element-plus/icons-vue'
+import { BellFilled, Close } from '@element-plus/icons-vue'
 import TeamBadge from '@renderer/components/rooms/TeamBadge.vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 
@@ -89,7 +89,7 @@ const emit = defineEmits<{
             placement="top"
           >
             <el-icon class="room-alert-ico" :size="13" :aria-label="room.alertHint">
-              <Bell />
+              <BellFilled />
             </el-icon>
           </el-tooltip>
           <span

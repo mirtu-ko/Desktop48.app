@@ -11,7 +11,7 @@ import type { PocketRoomPermission } from '@preload/ipc-contract'
 import type { PocketRoomMessageView } from '@renderer/utils/pocket-room-message'
 import type { ChannelRef, PocketRoomChatStatus, PocketRoomMessageScope, PocketRoomViewMode, RoomMessagePageResult, RoomMessagePageSource } from './types'
 import { isRoomAccessDeniedError } from '@common/pocket-room-access'
-import { OFFICIAL_POCKET_USER_ID } from '@common/pocket-rooms'
+import { OFFICIAL_POCKET_USER_ID, ROOM_MESSAGE_LIMIT } from '@common/pocket-rooms'
 import { debugLog, perfLog } from '@renderer/utils/debug'
 import { normalizePocketRoomMessage, normalizePocketRoomQChatMessage } from '@renderer/utils/pocket-room-message'
 import { advanceRoomHistoryState, mergeRoomMessageStream, resetHistoryStateAfterTrim, resolveMessageQueryCursor } from '@renderer/utils/room-message-stream'
@@ -23,6 +23,8 @@ import { computed, nextTick, ref, shallowRef } from 'vue'
 const MESSAGE_POLL_MS = 5_000
 /** 精华按频道缓存时长（5 分钟） */
 const ESSENCE_CACHE_MS = 5 * 60_000
+/** 近期访问频道的首屏消息内存缓存上限（LRU，仅当前登录会话有效，切号/登出清空） */
+const MESSAGE_CACHE_MAX_ENTRIES = 20
 
 /** 单个打开的频道会话状态 */
 export interface ChannelSession {
@@ -132,6 +134,7 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
     set: (next) => {
       if (rawScope.value === next)
         return
+      saveChannelCache()
       rawScope.value = next
       options.onUserScopeChange()
     },
@@ -159,6 +162,8 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
   const essenceExhausted = ref(false)
   let essenceCursor = 0
   const essenceCache = new Map<string, { messages: PocketRoomMessageView[], cursor: number, exhausted: boolean, at: number }>()
+  /** 近期访问频道的消息缓存（key = serverId:channelId:scope），切回已看房间先秒出再后台刷最新 */
+  const messageCache = new Map<string, PocketRoomMessageView[]>()
 
   /** 被自己删除的消息 id：防止服务端传播延迟内被轮询写回 */
   const deletedMessageIds = new Set<string>()
@@ -214,7 +219,54 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
       session.needsCatchUp = true
   }
 
+  function cacheKeyOf(channel: ChannelRef, scope: PocketRoomMessageScope = rawScope.value): string {
+    return `${channel.serverId}:${channel.channelId}:${scope}`
+  }
+
+  function saveChannelCache(): void {
+    const session = activeSession.value
+    if (!session || session.readOnlyPreview || chatStatus.value !== 'ready' || !messages.value.length)
+      return
+    const key = cacheKeyOf(session.channel)
+    const snapshot = messages.value.slice(-ROOM_MESSAGE_LIMIT)
+    messageCache.delete(key)
+    messageCache.set(key, snapshot)
+    if (messageCache.size > MESSAGE_CACHE_MAX_ENTRIES) {
+      const oldest = messageCache.keys().next().value
+      if (oldest !== undefined)
+        messageCache.delete(oldest)
+    }
+  }
+
+  function restoreCachedMessages(channel: ChannelRef): boolean {
+    const key = cacheKeyOf(channel)
+    const cached = messageCache.get(key)
+    if (!cached?.length)
+      return false
+    // LRU 续期
+    messageCache.delete(key)
+    messageCache.set(key, cached)
+    const filtered = deletedMessageIds.size
+      ? cached.filter(item => !deletedMessageIds.has(item.id))
+      : cached
+    if (!filtered.length)
+      return false
+    // 仅预填视图消息，不写 seenKeys：首屏 replace 回包到达后仍全量以服务端为准并重新登记 seenKeys。
+    messages.value = filtered
+    chatEpoch.value++
+    return true
+  }
+
+  function invalidateChannelCache(serverId: string, channelId: string): void {
+    const prefix = `${serverId}:${channelId}:`
+    for (const key of messageCache.keys()) {
+      if (key.startsWith(prefix))
+        messageCache.delete(key)
+    }
+  }
+
   function clearChat(): void {
+    saveChannelCache()
     smallPreviewMode.value = false
     sessionEpoch++
     activeSession.value = null
@@ -234,6 +286,8 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
 
   function clearAccountCaches(): void {
     essenceCache.clear()
+    messageCache.clear()
+    deletedMessageIds.clear()
   }
 
   function mergeMessages(incoming: PocketRoomMessageView[], mode: 'replace' | 'prepend' | 'append'): number {
@@ -552,7 +606,7 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
 
   async function loadMoreHistory(): Promise<void> {
     const session = activeSession.value
-    if (!session || loadingMore.value || historyExhausted.value)
+    if (!session || chatStatus.value !== 'ready' || loadingMore.value || historyExhausted.value)
       return
     const channel = session.channel
     loadingMore.value = true
@@ -587,6 +641,8 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
     historyExhausted.value = false
     chatStatus.value = 'loading'
     chatStatusText.value = ''
+    if (!session.readOnlyPreview)
+      restoreCachedMessages(session.channel)
     try {
       await fetchRoomPage(session.channel, 0, 'replace')
     }
@@ -640,6 +696,8 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
     resetPollThrottle,
     clearChat,
     clearAccountCaches,
+    restoreCachedMessages,
+    invalidateChannelCache,
     mergeMessages,
     removeDeletedMessage,
     fetchRoomPage,
