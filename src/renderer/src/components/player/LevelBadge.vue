@@ -31,15 +31,15 @@ const tierClass = computed(() => {
 
 <style scoped lang="scss">
 .danmaku-level {
-  position: relative;
-  top: 0.1em;
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.18em;
+  box-sizing: border-box;
   min-width: 1.9em;
-  padding: 0.08em 0.42em 0.08em 0.28em;
+  height: 1.56em;
+  padding: 0 0.42em 0 0.28em;
   border-radius: 999px;
   background: linear-gradient(135deg, #5ca9ff 0%, #3f78e0 100%);
   box-shadow:
@@ -49,7 +49,7 @@ const tierClass = computed(() => {
   font-size: 0.68em;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  line-height: 1.25;
+  line-height: 1;
   text-shadow: 0 1px 1px rgba(0, 0, 0, 0.25);
 
   &.is-tier-purple {

@@ -181,8 +181,6 @@ const failedBadgeUrls = new Set<string>()
 <style scoped lang="scss">
 /* 徽章条：与名字/正文同一行的前缀簇。全部尺寸用 em，跟随弹幕字号（含紧凑档）缩放 */
 .sender-badges {
-  position: relative;
-  top: 0.05em;
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -194,8 +192,12 @@ const failedBadgeUrls = new Set<string>()
 /* 榜单身份小标：与等级胶囊同色系（金色）；「榜」= Top3，「榜1」= 榜一 */
 .sender-rank {
   flex: none;
-  padding: 0.24em 0.5em;
-  border-radius: 0.8em;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 1.7em;
+  padding: 0 0.5em;
+  border-radius: 0.85em;
   background: rgba(255, 212, 121, 0.16);
   box-shadow: inset 0 0 0 1px rgba(255, 212, 121, 0.45);
   color: #ffd479;
@@ -321,7 +323,7 @@ const failedBadgeUrls = new Set<string>()
   flex: none;
   display: block;
   width: auto;
-  height: 1em;
+  height: 1.08em;
 }
 
 .sender-badge-img--special {
