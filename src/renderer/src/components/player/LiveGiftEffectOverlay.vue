@@ -15,6 +15,8 @@ const props = withDefaults(defineProps<{
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 /** 正在播放：v-show 控制可见；canvas 始终挂载，首次播放时不会取不到元素 */
 const playing = ref(false)
+/** 画布窄于容器（如电台/横屏窗口）时开启左右渐变羽化，避免露出硬矩形裁切边 */
+const edgeFadeX = ref(false)
 
 async function requestAsset(effect: PocketGiftEffect): Promise<PocketGiftEffectAsset | null> {
   const api = typeof window !== 'undefined' ? window.mainAPI : undefined
@@ -36,6 +38,10 @@ async function startPlayback(effect: PocketGiftEffect, asset: PocketGiftEffectAs
   const pagHandle = await createPagView(asset.pag, canvas)
   if (!pagHandle)
     return null
+  // 留 2px 容差，避免 Math.floor 向下取整 1px 在竖屏视频窗误触发羽化
+  const containerWidth = canvas.parentElement?.clientWidth ?? 0
+  const canvasWidth = Number.parseFloat(canvas.style.width) || canvas.clientWidth
+  edgeFadeX.value = containerWidth > 0 && canvasWidth > 0 && containerWidth - canvasWidth > 2
   try {
     pagHandle.view.setRepeatCount(1)
     await pagHandle.view.play()
@@ -61,6 +67,8 @@ const queue = useGiftEffectQueue({
   startPlayback,
   onPlayingChange: (value) => {
     playing.value = value
+    if (!value)
+      edgeFadeX.value = false
   },
   debug: (message, error) => {
     debugLog('live', message, error)
@@ -94,7 +102,7 @@ defineExpose({ enqueue })
 
 <template>
   <div class="gift-effect" :class="{ 'is-playing': playing }" aria-hidden="true">
-    <canvas ref="canvasRef" class="gift-effect__canvas" />
+    <canvas ref="canvasRef" class="gift-effect__canvas" :class="{ 'is-edge-fade-x': edgeFadeX }" />
   </div>
 </template>
 
@@ -126,5 +134,10 @@ defineExpose({ enqueue })
 .gift-effect__canvas {
   display: block;
   flex: none;
+}
+
+.gift-effect__canvas.is-edge-fade-x {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent);
 }
 </style>
