@@ -7,7 +7,7 @@ import type { BilibiliLiveErrorCode, BilibiliLiveQuality } from '../../common/bi
 import { DEFAULT_BILIBILI_LIVE_QN, formatBilibiliQnLabel } from '../../common/bilibili-rooms'
 import { debug } from '../logger'
 import { isAllowedBilibiliMediaUrl } from '../net/allowed-hosts'
-import { BilibiliApiHttpError, fetchBilibiliApiJson, isBilibiliRiskCode } from './api-client'
+import { BilibiliApiHttpError, bilibiliFetch, fetchBilibiliApiJson, isBilibiliRiskCode } from './api-client'
 import { BILIBILI_USER_AGENT } from './browser-headers'
 import { ensureBuvidCookie } from './buvid'
 import { getBilibiliCookie } from './cookie-store'
@@ -285,7 +285,7 @@ interface CdnProbeResult {
 async function probeCdnHost(host: string, url: string, referer: string): Promise<CdnProbeResult> {
   const startedAt = Date.now()
   try {
-    const response = await fetch(url, {
+    const response = await bilibiliFetch(url, {
       headers: {
         'User-Agent': BILIBILI_USER_AGENT,
         'Referer': referer,

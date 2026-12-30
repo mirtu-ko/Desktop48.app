@@ -4,6 +4,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { isAllowedBilibiliApiUrl } from '../net/allowed-hosts'
+import { bilibiliFetch } from './api-client'
 import { BILIBILI_REFERER, BILIBILI_USER_AGENT } from './browser-headers'
 
 /** 指纹接口（api.bilibili.com 已在白名单内）：data.b_3 / b_4 即 buvid3 / buvid4 */
@@ -55,7 +56,7 @@ export async function getBilibiliBuvid(): Promise<string> {
     let value: string | null = null
     if (isAllowedBilibiliApiUrl(BUVID_SPI_URL)) {
       try {
-        const response = await fetch(BUVID_SPI_URL, {
+        const response = await bilibiliFetch(BUVID_SPI_URL, {
           headers: {
             'User-Agent': BILIBILI_USER_AGENT,
             'Referer': BILIBILI_REFERER,
