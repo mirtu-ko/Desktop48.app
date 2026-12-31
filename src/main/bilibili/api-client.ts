@@ -28,11 +28,16 @@ async function getElectronNetModule(): Promise<ElectronNetModule | null> {
   return electronNetPromise
 }
 
-/** B 站链路专用 fetch：优先 Electron `net.fetch`（默认 `credentials: 'omit'` 隔离默认 Session Cookie） */
+/** B 站链路专用 fetch：优先 Electron `net.fetch`（隔离默认 Session Cookie，并放宽 referrerPolicy 避免带路径的跨域 Referer 触发 ERR_BLOCKED_BY_CLIENT） */
 export async function bilibiliFetch(url: string, init: RequestInit = {}): Promise<Response> {
   const electron = await getElectronNetModule()
-  if (electron?.app?.isReady?.() && typeof electron.net?.fetch === 'function')
-    return electron.net.fetch(url, { ...init, credentials: init.credentials ?? 'omit' })
+  if (electron?.app?.isReady?.() && typeof electron.net?.fetch === 'function') {
+    return electron.net.fetch(url, {
+      ...init,
+      credentials: init.credentials ?? 'omit',
+      referrerPolicy: init.referrerPolicy ?? 'unsafe-url',
+    })
+  }
   return fetch(url, init)
 }
 
