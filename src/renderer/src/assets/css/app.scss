@@ -466,19 +466,74 @@ body,
   border-radius: var(--radius-pill);
 }
 
-/* 分段单选（el-radio-button）本体：白底胶囊容器 + 内嵌芯片。
- * EP 原生是「白底方块 + 相邻 1px 描边拼接 + 品牌色实底选中」，拼接缝和方角在玻璃卡里最扎眼；
- * 这里容器只负责白底与 1px 描边，选中由渐变芯片表达——与设置页唯一的渐变主按钮同材质。
+/* 分段胶囊公共皮肤（设置页 el-radio-group 与 FilterBar 二级轨道共用）：白底胶囊容器 + 内嵌芯片。
+ * 默认表单档：内芯 28px + 2px 内距 = 32px（紧凑密度 24px / 28px），与同行 el-button / el-input 等高；
+ * .segmented-track--sm 筛选档：内芯 22px + 2px 内距 = 26px，与左侧 26px 药丸等高。
  * 只覆盖「含 el-radio-button 的 .el-radio-group」：表单里的圆形 el-radio 语义不同，保持原生。 */
+.segmented-track,
 .el-radio-group:has(> .el-radio-button) {
+  --seg-bg: var(--el-fill-color-blank);
+  --seg-border: var(--el-border-color);
+  --seg-hover-bg: var(--el-fill-color);
+  --seg-active-shadow: 0 3px 7px color-mix(in srgb, var(--brand-primary) 42%, transparent);
+
+  display: inline-flex;
   flex-wrap: nowrap;
+  align-items: center;
   gap: 2px;
   padding: 2px;
   border-radius: var(--radius-pill);
-  background: var(--el-fill-color-blank);
-  /* 用内阴影而非 border：border 会多撑 2px，与同一行 32px 的按钮就差了一个像素级的边 */
-  box-shadow: inset 0 0 0 1px var(--el-border-color);
+  background: var(--seg-bg);
+  /* 用内阴影而非 border：border 会多撑 2px，与同一行 32px 按钮 / 26px 药丸就差了一个像素级的边 */
+  box-shadow: inset 0 0 0 1px var(--seg-border);
   vertical-align: middle;
+}
+
+.segmented-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  flex: none;
+  height: 28px;
+  padding: 0 14px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--el-text-color-regular);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color 0.16s ease,
+    background-color 0.16s ease;
+
+  &:hover:not(.is-active):not(:disabled) {
+    color: var(--el-text-color-primary);
+    background: var(--seg-hover-bg);
+  }
+
+  &.is-active {
+    color: #fff;
+    font-weight: 600;
+    background: var(--gradient-brand);
+    filter: drop-shadow(var(--seg-active-shadow));
+  }
+}
+
+.segmented-track--sm .segmented-pill {
+  height: 22px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .segmented-pill {
+    transition: none;
+  }
 }
 
 .el-radio-group > .el-radio-button {
@@ -515,7 +570,7 @@ body,
 /* 悬浮提示挂在 label 上而非 inner：整格都是可点区域，命中面与视觉反馈才会一致 */
 .el-radio-group > .el-radio-button:not(.is-active):not(.is-disabled):hover .el-radio-button__inner {
   color: var(--el-text-color-primary);
-  background: var(--el-fill-color);
+  background: var(--seg-hover-bg);
 }
 
 /* 选中芯片：品牌渐变 + 白字。落影用 filter 而非 box-shadow ——
@@ -524,7 +579,7 @@ body,
 .el-radio-group > .el-radio-button.is-active .el-radio-button__original-radio:not(:disabled) + .el-radio-button__inner {
   color: #fff;
   background: var(--gradient-brand);
-  filter: drop-shadow(0 3px 7px color-mix(in srgb, var(--brand-primary) 42%, transparent));
+  filter: drop-shadow(var(--seg-active-shadow));
 }
 
 /* 禁用：文字退到占位色，选中格留一层中性淡底，

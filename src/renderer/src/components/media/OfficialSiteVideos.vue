@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import type { FilterBarConfig } from '@renderer/components/ui/FilterBar.vue'
 import type {
   OfficialSiteVideo,
   OfficialSiteVideoGroupData,
 } from '@renderer/utils/official-site-video'
-import type { MediaFilterConfig } from './MediaFilterBar.vue'
+import FilterBar from '@renderer/components/ui/FilterBar.vue'
 import FloatingRefreshDock from '@renderer/components/ui/FloatingRefreshDock.vue'
 import CardSkeletonGrid from '@renderer/components/ui/skeleton/CardSkeletonGrid.vue'
 import Apis from '@renderer/services/apis'
@@ -15,7 +16,6 @@ import {
   sortOfficialSiteVideos,
 } from '@renderer/utils/official-site-video'
 import { computed, onMounted, ref } from 'vue'
-import MediaFilterBar from './MediaFilterBar.vue'
 import OfficialSiteVideoCard from './OfficialSiteVideoCard.vue'
 
 /**
@@ -30,7 +30,7 @@ const loadFailed = ref(false)
 const failedGroups = ref<string[]>([])
 const groupData = ref<Record<string, OfficialSiteVideoGroupData>>({})
 
-/** 一级：分团（all = 合并五团）；二级：官网栏目（官方MV / 更多视频） */
+/** 一级：分团（all = 合并五团）；二级：官网栏目（官方MV / 其他） */
 const groupFilter = ref('all')
 const categoryFilter = ref('all')
 
@@ -66,21 +66,20 @@ const categoryFilterOptions = OFFICIAL_SITE_VIDEO_CATEGORY_FILTERS.map(option =>
   title: option.key === 'all' ? '全部栏目' : `只看${option.label}`,
 }))
 
-const groupFilterConfig = computed<MediaFilterConfig>(() => ({
+const groupFilterConfig = computed<FilterBarConfig>(() => ({
   label: '分团',
   allKey: 'all',
   value: groupFilter.value,
   options: groupFilterOptions,
-  variant: 'dot',
+  defaultAccent: 'var(--color-albums)',
   popoverCols: 3,
 }))
 
-const categoryFilterConfig = computed<MediaFilterConfig>(() => ({
+const categoryFilterConfig = computed<FilterBarConfig>(() => ({
   label: '栏目',
   allKey: 'all',
   value: categoryFilter.value,
   options: categoryFilterOptions,
-  variant: 'track',
   popoverCols: 3,
 }))
 
@@ -165,7 +164,7 @@ defineExpose({ refresh: loadAll })
       class="scrollbar-wrapper"
     >
       <div class="media-video-container">
-        <MediaFilterBar
+        <FilterBar
           :primary="groupFilterConfig"
           :secondary="categoryFilterConfig"
           @select-primary="pickGroup"

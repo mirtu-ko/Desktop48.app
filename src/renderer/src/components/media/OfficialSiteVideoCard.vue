@@ -4,11 +4,11 @@ import CoverImage from '@renderer/components/ui/CoverImage.vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import {
   formatOfficialSiteVideoDate,
+  officialSiteVideoCategoryLabel,
   officialSiteVideoGroupColor,
   officialSiteVideoGroupLabel,
   officialSiteVideoPlatform,
 } from '@renderer/utils/official-site-video'
-import Tools from '@renderer/utils/tools'
 import { computed } from 'vue'
 
 const props = defineProps<{
@@ -20,15 +20,15 @@ const emit = defineEmits<{ open: [] }>()
 const groupLabel = computed(() => officialSiteVideoGroupLabel(props.video.groupKey))
 const groupBadgeStyle = computed(() => {
   const color = officialSiteVideoGroupColor(props.video.groupKey)
-  return {
-    background: color || 'var(--color-neutral)',
-    color: Tools.readableInk(color),
-  }
+  return { '--group-color': color || 'var(--color-neutral)' }
 })
 const categoryClass = computed(() =>
   props.video.categoryKey === 'mv'
     ? 'is-mv'
     : props.video.categoryKey === 'more' ? 'is-more' : '',
+)
+const categoryLabel = computed(() =>
+  officialSiteVideoCategoryLabel(props.video.categoryKey, props.video.catname),
 )
 const date = computed(() => formatOfficialSiteVideoDate(props.video.addTime))
 const platform = computed(() => officialSiteVideoPlatform(props.video.href))
@@ -62,17 +62,21 @@ function open() {
       </CoverImage>
 
       <span
-        v-if="video.catname"
+        v-if="categoryLabel"
         class="media-card__type site-video-type"
         :class="categoryClass"
-      >{{ video.catname }}</span>
+      >
+        <span class="ellipsis">{{ categoryLabel }}</span>
+      </span>
       <span
         v-if="groupLabel"
         class="media-card__group"
         :style="groupBadgeStyle"
-      >{{ groupLabel }}</span>
+      >
+        <span class="ellipsis">{{ groupLabel }}</span>
+      </span>
 
-      <span class="media-card__badge-bl">
+      <span class="media-card__badge-bl site-video-platform">
         <MediaIcon name="link" :size="11" />
         {{ platform }}
       </span>
@@ -102,6 +106,28 @@ function open() {
 
   &.is-more {
     --media-type-color: var(--color-rooms);
+  }
+}
+
+/* 外链平台是次要信息：默认收起，悬停 / 键盘聚焦卡片时滑入 */
+.site-video-platform {
+  opacity: 0;
+  transform: translateY(2px);
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
+  pointer-events: none;
+}
+
+.site-video-card:hover .site-video-platform,
+.site-video-card:focus-visible .site-video-platform {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .site-video-platform {
+    transition: none;
   }
 }
 </style>

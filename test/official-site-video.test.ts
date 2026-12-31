@@ -5,6 +5,7 @@ import {
   OFFICIAL_SITE_VIDEO_GROUP_FILTERS,
   OFFICIAL_SITE_VIDEO_GROUPS,
   officialSiteVideoCategoryKey,
+  officialSiteVideoCategoryLabel,
   officialSiteVideoGroupColor,
   officialSiteVideoGroupLabel,
   officialSiteVideoPlatform,
@@ -157,6 +158,13 @@ describe('官网视频展示辅助', () => {
     expect(officialSiteVideoCategoryKey('bej_more', '更多视频')).toBe('more')
     expect(officialSiteVideoCategoryKey('', '官方MV')).toBe('mv')
     expect(officialSiteVideoCategoryKey(undefined, '未知栏目')).toBe('other')
+  })
+
+  it('二级栏目展示名把接口的「更多视频」统一显示为「其他」', () => {
+    expect(officialSiteVideoCategoryLabel('mv', '官方MV')).toBe('官方MV')
+    expect(officialSiteVideoCategoryLabel('more', '更多视频')).toBe('其他')
+    expect(officialSiteVideoCategoryLabel('other', ' 花絮 ')).toBe('花絮')
+    expect(officialSiteVideoCategoryLabel('other')).toBe('')
   })
 
   it('外部平台识别与时间格式化', () => {

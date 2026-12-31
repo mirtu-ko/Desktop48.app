@@ -34,10 +34,7 @@ const typeLabel = computed(() => officialVideoTypeLabel(props.video))
 const groupLabel = computed(() => officialVideoGroupLabel(props.video.groupId))
 const groupBadgeStyle = computed(() => {
   const color = officialVideoGroupColor(props.video.groupId)
-  return {
-    background: color || 'var(--color-neutral)',
-    color: Tools.readableInk(color),
-  }
+  return { '--group-color': color || 'var(--color-neutral)' }
 })
 const date = computed(() => formatVideoDate(props.video.ctime))
 const subtitle = computed(() => officialVideoSubtitle(props.video))
@@ -67,12 +64,16 @@ const subtitle = computed(() => officialVideoSubtitle(props.video))
         </div>
       </CoverImage>
 
-      <span v-if="typeLabel" class="media-card__type">{{ typeLabel }}</span>
+      <span v-if="typeLabel" class="media-card__type">
+        <span class="ellipsis">{{ typeLabel }}</span>
+      </span>
       <span
         v-if="groupLabel"
         class="media-card__group"
         :style="groupBadgeStyle"
-      >{{ groupLabel }}</span>
+      >
+        <span class="ellipsis">{{ groupLabel }}</span>
+      </span>
 
       <span
         v-if="Number(video.play) > 0"
@@ -128,6 +129,8 @@ const subtitle = computed(() => officialVideoSubtitle(props.video))
   font-size: 12px;
   background: rgba(18, 16, 28, 0.62);
   cursor: progress;
+  /* 详情接口通常百毫秒内返回：延迟 220ms 再淡入，正常网速下不会闪一下黑罩，慢网才显加载提示 */
+  animation: video-opening-in 0.16s ease 0.22s both;
 
   &::before {
     content: '';
@@ -140,9 +143,23 @@ const subtitle = computed(() => officialVideoSubtitle(props.video))
   }
 }
 
+@keyframes video-opening-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .video-opening::before {
-    animation: none;
+  .video-opening {
+    animation-duration: 0.01ms;
+
+    &::before {
+      animation: none;
+    }
   }
 }
 </style>

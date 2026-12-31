@@ -47,11 +47,11 @@ export interface OfficialSiteVideoCategoryFilter {
   label: string
 }
 
-/** 二级筛选：官网每个团只给「官方MV / 更多视频」两栏（各团内部栏目 id 不同，catid 家族一致） */
+/** 二级筛选：官网每个团只给「官方MV / 其他」两栏（接口原名叫「更多视频」；各团栏目 id 不同，catid 家族一致） */
 export const OFFICIAL_SITE_VIDEO_CATEGORY_FILTERS: OfficialSiteVideoCategoryFilter[] = [
   { key: 'all', label: '全部' },
   { key: 'mv', label: '官方MV' },
-  { key: 'more', label: '更多视频' },
+  { key: 'more', label: '其他' },
 ]
 
 export interface OfficialSiteVideo {
@@ -118,6 +118,15 @@ export function officialSiteVideoCategoryKey(catid: unknown, catname?: string): 
   if (catname === '更多视频')
     return 'more'
   return 'other'
+}
+
+/** 栏目展示名：把接口的「更多视频」收敛成页面统一叫法「其他」 */
+export function officialSiteVideoCategoryLabel(categoryKey: string, fallback?: string): string {
+  if (categoryKey === 'mv')
+    return '官方MV'
+  if (categoryKey === 'more')
+    return '其他'
+  return (fallback || '').trim()
 }
 
 function numericId(id: string): number {

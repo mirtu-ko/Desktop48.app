@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import type { FilterBarConfig } from '@renderer/components/ui/FilterBar.vue'
 import type { OfficialVideo, OfficialVideoType } from '@renderer/services/api-types'
-import type { MediaFilterConfig } from './MediaFilterBar.vue'
+import FilterBar from '@renderer/components/ui/FilterBar.vue'
 import FloatingRefreshDock from '@renderer/components/ui/FloatingRefreshDock.vue'
 import CardSkeletonGrid from '@renderer/components/ui/skeleton/CardSkeletonGrid.vue'
 import usePagedList from '@renderer/composables/use-paged-list'
@@ -20,7 +21,6 @@ import { readStoredRaw, writeStoredRaw } from '@renderer/utils/storage'
 import Tools from '@renderer/utils/tools'
 import { ElMessage } from 'element-plus'
 import { computed, onMounted, ref, watch } from 'vue'
-import MediaFilterBar from './MediaFilterBar.vue'
 import OfficialVideoCard from './OfficialVideoCard.vue'
 
 /**
@@ -103,16 +103,16 @@ const groupFilterOptions = OFFICIAL_VIDEO_GROUP_FILTERS.map(option => ({
   title: `只看 ${option.label} 的视频`,
 }))
 
-const groupFilterConfig = computed<MediaFilterConfig>(() => ({
+const groupFilterConfig = computed<FilterBarConfig>(() => ({
   label: '分团',
   allKey: '0',
   value: groupFilter.value,
   options: groupFilterOptions,
-  variant: 'dot',
+  defaultAccent: 'var(--color-albums)',
   popoverCols: 3,
 }))
 
-const typeFilterConfig = computed<MediaFilterConfig>(() => ({
+const typeFilterConfig = computed<FilterBarConfig>(() => ({
   label: '类型',
   allKey: '0',
   value: String(typeFilter.value),
@@ -121,7 +121,6 @@ const typeFilterConfig = computed<MediaFilterConfig>(() => ({
     label: option.typeName,
     title: option.typeId === 0 ? '全部类型' : `只看${option.typeName}类视频`,
   })),
-  variant: 'track',
   maxInline: 4,
   popoverCols: 3,
 }))
@@ -225,7 +224,7 @@ defineExpose({ refresh: refreshVideos, retry })
     >
       <div class="media-video-container">
         <!-- 两级分类：宽屏高频平铺 + 浮层网格，窄屏渐进折叠为下拉胶囊 -->
-        <MediaFilterBar
+        <FilterBar
           :primary="groupFilterConfig"
           :secondary="typeFilterConfig"
           @select-primary="pickGroup"

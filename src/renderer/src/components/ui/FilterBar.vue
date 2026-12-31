@@ -1,24 +1,23 @@
-<script lang="ts">
-</script>
-
 <script setup lang="ts">
 import { ArrowDown, Close } from '@element-plus/icons-vue'
 import Tools from '@renderer/utils/tools'
 import { computed, ref } from 'vue'
+import FilterBarPopoverPanel from './FilterBarPopoverPanel.vue'
 
-export interface MediaFilterOption {
+export interface FilterBarOption {
   key: string
   label: string
   color?: string
   title?: string
 }
 
-export interface MediaFilterConfig {
+export interface FilterBarConfig {
   label: string
   allKey: string
   value: string
-  options: readonly MediaFilterOption[]
-  variant: 'dot' | 'track'
+  options: readonly FilterBarOption[]
+  /** 无单项 color 时的强调色兜底，默认 var(--brand-primary) */
+  defaultAccent?: string
   /** 宽屏平铺时最多展示的选项数（超出收纳到「更多」浮层）；不传则全部平铺 */
   maxInline?: number
   /** 浮层网格列数，默认 3 */
@@ -26,15 +25,16 @@ export interface MediaFilterConfig {
 }
 
 /**
- * 影音子页统一两级筛选条（平铺 + 浮层混合，单行不折行）：
+ * 通用两级筛选条（平铺 + 浮层混合，单行不折行）：
+ * - 一级固定为带色点药丸，二级固定为白底紫边分段轨道（复用 app.scss .segmented-track--sm / .segmented-pill）；
  * - 宽屏：高频选项直接平铺，超出 maxInline 的选项收进「更多 ▾」多列浮层网格；
  * - 中屏（<= 960px）：二级筛选自动折叠为下拉胶囊触发器；
  * - 窄屏（<= 680px）：一级与二级均折叠为下拉胶囊触发器，彻底避免多行折行。
  */
 
 const props = defineProps<{
-  primary: MediaFilterConfig
-  secondary?: MediaFilterConfig
+  primary: FilterBarConfig
+  secondary?: FilterBarConfig
 }>()
 
 const emit = defineEmits<{
@@ -48,33 +48,33 @@ const primaryCompactOpen = ref(false)
 const secondaryMoreOpen = ref(false)
 const secondaryCompactOpen = ref(false)
 
-function visibleOptions(cfg: MediaFilterConfig): readonly MediaFilterOption[] {
+function visibleOptions(cfg: FilterBarConfig): readonly FilterBarOption[] {
   if (!cfg.maxInline || cfg.options.length <= cfg.maxInline)
     return cfg.options
   return cfg.options.slice(0, cfg.maxInline)
 }
 
-function hasOverflow(cfg: MediaFilterConfig): boolean {
+function hasOverflow(cfg: FilterBarConfig): boolean {
   return Boolean(cfg.maxInline && cfg.options.length > cfg.maxInline)
 }
 
-function selectedOption(cfg: MediaFilterConfig): MediaFilterOption | undefined {
+function selectedOption(cfg: FilterBarConfig): FilterBarOption | undefined {
   return cfg.options.find(opt => opt.key === cfg.value)
 }
 
-function isActive(cfg: MediaFilterConfig): boolean {
+function isActive(cfg: FilterBarConfig): boolean {
   return cfg.value !== cfg.allKey
 }
 
-function isOverflowSelected(cfg: MediaFilterConfig): boolean {
+function isOverflowSelected(cfg: FilterBarConfig): boolean {
   if (!hasOverflow(cfg) || !isActive(cfg))
     return false
   return !visibleOptions(cfg).some(opt => opt.key === cfg.value)
 }
 
-function accentStyle(option?: MediaFilterOption) {
+function accentStyle(cfg: FilterBarConfig, option?: FilterBarOption) {
   return {
-    '--scope-accent': option?.color || 'var(--color-albums)',
+    '--scope-accent': option?.color || cfg.defaultAccent || 'var(--brand-primary)',
     '--scope-ink': Tools.readableInk(option?.color),
   }
 }
@@ -123,88 +123,56 @@ function handleReset() {
 </script>
 
 <template>
-  <div class="media-filter-bar">
-    <div class="media-filter-bar__row">
+  <div class="filter-bar">
+    <div class="filter-bar__row">
       <!-- 一级筛选：宽屏平铺（可选「更多」浮层）+ 窄屏折叠为下拉胶囊 -->
       <div class="filter-group filter-group--primary">
         <div
           class="filter-inline"
-          :class="`filter-inline--${primary.variant}`"
           role="group"
           :aria-label="`按${primary.label}筛选`"
         >
-          <template v-if="primary.variant === 'dot'">
-            <button
-              v-for="option in primaryVisible"
-              :key="option.key"
-              class="dot-pill"
-              :class="{ 'is-active': primary.value === option.key }"
-              :style="accentStyle(option)"
-              type="button"
-              :title="option.title || option.label"
-              @click="pickPrimary(option.key)"
-            >
-              <span class="dot-pill__dot" />
-              {{ option.label }}
-            </button>
+          <button
+            v-for="option in primaryVisible"
+            :key="option.key"
+            class="dot-pill"
+            :class="{ 'is-active': primary.value === option.key }"
+            :style="accentStyle(primary, option)"
+            type="button"
+            :title="option.title || option.label"
+            @click="pickPrimary(option.key)"
+          >
+            <span class="dot-pill__dot" />
+            {{ option.label }}
+          </button>
 
-            <el-popover
-              v-if="primaryOverflow"
-              v-model:visible="primaryMoreOpen"
-              trigger="click"
-              placement="bottom-start"
-              :width="popoverWidth(primary.popoverCols)"
-              :show-arrow="false"
-              :offset="6"
-              popper-class="media-filter-popper"
-            >
-              <template #reference>
-                <button
-                  class="dot-pill dot-pill--more"
-                  :class="{ 'is-active': primaryOverflowActive, 'is-open': primaryMoreOpen }"
-                  :style="primaryOverflowActive ? accentStyle(primarySelected) : undefined"
-                  type="button"
-                  :aria-label="`展开更多${primary.label}`"
-                >
-                  <span v-if="primaryOverflowActive" class="dot-pill__dot" />
-                  <span class="pill-text">{{ primaryOverflowActive ? primarySelected?.label : '更多' }}</span>
-                  <el-icon class="pill-arrow">
-                    <ArrowDown />
-                  </el-icon>
-                </button>
-              </template>
-              <div class="media-filter-popper__head">
-                <span class="media-filter-popper__title">{{ primary.label }}</span>
-                <span class="media-filter-popper__count">共 {{ primary.options.length }} 项</span>
-                <button
-                  v-if="primaryActive"
-                  type="button"
-                  class="media-filter-popper__reset"
-                  @click="pickPrimary(primary.allKey)"
-                >
-                  重置
-                </button>
-              </div>
-              <div
-                class="media-filter-popper__grid"
-                :style="{ '--filter-cols': primary.popoverCols || 3 }"
+          <el-popover
+            v-if="primaryOverflow"
+            v-model:visible="primaryMoreOpen"
+            trigger="click"
+            placement="bottom-start"
+            :width="popoverWidth(primary.popoverCols)"
+            :show-arrow="false"
+            :offset="6"
+            popper-class="filter-bar-popper"
+          >
+            <template #reference>
+              <button
+                class="dot-pill dot-pill--more"
+                :class="{ 'is-active': primaryOverflowActive, 'is-open': primaryMoreOpen }"
+                :style="accentStyle(primary, primaryOverflowActive ? primarySelected : undefined)"
+                type="button"
+                :aria-label="`展开更多${primary.label}`"
               >
-                <button
-                  v-for="option in primary.options"
-                  :key="option.key"
-                  type="button"
-                  class="media-filter-popper__item media-filter-popper__item--dot"
-                  :class="{ 'is-active': primary.value === option.key }"
-                  :style="accentStyle(option)"
-                  :title="option.title || option.label"
-                  @click="pickPrimary(option.key)"
-                >
-                  <span class="media-filter-popper__dot" />
-                  <span class="media-filter-popper__label">{{ option.label }}</span>
-                </button>
-              </div>
-            </el-popover>
-          </template>
+                <span v-if="primaryOverflowActive" class="dot-pill__dot" />
+                <span class="pill-text">{{ primaryOverflowActive ? primarySelected?.label : '更多' }}</span>
+                <el-icon class="pill-arrow">
+                  <ArrowDown />
+                </el-icon>
+              </button>
+            </template>
+            <FilterBarPopoverPanel :config="primary" tone="dot" @select="pickPrimary" />
+          </el-popover>
         </div>
 
         <div class="filter-compact">
@@ -215,13 +183,13 @@ function handleReset() {
             :width="popoverWidth(primary.popoverCols)"
             :show-arrow="false"
             :offset="6"
-            popper-class="media-filter-popper"
+            popper-class="filter-bar-popper"
           >
             <template #reference>
               <button
                 class="compact-trigger compact-trigger--dot"
                 :class="{ 'is-active': primaryActive, 'is-open': primaryCompactOpen }"
-                :style="accentStyle(primarySelected)"
+                :style="accentStyle(primary, primarySelected)"
                 type="button"
                 :aria-label="`选择${primary.label}`"
               >
@@ -234,36 +202,7 @@ function handleReset() {
                 </el-icon>
               </button>
             </template>
-            <div class="media-filter-popper__head">
-              <span class="media-filter-popper__title">{{ primary.label }}</span>
-              <span class="media-filter-popper__count">共 {{ primary.options.length }} 项</span>
-              <button
-                v-if="primaryActive"
-                type="button"
-                class="media-filter-popper__reset"
-                @click="pickPrimary(primary.allKey)"
-              >
-                重置
-              </button>
-            </div>
-            <div
-              class="media-filter-popper__grid"
-              :style="{ '--filter-cols': primary.popoverCols || 3 }"
-            >
-              <button
-                v-for="option in primary.options"
-                :key="option.key"
-                type="button"
-                class="media-filter-popper__item media-filter-popper__item--dot"
-                :class="{ 'is-active': primary.value === option.key }"
-                :style="accentStyle(option)"
-                :title="option.title || option.label"
-                @click="pickPrimary(option.key)"
-              >
-                <span class="media-filter-popper__dot" />
-                <span class="media-filter-popper__label">{{ option.label }}</span>
-              </button>
-            </div>
+            <FilterBarPopoverPanel :config="primary" tone="dot" @select="pickPrimary" />
           </el-popover>
         </div>
       </div>
@@ -271,7 +210,7 @@ function handleReset() {
       <!-- 一二级分隔线（窄屏两级均折叠时隐藏） -->
       <span v-if="secondary" class="filter-divider" aria-hidden="true" />
 
-      <!-- 二级筛选：宽屏凹陷轨道（可选「更多」浮层）+ 中窄屏折叠为下拉胶囊 -->
+      <!-- 二级筛选：宽屏白底紫边分段胶囊（可选「更多」浮层）+ 中窄屏折叠为下拉胶囊 -->
       <div v-if="secondary" class="filter-group filter-group--secondary">
         <div
           class="filter-inline filter-inline--track"
@@ -279,11 +218,11 @@ function handleReset() {
           :aria-label="`按${secondary.label}筛选`"
         >
           <span class="track-label">{{ secondary.label }}</span>
-          <div class="track-list">
+          <div class="segmented-track segmented-track--sm">
             <button
               v-for="option in secondaryVisible"
               :key="option.key"
-              class="track-pill"
+              class="segmented-pill"
               :class="{ 'is-active': secondary.value === option.key }"
               type="button"
               :title="option.title || option.label"
@@ -300,11 +239,11 @@ function handleReset() {
               :width="popoverWidth(secondary.popoverCols)"
               :show-arrow="false"
               :offset="6"
-              popper-class="media-filter-popper"
+              popper-class="filter-bar-popper"
             >
               <template #reference>
                 <button
-                  class="track-pill track-pill--more"
+                  class="segmented-pill segmented-pill--more"
                   :class="{ 'is-active': secondaryOverflowActive, 'is-open': secondaryMoreOpen }"
                   type="button"
                   :aria-label="`展开更多${secondary.label}`"
@@ -315,34 +254,7 @@ function handleReset() {
                   </el-icon>
                 </button>
               </template>
-              <div class="media-filter-popper__head">
-                <span class="media-filter-popper__title">{{ secondary.label }}</span>
-                <span class="media-filter-popper__count">共 {{ secondary.options.length }} 项</span>
-                <button
-                  v-if="secondaryActive"
-                  type="button"
-                  class="media-filter-popper__reset"
-                  @click="pickSecondary(secondary.allKey)"
-                >
-                  重置
-                </button>
-              </div>
-              <div
-                class="media-filter-popper__grid"
-                :style="{ '--filter-cols': secondary.popoverCols || 3 }"
-              >
-                <button
-                  v-for="option in secondary.options"
-                  :key="option.key"
-                  type="button"
-                  class="media-filter-popper__item media-filter-popper__item--track"
-                  :class="{ 'is-active': secondary.value === option.key }"
-                  :title="option.title || option.label"
-                  @click="pickSecondary(option.key)"
-                >
-                  <span class="media-filter-popper__label">{{ option.label }}</span>
-                </button>
-              </div>
+              <FilterBarPopoverPanel :config="secondary" tone="track" @select="pickSecondary" />
             </el-popover>
           </div>
         </div>
@@ -355,7 +267,7 @@ function handleReset() {
             :width="popoverWidth(secondary.popoverCols)"
             :show-arrow="false"
             :offset="6"
-            popper-class="media-filter-popper"
+            popper-class="filter-bar-popper"
           >
             <template #reference>
               <button
@@ -372,34 +284,7 @@ function handleReset() {
                 </el-icon>
               </button>
             </template>
-            <div class="media-filter-popper__head">
-              <span class="media-filter-popper__title">{{ secondary.label }}</span>
-              <span class="media-filter-popper__count">共 {{ secondary.options.length }} 项</span>
-              <button
-                v-if="secondaryActive"
-                type="button"
-                class="media-filter-popper__reset"
-                @click="pickSecondary(secondary.allKey)"
-              >
-                重置
-              </button>
-            </div>
-            <div
-              class="media-filter-popper__grid"
-              :style="{ '--filter-cols': secondary.popoverCols || 3 }"
-            >
-              <button
-                v-for="option in secondary.options"
-                :key="option.key"
-                type="button"
-                class="media-filter-popper__item media-filter-popper__item--track"
-                :class="{ 'is-active': secondary.value === option.key }"
-                :title="option.title || option.label"
-                @click="pickSecondary(option.key)"
-              >
-                <span class="media-filter-popper__label">{{ option.label }}</span>
-              </button>
-            </div>
+            <FilterBarPopoverPanel :config="secondary" tone="track" @select="pickSecondary" />
           </el-popover>
         </div>
       </div>
@@ -420,13 +305,13 @@ function handleReset() {
 </template>
 
 <style scoped lang="scss">
-.media-filter-bar {
-  container-name: media-filter;
+.filter-bar {
+  container-name: filter-bar;
   container-type: inline-size;
   margin-bottom: 14px;
 }
 
-.media-filter-bar__row {
+.filter-bar__row {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
@@ -465,7 +350,7 @@ function handleReset() {
 
 /* ===== 一级药丸（带色点） ===== */
 .dot-pill {
-  --scope-accent: var(--color-albums);
+  --scope-accent: var(--brand-primary);
   --scope-ink: #fff;
 
   display: inline-flex;
@@ -528,7 +413,7 @@ function handleReset() {
   background: currentColor;
 }
 
-/* ===== 二级凹陷轨道 ===== */
+/* ===== 二级标签与「更多」微调（轨道与胶囊皮肤见 app.scss .segmented-track / .segmented-pill） ===== */
 .track-label {
   flex: none;
   font-size: 12px;
@@ -536,52 +421,7 @@ function handleReset() {
   white-space: nowrap;
 }
 
-.track-list {
-  display: inline-flex;
-  flex-wrap: nowrap;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--el-text-color-primary) 8%, var(--el-bg-color));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--el-text-color-primary) 6%, transparent);
-}
-
-.track-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex: none;
-  height: 22px;
-  padding: 0 12px;
-  border: none;
-  border-radius: var(--radius-pill);
-  font-family: inherit;
-  font-size: 12px;
-  color: var(--el-text-color-regular);
-  white-space: nowrap;
-  background: transparent;
-  cursor: pointer;
-  transition:
-    color 0.18s ease,
-    background-color 0.18s ease,
-    box-shadow 0.18s ease;
-
-  &:hover {
-    color: var(--brand-ink);
-    background: var(--el-bg-color);
-  }
-
-  &.is-active {
-    color: #fff;
-    font-weight: 600;
-    background: var(--gradient-brand);
-    box-shadow:
-      inset 0 0 0 1px rgba(255, 255, 255, 0.3),
-      var(--shadow-glow);
-  }
-}
-
-.track-pill--more {
+.segmented-pill--more {
   padding: 0 10px;
 }
 
@@ -604,7 +444,7 @@ function handleReset() {
 
 /* ===== 窄屏下拉胶囊触发器 ===== */
 .compact-trigger {
-  --scope-accent: var(--color-albums);
+  --scope-accent: var(--brand-primary);
   --scope-ink: #fff;
 
   display: inline-flex;
@@ -618,7 +458,7 @@ function handleReset() {
   font-size: 12px;
   font-weight: 600;
   color: var(--el-text-color-regular);
-  background: var(--el-bg-color);
+  background: var(--el-fill-color-blank);
   white-space: nowrap;
   cursor: pointer;
   transition:
@@ -693,7 +533,7 @@ function handleReset() {
 }
 
 /* ===== 容器查询：按宽度分级收起，绝不折行 ===== */
-@container media-filter (max-width: 960px) {
+@container filter-bar (max-width: 960px) {
   .filter-group--secondary .filter-inline {
     display: none;
   }
@@ -703,8 +543,8 @@ function handleReset() {
   }
 }
 
-@container media-filter (max-width: 680px) {
-  .media-filter-bar__row {
+@container filter-bar (max-width: 680px) {
+  .filter-bar__row {
     gap: 8px;
   }
 
@@ -723,7 +563,6 @@ function handleReset() {
 
 @media (prefers-reduced-motion: reduce) {
   .dot-pill,
-  .track-pill,
   .compact-trigger,
   .filter-reset,
   .pill-arrow {
@@ -733,136 +572,11 @@ function handleReset() {
 </style>
 
 <style lang="scss">
-.media-filter-popper.el-popover.el-popper {
+.filter-bar-popper.el-popover.el-popper {
   padding: 10px 12px 12px;
   border: 1px solid var(--el-border-color-lighter);
   border-radius: var(--radius-md);
   background: var(--el-bg-color);
   box-shadow: var(--shadow-md);
-}
-
-.media-filter-popper__head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 8px;
-  font-size: 12px;
-}
-
-.media-filter-popper__title {
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-
-.media-filter-popper__count {
-  color: var(--el-text-color-placeholder);
-  font-variant-numeric: tabular-nums;
-}
-
-.media-filter-popper__reset {
-  margin-left: auto;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--brand-primary);
-  font-family: inherit;
-  font-size: 12px;
-  cursor: pointer;
-
-  &:hover {
-    text-decoration: underline;
-  }
-}
-
-.media-filter-popper__grid {
-  display: grid;
-  grid-template-columns: repeat(var(--filter-cols, 3), minmax(0, 1fr));
-  gap: 6px;
-  max-height: 272px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.media-filter-popper__item {
-  --scope-accent: var(--color-albums);
-  --scope-ink: #fff;
-
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  min-width: 0;
-  height: 28px;
-  padding: 0 8px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: var(--radius-sm);
-  background: var(--el-fill-color-light);
-  color: var(--el-text-color-regular);
-  font-family: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  transition:
-    color 0.16s ease,
-    background-color 0.16s ease,
-    border-color 0.16s ease;
-
-  &:hover {
-    border-color: color-mix(in srgb, var(--brand-primary) 42%, transparent);
-    color: var(--brand-ink);
-    background: color-mix(in srgb, var(--brand-primary) 8%, var(--el-bg-color));
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--brand-primary);
-    outline-offset: 1px;
-  }
-}
-
-.media-filter-popper__item--dot {
-  justify-content: flex-start;
-
-  &:hover {
-    border-color: color-mix(in srgb, var(--scope-accent) 45%, transparent);
-    color: color-mix(in srgb, var(--scope-accent) 55%, var(--ink-deep));
-    background: color-mix(in srgb, var(--scope-accent) 12%, var(--el-bg-color));
-  }
-
-  &.is-active {
-    border-color: var(--scope-accent);
-    color: var(--scope-ink);
-    font-weight: 600;
-    background: var(--scope-accent);
-  }
-}
-
-.media-filter-popper__item--track.is-active {
-  border-color: transparent;
-  color: #fff;
-  font-weight: 600;
-  background: var(--gradient-brand);
-}
-
-.media-filter-popper__dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--scope-accent);
-}
-
-.media-filter-popper__item--dot.is-active .media-filter-popper__dot {
-  background: currentColor;
-}
-
-.media-filter-popper__label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .media-filter-popper__item {
-    transition: none;
-  }
 }
 </style>

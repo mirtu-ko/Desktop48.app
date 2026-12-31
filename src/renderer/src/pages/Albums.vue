@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import type { MediaFilterConfig } from '@renderer/components/media/MediaFilterBar.vue'
+import type { FilterBarConfig } from '@renderer/components/ui/FilterBar.vue'
 import type { AlbumSong, MusicAlbum } from '@renderer/services/api-types'
 import { Headset, Link, ShoppingCart, VideoPlay } from '@element-plus/icons-vue'
-import MediaFilterBar from '@renderer/components/media/MediaFilterBar.vue'
 import OfficialSiteVideos from '@renderer/components/media/OfficialSiteVideos.vue'
 import OfficialVideos from '@renderer/components/media/OfficialVideos.vue'
 import AlbumDetailCard from '@renderer/components/ui/AlbumDetailCard.vue'
 import CoverImage from '@renderer/components/ui/CoverImage.vue'
 import FavoriteButton from '@renderer/components/ui/FavoriteButton.vue'
+import FilterBar from '@renderer/components/ui/FilterBar.vue'
 import FloatingRefreshDock from '@renderer/components/ui/FloatingRefreshDock.vue'
 import FloatingTabBar from '@renderer/components/ui/FloatingTabBar.vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
@@ -61,22 +61,21 @@ const yearTabs = computed(() => {
   ]
 })
 
-const yearFilterConfig = computed<MediaFilterConfig>(() => ({
+const yearFilterConfig = computed<FilterBarConfig>(() => ({
   label: '年份',
   allKey: '0',
   value: yearFilter.value,
   options: yearTabs.value,
-  variant: 'dot',
+  defaultAccent: 'var(--color-albums)',
   maxInline: 6,
   popoverCols: 4,
 }))
 
-const tagFilterConfig = computed<MediaFilterConfig>(() => ({
+const tagFilterConfig = computed<FilterBarConfig>(() => ({
   label: '类型',
   allKey: '0',
   value: tagFilter.value,
   options: TAG_TABS,
-  variant: 'track',
   popoverCols: 2,
 }))
 
@@ -498,7 +497,7 @@ onBeforeUnmount(() => {
 
         <div v-else class="albums-container">
           <!-- 两级分类：宽屏高频平铺 + 浮层网格，窄屏渐进折叠为下拉胶囊 -->
-          <MediaFilterBar
+          <FilterBar
             :primary="yearFilterConfig"
             :secondary="tagFilterConfig"
             @select-primary="yearFilter = $event"
