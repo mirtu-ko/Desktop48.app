@@ -36,6 +36,7 @@ import { useMemberTeamPromotionStore } from '@renderer/stores/member-team-promot
 import { ensureMessageFontSize, messageFontSize, setMessageFontSize } from '@renderer/stores/message-font'
 import { pocketAuthState } from '@renderer/stores/pocket-auth'
 import { markAllRoomsRead, markRoomRead, unreadChannelOf, unreadCountOf, usePocketUnreadStore } from '@renderer/stores/pocket-unread'
+import { ensureRoomMessageDisplay, roomMessageDisplay } from '@renderer/stores/room-message-display'
 import { useRoomPinsStore } from '@renderer/stores/room-pins'
 import { copyText } from '@renderer/utils/clipboard'
 import { confirmDanger } from '@renderer/utils/confirm'
@@ -45,6 +46,7 @@ import { startPerfSampler } from '@renderer/utils/perf-sampler'
 import { pocketAvatarUrl } from '@renderer/utils/pocket-avatar'
 import { POCKET_ROOM_COPY_LABELS, pocketRoomCopyTargets, resolvePocketRoomQuoteTone } from '@renderer/utils/pocket-room-message'
 import { sendingLiveTest, sendTestLiveNotification, sendTestNotification } from '@renderer/utils/room-alert-test'
+import { resolveRoomBackground, resolveRoomBackgroundValue, roomBackgroundPositionForSize } from '@renderer/utils/room-background'
 import { resolveDateChannel, resolveRoomArchiveStart } from '@renderer/utils/room-date-jump'
 import { shouldTrackRoomEnter } from '@renderer/utils/room-enter-tracker'
 import { computeMessageDividers, EMPTY_IMAGE_LIST_STATE, syncMessageImageList } from '@renderer/utils/room-message-layout'
@@ -82,6 +84,7 @@ const {
   hiddenRoomCount,
   loggedIn,
   selectedRoom,
+  roomPermission,
   selectedUserId,
   messages,
   chatEpoch,
@@ -353,6 +356,33 @@ watch(selectedUserId, async (userId) => {
     // 名录未同步：保留空值，由起点计算回落
   }
 }, { immediate: true })
+
+const roomBackgroundValue = computed(() => {
+  if (!roomMessageDisplay.value.roomMessageShowBackground)
+    return ''
+  return resolveRoomBackgroundValue(roomPermission.value)
+})
+const roomBackground = computed(() => resolveRoomBackground(roomBackgroundValue.value))
+const roomBackgroundImageState = ref<'loading' | 'loaded' | 'error'>('loading')
+const roomBackgroundPosition = ref('center')
+watch(() => (roomBackground.value?.kind === 'image' ? roomBackground.value.url : ''), () => {
+  roomBackgroundImageState.value = 'loading'
+  roomBackgroundPosition.value = 'center'
+}, { flush: 'sync' })
+function onRoomBackgroundLoad(event: Event) {
+  const image = event.target as HTMLImageElement | null
+  if (image)
+    roomBackgroundPosition.value = roomBackgroundPositionForSize(image.naturalWidth, image.naturalHeight)
+  roomBackgroundImageState.value = 'loaded'
+}
+const roomBackgroundTone = computed(() => {
+  const bg = roomBackground.value
+  if (!bg)
+    return undefined
+  if (bg.kind === 'image')
+    return roomBackgroundImageState.value === 'loaded' ? bg.tone : undefined
+  return bg.tone
+})
 
 const roomArchiveStart = computed(() => resolveRoomArchiveStart(roomJoinTime.value))
 const dateTarget = computed(() => {
@@ -856,6 +886,7 @@ const quoteToneByMessageId = computed(() => {
 })
 
 void ensureMessageFontSize()
+void ensureRoomMessageDisplay()
 const messageFontLabel = computed(
   () => MESSAGE_FONT_TIERS.find(tier => tier.value === messageFontSize.value)?.label ?? '标准',
 )
@@ -1429,8 +1460,9 @@ const statusText = computed(() => {
           popper-class="room-alerts-popper"
         >
           <template #reference>
-            <button type="button" class="head-pin-btn" :class="{ 'is-on': selectedAlertCount > 0 }" title="管理这位成员的消息通知">
-              <el-icon><BellFilled /></el-icon>通知
+            <button type="button" class="head-pin-btn" :class="{ 'is-on': selectedAlertCount > 0 }" aria-label="管理这位成员的消息通知" title="管理这位成员的消息通知">
+              <el-icon><BellFilled /></el-icon>
+              <span class="head-pin-label">通知</span>
             </button>
           </template>
           <div class="room-alerts" :class="{ 'is-busy': changingAlert }">
@@ -1471,16 +1503,40 @@ const statusText = computed(() => {
           type="button"
           class="head-pin-btn"
           :class="{ 'is-on': selectedRoomPinned }"
+          :aria-label="selectedRoomPinned ? '取消置顶' : '置顶'"
           :title="selectedRoomPinned ? '取消置顶：不再排在左列最前' : '置顶：把该房间排到左列最前'"
           @click="onToggleRoomPin(selectedRoom.userId, 'header')"
         >
           <MediaIcon name="pushpinFilled" :size="13" />
-          {{ selectedRoomPinned ? '已置顶' : '置顶' }}
+          <span class="head-pin-label">{{ selectedRoomPinned ? '已置顶' : '置顶' }}</span>
         </button>
       </header>
 
       <div class="main-body">
-        <section class="main-chat">
+        <section class="main-chat" :data-bg-tone="roomBackgroundTone">
+          <div
+            v-if="roomBackground?.kind === 'color'"
+            class="room-bg"
+            :style="{ backgroundColor: roomBackground.color }"
+            aria-hidden="true"
+          />
+          <div
+            v-else-if="roomBackground?.kind === 'image' && roomBackgroundImageState !== 'error'"
+            class="room-bg room-bg--image"
+            :class="{ 'is-loaded': roomBackgroundImageState === 'loaded' }"
+            aria-hidden="true"
+          >
+            <img
+              :key="roomBackground.url"
+              class="room-bg__img"
+              :style="{ objectPosition: roomBackgroundPosition }"
+              :src="roomBackground.url"
+              alt=""
+              referrerpolicy="no-referrer"
+              @load="onRoomBackgroundLoad"
+              @error="roomBackgroundImageState = 'error'"
+            >
+          </div>
           <div v-if="showRoomMessages" class="chat-tools">
             <button
               v-if="!smallLocked && newestEssence"
@@ -1822,6 +1878,119 @@ const statusText = computed(() => {
 @use '../../assets/css/fluid' as *;
 @use './room-tokens' as *;
 
+.main-chat {
+  isolation: isolate;
+  --room-accent-text: var(--brand-primary);
+  --room-nick: var(--brand-primary);
+  --room-time-ink: var(--el-text-color-placeholder);
+}
+
+/* 房间背景色调：背景是实色时按亮度自动切 light/dark，覆盖房间局部 Element Plus 变量。
+ * 只作用于 .main-chat 内部，不会影响弹层/其他页面；弹层 Teleport 到 body 仍用全局主题。 */
+.main-chat[data-bg-tone='light'] {
+  --room-bg-scrim: rgb(255 255 255 / 16%);
+  --room-accent-text: var(--brand-primary);
+  --room-nick: var(--brand-primary);
+  --room-time-ink: var(--el-text-color-placeholder);
+  --ink-deep: #24223a;
+  --el-text-color-primary: #1f1b2e;
+  --el-text-color-regular: #3d3750;
+  --el-text-color-secondary: #5c5570;
+  --el-text-color-placeholder: #7c7591;
+  --el-text-color-disabled: #a49db5;
+  --el-bg-color: color-mix(in srgb, #fff 92%, transparent);
+  --el-bg-color-overlay: color-mix(in srgb, #fff 96%, transparent);
+  --el-fill-color-blank: color-mix(in srgb, #fff 90%, transparent);
+  --el-fill-color-light: color-mix(in srgb, #fff 84%, transparent);
+  --el-fill-color-lighter: color-mix(in srgb, #fff 72%, transparent);
+  --el-fill-color-extra-light: color-mix(in srgb, #fff 64%, transparent);
+  --el-fill-color: color-mix(in srgb, #1f1b2e 8%, #fff);
+  --el-fill-color-dark: color-mix(in srgb, #1f1b2e 12%, #fff);
+  --el-fill-color-darker: color-mix(in srgb, #1f1b2e 16%, #fff);
+  --el-border-color: color-mix(in srgb, #1f1b2e 26%, transparent);
+  --el-border-color-light: color-mix(in srgb, #1f1b2e 18%, transparent);
+  --el-border-color-lighter: color-mix(in srgb, #1f1b2e 14%, transparent);
+  --el-border-color-extra-light: color-mix(in srgb, #1f1b2e 10%, transparent);
+  --el-border-color-hover: color-mix(in srgb, var(--brand-primary) 45%, transparent);
+}
+
+.main-chat[data-bg-tone='dark'] {
+  --room-bg-scrim: rgb(6 7 12 / 18%);
+  --room-accent-text: #e4dfff;
+  --room-nick: #e4dfff;
+  --room-member-ink: #fff;
+  --room-time-ink: rgb(245 243 252 / 78%);
+  --room-voice-bg: color-mix(in srgb, var(--color-rooms) 20%, rgb(18 20 28 / 82%));
+  --room-voice-bg-hover: color-mix(in srgb, var(--color-rooms) 28%, rgb(18 20 28 / 90%));
+  --room-voice-track: color-mix(in srgb, var(--color-rooms) 32%, rgb(255 255 255 / 34%));
+  --ink-deep: #f0edfa;
+  --el-text-color-primary: #f5f3fc;
+  --el-text-color-regular: rgb(245 243 252 / 90%);
+  --el-text-color-secondary: rgb(245 243 252 / 78%);
+  --el-text-color-placeholder: rgb(245 243 252 / 64%);
+  --el-text-color-disabled: rgb(245 243 252 / 38%);
+  --el-bg-color: rgb(18 20 28 / 76%);
+  --el-bg-color-overlay: rgb(18 20 28 / 94%);
+  --el-fill-color-blank: rgb(18 20 28 / 72%);
+  --el-fill-color-light: rgb(18 20 28 / 64%);
+  --el-fill-color-lighter: rgb(18 20 28 / 50%);
+  --el-fill-color-extra-light: rgb(18 20 28 / 38%);
+  --el-fill-color: rgb(255 255 255 / 16%);
+  --el-fill-color-dark: rgb(255 255 255 / 22%);
+  --el-fill-color-darker: rgb(255 255 255 / 28%);
+  --el-border-color: rgb(255 255 255 / 26%);
+  --el-border-color-light: rgb(255 255 255 / 20%);
+  --el-border-color-lighter: rgb(255 255 255 / 15%);
+  --el-border-color-extra-light: rgb(255 255 255 / 10%);
+  --el-border-color-hover: rgb(255 255 255 / 34%);
+  --el-box-shadow-light: 0 2px 8px rgb(0 0 0 / 32%);
+}
+
+.room-bg {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+
+  &::after {
+    position: absolute;
+    inset: 0;
+    background: var(--room-bg-scrim, transparent);
+    content: '';
+  }
+}
+
+.room-bg__img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+
+/* 图片背景无法同步采样明暗：加载完成后统一按 dark + 更强 scrim 兜底，避免文字随图片明暗漂移 */
+.room-bg--image {
+  opacity: 0;
+
+  &.is-loaded {
+    opacity: 1;
+  }
+
+  &::after {
+    /* 局部渐变：人物所在的偏上/中间区域更轻，顶部工具条、底部输入区和四周稍重，兼顾保脸与文字可读 */
+    background:
+      linear-gradient(
+        180deg,
+        rgb(6 7 12 / 28%) 0%,
+        rgb(6 7 12 / 10%) 22%,
+        rgb(6 7 12 / 8%) 58%,
+        rgb(6 7 12 / 34%) 100%
+      ),
+      radial-gradient(ellipse at 50% 20%, transparent 0%, rgb(6 7 12 / 18%) 72%);
+  }
+}
+
 .chat-tools {
   display: flex;
   flex: none;
@@ -1846,12 +2015,12 @@ const statusText = computed(() => {
   font-size: 12px;
   line-height: 18px;
   color: var(--el-text-color-regular);
-  background: color-mix(in srgb, var(--color-follow) 14%, transparent);
+  background: color-mix(in srgb, var(--color-follow) 16%, var(--el-fill-color-light));
   cursor: pointer;
   transition: background-color 0.15s ease;
 
   &:hover {
-    background: color-mix(in srgb, var(--color-follow) 24%, transparent);
+    background: color-mix(in srgb, var(--color-follow) 26%, var(--el-fill-color-light));
   }
 }
 
@@ -1886,7 +2055,7 @@ const statusText = computed(() => {
   border-radius: var(--radius-pill);
   font-size: 11px;
   color: var(--el-text-color-secondary);
-  background: color-mix(in srgb, var(--el-bg-color) 70%, transparent);
+  background: var(--el-bg-color);
 }
 
 .scope-tabs {
@@ -1916,6 +2085,12 @@ const statusText = computed(() => {
   }
 }
 
+.main-chat[data-bg-tone='dark'] .scope-tab.is-active {
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 35%),
+    inset 0 0 0 1px rgb(255 255 255 / 16%);
+}
+
 .date-jump-btn,
 .font-btn {
   @extend %pill-tab;
@@ -1929,7 +2104,7 @@ const statusText = computed(() => {
 
   &:hover {
     color: var(--el-text-color-primary);
-    background: color-mix(in srgb, var(--color-rooms) 12%, transparent);
+    background: color-mix(in srgb, var(--color-rooms) 18%, var(--el-fill-color-light));
   }
 }
 
@@ -1975,15 +2150,24 @@ const statusText = computed(() => {
 .room-tabs {
   @extend %segmented;
 
-  flex-wrap: wrap;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  min-width: 0;
   max-width: 100%;
   margin-left: auto;
+  overflow-x: auto;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 .room-tab {
   @extend %pill-tab;
 
   display: inline-flex;
+  flex: none;
   min-width: 0;
   max-width: 100%;
   align-items: center;
@@ -2050,8 +2234,7 @@ const statusText = computed(() => {
 }
 
 .room-tab-name {
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
   text-align: left;
 }
 

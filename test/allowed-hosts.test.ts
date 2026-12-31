@@ -12,6 +12,7 @@ describe('isAllowedUrl', () => {
     expect(isAllowedUrl('https://pocketapi.48.cn/api/getInfo')).toBe(true)
     expect(isAllowedUrl('https://www.cgt48.com/')).toBe(true)
     expect(isAllowedUrl('https://b50.ckg48.com/')).toBe(true)
+    expect(isAllowedUrl('https://api.snh48.com/getvideolist.php?gid=1')).toBe(true)
     expect(isAllowedUrl('http://live.48.cn/live/1.flv')).toBe(true)
   })
 

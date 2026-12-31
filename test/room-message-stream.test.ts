@@ -21,6 +21,8 @@ function msg(id: string, msgTime: number, text = id): PocketRoomMessageView {
     userId: '1',
     nick: '用户',
     avatar: '',
+    avatarFrame: '',
+    bubbleId: '',
     level: 0,
     isMember: false,
     msgTime,

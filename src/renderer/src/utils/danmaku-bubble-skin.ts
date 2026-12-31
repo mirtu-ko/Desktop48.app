@@ -27,6 +27,8 @@ export interface DanmakuBubbleSkinStyleOptions {
   minHorizontalPadding?: number
   /** 垂直内边距下限（CSS px；缺省 0） */
   minVerticalPadding?: number
+  /** 仅缩放内容内边距（含上下限），不影响九宫格边角尺寸（缺省 1） */
+  paddingScale?: number
 }
 
 /**
@@ -75,6 +77,9 @@ export function buildDanmakuBubbleSkinStyle(
   const minVerticalPadding = options?.minVerticalPadding && options.minVerticalPadding > 0
     ? options.minVerticalPadding
     : 0
+  const paddingScale = options?.paddingScale && options.paddingScale > 0
+    ? options.paddingScale
+    : 1
 
   let sliceTop: number
   let sliceRight: number
@@ -144,15 +149,16 @@ export function buildDanmakuBubbleSkinStyle(
   const formatPx = (value: number) => `${Math.round(value * 10) / 10}px`
   const edgeVal = (value: number) => value * insetScale
   const padXVal = (value: number) => {
-    const basePad = edgeVal(value)
+    const basePad = edgeVal(value) * paddingScale
     if (horizontalPaddingScale === 1 && minHorizontalPadding === 0)
       return basePad
     const scaled = basePad * horizontalPaddingScale
+    const minPad = minHorizontalPadding * paddingScale
     if (hasExplicitSlice)
-      return Math.max(scaled, minHorizontalPadding)
-    return Math.min(basePad, Math.max(scaled, minHorizontalPadding))
+      return Math.max(scaled, minPad)
+    return Math.min(basePad, Math.max(scaled, minPad))
   }
-  const padYVal = (value: number) => Math.max(edgeVal(value), minVerticalPadding)
+  const padYVal = (value: number) => Math.max(edgeVal(value) * paddingScale, minVerticalPadding * paddingScale)
 
   const borderWidth = `${formatPx(edgeVal(borderTopCss))} ${formatPx(edgeVal(borderRightCss))} ${formatPx(edgeVal(borderBottomCss))} ${formatPx(edgeVal(borderLeftCss))}`
   const padding = `${formatPx(padYVal(padTopCss))} ${formatPx(padXVal(padRightCss))} ${formatPx(padYVal(padBottomCss))} ${formatPx(padXVal(padLeftCss))}`

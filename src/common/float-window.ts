@@ -67,7 +67,10 @@ export const FLOAT_RADIO_ASPECT = 7 / 10
  * 建窗初始宽高比：电台（liveType===2）取 7:10，公演（source === 'open'）直接开 16:9 横屏窗，
  * 其余默认 9:16 兜底。电台优先于 source 判断：电台恒无画面，与来源无关。
  */
-export function resolveInitialFloatAspect(source?: string, liveType?: number): number {
+export function resolveInitialFloatAspect(source?: string, liveType?: number, kind?: string): number {
+  // 官方视频都是 16:9 横屏成片，不等详情元数据到达再撑开，直接按横屏建窗
+  if (kind === 'video')
+    return FLOAT_LANDSCAPE_ASPECT
   if (liveType === 2)
     return FLOAT_RADIO_ASPECT
   return source === 'open' || source === 'bilibili' ? FLOAT_LANDSCAPE_ASPECT : FLOAT_DEFAULT_ASPECT

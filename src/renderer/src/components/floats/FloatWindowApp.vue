@@ -6,6 +6,7 @@ import type { LiveAnnouncement } from '@renderer/utils/pocket-chat-message'
 import { isFloatTopmostPinned, nextFloatTopmost } from '@common/float-window'
 import FloatAnnouncementPopover from '@renderer/components/floats/FloatAnnouncementPopover.vue'
 import LivePlayer from '@renderer/components/player/LivePlayer.vue'
+import OfficialVideoPlayer from '@renderer/components/player/OfficialVideoPlayer.vue'
 import PlaybackPlayer from '@renderer/components/player/PlaybackPlayer.vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import EventBus from '@renderer/services/event-bus'
@@ -25,8 +26,9 @@ import { computed, onMounted, onUnmounted, ref, watchEffect } from 'vue'
 /** 解析 `#/float?kind=live&liveId=xxx`；URLSearchParams 自动 percent-decode */
 function parseHash(): { kind: FloatPlayerKind, liveId: string } {
   const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
+  const rawKind = params.get('kind')
   return {
-    kind: params.get('kind') === 'playback' ? 'playback' : 'live',
+    kind: rawKind === 'playback' || rawKind === 'video' ? rawKind : 'live',
     liveId: params.get('liveId') ?? '',
   }
 }
@@ -99,11 +101,13 @@ const barTitle = computed(() => {
   return current.nickname ? `${current.nickname}: ${current.title}` : current.title
 })
 
+const kindLabel = computed(() => kind === 'live' ? '直播' : kind === 'playback' ? '回放' : '视频')
+
 // macOS 程序坞右键菜单 / 调度中心窗口标题
 watchEffect(() => {
   const title = barTitle.value
   if (title)
-    document.title = `${kind === 'live' ? '直播' : '回放'} · ${title}`
+    document.title = `${kindLabel.value} · ${title}`
 })
 
 /** 窗口控制通道按 event.sender 定位，作用于本窗而非主窗口 */
@@ -246,13 +250,13 @@ onUnmounted(() => {
       <!-- kind 徽章兼作复制入口：hover 浮现链环，点击复制；无地址时仅当纯标识 -->
       <button
         class="fw-kind"
-        :class="{ 'is-playback': kind === 'playback' }"
+        :class="{ 'is-playback': kind === 'playback', 'is-video': kind === 'video' }"
         :disabled="!streamUrl"
-        :title="streamUrl ? `复制${kind === 'live' ? '直播流' : '回放'}地址` : '播放地址尚未就绪'"
+        :title="streamUrl ? `复制${kindLabel}地址` : '播放地址尚未就绪'"
         @click.stop="onCopyStreamUrl"
         @dblclick.stop
       >
-        <span class="fw-kind-label">{{ kind === 'live' ? '直播' : '回放' }}</span>
+        <span class="fw-kind-label">{{ kindLabel }}</span>
         <MediaIcon name="link" class="fw-kind-icon" />
       </button>
       <img v-if="avatarUrl" :src="avatarUrl" alt="avatar" class="fw-avatar" draggable="false">
@@ -298,6 +302,16 @@ onUnmounted(() => {
         @source="onSource"
         @announcement="onAnnouncement"
         @close="onClose"
+      />
+      <OfficialVideoPlayer
+        v-else-if="payload && kind === 'video'"
+        :url="payload.videoUrl || ''"
+        :title="payload.title"
+        :cover-url="payload.cover || ''"
+        :compact="compact"
+        @aspect="onAspect"
+        @playing="onPlaying"
+        @source="onSource"
       />
       <!-- PlaybackPlayer 无 close emit（回放不依赖「直播下架」关闭路径），故不绑 @close：
            将来若给它加 close，记得同步补上绑定 -->
@@ -444,6 +458,10 @@ onUnmounted(() => {
 
   &.is-playback {
     background: var(--gradient-brand);
+  }
+
+  &.is-video {
+    background: var(--color-albums);
   }
 }
 

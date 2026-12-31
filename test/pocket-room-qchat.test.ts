@@ -76,8 +76,12 @@ const { clientMock, authMock, sendMock, expireAuthMock } = vi.hoisted(() => ({
       teamLogo: string
       badge: string[]
     }>),
+    /** 房间上下文生效装扮（getRoomEffectiveDressUp 的 mock 返回值） */
+    dressUp: null as { avatarFrame: string, bubbleId: string } | null,
+    /** getRoomEffectiveDressUp 调用记录 */
+    dressUpCalls: [] as number[],
     /** channelId → 服务端发言权限（cdTime 即真实冷却）；未设置权限时主进程应阻止推送与发言 */
-    permissions: {} as Record<string, { cdTime: number, sendText?: boolean, serverId?: string, hasMsgBoard?: boolean } | Error>,
+    permissions: {} as Record<string, { cdTime: number, sendText?: boolean, serverId?: string, hasMsgBoard?: boolean, ownerId?: number, bubbleId?: string } | Error>,
     inspectCalls: [] as Array<{ channelId: string, force: boolean }>,
   },
   sendMock: { calls: [] as unknown[][] },
@@ -209,6 +213,10 @@ vi.mock('../src/main/pocket48/pocket-auth', () => ({
   getImCredentials: async () => (authMock.credentialsImpl ? authMock.credentialsImpl() : authMock.credentials),
   getSessionGeneration: () => authMock.generation,
   getRoomSenderProfile: async () => (authMock.profileImpl ? authMock.profileImpl() : authMock.profile),
+  getRoomEffectiveDressUp: async (starId: number | undefined) => {
+    authMock.dressUpCalls.push(Number(starId))
+    return authMock.dressUp
+  },
   inspectRoomChannel: async (channelId: string, options?: { force?: boolean }) => {
     authMock.inspectCalls.push({ channelId, force: Boolean(options?.force) })
     const permission = authMock.permissions[channelId]
@@ -228,7 +236,7 @@ vi.mock('../src/main/pocket48/pocket-auth', () => ({
     const full = { channelId, sendText: true, roomRole: '0', followFlag: true, hasMsgBoard: true, ...permission }
     return {
       status: 'ok' as const,
-      meta: { channelId, serverId: '', ownerId: 0, hasMsgBoard: full.hasMsgBoard },
+      meta: { channelId, serverId: '', ownerId: full.ownerId ?? 0, hasMsgBoard: full.hasMsgBoard, bubbleId: full.bubbleId },
       permission: full,
       closed: full.hasMsgBoard === false,
     }
@@ -288,6 +296,9 @@ beforeEach(() => {
   authMock.profileImpl = null
   authMock.credentials = { accid: 'acc-me', token: 'im-token' }
   authMock.generation = 0
+  authMock.profile.pfUrl = ''
+  authMock.dressUp = null
+  authMock.dressUpCalls = []
   authMock.permissions = { 222: { cdTime: 0 } }
   authMock.inspectCalls = []
   sendMock.calls = []
@@ -702,6 +713,53 @@ describe('pocket-room-qchat / 发送', () => {
       body: '大家晚安',
       msgIdClient: expect.stringMatching(/^[0-9a-f]{32}$/),
     })
+  })
+
+  it('房间上下文生效装扮：用 starId 查询 dress_up/use 并写入 ext 的 pfUrl/bubbleId', async () => {
+    const sender = await enter()
+    authMock.permissions['222'] = { cdTime: 0, sendText: true, ownerId: 12345 }
+    authMock.dressUp = { avatarFrame: '/room-frame.png', bubbleId: '777' }
+    const result = await sendRoomMessage('111', '222', sender, '专属装扮')
+    expect(authMock.dressUpCalls).toContain(12345)
+    const ext = JSON.parse(result.message.ext)
+    expect(ext.user.pfUrl).toBe('/room-frame.png')
+    expect(ext.bubbleId).toBe('777')
+  })
+
+  it('生效装扮查询失败（null）时回落全局 pfUrl 与 room/info 的 bubbleId', async () => {
+    const sender = await enter()
+    authMock.permissions['222'] = { cdTime: 0, sendText: true, ownerId: 12345, bubbleId: '555' }
+    authMock.dressUp = null
+    authMock.profile.pfUrl = '/global-frame.png'
+    const result = await sendRoomMessage('111', '222', sender, '回落全局')
+    const ext = JSON.parse(result.message.ext)
+    expect(ext.user.pfUrl).toBe('/global-frame.png')
+    expect(ext.bubbleId).toBe('555')
+  })
+
+  it('生效装扮查询成功返回空值时覆盖旧缓存（卸下头像框 / 切回默认气泡）', async () => {
+    const sender = await enter()
+    authMock.permissions['222'] = { cdTime: 0, sendText: true, ownerId: 12345, bubbleId: '555' }
+    authMock.profile.pfUrl = '/stale-frame.png'
+    authMock.dressUp = { avatarFrame: '', bubbleId: '' }
+    const result = await sendRoomMessage('111', '222', sender, '已卸下')
+    const ext = JSON.parse(result.message.ext)
+    expect(ext.user.pfUrl).toBe('')
+    expect(ext.bubbleId).toBe('0')
+  })
+
+  it('回复消息对齐 APK sendReplyTextMsg，bubbleId 固定为 0', async () => {
+    const sender = await enter()
+    authMock.permissions['222'] = { cdTime: 0, sendText: true, ownerId: 12345, bubbleId: '555' }
+    authMock.dressUp = { avatarFrame: '/room-frame.png', bubbleId: '777' }
+    const result = await sendRoomMessage('111', '222', sender, '回复你', {
+      msgIdClient: 'orig-1',
+      senderName: '成员甲',
+      text: '原消息',
+    })
+    const ext = JSON.parse(result.message.ext)
+    expect(ext.user.pfUrl).toBe('/room-frame.png')
+    expect(ext.bubbleId).toBe('0')
   })
 
   it('等待发言资料期间账号重置：旧会话不再发送消息', async () => {

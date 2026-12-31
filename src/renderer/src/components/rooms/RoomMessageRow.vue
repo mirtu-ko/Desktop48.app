@@ -2,15 +2,21 @@
 import type { PocketRoomMessageView, PocketRoomQuoteTone } from '@renderer/utils/pocket-room-message'
 import type { MessageImageMeta } from '@renderer/utils/room-message-layout'
 import type { ComponentPublicInstance } from 'vue'
+import { messageFontPx } from '@common/app-config'
 import { ChatDotRound, Delete, DocumentCopy } from '@element-plus/icons-vue'
 import RoomLiveCard from '@renderer/components/rooms/RoomLiveCard.vue'
 import RoomShareCard from '@renderer/components/rooms/RoomShareCard.vue'
 import RoomVoiceBar from '@renderer/components/rooms/RoomVoiceBar.vue'
 import PreviewImage from '@renderer/components/ui/PreviewImage.vue'
+import { messageFontSize } from '@renderer/stores/message-font'
+import { ensureRoomBubbleSkin, getRoomBubbleSkin } from '@renderer/stores/room-bubble-skins'
+import { roomMessageDisplay } from '@renderer/stores/room-message-display'
 import { pocketAvatarUrl } from '@renderer/utils/pocket-avatar'
 import { canDeleteRoomMessage, canReplyRoomMessage, isPlaceholderText, liveShareTitle, POCKET_ROOM_COPY_LABELS, pocketRoomCopyTargets, webShareTitle } from '@renderer/utils/pocket-room-message'
+import { buildRoomBubbleDecorations, buildRoomBubbleSkinStyle } from '@renderer/utils/room-bubble-skin'
 import { formatClockTime, formatShortTime } from '@renderer/utils/room-message-layout'
-import { computed } from 'vue'
+import { sourceUrl } from '@renderer/utils/tools'
+import { computed, ref, watch } from 'vue'
 
 /**
  * 房间消息流的单条气泡行（时间分隔 + 未读分割线 + 头像 / 昵称 / 气泡 / 媒体 / 翻牌 / 直播卡）。
@@ -60,6 +66,50 @@ const emit = defineEmits<{
   openShare: [message: PocketRoomMessageView]
 }>()
 
+/** 头像框加载失败后本行隐藏叠层，避免破图；avatarFrame 变化时重置 */
+const frameFailed = ref(false)
+watch(() => props.message.avatarFrame, () => {
+  frameFailed.value = false
+})
+const avatarFrameUrl = computed(() => {
+  if (!roomMessageDisplay.value.roomMessageShowAvatarFrames || frameFailed.value || !props.message.avatarFrame)
+    return ''
+  return sourceUrl(props.message.avatarFrame)
+})
+
+/** 房间气泡皮肤：按消息 bubbleId 懒加载；仅纯文字气泡消费皮肤，回复（引用）/媒体/直播/分享/礼物保持原样式 */
+const skinEligible = computed(() => {
+  const message = props.message
+  return roomMessageDisplay.value.roomMessageShowBubbleSkins
+    && !message.imageUrl && !message.audioUrl && !message.videoUrl
+    && message.kind !== 'live' && message.kind !== 'share' && message.kind !== 'gift'
+    && message.kind !== 'flip' && message.kind !== 'reply'
+})
+/** 当前房间消息流为全列左对齐单栏布局，统一使用 left 侧皮肤，避免自己发的消息出现尖角朝右与留白反向 */
+const SKIN_SIDE = 'left' as const
+watch(
+  [() => props.message.bubbleId, skinEligible],
+  ([bubbleId, eligible]) => {
+    if (bubbleId && eligible)
+      ensureRoomBubbleSkin(bubbleId)
+  },
+  { immediate: true },
+)
+const bubbleSkinStyle = computed<Record<string, string> | undefined>(() => {
+  if (!skinEligible.value || !props.message.bubbleId)
+    return undefined
+  const skin = getRoomBubbleSkin(props.message.bubbleId)
+  if (!skin)
+    return undefined
+  const fontScale = messageFontPx(messageFontSize.value) / messageFontPx('normal')
+  return buildRoomBubbleSkinStyle(skin, SKIN_SIDE, { fontScale })
+})
+const bubbleDecorations = computed(() => {
+  if (!bubbleSkinStyle.value || !props.message.bubbleId)
+    return []
+  return buildRoomBubbleDecorations(getRoomBubbleSkin(props.message.bubbleId), SKIN_SIDE)
+})
+
 /** 消息时刻（HH:mm:ss）：走原生 Date，无 dayjs 解析开销 */
 function messageTime(msgTime: number) {
   return msgTime ? formatClockTime(msgTime) : ''
@@ -106,10 +156,10 @@ const liveBadge = computed(() => {
   if (message.liveIsPlayback || props.liveOnAir === false)
     return { text: '回放', type: 'playback' as const }
   if (message.liveType === 1)
-    return message.liveMode === 1 ? { text: '录屏', type: 'screen' as const } : { text: '直播', type: 'live' as const }
+    return message.liveMode === 1 ? { text: '录屏', type: 'screen' as const } : { text: '视频', type: 'live' as const }
   if (message.liveType === 2)
     return { text: '电台', type: 'radio' as const }
-  return { text: '直播', type: 'live' as const }
+  return { text: '视频', type: 'live' as const }
 })
 
 /** 分享卡 hover：点击打开的是独立播放窗，直播与回放走不同窗口 */
@@ -191,20 +241,33 @@ const liveHint = computed(() => {
         <span v-if="compact" class="msg-avatar-spacer">
           <span class="msg-compact-time" :title="messageTime(message.msgTime)">{{ compactTime(message.msgTime) }}</span>
         </span>
-        <el-image
-          v-else-if="message.avatar"
-          class="msg-avatar"
-          :src="pocketAvatarUrl(message.avatar)"
-          :alt="message.nick"
-          :preview-src-list="[pocketAvatarUrl(message.avatar)]"
-          preview-teleported
-          hide-on-click-modal
-          fit="cover"
-          referrerpolicy="no-referrer"
-        />
-        <span v-else class="msg-avatar msg-avatar--fallback">{{ message.nick.slice(0, 1) }}</span>
+        <div v-else class="msg-avatar-wrap">
+          <el-image
+            v-if="message.avatar"
+            class="msg-avatar"
+            :src="pocketAvatarUrl(message.avatar)"
+            :alt="message.nick"
+            :preview-src-list="[pocketAvatarUrl(message.avatar)]"
+            preview-teleported
+            hide-on-click-modal
+            fit="cover"
+            referrerpolicy="no-referrer"
+          />
+          <span v-else class="msg-avatar msg-avatar--fallback">{{ message.nick.slice(0, 1) }}</span>
+          <img
+            v-if="avatarFrameUrl"
+            class="msg-avatar-frame"
+            :src="avatarFrameUrl"
+            alt=""
+            draggable="false"
+            referrerpolicy="no-referrer"
+            @error="frameFailed = true"
+          >
+        </div>
         <div class="msg-main">
           <div v-if="!compact" class="msg-meta">
+            <!-- 昵称位于气泡底板之外：不吃皮肤包里的 leftNickNameColor（常见为白色，会与浅色页面背景融在一起），
+                 统一走应用语义色（成员/房主身份色、礼物金等），保证对比度 -->
             <span class="msg-nick ellipsis">{{ message.nick || '用户' }}</span>
             <span v-if="message.isMember" class="msg-member-tag">{{ isOwner ? '房主' : '成员' }}</span>
             <!-- 等级徽章：房主标签与等级互斥展示，语义对齐弹幕气泡的 Lv 徽章 -->
@@ -263,8 +326,21 @@ const liveHint = computed(() => {
               'msg-bubble--live': message.kind === 'live',
               'msg-bubble--share': message.kind === 'share',
               'msg-bubble--gift': message.kind === 'gift',
+              'msg-bubble--skinned': !!bubbleSkinStyle,
             }"
+            :style="bubbleSkinStyle"
           >
+            <!-- 气泡皮肤角标 / GIF 四角：绝对定位叠加在底板上，不参与点击与文本流 -->
+            <img
+              v-for="deco in bubbleDecorations"
+              :key="deco.key"
+              class="msg-bubble-deco"
+              :src="deco.image"
+              :style="deco.style"
+              alt=""
+              aria-hidden="true"
+              draggable="false"
+            >
             <!-- 图片：PreviewImage（el-image 全屏预览 + 下载工具条，按原始尺寸占位；预览范围 = 当前已加载消息的图片列表） -->
 
             <PreviewImage
@@ -378,6 +454,14 @@ const liveHint = computed(() => {
   border-radius: var(--radius-sm);
 }
 
+.msg-avatar-wrap {
+  position: relative;
+  flex: none;
+  width: fluid(30px, 34px);
+  height: fluid(30px, 34px);
+  margin-top: 2px;
+}
+
 .msg-avatar {
   flex: none;
   width: fluid(30px, 34px);
@@ -386,6 +470,23 @@ const liveHint = computed(() => {
   border-radius: 50%;
   object-fit: cover;
   background: var(--el-fill-color-light);
+}
+
+.msg-avatar-wrap .msg-avatar {
+  width: 100%;
+  height: 100%;
+  margin-top: 0;
+}
+
+.msg-avatar-frame {
+  position: absolute;
+  inset: -16%;
+  width: 132%;
+  height: 132%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+  z-index: 1;
 }
 
 .msg-avatar.el-image {
@@ -417,7 +518,7 @@ const liveHint = computed(() => {
   max-width: 50%;
   font-size: var(--msg-font-sm);
   font-weight: 600;
-  color: var(--brand-primary);
+  color: var(--room-nick, var(--brand-primary));
 }
 
 /* 作者名色调按消息类型区分（与浮窗气泡层同语义）：礼物 → 金；系统（禁言/关闭通知）→ 弱化 */
@@ -445,7 +546,7 @@ const liveHint = computed(() => {
   margin-left: auto;
   font-size: var(--msg-font-2xs);
   font-variant-numeric: tabular-nums;
-  color: var(--el-text-color-placeholder);
+  color: var(--room-time-ink, var(--el-text-color-placeholder));
 }
 
 /* 悬浮快捷操作条：hover 或键盘聚焦时浮在消息行右上角（回复 / 复制 / 删除） */
@@ -488,8 +589,8 @@ const liveHint = computed(() => {
     background-color 0.14s ease;
 
   &:hover {
-    color: var(--color-rooms);
-    background: color-mix(in srgb, var(--color-rooms) 10%, transparent);
+    color: color-mix(in srgb, var(--color-rooms) 65%, var(--ink-deep));
+    background: color-mix(in srgb, var(--color-rooms) 16%, var(--el-fill-color-light));
   }
 
   &--danger:hover {
@@ -524,7 +625,7 @@ const liveHint = computed(() => {
   font-size: var(--msg-font-2xs);
   line-height: 1;
   font-variant-numeric: tabular-nums;
-  color: var(--el-text-color-placeholder);
+  color: var(--room-time-ink, var(--el-text-color-placeholder));
   opacity: 0;
   user-select: none;
   transition: opacity 0.14s ease;
@@ -568,7 +669,37 @@ const liveHint = computed(() => {
 
 .msg-row--gift .msg-bubble {
   color: var(--msg-gift-ink);
-  background: color-mix(in srgb, var(--el-color-warning) 14%, transparent);
+  background: color-mix(in srgb, var(--el-color-warning) 16%, var(--el-fill-color-light));
+}
+
+/* 气泡皮肤：底板由 border-image 九宫格提供，正文/昵称色取皮肤配置；覆盖成员/回复强化底色 */
+.msg-bubble--skinned {
+  position: relative;
+  overflow: visible;
+  color: var(--room-skin-text, inherit);
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+
+  > :not(.msg-bubble-deco) {
+    position: relative;
+    z-index: 1;
+  }
+}
+
+.msg-bubble-deco {
+  position: absolute;
+  max-width: none;
+  pointer-events: none;
+  user-select: none;
+  z-index: 0;
+}
+
+.msg-row--member .msg-bubble--skinned,
+.msg-row--member-reply .msg-bubble--skinned {
+  color: var(--room-skin-text, inherit);
+  background: transparent;
+  box-shadow: none;
 }
 
 /* 礼物消息：图片与名称/数量并排，图片小图标化，避免撑高气泡。
@@ -595,15 +726,16 @@ const liveHint = computed(() => {
   --msg-accent: var(--color-rooms);
 
   .msg-nick {
-    color: var(--msg-accent);
+    /* 深色房间背景直接使用白字主色；浅色背景混入 --ink-deep 压深，保证对比度 */
+    color: var(--room-member-ink, color-mix(in srgb, var(--msg-accent) 70%, var(--ink-deep)));
   }
 
   /* 成员（xox）普通文字消息：相比普通用户气泡再微提一层，正文用主色、底色与描边更实。
    * 回复/引用类消息看 .msg-row--member-reply，不套这份强化 */
   .msg-bubble:not(.msg-bubble--media) {
     color: var(--el-text-color-primary);
-    background: color-mix(in srgb, var(--msg-accent) 14%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--msg-accent) 40%, transparent);
+    background: color-mix(in srgb, var(--msg-accent) 16%, var(--el-fill-color-light));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--msg-accent) 42%, transparent);
   }
 }
 
@@ -617,7 +749,7 @@ const liveHint = computed(() => {
  * （中间色 + 更淡底 + 去掉描边）。字色不再用纯次级灰——那档只有约 3:1，读不清 */
 .msg-row--member-reply {
   .msg-nick {
-    color: var(--msg-reply-ink);
+    color: var(--room-member-ink, var(--msg-reply-ink));
   }
 
   .msg-bubble:not(.msg-bubble--media) {
@@ -625,6 +757,14 @@ const liveHint = computed(() => {
     background: var(--el-fill-color-lighter);
     box-shadow: none;
   }
+}
+
+/* 皮肤正文色必须压过上面成员/成员回复气泡的 `:not(.msg-bubble--media)` 规则
+ * （那些规则权重更高且在后面，否则所有带皮肤的消息文本都会变成成员正文深色） */
+.msg-row .msg-bubble.msg-bubble--skinned {
+  color: var(--room-skin-text, inherit);
+  background: transparent;
+  box-shadow: none;
 }
 
 /* ===== 长文折叠：成员小作文超过 10 行先收起来 ===== */
@@ -712,8 +852,8 @@ const liveHint = computed(() => {
 }
 
 .msg-quote--fan {
-  --msg-quote-accent: var(--brand-primary);
-  --msg-quote-ink: var(--brand-primary);
+  --msg-quote-accent: var(--room-accent-text, var(--brand-primary));
+  --msg-quote-ink: var(--room-accent-text, var(--brand-primary));
 }
 
 /* ===== 翻牌卡：成员回答（上）+ 粉丝提问（下），中间一条分隔线 =====
@@ -777,8 +917,8 @@ const liveHint = computed(() => {
   /* 提问可能占多行，标签始终贴在首行 */
   margin-top: 3px;
   line-height: 15px;
-  color: var(--color-rooms);
-  background: color-mix(in srgb, var(--color-rooms) 14%, transparent);
+  color: color-mix(in srgb, var(--color-rooms) 65%, var(--ink-deep));
+  background: color-mix(in srgb, var(--color-rooms) 16%, var(--el-fill-color-light));
 }
 
 .msg-flip-ask-text {
@@ -866,15 +1006,16 @@ const liveHint = computed(() => {
   gap: 8px;
   margin: fluid(10px, 14px) 0 fluid(5px, 6px);
   font-size: var(--msg-font-xs);
+  font-weight: 600;
   line-height: 1;
-  color: var(--brand-primary, var(--el-color-primary));
+  color: var(--room-accent-text, var(--brand-primary, var(--el-color-primary)));
 
   &::before,
   &::after {
     content: '';
     flex: 1;
     height: 1px;
-    background: rgba(var(--brand-rgb), 0.28);
+    background: color-mix(in srgb, currentColor 55%, transparent);
   }
 }
 
@@ -905,7 +1046,7 @@ const liveHint = computed(() => {
   z-index: -1;
   border-radius: inherit;
   pointer-events: none;
-  background: color-mix(in srgb, var(--color-rooms) 13%, transparent);
+  background: color-mix(in srgb, var(--color-rooms) 22%, transparent);
   animation: msg-arrive-flash var(--arrive-flash) ease-out both;
 }
 

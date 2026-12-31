@@ -47,6 +47,11 @@ export function useFloatPlayersStore() {
     openPlayer('playback', payload)
   }
 
+  /** 打开官方视频播放窗；同一视频已打开时由主进程聚焦复用。直连 MP4，不需要 FFmpeg 转流 */
+  function openOfficialVideo(payload: FloatPlayerPayload) {
+    openPlayer('video', payload)
+  }
+
   function openPlayer(kind: FloatPlayerKind, payload: FloatPlayerPayload) {
     void window.mainAPI.openFloatWindow(kind, payload).then((result) => {
       // 已达窗数上限：主进程不开窗，这里必须出声，否则点下去什么都不发生
@@ -57,7 +62,7 @@ export function useFloatPlayersStore() {
     })
   }
 
-  return { openLive, openPlayback, openBilibiliLive }
+  return { openLive, openPlayback, openOfficialVideo, openBilibiliLive }
 }
 
 /**

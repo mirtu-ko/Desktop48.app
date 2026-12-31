@@ -12,7 +12,7 @@ const props = defineProps<{
   item: LiveListItemView
   /** 刷新版本号：封面失败后换版本号才会重试，成功的一直用原地址 */
   imageVersion?: number | string
-  /** 是否被关注成员的直播：整卡金色描边高亮 + 右上角「已关注」胶囊 */
+  /** 是否被关注成员的直播：整卡金色描边高亮 + 右上角「已关注」星标 */
   followed?: boolean
   /** 日期写法：relative 用于直播页空态「打发时间」区，默认保留完整时间戳 */
   dateMode?: 'absolute' | 'relative'
@@ -105,10 +105,14 @@ const connectionTag = computed(() => {
       <span v-if="item.duration" class="duration-badge" :title="`直播时长 ${item.duration}`">
         {{ item.duration }}
       </span>
-      <!-- 关注标识：与整卡金色描边/底染配套，未关注时不渲染 -->
-      <span v-if="followed" class="follow-badge" title="已关注成员 · 优先展示">
+      <!-- 关注标识：与整卡金色描边/底染配套；仅图标，连麦 / PK 状态占右上角时让位 -->
+      <span
+        v-if="followed && !connectionTag"
+        class="follow-badge"
+        title="已关注成员 · 优先展示"
+        aria-label="已关注成员"
+      >
         <el-icon :size="12"><StarFilled /></el-icon>
-        <span>已关注</span>
       </span>
     </div>
 
@@ -171,14 +175,11 @@ const connectionTag = computed(() => {
     }
   }
 
-  /* 关注卡高亮：金色描边 + 轻发光 + 底部淡金底染 */
+  /* 关注卡高亮：金色描边 + 底部淡金底染（悬停时叠加轻发光） */
   &.live-card--followed {
     --fb-color: var(--color-follow);
 
     border-color: var(--fb-color);
-    box-shadow:
-      0 0 0 1px color-mix(in srgb, var(--fb-color) 60%, transparent),
-      0 3px 14px -6px color-mix(in srgb, var(--fb-color) 55%, transparent);
 
     .card-body {
       background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--fb-color) 6%, transparent));
@@ -265,11 +266,6 @@ const connectionTag = computed(() => {
     }
   }
 
-  /* 已关注时右上角先让给 follow-badge，状态标下移到其下方 */
-  &.live-card--followed .media-flag {
-    top: 34px;
-  }
-
   /* 时长角标：封面右下角半透明黑底，不遮左上角类型与右上角关注标 */
   .duration-badge {
     position: absolute;
@@ -304,6 +300,7 @@ const connectionTag = computed(() => {
     backdrop-filter: blur(4px);
   }
 
+  /* 已关注星标：与类型角标同高（22px）的圆标，金底 + 高光描边，仅保留星形图标 */
   .follow-badge {
     --fb-color: var(--color-follow);
 
@@ -313,14 +310,22 @@ const connectionTag = computed(() => {
     z-index: 1;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 3px 8px;
-    border-radius: var(--radius-pill);
-    color: #fff;
-    font-size: 12px;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
     line-height: 1;
-    background: var(--fb-color);
-    box-shadow: 0 3px 10px -3px color-mix(in srgb, var(--fb-color) 85%, transparent);
+    color: #fff;
+    background: linear-gradient(135deg, color-mix(in srgb, var(--fb-color) 76%, #fff), var(--fb-color));
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.32),
+      0 3px 10px -3px color-mix(in srgb, var(--fb-color) 85%, transparent);
+
+    /* 星形视觉重心略低，上提 1px 让图标在圆标里居中 */
+    .el-icon {
+      display: block;
+      transform: translateY(-1px);
+    }
   }
 
   .card-body {

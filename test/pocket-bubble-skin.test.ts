@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer'
 import { crc32, deflateRawSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { parseBubbleSkinZip } from '../src/main/pocket48/pocket-bubble-skin'
+import { parseBubbleSkinZip, parseRoomBubbleSkinZip } from '../src/main/pocket48/pocket-bubble-skin'
 
 /** 假 PNG 头 + 负载：解析器只嗅探 magic，不解码像素 */
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
@@ -294,5 +294,126 @@ describe('pocket-bubble-skin.parseBubbleSkinZip', () => {
   it('缺少位图或 config.json 返回 null', () => {
     expect(parseBubbleSkinZip(buildZip([{ name: 'config.json', data: iosConfig() }]))).toBeNull()
     expect(parseBubbleSkinZip(buildZip([{ name: 'live_bubble_ default@3x.png', data: png('x3') }]))).toBeNull()
+  })
+})
+
+describe('pocket-bubble-skin.parseRoomBubbleSkinZip', () => {
+  const roomConfig = (overrides: Record<string, unknown> = {}) => Buffer.from(JSON.stringify({
+    leftBubble: 'images/left.9.png',
+    rightBubble: 'images/right.9.png',
+    leftTextColor: '#ff00ff',
+    leftNickNameColor: 'ffffff',
+    rightTextColor: '#00ff00',
+    rightNickNameColor: '#000000',
+    leftCorner: [{ type: 2, image: 'images/corner.png', width: 12, height: 14, marginTop: 1, marginBottom: 2, marginStart: 3, marginEnd: 4 }],
+    topLeft: 'images/tl.png',
+    topRight: 'images/tr.png',
+    bottomLeft: 'images/bl.png',
+    bottomRight: 'images/br.png',
+    ...overrides,
+  }))
+
+  it('解析左右底板 .9.png：npTc 切片、pad/3 内边距、颜色、角标与 GIF 四角', () => {
+    const left = ninePatchPng(90, 60, [20, 70], [15, 45], { left: 15, right: 12, top: 9, bottom: 9 })
+    const right = ninePatchPng(60, 45, [10, 50], [10, 35], { left: 6, right: 6, top: 6, bottom: 6 })
+    const corner = png('corner')
+    const zip = buildZip([
+      { name: 'config.json', data: roomConfig(), method: 'store' },
+      { name: 'images/left.9.png', data: left },
+      { name: 'images/right.9.png', data: right },
+      { name: 'images/corner.png', data: corner },
+      { name: 'images/tl.png', data: png('tl') },
+      { name: 'images/tr.png', data: png('tr') },
+      { name: 'images/bl.png', data: png('bl') },
+      { name: 'images/br.png', data: png('br') },
+    ])
+    const skin = parseRoomBubbleSkinZip(zip, '42')
+    expect(skin?.bubbleId).toBe('42')
+    expect(skin?.isDefault).toBeUndefined()
+    expect(skin?.left).toEqual({
+      image: `data:image/png;base64,${left.toString('base64')}`,
+      scale: 3,
+      textColor: '#ff00ff',
+      nickColor: 'ffffff',
+      insets: { top: 3, left: 5, bottom: 3, right: 4 },
+      slice: { top: 15, right: 20, bottom: 15, left: 20 },
+      imageSize: { width: 90, height: 60 },
+      minSize: { width: 0, height: 0 },
+      corners: [{
+        type: 2,
+        image: `data:image/png;base64,${corner.toString('base64')}`,
+        width: 12,
+        height: 14,
+        marginTop: 1,
+        marginBottom: 2,
+        marginStart: 3,
+        marginEnd: 4,
+      }],
+      gifCorners: {
+        topLeft: `data:image/png;base64,${png('tl').toString('base64')}`,
+        topRight: `data:image/png;base64,${png('tr').toString('base64')}`,
+        bottomLeft: `data:image/png;base64,${png('bl').toString('base64')}`,
+        bottomRight: `data:image/png;base64,${png('br').toString('base64')}`,
+      },
+    })
+    expect(skin?.right?.insets).toEqual({ top: 2, left: 2, bottom: 2, right: 2 })
+  })
+
+  it('解析 GIF 四角边距 gifTopLeftMargin 等为 4/6 元素数组（保留宽高）', () => {
+    const left = ninePatchPng(90, 60, [20, 70], [15, 45], { left: 15, right: 12, top: 9, bottom: 9 })
+    const zip = buildZip([
+      { name: 'config.json', data: roomConfig({
+        rightBubble: '',
+        gifTopLeftMargin: [1, 2, 3, 4],
+        gifBottomRightMargin: ['5', '6', '7', '8', '90', '60'],
+        gifTopRightMargin: [1, 2],
+      }), method: 'store' },
+      { name: 'images/left.9.png', data: left },
+    ])
+    const skin = parseRoomBubbleSkinZip(zip, '42')
+    expect(skin?.left?.gifMargins).toEqual({
+      topLeft: [1, 2, 3, 4],
+      bottomRight: [5, 6, 7, 8, 90, 60],
+    })
+  })
+
+  it('遵循 isGif / isSplite / isCorner 开关，拒绝未编译 .9.png', () => {
+    const left = ninePatchPng(90, 60, [20, 70], [15, 45], { left: 15, right: 12, top: 9, bottom: 9 })
+    const gifOnlyZip = buildZip([
+      { name: 'config.json', data: roomConfig({ rightBubble: '', isGif: true, isCorner: true }), method: 'store' },
+      { name: 'images/left.9.png', data: left },
+      { name: 'images/corner.png', data: png('corner') },
+      { name: 'images/tl.png', data: png('tl') },
+    ])
+    const gifSkin = parseRoomBubbleSkinZip(gifOnlyZip, '42')
+    expect(gifSkin?.left?.gifCorners?.topLeft).toBeTruthy()
+    expect(gifSkin?.left?.corners).toBeUndefined()
+
+    const cornerOnlyZip = buildZip([
+      { name: 'config.json', data: roomConfig({ rightBubble: '', isGif: false, isSplite: true }), method: 'store' },
+      { name: 'images/left.9.png', data: left },
+      { name: 'images/corner.png', data: png('corner') },
+      { name: 'images/tl.png', data: png('tl') },
+    ])
+    const cornerSkin = parseRoomBubbleSkinZip(cornerOnlyZip, '42')
+    expect(cornerSkin?.left?.corners).toHaveLength(1)
+    expect(cornerSkin?.left?.gifCorners).toBeUndefined()
+
+    const rawNinePatchZip = buildZip([
+      { name: 'config.json', data: roomConfig({ leftBubble: 'images/raw.9.png', rightBubble: '' }), method: 'store' },
+      { name: 'images/raw.9.png', data: png('raw', 90, 60) },
+    ])
+    expect(parseRoomBubbleSkinZip(rawNinePatchZip, '42')).toBeNull()
+  })
+
+  it('仅 default.9.png 标记 isDefault；缺 config / 坏包返回 null', () => {
+    const zip = buildZip([
+      { name: 'config.json', data: roomConfig({ leftBubble: 'default.9.png', rightBubble: '' }) },
+      { name: 'default.9.png', data: png('9patch', 90, 60) },
+    ])
+    expect(parseRoomBubbleSkinZip(zip, '7')?.isDefault).toBe(true)
+    expect(parseRoomBubbleSkinZip(buildZip([{ name: 'config.json', data: Buffer.from('{bad') }]), '7')).toBeNull()
+    expect(parseRoomBubbleSkinZip(Buffer.from('not a zip'), '7')).toBeNull()
+    expect(parseRoomBubbleSkinZip(buildZip([{ name: 'config.json', data: roomConfig() }]), '7')).toBeNull()
   })
 })

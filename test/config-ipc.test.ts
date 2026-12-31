@@ -105,6 +105,16 @@ describe('registerConfigIPC 通道注册', () => {
     expect(broadcastIpc).toHaveBeenCalledWith('themeModeChanged', 'dark')
   })
 
+  it('房间消息显示开关保存后广播给各窗口', async () => {
+    registerConfigIPC()
+    await handlerOf('setConfig')({}, 'roomMessageShowAvatarFrames', 'off')
+    expect(storeMock.setConfig).toHaveBeenCalledWith('roomMessageShowAvatarFrames', 'off')
+    expect(broadcastIpc).toHaveBeenCalledWith('roomMessageDisplayChanged', {
+      key: 'roomMessageShowAvatarFrames',
+      value: 'off',
+    })
+  })
+
   it('getConfig 透传到存储', async () => {
     registerConfigIPC()
 

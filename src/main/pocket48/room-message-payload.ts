@@ -38,8 +38,9 @@ export function normalizeRoomText(value: string): string {
 }
 
 /** ext：发言者资料快照（对齐 APK `ChatMsgUtil.getChannelBaseParams` 与 `UserAdapter`） */
-export function buildRoomSenderExt(profile: RoomSenderProfile): string {
+export function buildRoomSenderExt(profile: RoomSenderProfile, bubbleId = '0'): string {
   const userId = toApiId(profile.userId)
+  const skinId = String(bubbleId ?? '').trim() || '0'
   return JSON.stringify({
     module: 'QCHAT',
     channelRole: 0,
@@ -54,7 +55,7 @@ export function buildRoomSenderExt(profile: RoomSenderProfile): string {
       pfUrl: profile.pfUrl,
       badge: profile.badge,
     },
-    bubbleId: '0',
+    bubbleId: skinId,
   })
 }
 
@@ -70,6 +71,8 @@ export function buildRoomSendInput(input: {
   text: string
   reply?: RoomReplyTarget | null
   profile: RoomSenderProfile
+  /** 当前用户所选房间气泡 ID（来自 room/info userChatConfig.bubbleId；空 / '0' 为默认气泡） */
+  bubbleId?: string
 }): QChatSendInput {
   const text = normalizeRoomText(input.text)
   if (!text)
@@ -77,7 +80,7 @@ export function buildRoomSendInput(input: {
   const base = {
     serverId: input.serverId,
     channelId: input.channelId,
-    ext: buildRoomSenderExt(input.profile),
+    ext: buildRoomSenderExt(input.profile, input.bubbleId),
     msgIdClient: newMsgIdClient(),
   }
   if (!input.reply)

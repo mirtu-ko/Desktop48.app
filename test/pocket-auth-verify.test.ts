@@ -12,6 +12,7 @@ import {
   getFollowedIds,
   getLinkedAccounts,
   getRoomChannel,
+  getRoomEffectiveDressUp,
   getRoomLastMessages,
   getRoomMessages,
   getRoomSenderProfile,
@@ -1311,6 +1312,7 @@ describe('pocket-auth room/info 短缓存', () => {
             serverType: 1,
           },
           userChatConfig: { bgImg: '/user-bg.png', bubbleId: '12' },
+          roomSetting: { roomBg: '/room-bg.png' },
           userFunction: { sendText: true, sendGift: false, cdTime: 10 },
           roomRole: '0',
           followFlag: false,
@@ -1338,6 +1340,7 @@ describe('pocket-auth room/info 短缓存', () => {
         ownerName: '成员甲',
         bgImg: '/channel-bg.png',
         userChatConfigBgImg: '/user-bg.png',
+        roomBgImg: '/room-bg.png',
         bubbleId: '12',
         hasMsgBoard: false,
         channelPocketType: 1,
@@ -1353,6 +1356,7 @@ describe('pocket-auth room/info 短缓存', () => {
         ownerName: '成员甲',
         bgImg: '/channel-bg.png',
         userChatConfigBgImg: '/user-bg.png',
+        roomBgImg: '/room-bg.png',
         bubbleId: '12',
         hasMsgBoard: false,
         channelPocketType: 1,
@@ -1506,5 +1510,59 @@ describe('pocket-auth verifyLogin 发言闸门', () => {
       },
     }
     await expect(verifyLogin()).resolves.toMatchObject({ speak: { allowed: false, reason: 'profile' } })
+  })
+})
+
+describe('pocket-auth 房间生效装扮', () => {
+  it('传 starId 查询并解析 pictureFrame / roomBubble，结果按房间缓存', async () => {
+    env.replies['dress_up/v1/use'] = {
+      status: 200,
+      body: {
+        status: 200,
+        success: true,
+        content: {
+          pictureFrame: { dressUpType: 1, pfId: 12, pfName: '房间头像框', pfUrl: '/frame.png' },
+          roomBubble: { bubbleId: 654321, title: '房间气泡' },
+        },
+      },
+    }
+    await expect(getRoomEffectiveDressUp(10002)).resolves.toEqual({ avatarFrame: '/frame.png', bubbleId: '654321' })
+    const request = env.requests.find(r => r.url.includes('dress_up/v1/use'))
+    expect(request?.url).toBe('https://pocketapi.48.cn/home/api/dress_up/v1/use')
+    expect(request?.body).toMatchObject({ sourceTypeList: [1, 2, 5], starId: 10002 })
+    // 缓存命中：第二次不再发请求
+    await expect(getRoomEffectiveDressUp(10002)).resolves.toEqual({ avatarFrame: '/frame.png', bubbleId: '654321' })
+    expect(env.requests.filter(r => r.url.includes('dress_up/v1/use'))).toHaveLength(1)
+  })
+
+  it('bubbleId 为 0 归一为空串；64 位雪花 bubbleId 保留原精度', async () => {
+    env.replies['dress_up/v1/use'] = {
+      status: 200,
+      body: { status: 200, success: true, content: { roomBubble: { bubbleId: 0 } } },
+    }
+    await expect(getRoomEffectiveDressUp(10002)).resolves.toEqual({ avatarFrame: '', bubbleId: '' })
+
+    env.replies['dress_up/v1/use'] = {
+      status: 200,
+      body: '{"status":200,"success":true,"content":{"roomBubble":{"bubbleId":338785331586015244}}}',
+    }
+    await expect(getRoomEffectiveDressUp(10003)).resolves.toEqual({ avatarFrame: '', bubbleId: '338785331586015244' })
+  })
+
+  it('接口失败返回 null 且不缓存，后续可重试', async () => {
+    env.replies['dress_up/v1/use'] = { status: 200, body: { status: 500, success: false, message: '系统繁忙' } }
+    await expect(getRoomEffectiveDressUp(10002)).resolves.toBeNull()
+    env.replies['dress_up/v1/use'] = {
+      status: 200,
+      body: { status: 200, success: true, content: { pictureFrame: { pfUrl: '/retry.png' } } },
+    }
+    await expect(getRoomEffectiveDressUp(10002)).resolves.toEqual({ avatarFrame: '/retry.png', bubbleId: '' })
+    expect(env.requests.filter(r => r.url.includes('dress_up/v1/use'))).toHaveLength(2)
+  })
+
+  it('starId 缺失或非法时不发请求', async () => {
+    await expect(getRoomEffectiveDressUp(undefined)).resolves.toBeNull()
+    await expect(getRoomEffectiveDressUp(0)).resolves.toBeNull()
+    expect(env.requests.filter(r => r.url.includes('dress_up/v1/use'))).toHaveLength(0)
   })
 })

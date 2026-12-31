@@ -7,7 +7,7 @@
  * 本文件被 `tsconfig.node.json` 的 include 显式收录，同属 node / web 两个工程，
  * 引用 `src/common` 必须用 `@common/...`。
  */
-import { ALL_MEMBER_SNAPSHOT_URL, ALL_MEMBER_URL, LIVE_LIST_URL, LIVE_ONE_URL, OPEN_LIVE_LIST_URL, OPEN_LIVE_URL, UPDATE_INFO_URL } from '@common/pocket-api-urls'
+import { ALL_MEMBER_SNAPSHOT_URL, ALL_MEMBER_URL, LIVE_LIST_URL, LIVE_ONE_URL, OFFICIAL_VIDEO_DETAIL_URL, OFFICIAL_VIDEO_LIST_URL, OPEN_LIVE_LIST_URL, OPEN_LIVE_URL, UPDATE_INFO_URL } from '@common/pocket-api-urls'
 
 const ApiUrls = {
   // 直播 / 回放：getLiveList 为在播列表，getOpenLiveList 为公演排期
@@ -15,6 +15,10 @@ const ApiUrls = {
   LIVE_ONE_URL,
   OPEN_LIVE_LIST_URL,
   OPEN_LIVE_URL,
+
+  // 官方视频列表（公开只读，游标分页）
+  OFFICIAL_VIDEO_LIST_URL,
+  OFFICIAL_VIDEO_DETAIL_URL,
 
   // 成员数据同步（starInfo / teamInfo / groupInfo 全量）
   UPDATE_INFO_URL,
@@ -29,6 +33,9 @@ const ApiUrls = {
     'https://www.cgt48.com/json/music_bej.json',
     'https://www.cgt48.com/json/music_gnz.json',
   ],
+
+  // SNH48 官网视频列表（JSONP，按 gid 分团；需 Referer，地址在渲染层按 gid 拼 query）
+  OFFICIAL_SITE_VIDEO_LIST_URL: 'https://api.snh48.com/getvideolist.php',
 }
 
 export default ApiUrls

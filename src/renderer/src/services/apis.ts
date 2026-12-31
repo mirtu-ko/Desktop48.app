@@ -1,3 +1,4 @@
+import type { OfficialSiteVideoGroupData } from '@renderer/utils/official-site-video'
 import type {
   AllMemberEnvelope,
   AllMemberItem,
@@ -5,6 +6,8 @@ import type {
   LiveDetail,
   LiveListContent,
   MusicAlbum,
+  OfficialVideoDetailContent,
+  OfficialVideoListContent,
   OpenLive,
   OpenLiveDetail,
   SyncInfoContent,
@@ -12,6 +15,7 @@ import type {
 import { mergeMusicAlbums, parseMusicAlbums } from '@renderer/utils/album'
 import { debugLog } from '@renderer/utils/debug'
 import { isLiveEndedMessage } from '@renderer/utils/live-stream'
+import { normalizeOfficialSiteVideoResponse } from '@renderer/utils/official-site-video'
 import { ElMessage } from 'element-plus'
 import ApiUrls from './api-urls'
 import EventBus from './event-bus'
@@ -66,6 +70,21 @@ async function fetchAllMembersOrSkip(): Promise<AllMemberItem[] | undefined> {
   }
   console.error('[apis.ts]allmembers 全部来源失败，跳过本次补充源')
   return undefined
+}
+
+/**
+ * SNH48 官网视频列表（JSONP）：`gid` 对应官网团体 1/2/3/5/6，接口没有分页与跨团查询。
+ * 官方站点有 Referer ACL（不带 `https://www.snh48.com/` 直接 403），请求头必须显式带上。
+ * 回调函数名只用于包壳，JSONP 由 parseJsonpBody 剥掉，不执行脚本。
+ */
+async function officialSiteVideos(gid: number): Promise<OfficialSiteVideoGroupData> {
+  const url = `${ApiUrls.OFFICIAL_SITE_VIDEO_LIST_URL}?gid=${encodeURIComponent(String(gid))}`
+    + `&callback=desktop48OfficialSiteVideo&_=${Date.now()}`
+  const raw = await Request.get(url, {
+    Referer: 'https://www.snh48.com/',
+    Accept: '*/*',
+  })
+  return normalizeOfficialSiteVideoResponse(parseJsonpBody<unknown>(raw), gid)
 }
 
 /**
@@ -211,6 +230,36 @@ async function musicAlbums(): Promise<MusicAlbum[]> {
   throw firstError instanceof Error ? firstError : new Error('[apis.ts]音乐专辑接口无可用数据')
 }
 
+/** 官方视频列表参数（ctime 为毫秒游标，首页传 0；limit 上限 30） */
+export interface OfficialVideoListParams {
+  ctime?: number
+  typeId?: number
+  groupId?: number
+  limit?: number
+}
+
+/**
+ * 口袋48 官方视频列表（公开只读，免登录）
+ * 返回当前页与分类字典；没有 total / hasMore，下一页游标取本页最后一条的 ctime。
+ */
+function officialVideos(params: OfficialVideoListParams = {}): Promise<OfficialVideoListContent> {
+  const { ctime = 0, typeId = 0, groupId = 0, limit = 30 } = params
+  return request<OfficialVideoListContent>(
+    ApiUrls.OFFICIAL_VIDEO_LIST_URL,
+    { ctime, typeId, groupId, limit },
+    {},
+  )
+}
+
+/** 官方视频详情：拿到 filePath（播放地址）以及时长、简介、参与成员等 */
+function officialVideoDetail(resId: string | number): Promise<OfficialVideoDetailContent> {
+  return request<OfficialVideoDetailContent>(
+    ApiUrls.OFFICIAL_VIDEO_DETAIL_URL,
+    { resId: String(resId) },
+    {},
+  )
+}
+
 /**
  * 开放公演列表
  * @param groupId 团体 id，见 Constants.GroupTabs，0=全部
@@ -346,6 +395,9 @@ const Apis = {
   openLive,
   barrage,
   musicAlbums,
+  officialVideos,
+  officialVideoDetail,
+  officialSiteVideos,
   openLives,
 }
 

@@ -252,6 +252,7 @@ export interface PocketRoomChannelMeta {
   functionType?: string
   serverType?: number
   userChatConfigBgImg?: string
+  roomBgImg?: string
   bubbleId?: string
 }
 
@@ -285,6 +286,8 @@ function parseRoomInfoChannelMeta(
   const serverType = readChannelNumber(channelInfo.serverType)
   const userChatConfig = content && isRecord(content.userChatConfig) ? content.userChatConfig : {}
   const userChatConfigBgImg = readChannelText(userChatConfig.bgImg)
+  const roomSetting = content && isRecord(content.roomSetting) ? content.roomSetting : {}
+  const roomBgImg = readChannelText(roomSetting.roomBg)
   const bubbleId = readChannelText(userChatConfig.bubbleId)
   return {
     channelId: id,
@@ -299,6 +302,7 @@ function parseRoomInfoChannelMeta(
     ...(functionType ? { functionType } : {}),
     ...(serverType !== undefined ? { serverType } : {}),
     ...(userChatConfigBgImg ? { userChatConfigBgImg } : {}),
+    ...(roomBgImg ? { roomBgImg } : {}),
     ...(bubbleId ? { bubbleId } : {}),
   }
 }

@@ -63,12 +63,14 @@ export {
 export {
   deleteRoomMessage,
   getImCredentials,
+  getRoomEffectiveDressUp,
   getRoomSenderProfile,
   IM_APP_KEY,
   resetRoomSenderProfile,
 } from './pocket-im'
 export type {
   PocketImCredentials,
+  PocketRoomEffectiveDressUp,
   PocketRoomSenderProfile,
 } from './pocket-im'
 

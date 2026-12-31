@@ -18,6 +18,8 @@ function mockMessage(overrides: Partial<PocketRoomMessageView> & { id: string })
     userId: '1',
     nick: '成员',
     avatar: '',
+    avatarFrame: '',
+    bubbleId: '',
     isMember: true,
     level: 0,
     text: 'hello',

@@ -172,11 +172,12 @@ watch(() => route.query.member, (value) => {
           type="button"
           class="head-pin-btn"
           :class="{ 'is-on': guestSelectedPinned }"
+          :aria-label="guestSelectedPinned ? '取消置顶' : '置顶'"
           :title="guestSelectedPinned ? '取消置顶：不再排在左列最前' : '置顶：把该成员排到左列最前'"
           @click="onToggleGuestPin(guestSelectedRoom.userId, 'header')"
         >
           <MediaIcon name="pushpinFilled" :size="13" />
-          {{ guestSelectedPinned ? '已置顶' : '置顶' }}
+          <span class="head-pin-label">{{ guestSelectedPinned ? '已置顶' : '置顶' }}</span>
         </button>
       </header>
 

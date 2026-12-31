@@ -220,3 +220,81 @@ export interface MusicAlbum {
   href: string
   song: AlbumSong[]
 }
+
+/** ===== 官方视频（OFFICIAL_VIDEO_LIST_URL） ===== */
+
+/**
+ * 列表中的单条视频。字段按实测回包建模：
+ * - `typeId` / `typeName` 仅少数「未分组特殊投稿」缺失；
+ * - `memberId` 可能为 0 或缺失；
+ * - 其余互动字段在匿名请求下恒为 0 / false，先保留原始形态，不在 UI 里依赖。
+ */
+export interface OfficialVideo {
+  videoId: number
+  title: string
+  subTitle?: string
+  typeId?: number
+  typeName?: string
+  /** 相对路径，完整地址 = https://source.48.cn + thumbPath；极少数为空 */
+  thumbPath?: string
+  memberId?: number
+  /** 字符串编号：0=未分组，10=SNH48，11=BEJ48，12=GNZ48，13=SHY48，14=CKG48 */
+  groupId?: string
+  /** 播放量快照 */
+  play?: number
+  /** 发布时间的毫秒时间戳，同时是列表接口的分页游标 */
+  ctime: number
+  docket?: number
+  isCollection?: number
+  praiseNum?: number
+  commentNum?: number
+  praiseStatus?: boolean
+}
+
+export interface OfficialVideoType {
+  typeId: number
+  typeName: string
+}
+
+/** 列表接口 content：data 为当前页，type 为服务端下发的完整分类字典（含 0=全部） */
+export interface OfficialVideoListContent {
+  data: OfficialVideo[]
+  type?: OfficialVideoType[]
+}
+
+/** 官方视频详情（OFFICIAL_VIDEO_DETAIL_URL）的 content.data */
+export interface OfficialVideoDetail {
+  videoId: number
+  title: string
+  subTitle?: string
+  descp?: string
+  /** MP4 地址：新数据多为完整 URL，老数据为相对路径（需补 mp4.48.cn） */
+  filePath: string
+  duration?: string
+  thumbPath?: string
+  typeId?: number
+  typeName?: string
+  memberId?: number
+  groupId?: string
+  ctime: number
+  /** 逗号分隔的参与成员 ID / 姓名，可能为空串 */
+  joinMemberIds?: string
+  joinMemberNames?: string
+  chatRoomId?: string
+  playtime?: number
+  vipPlaytime?: number
+}
+
+export interface OfficialVideoDetailContent {
+  data: OfficialVideoDetail
+  extra?: {
+    play?: number
+    praise?: number
+    comment?: number
+    share?: number
+    like?: boolean
+  }
+  around?: {
+    nextId?: number
+  }
+}

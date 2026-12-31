@@ -24,6 +24,9 @@ export type ShowLiveSource = 'pocket' | 'bilibili'
 /** 弹幕显示开关取值：on = 显示（默认）；off = 隐藏/关闭 */
 export type DanmakuDisplayToggle = 'on' | 'off'
 
+/** 房间消息显示开关取值：on = 显示（默认）；off = 隐藏/关闭 */
+export type RoomMessageDisplayToggle = 'on' | 'off'
+
 /** 外观主题：system = 跟随系统（默认）；light = 浅色；dark = 深色 */
 export type ThemeMode = 'system' | 'light' | 'dark'
 
@@ -47,6 +50,18 @@ export const DANMAKU_DISPLAY_KEYS: readonly DanmakuDisplayKey[] = [
   'danmakuShowGiftEffects',
 ]
 
+/** 房间消息可单独控制的装饰键名（字号由 messageFontSize 独立控制） */
+export type RoomMessageDisplayKey
+  = | 'roomMessageShowAvatarFrames'
+    | 'roomMessageShowBubbleSkins'
+    | 'roomMessageShowBackground'
+
+export const ROOM_MESSAGE_DISPLAY_KEYS: readonly RoomMessageDisplayKey[] = [
+  'roomMessageShowAvatarFrames',
+  'roomMessageShowBubbleSkins',
+  'roomMessageShowBackground',
+]
+
 /**
  * 每个配置键的生效值类型。
  * 用映射类型而不是 `Record<ConfigKey, string>`：`getConfig('danmakuPlacement')` 直接拿到
@@ -65,6 +80,9 @@ export interface AppConfigTypes {
   danmakuShowSkins: DanmakuDisplayToggle
   danmakuShowEntryEffects: DanmakuDisplayToggle
   danmakuShowGiftEffects: DanmakuDisplayToggle
+  roomMessageShowAvatarFrames: RoomMessageDisplayToggle
+  roomMessageShowBubbleSkins: RoomMessageDisplayToggle
+  roomMessageShowBackground: RoomMessageDisplayToggle
   themeMode: ThemeMode
 }
 
@@ -100,6 +118,12 @@ export const CONFIG_DEFAULTS: AppConfig = {
   danmakuShowEntryEffects: 'on',
   /** 直播全屏礼物特效：默认显示 */
   danmakuShowGiftEffects: 'on',
+  /** 房间消息头像框：默认关闭 */
+  roomMessageShowAvatarFrames: 'off',
+  /** 房间消息气泡皮肤：默认关闭 */
+  roomMessageShowBubbleSkins: 'off',
+  /** 房间消息背景：默认关闭（无自定义背景时使用应用默认背景） */
+  roomMessageShowBackground: 'off',
   /** 外观主题：默认跟随系统 */
   themeMode: 'system',
 }
@@ -116,6 +140,9 @@ export const CONFIG_ENUMS: Partial<Record<ConfigKey, readonly string[]>> = {
   danmakuShowSkins: ['on', 'off'],
   danmakuShowEntryEffects: ['on', 'off'],
   danmakuShowGiftEffects: ['on', 'off'],
+  roomMessageShowAvatarFrames: ['on', 'off'],
+  roomMessageShowBubbleSkins: ['on', 'off'],
+  roomMessageShowBackground: ['on', 'off'],
   themeMode: ['system', 'light', 'dark'],
 }
 
@@ -145,6 +172,10 @@ export function isThemeMode(value: unknown): value is ThemeMode {
 
 export function isDanmakuDisplayKey(key: unknown): key is DanmakuDisplayKey {
   return typeof key === 'string' && (DANMAKU_DISPLAY_KEYS as readonly string[]).includes(key)
+}
+
+export function isRoomMessageDisplayKey(key: unknown): key is RoomMessageDisplayKey {
+  return typeof key === 'string' && (ROOM_MESSAGE_DISPLAY_KEYS as readonly string[]).includes(key)
 }
 
 /** 键校验。必须用 hasOwn：`in` 会沿原型链放行 `'toString'` 这类键 */

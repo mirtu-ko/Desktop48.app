@@ -2936,6 +2936,8 @@ describe('use-pocket-rooms / 刷新与卸载', () => {
       userId: '1',
       nick: '成员甲',
       avatar: '',
+      avatarFrame: '',
+      bubbleId: '',
       level: 0,
       isMember: true,
       msgTime: 1728000000000,

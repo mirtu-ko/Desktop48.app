@@ -1,4 +1,4 @@
-import type { PocketBubbleSkin } from '@preload/ipc-contract'
+import type { PocketBubbleSkin, PocketRoomBubbleCorner, PocketRoomBubbleSide, PocketRoomBubbleSkin } from '@preload/ipc-contract'
 import type { PocketZipEntry } from './pocket-zip'
 import { Buffer } from 'node:buffer'
 import { SITE_USER_AGENT } from '@common/android-device'
@@ -375,7 +375,7 @@ function rememberSkin(url: string, skin: PocketBubbleSkin): void {
   }
 }
 
-async function downloadSkinZip(url: string): Promise<Buffer> {
+export async function downloadPocketSkinZip(url: string): Promise<Buffer> {
   const response = await fetch(url, {
     signal: AbortSignal.timeout(ZIP_FETCH_TIMEOUT_MS),
     headers: {
@@ -414,7 +414,7 @@ export async function getPocketBubbleSkin(url: string): Promise<PocketBubbleSkin
     return inflight
   const load = (async () => {
     try {
-      const zip = await withNetSlot(target, () => downloadSkinZip(target))
+      const zip = await withNetSlot(target, () => downloadPocketSkinZip(target))
       const skin = parseBubbleSkinZip(zip)
       if (skin)
         rememberSkin(target, skin)
@@ -426,4 +426,234 @@ export async function getPocketBubbleSkin(url: string): Promise<PocketBubbleSkin
   })()
   pendingLoads.set(target, load)
   return load
+}
+
+// ===== 房间 QChat 气泡皮肤（BubbleInfo 资源包） =====
+
+function findRoomAsset(entries: PocketZipEntry[], rawName: string): PocketZipEntry | undefined {
+  const name = rawName.replace(/^\.\//, '')
+  if (!name)
+    return undefined
+  return findEntry(entries, name)
+    ?? findEntry(entries, name.replace(/ /g, ''))
+    ?? entries.find(entry => entry.name.split('/').pop() === name)
+}
+
+function imageToDataUrl(entry: PocketZipEntry | undefined): { image: string, mime: string } | null {
+  if (!entry)
+    return null
+  const mime = sniffImageMime(entry.data)
+  if (!mime)
+    return null
+  return { image: `data:${mime};base64,${entry.data.toString('base64')}`, mime }
+}
+
+function parseRoomCorners(
+  raw: unknown,
+  entries: PocketZipEntry[],
+): PocketRoomBubbleCorner[] | undefined {
+  if (!Array.isArray(raw))
+    return undefined
+  const corners: PocketRoomBubbleCorner[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item))
+      continue
+    const obj = item as Record<string, unknown>
+    const image = imageToDataUrl(findRoomAsset(entries, safeStr(obj.image)))
+    if (!image)
+      continue
+    const num = (value: unknown) => {
+      const parsed = Number(value)
+      return Number.isFinite(parsed) ? parsed : 0
+    }
+    corners.push({
+      type: num(obj.type),
+      image: image.image,
+      width: num(obj.width),
+      height: num(obj.height),
+      marginTop: num(obj.marginTop),
+      marginBottom: num(obj.marginBottom),
+      marginStart: num(obj.marginStart),
+      marginEnd: num(obj.marginEnd),
+    })
+  }
+  return corners.length ? corners : undefined
+}
+
+function parseRoomGifCorners(
+  config: Record<string, unknown>,
+  entries: PocketZipEntry[],
+  side: 'left' | 'right',
+): PocketRoomBubbleSide['gifCorners'] {
+  const corners: NonNullable<PocketRoomBubbleSide['gifCorners']> = {}
+  const keys = [
+    ['topLeft', ['topLeft', `${side}TopLeft`]],
+    ['topRight', ['topRight', `${side}TopRight`]],
+    ['bottomLeft', ['bottomLeft', `${side}BottomLeft`]],
+    ['bottomRight', ['bottomRight', `${side}BottomRight`]],
+  ] as const
+  for (const [outKey, candidates] of keys) {
+    for (const candidate of candidates) {
+      const image = imageToDataUrl(findRoomAsset(entries, safeStr(config[candidate])))
+      if (image) {
+        corners[outKey] = image.image
+        break
+      }
+    }
+  }
+  return Object.keys(corners).length ? corners : undefined
+}
+
+function parseRoomGifMargins(
+  config: Record<string, unknown>,
+  side: 'left' | 'right',
+): PocketRoomBubbleSide['gifMargins'] {
+  const margins: NonNullable<PocketRoomBubbleSide['gifMargins']> = {}
+  const keys = [
+    ['topLeft', ['gifTopLeftMargin', `${side}GifTopLeftMargin`]],
+    ['topRight', ['gifTopRightMargin', `${side}GifTopRightMargin`]],
+    ['bottomLeft', ['gifBottomLeftMargin', `${side}GifBottomLeftMargin`]],
+    ['bottomRight', ['gifBottomRightMargin', `${side}GifBottomRightMargin`]],
+  ] as const
+  for (const [outKey, candidates] of keys) {
+    for (const candidate of candidates) {
+      const raw = config[candidate]
+      if (!Array.isArray(raw) || raw.length < 4)
+        continue
+      const values = raw.slice(0, 4).map((value) => {
+        const num = Number(value)
+        return Number.isFinite(num) ? num : 0
+      })
+      if (values.length === 4) {
+        const width = raw.length >= 6 ? Number(raw[4]) : 0
+        const height = raw.length >= 6 ? Number(raw[5]) : 0
+        margins[outKey] = Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
+          ? [values[0], values[1], values[2], values[3], width, height]
+          : [values[0], values[1], values[2], values[3]]
+        break
+      }
+    }
+  }
+  return Object.keys(margins).length ? margins : undefined
+}
+
+function isTruthyFlag(value: unknown): boolean {
+  return value === true || value === 1 || value === 'true'
+}
+
+function parseRoomBubbleSide(
+  side: 'left' | 'right',
+  config: Record<string, unknown>,
+  entries: PocketZipEntry[],
+): PocketRoomBubbleSide | null {
+  const imageName = safeStr(config[`${side}Bubble`])
+  let entry = findRoomAsset(entries, imageName)
+  if (!entry && side === 'left') {
+    entry = entries.find(item => /(?:^|\/)default\.9\.png$/i.test(item.name))
+      ?? entries.find(item => item.name.endsWith('.9.png'))
+  }
+  const image = imageToDataUrl(entry)
+  if (!entry || !image)
+    return null
+  const imageSize = sniffImageSize(entry.data, image.mime)
+  const np = imageSize ? parsePngNinePatchChunk(entry.data, imageSize.width, imageSize.height) : null
+  // 未编译的原始 .9.png（无 npTc 块）四边含 1px 黑色引导线，直接拒绝避免画到界面上
+  if (entry.name.toLowerCase().endsWith('.9.png') && !np)
+    return null
+  const scale = 3
+  const cfgPad = parseAndroidPadding(config[side])
+  const resolvePad = (cfgVal: number | undefined, npPx: number) => {
+    // 对齐 APK BubbleInfo 的 setPaddingRelative：config.left/right 的值为 dp2px(x) / 2，即设计值的一半
+    if (cfgVal !== undefined && cfgVal > 0)
+      return Math.round((cfgVal / 2) * 10) / 10
+    return Math.min(24, Math.round((npPx / scale) * 10) / 10)
+  }
+  let slice = np?.slice
+  if (!slice && imageSize && imageSize.width > 4 && imageSize.height > 4) {
+    const sliceLeft = Math.floor((imageSize.width - 2) / 2)
+    const sliceTop = Math.floor((imageSize.height - 2) / 2)
+    slice = {
+      top: sliceTop,
+      right: imageSize.width - 2 - sliceLeft,
+      bottom: imageSize.height - 2 - sliceTop,
+      left: sliceLeft,
+    }
+  }
+  // 对齐 APK MessageHolders：isGif 优先且与 isSplite/isCorner 互斥；缺省未声明开关时兼容解析
+  const explicitGif = config.isGif !== undefined
+  const useGif = explicitGif ? isTruthyFlag(config.isGif) : true
+  const explicitCorner = config.isSplite !== undefined || config.isCorner !== undefined
+  const useCorner = explicitGif && useGif
+    ? false
+    : explicitCorner
+      ? isTruthyFlag(config.isSplite) || isTruthyFlag(config.isCorner)
+      : true
+  const corners = useCorner ? parseRoomCorners(config[`${side}Corner`], entries) : undefined
+  const gifCorners = useGif ? parseRoomGifCorners(config, entries, side) : undefined
+  const gifMargins = useGif ? parseRoomGifMargins(config, side) : undefined
+  return {
+    image: image.image,
+    scale,
+    textColor: safeStr(config[`${side}TextColor`]),
+    nickColor: safeStr(config[`${side}NickNameColor`]),
+    insets: {
+      top: resolvePad(cfgPad?.top, np?.pad.top ?? 0),
+      left: resolvePad(cfgPad?.left, np?.pad.left ?? 0),
+      bottom: resolvePad(cfgPad?.bottom, np?.pad.bottom ?? 0),
+      right: resolvePad(cfgPad?.right, np?.pad.right ?? 0),
+    },
+    ...(slice ? { slice } : {}),
+    ...(imageSize ? { imageSize } : {}),
+    minSize: { width: 0, height: 0 },
+    ...(corners ? { corners } : {}),
+    ...(gifCorners ? { gifCorners } : {}),
+    ...(gifMargins ? { gifMargins } : {}),
+  }
+}
+
+/**
+ * 解析房间 QChat 气泡资源包：config.json（BubbleInfo）+ 左右底板 .9.png + 角标/GIF 四角。
+ * 左右两侧独立解析；资源包缺失或坏包返回 null，由渲染层回落默认气泡。
+ */
+export function parseRoomBubbleSkinZip(zip: Buffer, bubbleId: string): PocketRoomBubbleSkin | null {
+  if (!zip.length || zip.length > ZIP_MAX_BYTES)
+    return null
+  let rawEntries: PocketZipEntry[]
+  try {
+    rawEntries = readPocketZipEntries(zip)
+  }
+  catch {
+    return null
+  }
+  const entries = rawEntries.filter(entry => !isMacResourceJunk(entry.name))
+  const configEntry = findEntry(entries, 'config.json')
+  if (!configEntry)
+    return null
+  let config: Record<string, unknown>
+  try {
+    const parsed = JSON.parse(configEntry.data.toString('utf8').replace(/\/t\/r/g, ''))
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+      return null
+    config = parsed as Record<string, unknown>
+  }
+  catch {
+    return null
+  }
+  const leftName = safeStr(config.leftBubble)
+  const rightName = safeStr(config.rightBubble)
+  if (/^default\.9\.png$/i.test(leftName) && !rightName) {
+    return {
+      bubbleId: String(bubbleId ?? ''),
+      isDefault: true,
+    }
+  }
+  const left = parseRoomBubbleSide('left', config, entries)
+  const right = parseRoomBubbleSide('right', config, entries)
+  if (!left && !right)
+    return null
+  return {
+    bubbleId: String(bubbleId ?? ''),
+    ...(left ? { left } : {}),
+    ...(right ? { right } : {}),
+  }
 }

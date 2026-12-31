@@ -134,11 +134,12 @@ onUnmounted(() => {
   border-radius: var(--msg-radius, 10px);
   cursor: pointer;
   user-select: none;
-  background: color-mix(in srgb, var(--voice-bar-color) 10%, transparent);
+  /* 混入当前表面色：浅色主题保持轻透，深色房间背景由 --room-voice-* 给更实的深色底板 */
+  background: var(--room-voice-bg, color-mix(in srgb, var(--voice-bar-color) 10%, var(--el-fill-color-light)));
   transition: background 0.15s ease;
 
   &:hover {
-    background: color-mix(in srgb, var(--voice-bar-color) 16%, transparent);
+    background: var(--room-voice-bg-hover, color-mix(in srgb, var(--voice-bar-color) 16%, var(--el-fill-color-light)));
   }
 }
 
@@ -160,7 +161,7 @@ onUnmounted(() => {
   height: 4px;
   border-radius: 2px;
   cursor: pointer;
-  background: color-mix(in srgb, var(--voice-bar-color) 18%, transparent);
+  background: var(--room-voice-track, color-mix(in srgb, var(--voice-bar-color) 22%, var(--el-border-color-lighter)));
 }
 
 .voice-bar__fill {

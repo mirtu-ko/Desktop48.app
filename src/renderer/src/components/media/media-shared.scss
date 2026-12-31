@@ -1,0 +1,207 @@
+/**
+ * 影音视频子页（OfficialVideos / OfficialSiteVideos 及其卡片）共享样式原语。
+ * 由各组件 `<style scoped lang="scss">` 通过 `@use './media-shared' as *;` 引入，
+ * 保持组件 scoped 隔离的同时消除两套视频列表与卡片的样式重复。
+ */
+
+/* ===== 视频列表页共享骨架：面板、16:9 卡片网格、首屏错误态 ===== */
+@mixin media-video-list-base {
+  .media-video-panel {
+    position: absolute;
+    inset: 0;
+  }
+
+  .media-video-container {
+    padding: var(--page-pad);
+  }
+
+  .media-video-grid {
+    display: grid;
+    gap: var(--show-gap);
+    grid-template-columns: repeat(auto-fill, minmax(min(var(--show-min), 100%), 1fr));
+  }
+
+  .media-video-error {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 56px 0 24px;
+    text-align: center;
+
+    &__title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--el-text-color-primary);
+    }
+
+    &__sub {
+      margin: 0 0 8px;
+      font-size: 12px;
+      color: var(--el-text-color-secondary);
+    }
+  }
+}
+
+/* ===== 16:9 视频卡片共享骨架：封面、四角角标、标题区 =====
+ * 角标一律不挂 backdrop-filter：列表一页 30 张卡 × 4 枚角标会产生上百个实时模糊合成层，
+ * 改用稍深的实色/半透明底压封面，滚动更流畅且视觉一致。 */
+@mixin media-video-card-base {
+  .media-card {
+    position: relative;
+    display: flex;
+    min-width: 0;
+    height: 100%;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: var(--radius-lg);
+
+    &:hover .media-card__title {
+      color: var(--brand-primary);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--brand-primary);
+      outline-offset: 2px;
+    }
+  }
+
+  .media-card__image {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    background: var(--el-fill-color-light);
+  }
+
+  .media-card__cover {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .media-card__fallback {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    color: var(--el-text-color-placeholder);
+    background: linear-gradient(135deg, var(--el-fill-color-light), var(--el-fill-color));
+  }
+
+  .media-card__type,
+  .media-card__group,
+  .media-card__badge-bl,
+  .media-card__time {
+    position: absolute;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    line-height: 1;
+    color: #fff;
+  }
+
+  .media-card__type {
+    --media-type-color: var(--color-albums);
+
+    top: 8px;
+    left: 8px;
+    max-width: calc(100% - 92px);
+    padding: 4px 8px;
+    gap: 5px;
+    border-radius: var(--radius-pill);
+    background: rgba(20, 18, 32, 0.78);
+    box-shadow: 0 2px 8px -2px rgba(var(--shadow-rgb), 0.35);
+    font-size: 11px;
+    font-weight: 600;
+
+    &::before {
+      content: '';
+      flex: none;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--media-type-color);
+    }
+
+    > .ellipsis {
+      min-width: 0;
+    }
+  }
+
+  .media-card__group {
+    --group-color: var(--color-neutral);
+
+    top: 8px;
+    right: 8px;
+    max-width: 76px;
+    padding: 4px 7px;
+    gap: 5px;
+    border-radius: var(--radius-pill);
+    background: rgba(20, 18, 32, 0.78);
+    box-shadow: 0 2px 8px -2px rgba(var(--shadow-rgb), 0.35);
+    font-size: 11px;
+    font-weight: 600;
+
+    &::before {
+      content: '';
+      flex: none;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--group-color);
+    }
+
+    > .ellipsis {
+      min-width: 0;
+    }
+  }
+
+  .media-card__badge-bl {
+    bottom: 8px;
+    left: 8px;
+    gap: 4px;
+    padding: 4px 7px;
+    border-radius: var(--radius-pill);
+    background: rgba(20, 18, 32, 0.74);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 日期位置与公演卡片一致：封面右下角深色半透明角标 */
+  .media-card__time {
+    right: 8px;
+    bottom: 8px;
+    padding: 3px 8px;
+    border-radius: var(--radius-xs);
+    background: rgba(0, 0, 0, 0.74);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+  }
+
+  .media-card__info {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    padding: 10px 12px 11px;
+  }
+
+  .media-card__title {
+    display: -webkit-box;
+    margin: 0;
+    overflow: hidden;
+    color: var(--el-text-color-primary);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.45;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+}

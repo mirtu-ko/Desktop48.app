@@ -15,6 +15,7 @@ function roomMessage(msgType: string, options: {
   msgIdClient?: string
   msgTime?: number
   extUser?: Record<string, unknown>
+  bubbleId?: string
 } = {}) {
   return {
     msgIdServer: '100',
@@ -22,7 +23,10 @@ function roomMessage(msgType: string, options: {
     msgType,
     msgTime: options.msgTime ?? 1728000000000,
     bodys: typeof options.bodys === 'string' ? options.bodys : JSON.stringify(options.bodys ?? {}),
-    extInfo: JSON.stringify({ user: options.extUser ?? { userId: 42, nickName: '粉丝甲', avatar: '/a.jpg', level: 12 } }),
+    extInfo: JSON.stringify({
+      user: options.extUser ?? { userId: 42, nickName: '粉丝甲', avatar: '/a.jpg', level: 12 },
+      ...(options.bubbleId !== undefined ? { bubbleId: options.bubbleId } : {}),
+    }),
   }
 }
 
@@ -472,6 +476,23 @@ describe('pocket-room-message / 发送者与兜底', () => {
     expect(view.level).toBe(30)
   })
 
+  it('extInfo.user.pfUrl 提取为头像框 URL（相对路径原样保留，渲染层再归一）', () => {
+    const view = normalizePocketRoomMessage(roomMessage('TEXT', {
+      bodys: '嗨',
+      extUser: { userId: 7, nickName: '成员甲', avatar: '/a.jpg', pfUrl: '/backstage/frame.png' },
+    }))!
+    expect(view.avatarFrame).toBe('/backstage/frame.png')
+    const noFrame = normalizePocketRoomMessage(roomMessage('TEXT', { bodys: '嗨' }))!
+    expect(noFrame.avatarFrame).toBe('')
+  })
+
+  it('extInfo.bubbleId 提取为气泡皮肤 ID，0/空串/缺失视为默认', () => {
+    expect(normalizePocketRoomMessage(roomMessage('TEXT', { bodys: '嗨', bubbleId: '123' }))!.bubbleId).toBe('123')
+    expect(normalizePocketRoomMessage(roomMessage('TEXT', { bodys: '嗨', bubbleId: '0' }))!.bubbleId).toBe('')
+    expect(normalizePocketRoomMessage(roomMessage('TEXT', { bodys: '嗨', bubbleId: '' }))!.bubbleId).toBe('')
+    expect(normalizePocketRoomMessage(roomMessage('TEXT', { bodys: '嗨' }))!.bubbleId).toBe('')
+  })
+
   it('extInfo 缺失时回退顶层 sender 字段', () => {
     const view = normalizePocketRoomMessage({
       msgIdClient: 'c-9',
@@ -781,6 +802,18 @@ describe('pocket-room-message / QChat 实时推送（24/11）', () => {
     expect(view.nick).toBe('粉丝甲')
     expect(view.userId).toBe('42')
     expect(view.level).toBe(12)
+  })
+
+  it('qChat ext 同时提供头像框与气泡 ID（与 HTTP extInfo 同构）', () => {
+    const view = normalizePocketRoomQChatMessage(qchatMessage({
+      body: '大家晚安',
+      ext: JSON.stringify({
+        user: { userId: 42, nickName: '粉丝甲', level: 12, pfUrl: '/frame/qchat.png' },
+        bubbleId: '987654',
+      }),
+    }))!
+    expect(view.avatarFrame).toBe('/frame/qchat.png')
+    expect(view.bubbleId).toBe('987654')
   })
 
   it('time 是协议原值（秒）：小于 1e12 乘 1000 归一成毫秒', () => {
