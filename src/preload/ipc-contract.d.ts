@@ -249,8 +249,8 @@ export interface DanmakuBatch {
 
 // ===== 独立播放窗口 =====
 
-/** 独立播放窗类型：live=直播，playback=回放（对端：main/window/float-window.ts） */
-export type FloatPlayerKind = 'live' | 'playback'
+/** 独立播放窗类型：live=直播，playback=回放，video=官方视频 MP4（对端：main/window/float-window.ts） */
+export type FloatPlayerKind = 'live' | 'playback' | 'video'
 
 /**
  * 独立播放窗载荷：渲染端组装（stores/float-players.ts），主进程窗口管理器持有，
@@ -272,6 +272,8 @@ export interface FloatPlayerPayload {
   avatar?: string
   /** 首帧加载态封面兜底（相对路径或完整 URL）：在详情接口返回前即可展示背景图 */
   cover?: string
+  /** kind=video 时的可播放 MP4 地址（渲染端已把详情接口的相对 filePath 补成完整 URL） */
+  videoUrl?: string
   /**
    * 该公演在 B 站直播间的匹配线索。只带线索不带房间号：房间该不该接，由播放窗按
    * 实时标题 + 开播态裁决（见 utils/bilibili-room.ts），个人直播缺省

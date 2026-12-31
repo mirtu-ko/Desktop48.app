@@ -33,6 +33,20 @@ export const LIVE_GIFT_STATE_URL = `${ORIGIN}/gift/api/v1/gift/get_receive_gift_
 export const LIVE_GIFT_QUANTITY_URL = `${ORIGIN}/gift/api/v1/gift/quantity_select`
 export const LIVE_GIFT_SEND_URL = `${ORIGIN}/gift/api/v1/gift/send`
 
+// ===== 官方视频（渲染层 Apis.officialVideos 调用） =====
+
+/**
+ * 口袋48 官方视频列表：公开只读，免登录、免 pa 签名，返回明文 JSON。
+ * 请求体 `{ ctime, typeId, groupId, limit }`：ctime 是严格小于的毫秒游标（0=最新），
+ * limit 必须为 1–30，typeId / groupId 传 0 表示全部。列表不含播放地址。
+ */
+export const OFFICIAL_VIDEO_LIST_URL = `${ORIGIN}/media/api/media/v1/video/list`
+/**
+ * 官方视频详情：`{ resId: 视频 ID }` → content.data.filePath（MP4，旧数据可能是相对路径）。
+ * 同时给出 duration / descp / 参与成员 / 下一集 ID 等展示字段；与列表同为公开只读接口。
+ */
+export const OFFICIAL_VIDEO_DETAIL_URL = `${ORIGIN}/media/api/media/v1/video`
+
 // ===== 成员数据同步（starInfo / teamInfo 等分节的全量拉取） =====
 
 export const UPDATE_INFO_URL = `${ORIGIN}/user/api/v1/client/update/group_team_star`

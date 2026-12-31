@@ -266,7 +266,6 @@ const connectionTag = computed(() => {
     }
   }
 
-
   /* 时长角标：封面右下角半透明黑底，不遮左上角类型与右上角关注标 */
   .duration-badge {
     position: absolute;

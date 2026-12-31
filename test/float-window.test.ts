@@ -181,6 +181,15 @@ describe('resolveInitialFloatAspect', () => {
     expect(size.w).toBeGreaterThan(size.h)
   })
 
+  it('官方视频（kind=video）即便没有 source 也直接按 16:9 横屏建窗', () => {
+    const aspect = resolveInitialFloatAspect(undefined, undefined, 'video')
+    expect(aspect).toBe(FLOAT_LANDSCAPE_ASPECT)
+    const size = computeInitialWindowSize(aspect, HD)
+    expect(size.w).toBeGreaterThan(size.h)
+    // 视频详情兜底（liveType 缺省）不套电台缩放
+    expect(resolveFloatWindowScale(undefined)).toBe(1)
+  })
+
   it('个人直播/回放/缺省来源沿用 9:16 竖屏兜底比例', () => {
     expect(resolveInitialFloatAspect('user')).toBe(FLOAT_DEFAULT_ASPECT)
     expect(resolveInitialFloatAspect(undefined)).toBe(FLOAT_DEFAULT_ASPECT)

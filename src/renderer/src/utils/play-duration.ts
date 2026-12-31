@@ -4,12 +4,13 @@
 // 不触发渲染端回调，该场景的时长会丢失。
 import { DURATION_BUCKET_FAILED, durationBucket, trackEvent } from '@renderer/utils/umami'
 
-export type PlayDurationKind = 'live' | 'playback'
+export type PlayDurationKind = 'live' | 'playback' | 'video'
 
 // 枚举下沉到事件名：事件名不占配额，属性每条另算一条（该事件此前从未成功上报，改名没有历史序列要迁移）。
 const EVENT_NAMES: Record<PlayDurationKind, string> = {
   live: 'live:duration',
   playback: 'playback:duration',
+  video: 'video:duration',
 }
 
 let kind: PlayDurationKind | null = null

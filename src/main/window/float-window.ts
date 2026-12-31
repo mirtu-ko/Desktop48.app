@@ -2,7 +2,7 @@ import type { FloatTopmost } from '@common/app-config'
 import type { WindowSize } from '@common/float-window'
 import type { FloatPlayerKind, FloatPlayerPayload, FloatWindowOpenResult } from '@preload/ipc-contract'
 /**
- * 独立播放窗口（直播 / 回放）的生命周期：按 `kind:liveId` 去重并集中持有引用与载荷（渲染端经
+ * 独立播放窗口（直播 / 回放 / 官方视频）的生命周期：按 `kind:liveId` 去重并集中持有引用与载荷（渲染端经
  * floatPlayerGetPayload 回取）；控制通道由 register-window-ipc.ts 按 event.sender 定位，本模块不注册。
  */
 import type { WebContents } from 'electron'
@@ -148,12 +148,12 @@ export function openFloatWindow(kind: FloatPlayerKind, payload: FloatPlayerPaylo
     return { ok: false, reason: 'limit', limit: MAX_FLOAT_WINDOWS }
   }
 
-  // 公演（source==='open'）恒横屏，直接 16:9 建窗避免首帧跳变；其余按 9:16 兜底。
+  // 公演（source==='open'）与官方视频恒横屏，直接 16:9 建窗避免首帧跳变；其余按 9:16 兜底。
   // 电台（liveType===2）没有视频轨，比例取 7:10（宽一点，弹幕字号吃短边）、再按
   // FLOAT_RADIO_WINDOW_SCALE 缩到 80%，免得一张轮播图占视频窗那么大
   const workArea = resolveAnchorDisplay(mainWindow).workArea
   const { w: width, h: height } = computeInitialWindowSize(
-    resolveInitialFloatAspect(payload.source, payload.liveType),
+    resolveInitialFloatAspect(payload.source, payload.liveType, kind),
     workArea,
     resolveFloatWindowScale(payload.liveType),
   )
