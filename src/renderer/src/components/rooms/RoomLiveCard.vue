@@ -178,18 +178,19 @@ const emit = defineEmits<{ open: [] }>()
   background: linear-gradient(135deg, color-mix(in srgb, var(--color-lives) 70%, #fff), var(--color-lives));
 }
 
-/* 类型角标叠封面左上角（LiveItem 同位），配色也与 LiveItem 对齐，回放中性灰 */
+/* 类型角标叠封面左上角（与 LiveItem 的 .live-badge 同位置、同规格、同配色），回放中性灰 */
 .msg-live-badge {
   position: absolute;
-  top: 6px;
-  left: 6px;
+  top: 8px;
+  left: 8px;
   z-index: 2;
-  padding: 1px 7px;
-  border-radius: var(--msg-radius-sm);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 17px;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  font-size: 12px;
+  line-height: 18px;
+  letter-spacing: 1px;
   color: #fff;
+  white-space: nowrap;
 
   &.msg-live-badge--live {
     background: var(--color-lives);

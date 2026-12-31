@@ -1460,8 +1460,9 @@ const statusText = computed(() => {
           popper-class="room-alerts-popper"
         >
           <template #reference>
-            <button type="button" class="head-pin-btn" :class="{ 'is-on': selectedAlertCount > 0 }" title="管理这位成员的消息通知">
-              <el-icon><BellFilled /></el-icon>通知
+            <button type="button" class="head-pin-btn" :class="{ 'is-on': selectedAlertCount > 0 }" aria-label="管理这位成员的消息通知" title="管理这位成员的消息通知">
+              <el-icon><BellFilled /></el-icon>
+              <span class="head-pin-label">通知</span>
             </button>
           </template>
           <div class="room-alerts" :class="{ 'is-busy': changingAlert }">
@@ -1502,11 +1503,12 @@ const statusText = computed(() => {
           type="button"
           class="head-pin-btn"
           :class="{ 'is-on': selectedRoomPinned }"
+          :aria-label="selectedRoomPinned ? '取消置顶' : '置顶'"
           :title="selectedRoomPinned ? '取消置顶：不再排在左列最前' : '置顶：把该房间排到左列最前'"
           @click="onToggleRoomPin(selectedRoom.userId, 'header')"
         >
           <MediaIcon name="pushpinFilled" :size="13" />
-          {{ selectedRoomPinned ? '已置顶' : '置顶' }}
+          <span class="head-pin-label">{{ selectedRoomPinned ? '已置顶' : '置顶' }}</span>
         </button>
       </header>
 
@@ -2148,15 +2150,24 @@ const statusText = computed(() => {
 .room-tabs {
   @extend %segmented;
 
-  flex-wrap: wrap;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  min-width: 0;
   max-width: 100%;
   margin-left: auto;
+  overflow-x: auto;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 .room-tab {
   @extend %pill-tab;
 
   display: inline-flex;
+  flex: none;
   min-width: 0;
   max-width: 100%;
   align-items: center;
@@ -2223,8 +2234,7 @@ const statusText = computed(() => {
 }
 
 .room-tab-name {
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
   text-align: left;
 }
 

@@ -186,29 +186,56 @@
     --tag-color: var(--color-rooms);
   }
 
+  .rooms-main {
+    container-name: rooms-main;
+    container-type: inline-size;
+  }
+
   .rooms-main .chat-shell__main-head {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
   }
 
   .rooms-main .chat-shell__main-name-row {
-    flex-wrap: wrap;
-    row-gap: 4px;
+    flex-wrap: nowrap;
+    row-gap: 0;
   }
 
   .rooms-main .chat-shell__main-name,
   .rooms-main .chat-shell__main-sub {
-    overflow: visible;
-    white-space: normal;
-    text-overflow: clip;
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow-wrap: normal;
   }
 
   .rooms-main .chat-shell__main-name {
+    flex: 0 1 auto;
+    min-width: 0;
     line-height: 1.35;
   }
 
   .rooms-main .chat-shell__main-sub {
     line-height: 1.4;
+  }
+
+  /* 右栏变窄时头部不折行：先把通知 / 置顶按钮收成纯图标，再收起副标题 */
+  @container rooms-main (max-width: 700px) {
+    .rooms-main .head-pin-btn {
+      min-width: 0;
+      padding-inline: 7px;
+      gap: 0;
+    }
+
+    .rooms-main .head-pin-label {
+      display: none;
+    }
+  }
+
+  @container rooms-main (max-width: 620px) {
+    .rooms-main .chat-shell__main-sub,
+    .rooms-main .main-head-team {
+      display: none;
+    }
   }
 }
 

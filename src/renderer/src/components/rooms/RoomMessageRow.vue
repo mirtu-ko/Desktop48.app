@@ -156,10 +156,10 @@ const liveBadge = computed(() => {
   if (message.liveIsPlayback || props.liveOnAir === false)
     return { text: '回放', type: 'playback' as const }
   if (message.liveType === 1)
-    return message.liveMode === 1 ? { text: '录屏', type: 'screen' as const } : { text: '直播', type: 'live' as const }
+    return message.liveMode === 1 ? { text: '录屏', type: 'screen' as const } : { text: '视频', type: 'live' as const }
   if (message.liveType === 2)
     return { text: '电台', type: 'radio' as const }
-  return { text: '直播', type: 'live' as const }
+  return { text: '视频', type: 'live' as const }
 })
 
 /** 分享卡 hover：点击打开的是独立播放窗，直播与回放走不同窗口 */
