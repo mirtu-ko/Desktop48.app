@@ -7,11 +7,12 @@
  *
  * 对外入口统一是 `./pocket-auth`（barrel），消费方不要直接引用本文件。
  */
-import { IM_USER_INFO_URL, ROOM_MSG_DELETE_URL, TOKEN_CHECK_URL } from '@common/pocket-api-urls'
+import { IM_USER_INFO_URL, ROOM_DRESS_UP_USE_URL, ROOM_MSG_DELETE_URL, TOKEN_CHECK_URL } from '@common/pocket-api-urls'
 import { revivePocketId } from '@common/pocket-ids'
 import { debug } from '../logger'
 import {
   credentials,
+  getSessionGeneration,
   getToken,
   onSessionReset,
   postPocket,
@@ -102,6 +103,16 @@ export interface PocketRoomSenderProfile {
 /** 资料快照缓存：reload 一次保整个会话（等级 / 身份组短期内不会变） */
 let roomSenderProfile: PocketRoomSenderProfile | null = null
 
+/** 房间上下文生效装扮：头像框地址 + 气泡 ID（服务端已按房间专属 > 通用 > 默认解析） */
+export interface PocketRoomEffectiveDressUp {
+  avatarFrame: string
+  bubbleId: string
+}
+
+/** 生效装扮按成员房间（starId）短缓存：装饰变化不频繁，发消息时避免每次都多一次请求 */
+const ROOM_DRESS_UP_TTL_MS = 60_000
+const roomDressUpCache = new Map<number, { at: number, value: PocketRoomEffectiveDressUp }>()
+
 function num(value: unknown): number {
   const parsed = typeof value === 'number' ? value : Number(value)
   return Number.isFinite(parsed) ? parsed : 0
@@ -157,9 +168,55 @@ export async function getRoomSenderProfile(): Promise<PocketRoomSenderProfile> {
   return base
 }
 
+/**
+ * 查询当前账号在指定成员房间的生效头像框 / 气泡（dress_up/use 传 starId）。
+ * 失败返回 null，由调用方回落到全局资料与 room/info 的 bubbleId，不阻断发言。
+ */
+export async function getRoomEffectiveDressUp(starId: number | undefined): Promise<PocketRoomEffectiveDressUp | null> {
+  const id = Number(starId)
+  if (!Number.isFinite(id) || id <= 0)
+    return null
+  const cached = roomDressUpCache.get(id)
+  if (cached && Date.now() - cached.at < ROOM_DRESS_UP_TTL_MS)
+    return cached.value
+  const token = getToken()
+  if (!token)
+    return null
+  const generation = getSessionGeneration()
+  try {
+    const envelope = await postPocket<Record<string, unknown>>(
+      ROOM_DRESS_UP_USE_URL,
+      { sourceTypeList: [1, 2, 5], starId: id },
+      token,
+      undefined,
+      revivePocketId,
+    )
+    if (generation !== getSessionGeneration())
+      return null
+    if (!envelope.success || (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status)))
+      return null
+    const content = (envelope.content || {}) as Record<string, unknown>
+    const frame = content.pictureFrame as Record<string, unknown> | undefined
+    const bubble = content.roomBubble as Record<string, unknown> | undefined
+    const rawBubble = bubble?.bubbleId
+    const bubbleText = rawBubble == null ? '' : String(rawBubble).trim()
+    const value: PocketRoomEffectiveDressUp = {
+      avatarFrame: typeof frame?.pfUrl === 'string' ? frame.pfUrl.trim() : '',
+      bubbleId: bubbleText && bubbleText !== '0' ? bubbleText : '',
+    }
+    roomDressUpCache.set(id, { at: Date.now(), value })
+    return value
+  }
+  catch (error) {
+    debug('[pocket-im] 房间生效装扮查询失败，回落全局装扮', error)
+    return null
+  }
+}
+
 /** 登录态变更时作废资料缓存：换号后不能沿用上一个账号的资料 */
 export function resetRoomSenderProfile(): void {
   roomSenderProfile = null
+  roomDressUpCache.clear()
 }
 
 // 登出 / 失效由 core 统一回调，避免 core 反向依赖本模块

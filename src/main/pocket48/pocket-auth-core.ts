@@ -424,6 +424,84 @@ export async function postPocket<T>(
   })
 }
 
+/** 主进程直连 pocketapi：GET 查询（pa/token 与 POST 同口径，用于气泡 DB 等少量 GET 接口） */
+export async function getPocket<T>(
+  url: string,
+  token?: string,
+  extraHeaders?: Record<string, string>,
+  reviver?: Parameters<typeof JSON.parse>[1],
+): Promise<PocketEnvelope<T>> {
+  const usesActiveSession = !!token && getToken() === token
+  const sessionGeneration = credentials.sessionGeneration()
+  const sessionUnchanged = () => credentials.sessionGeneration() === sessionGeneration
+    && (!usesActiveSession || getToken() === token)
+  const mayUpdateSessionKeys = () => sessionUnchanged() && (usesActiveSession || !getToken())
+  if (usesActiveSession && getToken() !== token)
+    throw new Error('登录状态已变更，请重试')
+  const pa = requestPa()
+  const apiPath = logPath(url)
+  return new Promise<PocketEnvelope<T>>((resolve, reject) => {
+    const headers = { ...pocketHeaders(token, pa), ...extraHeaders }
+    const request = net.request({ url, method: 'GET' })
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled)
+        return
+      settled = true
+      request.abort()
+      debug(`[pocket-auth] ✕ GET ${apiPath} 超时 ${REQUEST_TIMEOUT_MS}ms`)
+      reject(new Error('请求超时，请检查网络'))
+    }, REQUEST_TIMEOUT_MS)
+
+    const fail = (err: Error) => {
+      if (settled)
+        return
+      settled = true
+      clearTimeout(timer)
+      debug(`[pocket-auth] ✕ GET ${apiPath} 网络错误:`, err)
+      reject(err)
+    }
+
+    request.on('response', (response) => {
+      if (mayUpdateSessionKeys()) {
+        updateImKeyFromHeaders(response.headers)
+        updatePostKeyFromHeaders(response.headers)
+      }
+      const chunks: Buffer[] = []
+      response.on('data', (chunk: Buffer) => chunks.push(chunk))
+      response.on('end', () => {
+        if (settled)
+          return
+        settled = true
+        clearTimeout(timer)
+        if (token && !sessionUnchanged()) {
+          reject(new Error('登录状态已变更，请重试'))
+          return
+        }
+        const status = response.statusCode ?? 0
+        const body = Buffer.concat(chunks).toString('utf8')
+        if (status < 200 || status >= 300) {
+          debug(`[pocket-auth] ✕ GET ${apiPath} HTTP ${status}:`, clipForLog(body))
+          reject(Object.assign(new Error(`接口异常（HTTP ${status}）`), { httpStatus: status }))
+          return
+        }
+        try {
+          resolve(JSON.parse(body, reviver) as PocketEnvelope<T>)
+        }
+        catch {
+          debug(`[pocket-auth] ✕ GET ${apiPath} HTTP ${status} 返回非 JSON:`, clipForLog(body))
+          reject(new Error('接口返回数据异常'))
+        }
+      })
+      response.on('error', fail)
+    })
+    request.on('error', fail)
+    for (const [key, value] of Object.entries(headers))
+      request.setHeader(key, value)
+    request.end()
+  })
+}
+
 /** 区号统一去掉可能的 + 前缀；缺省或空串（如误传单个 '+'）仍按中国大陆处理 */
 export function normalizeArea(area?: string): string {
   return (area || '86').replace(/^\+/, '') || '86'

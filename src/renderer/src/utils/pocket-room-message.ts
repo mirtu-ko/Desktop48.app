@@ -68,6 +68,10 @@ export interface PocketRoomMessageView {
   userId: string
   nick: string
   avatar: string
+  /** 发送者头像框 URL（extInfo.user.pfUrl，相对/完整路径混杂）；空串 = 无头像框 */
+  avatarFrame: string
+  /** 发送者使用的房间气泡皮肤 ID（extInfo.bubbleId）；空串 = 默认气泡 */
+  bubbleId: string
   /** 发送者等级；0 = 未返回 */
   level: number
   /** roleId > 1 = 成员（xox），昵称可着色区分 */
@@ -303,6 +307,9 @@ export function normalizePocketRoomMessage(raw: unknown): PocketRoomMessageView 
     || str(msg.senderName) || str(msg.nickName) || '口袋用户'
   const userId = str(user.userId) || str(user.id) || str(msg.senderUserId) || str(msg.senderId)
   const avatar = str(user.avatar) || str(msg.avatar)
+  const avatarFrame = str(user.pfUrl)
+  const rawBubbleId = str(ext.bubbleId)
+  const bubbleId = rawBubbleId && rawBubbleId !== '0' ? rawBubbleId : ''
   const level = num(user.level)
   const isMember = num(user.roleId) > 1
 
@@ -417,6 +424,8 @@ export function normalizePocketRoomMessage(raw: unknown): PocketRoomMessageView 
     userId,
     nick,
     avatar,
+    avatarFrame,
+    bubbleId,
     level,
     isMember,
     msgTime: num(msg.msgTime),

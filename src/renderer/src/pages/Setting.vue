@@ -6,6 +6,7 @@ import { ensureDanmakuDisplay } from '@renderer/stores/danmaku-display'
 import { ensureFloatTopmost } from '@renderer/stores/float-topmost'
 import { useBlockedMembersStore } from '@renderer/stores/member-flags'
 import { refreshPocketAccounts, refreshPocketAuthState } from '@renderer/stores/pocket-auth'
+import { ensureRoomMessageDisplay } from '@renderer/stores/room-message-display'
 import { ensureThemeMode } from '@renderer/stores/theme-mode'
 import { useUpdater } from '@renderer/stores/use-updater'
 import Constants from '@renderer/utils/constants'
@@ -122,6 +123,7 @@ onMounted(async () => {
   await ensureThemeMode()
   await ensureFloatTopmost()
   await ensureDanmakuDisplay()
+  await ensureRoomMessageDisplay()
   // FFmpeg 就绪状态每次都重新判定：目录可能在应用之外被删除或移动
   await ffmpeg.refresh()
   await refreshBlockedMembers()

@@ -3,7 +3,7 @@
  * 漏改任一侧都会 typecheck 报错；返回值以主进程真实 handler 为准（成员树 main/domain/member-tree.ts）。
  */
 import type { FavoriteTrack } from '@common/album-favorites'
-import type { AppConfig, ConfigKey, DanmakuDisplayKey, DanmakuDisplayToggle, FloatTopmost, ThemeMode } from '@common/app-config'
+import type { AppConfig, ConfigKey, DanmakuDisplayKey, DanmakuDisplayToggle, FloatTopmost, RoomMessageDisplayKey, RoomMessageDisplayToggle, ThemeMode } from '@common/app-config'
 import type { BilibiliLiveErrorInfo } from '@common/bilibili-rooms'
 import type { FeedbackInput, FeedbackMetaResponse } from '@common/feedback'
 import type { LiveDanmaku } from '@common/live-danmaku'
@@ -442,6 +442,7 @@ export interface PocketRoomPermission {
   /** 频道背景 / 当前用户聊天背景 / 气泡皮肤（room/info 元数据，所有频道通用） */
   bgImg?: string
   userChatConfigBgImg?: string
+  roomBgImg?: string
   bubbleId?: string
   /** 频道形态：0 主房间 / 1 小房间/额外频道 */
   channelPocketType?: number
@@ -538,6 +539,7 @@ export interface PocketRoomChannelMeta {
   functionType?: string
   serverType?: number
   userChatConfigBgImg?: string
+  roomBgImg?: string
   bubbleId?: string
 }
 
@@ -696,6 +698,59 @@ export interface PocketBubbleSkin {
   /** 官方气泡最小尺寸（CSS px；缺省 0） */
   minSize: { width: number, height: number }
   /** 是否为官方默认灰底皮肤（渲染层跳过皮肤并回落本地默认气泡背景与用户名色） */
+  isDefault?: boolean
+}
+
+/** 房间气泡一侧（左/右）的皮肤资源：底板九宫格、文字色、角标与 GIF 四角 */
+export interface PocketRoomBubbleSide {
+  /** 底板图 data URL（PNG/WebP/GIF） */
+  image: string
+  /** 图片倍率（Android 房间资源按 xxhdpi=3） */
+  scale: number
+  /** 正文文字色 */
+  textColor: string
+  /** 昵称文字色 */
+  nickColor: string
+  /** 内容文字内边距（CSS px，top/left/bottom/right） */
+  insets: { top: number, left: number, bottom: number, right: number }
+  /** 九宫格切片（底板图物理像素） */
+  slice?: { top: number, right: number, bottom: number, left: number }
+  /** 底板图原始像素尺寸 */
+  imageSize?: { width: number, height: number }
+  /** 官方气泡最小尺寸（CSS px；缺省 0） */
+  minSize: { width: number, height: number }
+  /** 角标图片（type 1 右上 / 2 左上 / 3 左下 / 4 右下） */
+  corners?: PocketRoomBubbleCorner[]
+  /** GIF 气泡四角图片 data URL */
+  gifCorners?: { topLeft?: string, topRight?: string, bottomLeft?: string, bottomRight?: string }
+  /** GIF 四角边距与可选物理像素尺寸（APK 6 元素数组 [left, top, right, bottom, width, height]，兼容 4 元素） */
+  gifMargins?: {
+    topLeft?: PocketRoomGifMargin
+    topRight?: PocketRoomGifMargin
+    bottomLeft?: PocketRoomGifMargin
+    bottomRight?: PocketRoomGifMargin
+  }
+}
+
+export type PocketRoomGifMargin = [number, number, number, number] | [number, number, number, number, number, number]
+
+export interface PocketRoomBubbleCorner {
+  type: number
+  image: string
+  width: number
+  height: number
+  marginTop: number
+  marginBottom: number
+  marginStart: number
+  marginEnd: number
+}
+
+/** 房间 QChat 气泡皮肤（按消息 bubbleId 解析后的左右两侧资源） */
+export interface PocketRoomBubbleSkin {
+  bubbleId: string
+  left?: PocketRoomBubbleSide
+  right?: PocketRoomBubbleSide
+  /** 官方默认气泡包：渲染层跳过皮肤并回落本地默认气泡 */
   isDefault?: boolean
 }
 
@@ -987,6 +1042,11 @@ interface StaticIpcInvokeMap {
    */
   pocketBubbleSkin: InvokeSpec<[url: string], PocketBubbleSkin | null>
   /**
+   * 房间 QChat 气泡皮肤（按消息 ext.bubbleId 解析）：主进程同步气泡 DB 资源表，下载并解包
+   * qchatAndroidUrl，返回左右两侧九宫格/文字色；空 ID、'0' 或坏包返回 null，渲染层回落默认气泡。
+   */
+  pocketRoomBubbleSkin: InvokeSpec<[bubbleId: string], PocketRoomBubbleSkin | null>
+  /**
    * 全屏礼物特效（giftInfo.zipPath）：主进程下载 zip、按 zipMd5 校验、解出 giftpag.pag 并按 URL 缓存；
    * 坏包/校验失败/不支持包型返回 null，下载失败 reject（渲染层静默跳过该特效）。
    */
@@ -1091,6 +1151,8 @@ export type IpcEventMap = {
   danmakuRetainedCountChanged: [count: number]
   /** 弹幕显示开关变化（对端：main/ipc/register-config-ipc.ts，广播到主窗与独立播放窗实时生效） */
   danmakuDisplayChanged: [payload: { key: DanmakuDisplayKey, value: DanmakuDisplayToggle }]
+  /** 房间消息显示开关变化（对端：main/ipc/register-config-ipc.ts，广播到各窗口实时生效） */
+  roomMessageDisplayChanged: [payload: { key: RoomMessageDisplayKey, value: RoomMessageDisplayToggle }]
   /** 外观主题模式变化（对端：main/ipc/register-config-ipc.ts，兼容无 portal 的 Linux 环境跨窗同步） */
   themeModeChanged: [mode: ThemeMode]
   ffmpegDownloadProgress: [progress: FfmpegDownloadProgress]

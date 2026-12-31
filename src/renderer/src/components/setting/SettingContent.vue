@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import type { DanmakuDisplayKey } from '@common/app-config'
+import type { DanmakuDisplayKey, RoomMessageDisplayKey } from '@common/app-config'
 import type { MemberFlag } from '@preload/ipc-contract'
 import { MESSAGE_FONT_TIERS } from '@common/app-config'
 import { ChatLineSquare, Hide, MagicStick } from '@element-plus/icons-vue'
 import { DANMAKU_DISPLAY_OPTIONS, danmakuDisplay, setDanmakuDisplay } from '@renderer/stores/danmaku-display'
 import { messageFontSize, setMessageFontSize } from '@renderer/stores/message-font'
 import { pocketAuthState } from '@renderer/stores/pocket-auth'
+import { ROOM_MESSAGE_DISPLAY_OPTIONS, roomMessageDisplay, setRoomMessageDisplay } from '@renderer/stores/room-message-display'
 import { confirmDanger } from '@renderer/utils/confirm'
 import Tools from '@renderer/utils/tools'
 import { ElMessage } from 'element-plus'
@@ -13,12 +14,13 @@ import { computed } from 'vue'
 import SettingRoomAlerts from './SettingRoomAlerts.vue'
 
 /**
- * 内容与可见性组：弹幕显示、消息字号、消息通知、屏蔽成员名单。
+ * 内容与可见性组：弹幕显示、房间消息、消息通知、屏蔽成员名单。
  * 弹幕显示开关住在 stores/danmaku-display（修改后主进程广播给所有播放窗实时生效）。
  * 名单是 stores/member-flags 的模块级共享状态（成员页也会改），
  * 这里只做展示，并提供清空 / 去成员页 / 解除单个屏蔽三个出口。
- * 字号住在 stores/message-font（房间页聊天工具条也改同一个值），这里只接线；
- * 消息字号只服务于已登录后的房间聊天，未登录整行连带卡片一起隐藏。
+ * 房间消息设置（字号、头像框、气泡皮肤）中，字号住在 stores/message-font，
+ * 装饰开关住在 stores/room-message-display（主进程广播给各窗口实时生效）；
+ * 这些设置只服务于已登录后的房间聊天，未登录整卡隐藏。
  */
 const props = defineProps<{ blockedMembers: MemberFlag[] }>()
 const emit = defineEmits<{
@@ -48,6 +50,12 @@ async function onToggleDanmakuDisplay(key: DanmakuDisplayKey, value: string | nu
   const ok = await setDanmakuDisplay(key, Boolean(value))
   if (!ok)
     ElMessage.error('保存弹幕显示设置失败，请重试')
+}
+
+async function onToggleRoomMessageDisplay(key: RoomMessageDisplayKey, value: string | number | boolean): Promise<void> {
+  const ok = await setRoomMessageDisplay(key, Boolean(value))
+  if (!ok)
+    ElMessage.error('保存房间消息设置失败，请重试')
 }
 </script>
 
@@ -106,25 +114,58 @@ async function onToggleDanmakuDisplay(key: DanmakuDisplayKey, value: string | nu
       </span>
       <div class="row-text row-text--fluid">
         <div class="row-title">
-          消息字号
+          房间消息
         </div>
         <div class="row-desc">
-          房间聊天里消息文字的大小。昵称、时间这类辅助文字会跟着一起缩放
+          房间聊天里消息文字、头像框、气泡皮肤与背景的展示设置，修改后实时生效
         </div>
       </div>
-      <div class="row-actions">
-        <el-radio-group
-          :model-value="messageFontSize"
-          @update:model-value="onPickMessageFont"
-        >
-          <el-radio-button
-            v-for="tier in MESSAGE_FONT_TIERS"
-            :key="tier.value"
-            :value="tier.value"
+    </div>
+    <div class="row-body">
+      <div class="danmaku-toggle-grid">
+        <div class="danmaku-toggle-item">
+          <div class="danmaku-toggle-item__text">
+            <div class="danmaku-toggle-item__label">
+              字号
+            </div>
+            <div class="danmaku-toggle-item__desc">
+              消息文字大小，提供紧凑 / 标准 / 大三档
+            </div>
+          </div>
+          <el-radio-group
+            class="room-message-font-radio"
+            aria-label="房间消息字号"
+            :model-value="messageFontSize"
+            @update:model-value="onPickMessageFont"
           >
-            {{ tier.label }}
-          </el-radio-button>
-        </el-radio-group>
+            <el-radio-button
+              v-for="tier in MESSAGE_FONT_TIERS"
+              :key="tier.value"
+              :value="tier.value"
+            >
+              {{ tier.label }}
+            </el-radio-button>
+          </el-radio-group>
+        </div>
+        <div
+          v-for="item in ROOM_MESSAGE_DISPLAY_OPTIONS"
+          :key="item.key"
+          class="danmaku-toggle-item"
+        >
+          <div class="danmaku-toggle-item__text">
+            <div class="danmaku-toggle-item__label">
+              {{ item.label }}
+            </div>
+            <div class="danmaku-toggle-item__desc">
+              {{ item.description }}
+            </div>
+          </div>
+          <el-switch
+            :model-value="roomMessageDisplay[item.key]"
+            :aria-label="`显示房间消息${item.label}`"
+            @update:model-value="(val) => onToggleRoomMessageDisplay(item.key, val)"
+          />
+        </div>
       </div>
     </div>
   </section>
@@ -215,6 +256,10 @@ async function onToggleDanmakuDisplay(key: DanmakuDisplayKey, value: string | nu
   font-size: 11.5px;
   line-height: 1.4;
   color: var(--el-text-color-secondary);
+}
+
+.room-message-font-radio {
+  flex: none;
 }
 
 @media (max-width: 640px) {

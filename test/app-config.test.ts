@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
-import { CONFIG_DEFAULTS, CONFIG_ENUMS, DANMAKU_DISPLAY_KEYS, isConfigKey, isConfigValueAllowed, isDanmakuDisplayKey, isFloatTopmost, isThemeMode, MESSAGE_FONT_TIERS, messageFontPx, parseConfigValue, THEME_MODE_OPTIONS } from '../src/common/app-config'
+import { CONFIG_DEFAULTS, CONFIG_ENUMS, DANMAKU_DISPLAY_KEYS, isConfigKey, isConfigValueAllowed, isDanmakuDisplayKey, isFloatTopmost, isRoomMessageDisplayKey, isThemeMode, MESSAGE_FONT_TIERS, messageFontPx, parseConfigValue, ROOM_MESSAGE_DISPLAY_KEYS, THEME_MODE_OPTIONS } from '../src/common/app-config'
 
 describe('parseConfigValue（配置值运行时收窄）', () => {
   it('枚举型键：登记过的取值原样返回，并收窄成精确类型', () => {
@@ -103,6 +103,20 @@ describe('弹幕显示独立开关配置', () => {
       expect(() => parseConfigValue(key, 'yes')).toThrow(`Invalid config value for ${key}`)
     }
     expect(isDanmakuDisplayKey('danmakuPlacement')).toBe(false)
+  })
+})
+
+describe('房间消息显示独立开关配置', () => {
+  it('头像框 / 气泡皮肤 / 房间背景默认关闭且仅接受 on / off', () => {
+    expect(ROOM_MESSAGE_DISPLAY_KEYS).toEqual(['roomMessageShowAvatarFrames', 'roomMessageShowBubbleSkins', 'roomMessageShowBackground'])
+    for (const key of ROOM_MESSAGE_DISPLAY_KEYS) {
+      expect(isRoomMessageDisplayKey(key)).toBe(true)
+      expect(CONFIG_DEFAULTS[key]).toBe('off')
+      expect(CONFIG_ENUMS[key]).toEqual(['on', 'off'])
+      expect(parseConfigValue(key, 'off')).toBe('off')
+      expect(() => parseConfigValue(key, 'yes')).toThrow(`Invalid config value for ${key}`)
+    }
+    expect(isRoomMessageDisplayKey('roomMessageShowFont')).toBe(false)
   })
 })
 

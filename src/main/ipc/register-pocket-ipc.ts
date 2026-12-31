@@ -17,6 +17,7 @@ import {
 } from '../pocket48/pocket-danmaku'
 import { getPocketEntryEffect } from '../pocket48/pocket-entry-effect'
 import { getPocketGiftEffect } from '../pocket48/pocket-gift-effect'
+import { getRoomBubbleSkin } from '../pocket48/pocket-room-bubble-skin'
 import {
   assertRoomWriteAllowed,
   handleRoomQChatEnter,
@@ -331,6 +332,7 @@ export function registerPocketIPC(testAlert: (request: TestAlert) => Promise<boo
     handlePocketDanmakuSend(chatroomId, liveId, text))
   // 弹幕聊天气泡皮肤（liveBubbleIosUrl）：主进程下载解包 + 按 URL 缓存，渲染层消费九宫格切片参数
   handleTraced('pocketBubbleSkin', (_event, url: string) => getPocketBubbleSkin(url))
+  handleTraced('pocketRoomBubbleSkin', (_event, bubbleId: string) => getRoomBubbleSkin(bubbleId))
   // 全屏礼物特效（zipPath → giftpag.pag）：下载 + zipMd5 校验 + 解包 + 按 URL 缓存，渲染层用 libpag 播放
   handleTraced('pocketGiftEffect', (_event, request: PocketGiftEffectRequest) => getPocketGiftEffect(request))
   // 进场特效（liveIntoPromptIosUrl → giftpag.pag）：独立缓存表下载解包，渲染层叠加进场横幅播放

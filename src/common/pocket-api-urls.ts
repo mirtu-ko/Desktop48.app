@@ -142,6 +142,16 @@ export const ROOM_MESSAGE_URLS = {
 } as const
 /** 批量取各 server 下每个频道的最后一条消息（左侧列表预览用；参考实现 yaya_msg 同款） */
 export const ROOM_LAST_MESSAGE_URL = `${ORIGIN}/im/api/v1/team/classic/last/message/get`
+/** 房间 QChat 气泡 DB 增量资源表（APK `api/v1/bubble/db/client`）：返回 BubbleDBInfo 列表，含 qchatAndroidUrl */
+export const ROOM_BUBBLE_DB_CLIENT_URL = `${ORIGIN}/im/api/v1/bubble/db/client`
+/** 房间可选气泡列表（APK `api/v1/room/bubbleList`） */
+export const ROOM_BUBBLE_LIST_URL = `${ORIGIN}/im/api/v1/room/bubbleList`
+/**
+ * 当前生效装扮查询（Seine dress_up）：请求体 { sourceTypeList, starId? }。
+ * 传 starId（房间所属成员 userId / ownerId）返回该成员房间生效装扮，缺省返回全局装扮；
+ * 服务端完成「房间专属 > 通用 > 默认」的优先级解析。
+ */
+export const ROOM_DRESS_UP_USE_URL = `${ORIGIN}/home/api/dress_up/v1/use`
 /**
  * 房间精华消息（口袋 App 房间顶部置顶展示的那批，房主 / 管理员设置）。
  * 回包 `content.essenceMessageList`，元素与普通消息同构（msgId / msgType / bodys / extInfo 一致），

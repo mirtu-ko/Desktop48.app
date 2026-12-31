@@ -21,7 +21,7 @@ import { sendIpc } from '../ipc/send'
 import { debug } from '../logger'
 import { nimIdentity } from './client-profile'
 import { isFatalAuthError, NimQChatClient } from './nim-qchat'
-import { detachPendingRoomPages, expireStoredAuth, getImCredentials, getRoomSenderProfile, getSessionGeneration, IM_APP_KEY, inspectRoomChannel } from './pocket-auth'
+import { detachPendingRoomPages, expireStoredAuth, getImCredentials, getRoomEffectiveDressUp, getRoomSenderProfile, getSessionGeneration, IM_APP_KEY, inspectRoomChannel } from './pocket-auth'
 import { buildRoomSendInput } from './room-message-payload'
 import { requestRoomHistory } from './room-qchat-history'
 
@@ -764,7 +764,29 @@ export async function sendRoomMessage(
   }
   if (!state.permission.sendText)
     throw new Error('当前房间禁止发言')
-  const input = buildRoomSendInput({ serverId, channelId, text, reply, profile })
+  // 房间内生效装扮：传 starId=房间所属成员 ownerId，由服务端按「房间专属 > 通用 > 默认」解析；
+  // 接口成功时以返回的生效值为准（空串代表未佩戴/默认，不回落旧缓存）；仅查询失败或无 starId（null）时回落全局与 room/info。
+  // 回复消息与塞纳河 APK（sendReplyTextMsg）对齐，bubbleId 固定为 '0'。
+  const dressUp = await getRoomEffectiveDressUp(state.meta.ownerId)
+  if (!isCurrentSession(session))
+    throw new Error('登录状态已变更，请重新进入房间')
+  subscription.assertCurrent()
+  const effectiveProfile = dressUp !== null
+    ? { ...profile, pfUrl: dressUp.avatarFrame }
+    : profile
+  const effectiveBubbleId = reply
+    ? '0'
+    : dressUp !== null
+      ? dressUp.bubbleId || '0'
+      : state.meta.bubbleId
+  const input = buildRoomSendInput({
+    serverId,
+    channelId,
+    text,
+    reply,
+    profile: effectiveProfile,
+    bubbleId: effectiveBubbleId,
+  })
   // 在拉取资料后、即将发出前记录冷却起点，避免资料请求耗时挤占服务端 cdTime 窗口
   channel.lastSentAt = Date.now()
   try {
