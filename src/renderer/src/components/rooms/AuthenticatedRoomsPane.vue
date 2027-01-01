@@ -201,7 +201,9 @@ function openDateDialog() {
   trackEvent('room:date_open')
 }
 
-function trackRoomEnter(userId: number, from: 'list' | 'query') {
+type RoomEntrySource = 'list' | 'query' | 'search'
+
+function trackRoomEnter(userId: number, from: RoomEntrySource) {
   const starName = rooms.value.find(room => room.userId === userId)?.nickname || ''
   if (shouldTrackRoomEnter(userId, starName))
     trackEvent('rooms:enter', { starName, from })
@@ -623,18 +625,18 @@ function onRoomWrapDblClick(room: PocketRoom, event: MouseEvent) {
 async function settleEnteredRoom(
   userId: number,
   hadUnread: { big: number, small: number },
-  from: 'list' | 'query',
+  from: RoomEntrySource,
   smallChannelId?: string,
 ) {
   if (smallChannelId && viewMode.value === 'small')
     await settleRoomEnter(userId, hadUnread.small, 'small')
-  else if (!smallChannelId && from === 'query' && viewMode.value === 'small')
+  else if (!smallChannelId && from !== 'list' && viewMode.value === 'small')
     await onViewModeChange('room')
   else
     await settleRoomEnter(userId, hadUnread.big)
 }
 
-async function enterRoom(userId: number, from: 'list' | 'query' = 'list', smallChannelId?: string) {
+async function enterRoom(userId: number, from: RoomEntrySource = 'list', smallChannelId?: string) {
   detailsDrawerOpen.value = false
   trackRoomEnter(userId, from)
   const hadUnread = unreadChannelOf(userId)
@@ -662,43 +664,56 @@ async function enterRoom(userId: number, from: 'list' | 'query' = 'list', smallC
   }
 }
 
-watch(() => route.query.member, async (value) => {
-  const userId = Number(Array.isArray(value) ? value[0] : value)
-  if (!Number.isFinite(userId) || userId <= 0) {
-    closeTemporaryRoom()
-    return
-  }
-  const smallChannelId = typeof route.query.small === 'string' ? route.query.small : undefined
-  if (rooms.value.some(room => room.userId === userId)) {
-    closeTemporaryRoom()
-    await enterRoom(userId, 'query', smallChannelId)
-    if (route.path === '/rooms' && route.query.member === value)
-      void router.replace({ path: '/rooms' })
-    return
-  }
+async function enterTemporaryRoom(userId: number, from: 'query' | 'search', signal: AbortSignal, smallChannelId?: string) {
   const hadUnread = unreadChannelOf(userId)
-  resetUnreadAnchor()
   beginEntryMark()
   try {
-    const result = await openTemporaryRoom(userId, smallChannelId)
+    const result = await openTemporaryRoom(userId, smallChannelId, signal)
+    if (signal.aborted)
+      return false
     if (result.ok) {
-      trackRoomEnter(userId, 'query')
-      await settleEnteredRoom(userId, hadUnread, 'query', smallChannelId)
-      return
+      if (selectedUserId.value !== userId)
+        return false
+      detailsDrawerOpen.value = false
+      resetUnreadAnchor()
+      trackRoomEnter(userId, from)
+      await settleEnteredRoom(userId, hadUnread, from, smallChannelId)
+      return true
     }
-    trackEvent('rooms:enter', { from: 'query', result: 'fail' })
+    if (from === 'query')
+      trackEvent('rooms:enter', { from: 'query', result: 'fail' })
     ElMessage.warning(result.message || '未能打开该成员的大房间')
+    return false
   }
   finally {
     endEntryMark()
   }
-}, { immediate: true })
-
-function closeTempRoom() {
-  closeTemporaryRoom()
-  if (route.query.member)
-    void router.replace({ path: '/rooms' })
 }
+
+async function openSearchMember(userId: number, signal: AbortSignal) {
+  if (rooms.value.some(room => room.userId === userId))
+    await enterRoom(userId, 'search')
+  else if (!await enterTemporaryRoom(userId, 'search', signal))
+    return false
+  return true
+}
+
+watch(() => route.query.member, async (value, _previous, onCleanup) => {
+  const userId = Number(Array.isArray(value) ? value[0] : value)
+  if (!Number.isFinite(userId) || userId <= 0)
+    return
+  const smallChannelId = typeof route.query.small === 'string' ? route.query.small : undefined
+  if (rooms.value.some(room => room.userId === userId)) {
+    await enterRoom(userId, 'query', smallChannelId)
+  }
+  else {
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    await enterTemporaryRoom(userId, 'query', controller.signal, smallChannelId)
+  }
+  if (route.path === '/rooms' && route.query.member === value)
+    void router.replace({ query: { ...route.query, member: undefined, small: undefined } })
+}, { immediate: true })
 
 watch(selectedUserId, () => {
   fanpaiOpen.value = false
@@ -1121,6 +1136,7 @@ async function onRetryRoomMessages() {
       :key="pocketAccountKey(pocketAuthState)"
       :rooms="loadError ? [] : displayRooms"
       :hidden-count="hiddenRoomCount"
+      :open-member="openSearchMember"
     >
       <template #heading>
         <span class="chat-shell__side-icon icon-tile" :style="{ '--tile-color': 'var(--color-rooms)' }">
@@ -1180,7 +1196,7 @@ async function onRetryRoomMessages() {
           @select="enterRoom(room.userId)"
           @dblclick="onRoomWrapDblClick(room, $event)"
           @contextmenu="onRoomContextMenu(room, $event)"
-          @close-temp="closeTempRoom"
+          @close-temp="closeTemporaryRoom(room.userId)"
         />
       </template>
       <template #empty>

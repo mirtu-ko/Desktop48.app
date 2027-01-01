@@ -41,7 +41,6 @@ const emit = defineEmits<{
 <template>
   <div
     class="room-wrap"
-    :class="{ 'is-temp': room.temporary }"
     @dblclick="emit('dblclick', $event)"
     @contextmenu="emit('contextmenu', $event)"
   >
@@ -128,24 +127,20 @@ const emit = defineEmits<{
 
 .room-wrap {
   position: relative;
-
-  /* 临时条目右侧留出关闭钮的位置，昵称与预览不会压到按钮底下 */
-  &.is-temp .room-item {
-    padding-right: 30px;
-  }
 }
 
 /* 关闭临时房间：压在条目右上，悬浮显示、正看着时常驻。
  * 用 visibility 而非只靠 opacity：不可见时同时屏蔽命中，不留点得到的隐形按钮 */
 .room-temp-close {
   position: absolute;
-  top: 7px;
-  right: 6px;
+  /* 贴在行的右上角，复用列表边距，队徽列与普通房间对齐。 */
+  top: 0;
+  right: -7px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 14px;
+  height: 14px;
   padding: 0;
   border: none;
   border-radius: 50%;
@@ -481,6 +476,7 @@ const emit = defineEmits<{
   /* 有消息预览时，队徽始终与昵称对齐，铃铛与预览对齐。 */
   &.has-preview {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 18px 15px;
     justify-items: center;
 

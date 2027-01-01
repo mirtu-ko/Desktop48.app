@@ -47,6 +47,21 @@ export function memberMatchesNormalized(member: MemberDetail, normalizedKw: stri
     || (member.sid ? member.sid.toLowerCase().includes(normalizedKw) : false)
 }
 
+/** 房间搜索沿用成员页匹配，关注优先，同组内保持名录顺序。 */
+export function roomMemberMatches(
+  members: readonly MemberDetail[],
+  normalizedKw: string,
+  isFollowed: (id: number) => boolean,
+  isBlocked: (id: number) => boolean,
+) {
+  if (!normalizedKw)
+    return []
+  const matches = members
+    .filter(member => memberMatchesNormalized(member, normalizedKw) && (!member.userId || !isBlocked(member.userId)))
+    .map(member => ({ member, followed: !!member.userId && isFollowed(member.userId) }))
+  return matches.sort((a, b) => Number(b.followed) - Number(a.followed))
+}
+
 /**
  * 级联选项（成员树叶节点）的命中判定：姓名 / 拼音 / 缩写任一命中即可。
  * 与 memberMatchesNormalized 同一套口径——先过勘误表（上游 abbr / pinyin 有脏值，见 data/member-fixes.ts），

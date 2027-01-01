@@ -28,6 +28,7 @@ import { computed, onScopeDispose, ref, watch } from 'vue'
 const zhCollator = new Intl.Collator('zh')
 /** 列表复用窗口：窗口内切回页面不整表重拉（直播 / 预览仍由各自的轮询与镜像维护） */
 const LIST_REUSE_MS = 60_000
+const TEMPORARY_ROOM_LIMIT = 3
 
 export interface UseRoomDirectoryOptions {
   getSelectedUserId: () => number | null
@@ -58,7 +59,8 @@ export function useRoomDirectory(options: UseRoomDirectoryOptions) {
   const loadError = ref('')
   const pocketFollowError = ref('')
   const hiddenRoomCount = ref(0)
-  const temporaryRoom = ref<PocketRoom | null>(null)
+  // Map 保留首次打开顺序，左列按直播、昵称等重排或重新选中时不改变淘汰顺序。
+  const temporaryRooms = new Map<number, PocketRoom>()
   const { ids: pocketFollowIds, sync: syncFollows, syncError: followSyncError } = usePocketFollowSync()
 
   /** userId → 频道缓存：首灌批量解析后写入（懒解析 / 临时房间单发补入），选中/切回不重复解析 */
@@ -431,6 +433,7 @@ export function useRoomDirectory(options: UseRoomDirectoryOptions) {
   }
 
   function clearAccountCaches(): void {
+    temporaryRooms.clear()
     closureOverrides.value = {}
     channelMeta.value = { serverId: '', detail: null, byId: new Map() }
     channelMetaLoading.value = false
@@ -518,25 +521,32 @@ export function useRoomDirectory(options: UseRoomDirectoryOptions) {
     return resolved
   }
 
-  function insertTemporaryRoom() {
-    const temp = temporaryRoom.value
-    if (!temp)
-      return
-    if (rooms.value.some(room => room.userId === temp.userId)) {
-      temporaryRoom.value = null
-      return
-    }
-    rooms.value = [temp, ...rooms.value]
-    sortRooms(rooms.value)
+  function removeTemporaryRoom(userId: number): boolean {
+    if (!temporaryRooms.delete(userId))
+      return false
+    channelCache.delete(userId)
+    rooms.value = rooms.value.filter(room => room.userId !== userId)
+    return true
   }
 
-  function closeTemporaryRoom() {
-    const temp = temporaryRoom.value
-    if (!temp)
+  function insertTemporaryRoom(room: PocketRoom): void {
+    if (rooms.value.some(item => item.userId === room.userId))
       return
-    temporaryRoom.value = null
-    rooms.value = rooms.value.filter(room => room !== temp)
-    if (options.getSelectedUserId() === temp.userId)
+    if (temporaryRooms.size >= TEMPORARY_ROOM_LIMIT) {
+      const oldest = temporaryRooms.keys().next().value
+      // 新房间紧接着会被选中，由正常切房流程统一交接订阅。
+      if (oldest !== undefined)
+        removeTemporaryRoom(oldest)
+    }
+    temporaryRooms.set(room.userId, room)
+    channelCache.set(room.userId, { serverId: room.serverId, channelId: room.channelId })
+    rooms.value.unshift(room)
+    sortRooms(rooms.value)
+    void refreshRoomAvatars([room], false)
+  }
+
+  function closeTemporaryRoom(userId: number): void {
+    if (removeTemporaryRoom(userId) && options.getSelectedUserId() === userId)
       options.onSelectedRoomRemoved()
   }
 
@@ -551,27 +561,21 @@ export function useRoomDirectory(options: UseRoomDirectoryOptions) {
     saveSnapshotRooms()
   }
 
-  function promoteTemporaryRoom(userId: number): void {
-    const temp = temporaryRoom.value
-    if (!temp || temp.userId !== userId)
-      return
-    temporaryRoom.value = null
-    const room = rooms.value.find(item => item.userId === userId)
-    if (room)
+  function setFollowSource(room: PocketRoom, source: PocketRoomFollowSource): void {
+    if (temporaryRooms.delete(room.userId))
       room.temporary = false
+    room.followSource = source
   }
 
   function applyRoomFollowSource(userId: number, source: PocketRoomFollowSource | undefined): void {
     const room = rooms.value.find(item => item.userId === userId)
     if (!room)
       return
-    if (source)
-      promoteTemporaryRoom(userId)
-    room.followSource = source
     if (!source) {
       dropRoom(userId)
       return
     }
+    setFollowSource(room, source)
     saveSnapshotRooms()
   }
 
@@ -652,10 +656,11 @@ export function useRoomDirectory(options: UseRoomDirectoryOptions) {
         return entry
       })
 
-      rooms.value = nextRooms
+      for (const room of nextRooms)
+        temporaryRooms.delete(room.userId)
+      rooms.value = [...temporaryRooms.values(), ...nextRooms]
       sortRooms(rooms.value)
-      insertTemporaryRoom()
-      void refreshRoomAvatars(rooms.value, true)
+      void refreshRoomAvatars(nextRooms, true)
       const selectedId = options.getSelectedUserId()
       const stillSelected = rooms.value.some(room => room.userId === selectedId)
       if (!stillSelected && selectedId !== null)
@@ -764,8 +769,6 @@ export function useRoomDirectory(options: UseRoomDirectoryOptions) {
     const localIds = new Set(followedMembers.value.map(entry => Number(entry.userId)))
     let changed = false
     for (const room of rooms.value) {
-      if (room.temporary)
-        continue
       const inPocket = pocketFollowIds.value.has(room.userId)
       const inLocal = localIds.has(room.userId)
       const source: PocketRoomFollowSource | undefined
@@ -774,7 +777,7 @@ export function useRoomDirectory(options: UseRoomDirectoryOptions) {
         continue
       changed = true
       if (source)
-        room.followSource = source
+        setFollowSource(room, source)
       else
         dropRoom(room.userId)
     }
@@ -799,7 +802,6 @@ export function useRoomDirectory(options: UseRoomDirectoryOptions) {
     loadError,
     pocketFollowError,
     hiddenRoomCount,
-    temporaryRoom,
     selectedRoom,
     selectedServerMeta,
     channelMetaLoading,

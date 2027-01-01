@@ -1,7 +1,7 @@
 import type { MemberDetail } from '../src/renderer/src/utils/member-merge'
 import { describe, expect, it } from 'vitest'
 import Constants from '../src/renderer/src/utils/constants'
-import { buildSections, groupByTeam, memberCardKey, memberMatchesNormalized, memberOptionMatches } from '../src/renderer/src/utils/member-list'
+import { buildSections, groupByTeam, memberCardKey, memberMatchesNormalized, memberOptionMatches, roomMemberMatches } from '../src/renderer/src/utils/member-list'
 import { normalizeKeyword } from '../src/renderer/src/utils/text-highlight'
 import { makeMember, memberNames } from './fixtures/member'
 
@@ -17,6 +17,30 @@ function sii(realName: string, extra: Partial<Parameters<typeof makeMember>[0]> 
 function teamG(realName: string, extra: Partial<Parameters<typeof makeMember>[0]> = {}) {
   return makeMember({ realName, groupId: 12, groupName: 'GNZ48', teamName: 'TEAM G', teamBadge: '/badge/g.png', teamColor: 'ABCA14', ...extra })
 }
+
+describe('房间成员搜索', () => {
+  const members = [
+    makeMember({ userId: 1, realName: '李心晴', abbr: 'lxq', nickname: '晴天', pinyin: 'Li Xin Qing' }),
+    makeMember({ userId: 2, realName: '林小青', abbr: 'lxq' }),
+    makeMember({ userId: 3, realName: '李小七', abbr: 'lxq' }),
+    makeMember({ sid: '999', realName: '罗向晴', abbr: 'lxq' }),
+  ]
+  const find = (keyword: string) => roomMemberMatches(members, normalizeKeyword(keyword), id => id === 2, id => id === 3)
+
+  it('首字母忽略大小写，关注靠前，屏蔽隐藏，保留无口袋 ID 的成员', () => {
+    expect(find(' LXQ ').map(row => [row.member.realName, row.followed])).toEqual([
+      ['林小青', true],
+      ['李心晴', false],
+      ['罗向晴', false],
+    ])
+  })
+
+  it('姓名、昵称与连写拼音都能命中，空关键词不列出全团', () => {
+    for (const keyword of ['李心', '晴天', 'lixinqing'])
+      expect(find(keyword).map(row => row.member.userId)).toEqual([1])
+    expect(find('   ')).toEqual([])
+  })
+})
 
 describe('memberMatchesNormalized（姓名 / 昵称 / 拼音命中判定）', () => {
   const member = makeMember({ realName: '张三', nickname: '小张', abbr: 'zs', pinyin: 'Zhang San' })

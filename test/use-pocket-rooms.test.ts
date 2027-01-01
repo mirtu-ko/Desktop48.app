@@ -2994,7 +2994,7 @@ describe('use-pocket-rooms / 临时房间（成员详情卡入口）', () => {
     expect(await api.openTemporaryRoom(10001)).toEqual({ ok: true })
 
     expect(api.rooms.value.map(room => [room.userId, !!room.temporary])).toEqual([[10001, false]])
-    expect(api.temporaryRoom.value).toBeNull()
+    expect(api.rooms.value.some(room => room.temporary)).toBe(false)
     expect(api.selectedRoom.value?.userId).toBe(10001)
   })
 
@@ -3007,6 +3007,146 @@ describe('use-pocket-rooms / 临时房间（成员详情卡入口）', () => {
     await api.openTemporaryRoom(10002)
 
     expect(calls.channelFetched.filter(id => id === 10002)).toHaveLength(1)
+  })
+
+  it('临时房间最多 3 间，刷新、重选和列表排序不改变首次打开顺序，失败或取消不占名额', async () => {
+    const { api, calls } = await setup(tempFixture())
+    await api.load()
+    const ids = [10006, 10003, 10004]
+    const temporaryIds = () => api.rooms.value.filter(room => room.temporary).map(room => room.userId).sort()
+    for (const id of ids)
+      await api.openTemporaryRoom(id)
+    await api.load(true)
+    await api.openTemporaryRoom(10006)
+    expect(calls.channelFetched.filter(id => id === 10006)).toHaveLength(1)
+    expect(temporaryIds()).toEqual([...ids].sort())
+
+    const getChannel = vi.mocked(window.mainAPI.pocketGetRoomChannel)
+    getChannel.mockResolvedValueOnce({ serverId: '', channelId: '' })
+    expect((await api.openTemporaryRoom(10009)).message).toBe('未查询到该成员的大房间')
+    getChannel.mockRejectedValueOnce(new Error('网络错误'))
+    expect((await api.openTemporaryRoom(10010)).message).toBe('房间查询失败，请稍后重试')
+    const controller = new AbortController()
+    const opening = api.openTemporaryRoom(10011, undefined, controller.signal)
+    controller.abort()
+    expect((await opening).ok).toBe(false)
+    expect(api.selectedUserId.value).toBe(10006)
+    expect(temporaryIds()).toEqual([...ids].sort())
+
+    expect((await api.openTemporaryRoom(10010)).ok).toBe(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(temporaryIds()).toEqual([...ids.slice(1), 10010].sort())
+    expect(api.rooms.value.some(room => room.userId === 10001)).toBe(true)
+    expect(api.selectedUserId.value).toBe(10010)
+    expect(calls.qchatEntered.at(-1)?.channelId).toBe('ch-10010')
+    expect(calls.qchatLeft).toEqual(calls.qchatEntered.slice(0, -1))
+
+    await api.openTemporaryRoom(10012)
+    expect(temporaryIds()).toEqual([...ids.slice(2), 10010, 10012].sort())
+    await api.load()
+    expect(temporaryIds()).toEqual([...ids.slice(2), 10010, 10012].sort())
+  })
+
+  it('关闭非当前临时房间不打断当前消息，也不重复退订；关闭当前房间停止轮询并退订', async () => {
+    const { api, calls, digest } = await setup(tempFixture())
+    await api.load()
+    await api.openTemporaryRoom(10003)
+    await api.openTemporaryRoom(10002)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.qchatLeft.map(item => item.channelId)).toEqual(['ch-10003'])
+    api.closeTemporaryRoom(10003)
+    api.closeTemporaryRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.rooms.value.map(room => room.userId)).toEqual([10002, 10001])
+    expect(api.selectedUserId.value).toBe(10002)
+    expect(digest()).toEqual([['粉丝甲', '乙的留言', 300]])
+    expect(calls.qchatLeft.map(item => item.channelId)).toEqual(['ch-10003'])
+    const requests = calls.messageFetched.length
+    api.closeTemporaryRoom(10002)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(calls.messageFetched).toHaveLength(requests)
+    expect(calls.qchatLeft.map(item => item.channelId)).toEqual(['ch-10003', 'ch-10002'])
+    expect(api.selectedUserId.value).toBeNull()
+  })
+
+  it('临时房间切到小房间后关闭，退订实际正在使用的小房间频道', async () => {
+    const { api, calls } = await setup({
+      ...tempFixture(),
+      smallChannels: { 10002: { serverId: 'srv-10002', channelId: 'small' } },
+    })
+    await api.load()
+    await api.openTemporaryRoom(10002)
+    await vi.advanceTimersByTimeAsync(0)
+    await api.setViewMode('small')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.qchatLeft.map(item => item.channelId)).toEqual(['ch-10002'])
+    api.closeTemporaryRoom(10002)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.qchatLeft.map(item => item.channelId)).toEqual(['ch-10002', 'small'])
+    expect(api.selectedRoom.value).toBeNull()
+    expect(api.viewMode.value).toBe('room')
+  })
+
+  it('临时房间订阅未完成就关闭，迟到的订阅成功后仍会退订', async () => {
+    const { api, calls } = await setup(tempFixture())
+    await api.load()
+    const subscription = Promise.withResolvers<{ ok: true }>()
+    vi.mocked(window.mainAPI.pocketRoomQChatEnter).mockReturnValueOnce(subscription.promise)
+    await api.openTemporaryRoom(10002)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.qchatStatus.value).toBe('connecting')
+    api.closeTemporaryRoom(10002)
+    subscription.resolve({ ok: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.qchatLeft.map(item => item.channelId)).toEqual(['ch-10002'])
+    expect(api.qchatStatus.value).toBe('disconnected')
+  })
+
+  it('切房首屏消息失败也退订上一间临时房，重试成功才订阅新频道', async () => {
+    const { api, calls } = await setup(tempFixture())
+    await api.load()
+    await api.openTemporaryRoom(10002)
+    await vi.advanceTimersByTimeAsync(0)
+    roomMock.messageFail.add('ch-10003')
+    await api.openTemporaryRoom(10003)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.chatStatus.value).toBe('error')
+    expect(calls.qchatLeft.map(item => item.channelId)).toEqual(['ch-10002'])
+    expect(calls.qchatEntered).toHaveLength(1)
+    roomMock.messageFail.clear()
+    await api.retryRoomMessages()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.qchatEntered.map(item => item.channelId)).toEqual(['ch-10002', 'ch-10003'])
+    expect(calls.qchatLeft).toHaveLength(1)
+  })
+
+  it('转为关注房间释放名额，退出再登录不恢复临时房间', async () => {
+    const { api } = await setup(tempFixture())
+    await api.load()
+    for (const id of [10002, 10005, 10003])
+      await api.openTemporaryRoom(id)
+    api.applyRoomFollowSource(10005, 'local')
+    await api.openTemporaryRoom(10009)
+    expect(api.rooms.value.filter(room => room.temporary)).toHaveLength(3)
+    expect(api.rooms.value.find(room => room.userId === 10005)?.temporary).toBe(false)
+    expect(api.rooms.value.find(room => room.userId === 10002)?.temporary).toBe(true)
+    authMock.setLoggedIn(false)
+    await vi.advanceTimersByTimeAsync(0)
+    authMock.setLoggedIn(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.rooms.value.map(room => room.userId)).toEqual([10001])
+  })
+
+  it('搜索关闭后迟到的频道结果不会抢走当前会话', async () => {
+    const { api } = await setup(tempFixture())
+    await api.load()
+    await api.selectRoom(10001)
+    const controller = new AbortController()
+    const opening = api.openTemporaryRoom(10002, undefined, controller.signal)
+    controller.abort()
+    expect((await opening).ok).toBe(false)
+    expect(api.selectedUserId.value).toBe(10001)
+    expect(api.rooms.value.some(room => room.temporary)).toBe(false)
   })
 
   it('查不到大房间：如实返回失败，不插入条目', async () => {
@@ -3043,7 +3183,7 @@ describe('use-pocket-rooms / 临时房间（成员详情卡入口）', () => {
     await api.load()
 
     expect(api.rooms.value.map(room => [room.userId, !!room.temporary])).toEqual([[10002, true], [10001, false]])
-    expect(api.temporaryRoom.value?.userId).toBe(10002)
+    expect(api.rooms.value.find(room => room.userId === 10002)?.temporary).toBe(true)
     expect(api.selectedRoom.value?.userId).toBe(10002)
     expect(digest()).toEqual([['粉丝甲', '乙的留言', 300]])
   })
@@ -3053,10 +3193,10 @@ describe('use-pocket-rooms / 临时房间（成员详情卡入口）', () => {
     await api.load()
     await api.openTemporaryRoom(10002)
 
-    api.closeTemporaryRoom()
+    api.closeTemporaryRoom(10002)
 
     expect(api.rooms.value.map(room => room.userId)).toEqual([10001])
-    expect(api.temporaryRoom.value).toBeNull()
+    expect(api.rooms.value.some(room => room.temporary)).toBe(false)
     expect(api.selectedRoom.value).toBeNull()
     expect(api.messages.value).toEqual([])
 
@@ -3073,7 +3213,7 @@ describe('use-pocket-rooms / 临时房间（成员详情卡入口）', () => {
 
     api.applyRoomFollowSource(10002, 'local')
 
-    expect(api.temporaryRoom.value).toBeNull()
+    expect(api.rooms.value.some(room => room.temporary)).toBe(false)
     expect(api.rooms.value.map(room => [room.userId, !!room.temporary, room.followSource]))
       .toEqual([[10002, false, 'local'], [10001, false, 'pocket']])
 
@@ -3089,7 +3229,7 @@ describe('use-pocket-rooms / 临时房间（成员详情卡入口）', () => {
     const { api } = await setup(tempFixture(pocketIds))
     await api.load()
     await api.openTemporaryRoom(10002)
-    expect(api.temporaryRoom.value?.userId).toBe(10002)
+    expect(api.rooms.value.find(room => room.userId === 10002)?.temporary).toBe(true)
 
     // 在别的页面关注了 TA：口袋关注名单变化，房间页重新首灌
     pocketIds.push(10002)
@@ -3097,7 +3237,7 @@ describe('use-pocket-rooms / 临时房间（成员详情卡入口）', () => {
 
     expect(api.rooms.value.map(room => [room.userId, !!room.temporary]))
       .toEqual([[10001, false], [10002, false]])
-    expect(api.temporaryRoom.value).toBeNull()
+    expect(api.rooms.value.some(room => room.temporary)).toBe(false)
     expect(api.selectedRoom.value?.userId).toBe(10002)
   })
 })

@@ -14,7 +14,7 @@ import type { ChannelRef, PocketRoomChatStatus, PocketRoomViewMode, RoomMessageP
 import { pocketAccountKey } from '@common/pocket-accounts'
 import { isRoomAccessDeniedError } from '@common/pocket-room-access'
 import { createRoomQChatPreview } from '@renderer/dev/room-qchat-preview'
-import { resolveMemberRoomChannel } from '@renderer/services/room-channel'
+import { lookupMemberRoomChannel } from '@renderer/services/room-channel'
 import { useMemberDirectoryStore } from '@renderer/stores/member-directory'
 import { pocketAuthState } from '@renderer/stores/pocket-auth'
 import { perfLog } from '@renderer/utils/debug'
@@ -90,9 +90,7 @@ export function usePocketRooms() {
     getViewMode: () => viewMode.value,
     getSmallChannelServerId: () => bridge.getSmallChannel()?.serverId ?? '',
     onSelectedRoomRemoved: () => {
-      selectedUserId.value = null
-      bridge.clearChat()
-      void bridge.syncQChatChannel()
+      void selectRoom(null)
     },
     onLoggedOut: () => {
       selectedUserId.value = null
@@ -489,24 +487,38 @@ export function usePocketRooms() {
     await reopenActiveView()
   }
 
-  async function openTemporaryRoom(userId: number, smallChannelId?: string): Promise<{ ok: boolean, message?: string }> {
+  async function openTemporaryRoom(
+    userId: number,
+    smallChannelId?: string,
+    signal?: AbortSignal,
+  ): Promise<{ ok: boolean, message?: string }> {
     if (!loggedIn.value)
       return { ok: false, message: '登录口袋48账号后才能查看房间' }
 
-    const channel = await resolveMemberRoomChannel(userId)
-    if (!channel)
-      return { ok: false, message: '未查询到该成员的大房间' }
-
-    directory.channelCache.set(userId, channel)
-
+    const account = pocketAccountKey(pocketAuthState.value)
+    const cancelled = () => signal?.aborted || !loggedIn.value || pocketAccountKey(pocketAuthState.value) !== account
+    if (cancelled())
+      return { ok: false }
     if (directory.rooms.value.some(room => room.userId === userId)) {
-      directory.temporaryRoom.value = null
       await selectRoom(userId, smallChannelId)
       return { ok: true }
     }
+    let channel: PocketRoomChannel | null
+    try {
+      channel = await lookupMemberRoomChannel(userId)
+    }
+    catch {
+      return { ok: false, message: '房间查询失败，请稍后重试' }
+    }
+    if (cancelled())
+      return { ok: false }
+    if (!channel)
+      return { ok: false, message: '未查询到该成员的大房间' }
 
     const member = await findMemberByUserId(userId).catch(() => null)
-    directory.temporaryRoom.value = {
+    if (cancelled())
+      return { ok: false }
+    directory.insertTemporaryRoom({
       userId,
       nickname: member?.realName || member?.nickname || `口袋用户 ${userId}`,
       avatar: member?.avatar || '',
@@ -518,11 +530,7 @@ export function usePocketRooms() {
       previewTime: 0,
       live: directory.liveByUserId.value.get(userId) ?? null,
       temporary: true,
-    }
-    directory.insertTemporaryRoom()
-    const temp = directory.temporaryRoom.value
-    if (temp)
-      void directory.refreshRoomAvatars([temp], false)
+    })
     await selectRoom(userId, smallChannelId)
     return { ok: true }
   }
@@ -595,6 +603,12 @@ export function usePocketRooms() {
     gate.syncSmallGateRecheck()
   }
 
+  // 切房首屏失败不会走正常的订阅交接，仍需释放上一间房的前台订阅。
+  watch(session.chatStatus, (status) => {
+    if (status === 'error' && !qchat.hasActiveSubscription() && !session.smallPreviewMode.value)
+      void qchat.syncQChatChannel()
+  })
+
   // 门禁生效后立即丢弃已加载消息并退订
   watch(() => gate.smallLocked.value && !gate.smallQuestionLoading.value, (locked) => {
     if (locked && session.getActiveChannel() && !session.smallPreviewMode.value) {
@@ -646,7 +660,7 @@ export function usePocketRooms() {
     if (wasLoggedIn) {
       directory.rooms.value = []
       selectedUserId.value = null
-      directory.temporaryRoom.value = null
+      directory.clearAccountCaches()
       session.clearChat()
       void qchat.syncQChatChannel()
     }
@@ -684,7 +698,6 @@ export function usePocketRooms() {
     loggedIn,
     selectedUserId,
     selectedRoom: directory.selectedRoom,
-    temporaryRoom: directory.temporaryRoom,
     messages: session.messages,
     chatEpoch: session.chatEpoch,
     messageTrimAllowed: session.messageTrimAllowed,

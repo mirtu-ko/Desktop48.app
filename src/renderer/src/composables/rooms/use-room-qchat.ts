@@ -207,12 +207,10 @@ export function useRoomQChat(options: UseRoomQChatOptions) {
   }
 
   async function reconcileQChatChannel(): Promise<void> {
-    const next = options.getActiveChannel()
+    const next = options.getChatStatus() === 'error' ? null : options.getActiveChannel()
     const previous = qchatChannel
     const readOnly = options.getIsPreviewMode()
     const sameChannel = !!next && !!previous && next.serverId === previous.serverId && next.channelId === previous.channelId
-    if (!next && !previous)
-      return
     if (sameChannel) {
       if (previous.readOnly === readOnly
         && (qchatStatus.value === 'connected' || qchatStatus.value === 'connecting' || qchatStatus.value === 'reconnecting')) {

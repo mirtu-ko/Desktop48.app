@@ -12,6 +12,7 @@ import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { useGuestRooms } from '@renderer/composables/use-guest-rooms'
 import { useMemberTeamPromotionStore } from '@renderer/stores/member-team-promotion'
 import { useRoomPinsStore } from '@renderer/stores/room-pins'
+import { ElMessage } from 'element-plus'
 import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -70,6 +71,15 @@ const guestSelectedTeam = computed(() => guestSelectedRoom.value
   : { teamName: '', teamColor: '' })
 const guestSelectedPinned = computed(() => !!guestSelectedRoom.value && isRoomPinned(guestSelectedRoom.value.userId))
 
+async function openGuestMember(userId: number) {
+  if (!guestRooms.value.some(room => room.userId === userId)) {
+    ElMessage.info('登录口袋48账号后才能打开临时房间')
+    return false
+  }
+  selectGuestRoom(userId)
+  return true
+}
+
 function onToggleGuestPin(userId: number, from: 'menu' | 'header') {
   const starName = guestRooms.value.find(room => room.userId === userId)?.nickname || ''
   emit('togglePin', userId, from, starName)
@@ -85,7 +95,7 @@ watch(() => route.query.member, (value) => {
 
 <template>
   <aside class="chat-shell__side rooms-side">
-    <RoomDirectoryList :rooms="guestDisplayRooms">
+    <RoomDirectoryList :rooms="guestDisplayRooms" :open-member="openGuestMember">
       <template #heading>
         <span class="chat-shell__side-icon icon-tile" :style="{ '--tile-color': 'var(--color-rooms)' }">
           <el-icon :size="18"><ChatDotRound /></el-icon>

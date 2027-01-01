@@ -67,7 +67,8 @@ describe('成员名录的读取与失效', () => {
   it('并发反查只拉一次请求（树与名单各一次）', async () => {
     const { store, getMemberTreeMock, getAllMembersMock } = await setup(singleMember('5'))
 
-    const [a, b] = await Promise.all([store.findMemberByUserId('9001'), store.findMemberByUserId(9001)])
+    const [a, b, list] = await Promise.all([store.findMemberByUserId('9001'), store.findMemberByUserId(9001), store.listMembers()])
+    expect(list).toEqual([a])
 
     expect(getMemberTreeMock).toHaveBeenCalledTimes(1)
     expect(getAllMembersMock).toHaveBeenCalledTimes(1)

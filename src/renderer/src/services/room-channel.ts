@@ -25,7 +25,14 @@ function hasChannel(channel: PocketRoomChannel | null | undefined): channel is P
  * 解析成员的大房间频道；null = 没有大房间，或当前不可判定（未登录 / 接口故障）。
  * 调用方只需按「查不到就不给入口」处理，不必区分这两种情形。
  */
-export async function resolveMemberRoomChannel(
+export function resolveMemberRoomChannel(
+  userId: number | string | undefined | null,
+): Promise<PocketRoomChannel | null> {
+  return lookupMemberRoomChannel(userId).catch(() => null)
+}
+
+/** 用户主动进房时区分查询失败与确实没有房间，共用同一份在途请求。 */
+export async function lookupMemberRoomChannel(
   userId: number | string | undefined | null,
 ): Promise<PocketRoomChannel | null> {
   const id = Tools.normalizeUserId(userId)
@@ -53,11 +60,8 @@ export async function resolveMemberRoomChannel(
       inflight.delete(id)
     }
   })()
-  // 接口故障不入缓存：下一次打开详情卡自然重试。
-  // 护栏加在入册的那一份上，并发取用者拿到的是同一个已降级的 Promise
-  const guarded = task.catch((): null => null)
-  inflight.set(id, guarded)
-  return guarded
+  inflight.set(id, task)
+  return task
 }
 
 /** 作废全部缓存（手动排查用；频道与账号无关，非必需） */

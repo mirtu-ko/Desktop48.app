@@ -32,6 +32,7 @@ export interface OfficialAccount {
 
 /** 一次请求拉到的目录快照：成员索引 + 官方账号索引 */
 interface DirectorySnapshot {
+  list: MemberDetail[]
   members: DirectoryIndex
   officials: Map<number, OfficialAccount>
 }
@@ -45,7 +46,8 @@ async function fetchIndex(): Promise<DirectorySnapshot> {
     const [tree, payload] = await Promise.all([loadTree(), window.mainAPI.getAllMembers()])
     const members: DirectoryIndex = new Map()
     // 排名同样过一遍本地总选表：详情抽屉读这份目录，缺了就没有皇冠名次
-    for (const member of applyElectionRanks(mergeMembers(tree, payload?.allmembers))) {
+    const list = applyElectionRanks(mergeMembers(tree, payload?.allmembers))
+    for (const member of list) {
       if (member.userId !== undefined)
         members.set(member.userId, member)
     }
@@ -61,12 +63,18 @@ async function fetchIndex(): Promise<DirectorySnapshot> {
         avatar: Tools.sourceUrl(String(item.avatar || '')),
       })
     }
-    return { members, officials }
+    return { list, members, officials }
   }
   catch (error) {
     cache = null // 失败不留坏缓存，下次反查可重试
     throw error
   }
+}
+
+/** 搜索共用详情索引的快照，保留仅官网收录、没有口袋 ID 的成员。 */
+async function listMembers(): Promise<readonly MemberDetail[]> {
+  cache ??= fetchIndex()
+  return (await cache).list
 }
 
 /** 按 userId 取成员详情；查不到返回 null（成员库未同步 / 官网独有的成员） */
@@ -103,5 +111,5 @@ function ensureSubscribed() {
 
 export function useMemberDirectoryStore() {
   ensureSubscribed()
-  return { findMemberByUserId, findOfficialAccount }
+  return { listMembers, findMemberByUserId, findOfficialAccount }
 }

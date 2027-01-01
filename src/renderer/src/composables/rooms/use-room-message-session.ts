@@ -276,6 +276,7 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
     smallPreviewMode.value = false
     sessionEpoch++
     activeSession.value = null
+    syncMessagePoll()
     messages.value = []
     chatEpoch.value++
     historyExhausted.value = false
