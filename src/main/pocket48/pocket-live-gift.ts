@@ -360,9 +360,9 @@ const pending = new Set<string>()
 // 已确认成功的订单在短时间内拒绝完全相同的重复点击；结果不明的订单由 liveGiftReviews 管理。
 const recent = new Map<string, number>()
 
-type GiftSendOutcome<TReview extends GiftPendingReview>
-  = | { status: 'sent', balance?: number }
-    | { status: 'uncertain', pendingReview: TReview }
+type GiftSendOutcome<TReview extends GiftPendingReview> =
+  | { status: 'sent', balance?: number }
+  | { status: 'uncertain', pendingReview: TReview }
 
 /** 发送前复查实名、目录/礼物一致性、严格余额与数量限制；返回目录中的最新礼物。 */
 async function validateGiftForSend(

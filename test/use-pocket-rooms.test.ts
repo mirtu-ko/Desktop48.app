@@ -382,8 +382,7 @@ async function setup(options: SetupOptions = {}) {
       pocketGetRoomLastMessages: vi.fn(async (serverIds: string[]) => {
         calls.lastMessageFetched.push(serverIds)
         return (options.lastMessages ?? []).filter(item =>
-          serverIds.includes(item.serverId ?? `srv-${item.channelId.replace('ch-', '')}`),
-        )
+          serverIds.includes(item.serverId ?? `srv-${item.channelId.replace('ch-', '')}`))
       }),
       pocketGetRoomMessages: vi.fn(async (channelId: string, _serverId: string, nextTime = 0, scope: 'member' | 'all' = 'member') => {
         calls.messageFetched.push({ channelId, nextTime, scope })

@@ -23,8 +23,7 @@ export function teamOptionsOfMember(
   if (!Number.isFinite(id))
     return []
   const group = tree.find(item => (item.children || []).some(team =>
-    (team.children || []).some(member => Tools.normalizeUserId(member.userId) === id),
-  ))
+    (team.children || []).some(member => Tools.normalizeUserId(member.userId) === id)))
   if (!group)
     return []
   return (group.children || []).flatMap((team) => {

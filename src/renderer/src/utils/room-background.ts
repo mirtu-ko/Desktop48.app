@@ -20,9 +20,9 @@ const IMAGE_PATH_RE = /^(?:https?:\/\/.+|\/(?!\/).+)$/i
 
 export type RoomBackgroundTone = 'light' | 'dark'
 
-export type ResolvedRoomBackground
-  = | { kind: 'color', color: string, tone: RoomBackgroundTone }
-    | { kind: 'image', url: string, tone: 'dark' }
+export type ResolvedRoomBackground =
+  | { kind: 'color', color: string, tone: RoomBackgroundTone }
+  | { kind: 'image', url: string, tone: 'dark' }
 
 interface ParsedColor {
   r: number

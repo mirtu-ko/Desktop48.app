@@ -13,9 +13,9 @@ import { DOWNLOAD_PAGE_URL } from './sources'
 const DEV_UPDATE_CHECK_ENV = 'DESKTOP48_DEV_UPDATE_CHECK'
 
 /** 判定顺序即能力由强到弱：dev 跳过 → mac 只能手动 → 免安装版不支持 */
-export type UpdaterSupport
-  = | { ok: true, mode: 'in-app' | 'manual' }
-    | { ok: false, reason: string, url?: string }
+export type UpdaterSupport =
+  | { ok: true, mode: 'in-app' | 'manual' }
+  | { ok: false, reason: string, url?: string }
 
 export function resolveUpdaterSupport(): UpdaterSupport {
   const devFlag = process.env[DEV_UPDATE_CHECK_ENV] === '1'

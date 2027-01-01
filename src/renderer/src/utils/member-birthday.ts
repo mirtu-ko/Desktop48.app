@@ -120,8 +120,7 @@ export function monthBirthdays(members: MemberDetail[], today: Date): BirthdayEn
   }
   // 同一天多人时按姓名定序，保证每次渲染顺序稳定
   return entries.sort((a, b) =>
-    a.day === b.day ? a.member.realName.localeCompare(b.member.realName, 'zh-Hans-CN') : a.day - b.day,
-  )
+    a.day === b.day ? a.member.realName.localeCompare(b.member.realName, 'zh-Hans-CN') : a.day - b.day)
 }
 
 /** 今天生日的人（入参须是 monthBirthdays 的结果） */

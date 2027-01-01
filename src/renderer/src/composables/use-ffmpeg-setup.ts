@@ -72,11 +72,11 @@ function formatSize(bytes: number): string {
 }
 
 /** 选择目录的结果：invalid 带回该目录的判定，failed 表示流程本身出错 */
-export type FfmpegChooseResult
-  = | { outcome: 'ok' }
-    | { outcome: 'canceled' }
-    | { outcome: 'failed' }
-    | { outcome: 'invalid', status: FfmpegStatus }
+export type FfmpegChooseResult =
+  | { outcome: 'ok' }
+  | { outcome: 'canceled' }
+  | { outcome: 'failed' }
+  | { outcome: 'invalid', status: FfmpegStatus }
 
 export function useFfmpegSetup() {
   /** 最近一次判定结果；null 表示尚未取到或判定本身失败（配置读取中断等） */

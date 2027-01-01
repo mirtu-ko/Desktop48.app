@@ -176,8 +176,7 @@ const today = ref(new Date())
 const tabMembers = computed(() =>
   isStats.value
     ? []
-    : members.value.filter(member => isLibrary.value || String(member.groupId) === activeKey.value),
-)
+    : members.value.filter(member => isLibrary.value || String(member.groupId) === activeKey.value))
 
 /** 本月寿星（含本月已过完的），按日期升序；为空时整块生日墙不渲染 */
 const monthEntries = computed(() => monthBirthdays(tabMembers.value, today.value))
@@ -210,8 +209,7 @@ const selectedIndex = computed(() => {
 
 const hasPrevMember = computed(() => selectedIndex.value > 0)
 const hasNextMember = computed(() =>
-  selectedIndex.value >= 0 && selectedIndex.value < visibleMembers.value.length - 1,
-)
+  selectedIndex.value >= 0 && selectedIndex.value < visibleMembers.value.length - 1)
 
 function stepMember(delta: number) {
   const next = visibleMembers.value[selectedIndex.value + delta]

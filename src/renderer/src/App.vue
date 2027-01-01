@@ -63,8 +63,7 @@ const MENU_PATHS: string[] = Object.values(Constants.Menu)
 /** 解析路由所属 Dock 菜单；子页复用父菜单高亮，未知回退直播 */
 function resolveActiveMenu(path: string): string {
   return MENU_PATHS.find(menuPath =>
-    path === menuPath || path.startsWith(`${menuPath}/`),
-  ) ?? Constants.Menu.LIVES
+    path === menuPath || path.startsWith(`${menuPath}/`)) ?? Constants.Menu.LIVES
 }
 
 const activeIndex = ref(resolveActiveMenu(route.path))

@@ -74,14 +74,14 @@ export interface BilibiliFollowedRoom {
 }
 
 /** B 站直播解析失败时跨进程传递的业务信息。 */
-export type BilibiliLiveErrorCode
-  = | 'invalid_request'
-    | 'not_live'
-    | 'not_found'
-    | 'api_risk'
-    | 'no_stream'
-    | 'network'
-    | 'invalid_media_host'
+export type BilibiliLiveErrorCode =
+  | 'invalid_request'
+  | 'not_live'
+  | 'not_found'
+  | 'api_risk'
+  | 'no_stream'
+  | 'network'
+  | 'invalid_media_host'
 
 export interface BilibiliLiveErrorInfo {
   code: BilibiliLiveErrorCode

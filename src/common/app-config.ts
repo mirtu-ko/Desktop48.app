@@ -37,11 +37,11 @@ export const THEME_MODE_OPTIONS: readonly { value: ThemeMode, label: string }[] 
 ]
 
 /** 弹幕显示可单独控制的四项键名 */
-export type DanmakuDisplayKey
-  = | 'danmakuShowBadges'
-    | 'danmakuShowSkins'
-    | 'danmakuShowEntryEffects'
-    | 'danmakuShowGiftEffects'
+export type DanmakuDisplayKey =
+  | 'danmakuShowBadges'
+  | 'danmakuShowSkins'
+  | 'danmakuShowEntryEffects'
+  | 'danmakuShowGiftEffects'
 
 export const DANMAKU_DISPLAY_KEYS: readonly DanmakuDisplayKey[] = [
   'danmakuShowBadges',
@@ -51,10 +51,10 @@ export const DANMAKU_DISPLAY_KEYS: readonly DanmakuDisplayKey[] = [
 ]
 
 /** 房间消息可单独控制的装饰键名（字号由 messageFontSize 独立控制） */
-export type RoomMessageDisplayKey
-  = | 'roomMessageShowAvatarFrames'
-    | 'roomMessageShowBubbleSkins'
-    | 'roomMessageShowBackground'
+export type RoomMessageDisplayKey =
+  | 'roomMessageShowAvatarFrames'
+  | 'roomMessageShowBubbleSkins'
+  | 'roomMessageShowBackground'
 
 export const ROOM_MESSAGE_DISPLAY_KEYS: readonly RoomMessageDisplayKey[] = [
   'roomMessageShowAvatarFrames',

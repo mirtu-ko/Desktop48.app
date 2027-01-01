@@ -61,8 +61,7 @@ const cost = ref(0)
 
 /** 价格表只保留服务端开放的 answerType */
 const availableAnswers = computed(() =>
-  ANSWER_TYPES.filter(option => costs.value.some(item => item.answerType === option.value)),
-)
+  ANSWER_TYPES.filter(option => costs.value.some(item => item.answerType === option.value)))
 
 /** 最低价：公开 normalCost / 私密 privateCost / 匿名 anonymityCost，按 answerType 取档 */
 const minimum = computed(() => {
@@ -82,8 +81,7 @@ const canSubmit = computed(() =>
   && !!content.value.trim()
   && cost.value > 0
   && !loading.value
-  && !!availableAnswers.value.length,
-)
+  && !!availableAnswers.value.length)
 
 function resetForm() {
   content.value = ''

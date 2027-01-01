@@ -71,11 +71,9 @@ const blockTitle = computed(() => (props.blocked ? '解除屏蔽' : '屏蔽她�
 const crownSize = computed(() => (props.compact ? 22 : 30))
 
 const nameSegments = computed(() =>
-  props.keyword ? segments(props.member.realName, props.keyword) : [{ text: props.member.realName, hit: false }],
-)
+  props.keyword ? segments(props.member.realName, props.keyword) : [{ text: props.member.realName, hit: false }])
 const subSegments = computed(() =>
-  props.keyword ? segments(sub.value, props.keyword) : [{ text: sub.value, hit: false }],
-)
+  props.keyword ? segments(sub.value, props.keyword) : [{ text: sub.value, hit: false }])
 </script>
 
 <template>

@@ -128,21 +128,18 @@ const hiddenCount = computed(() => photos.value.length - visiblePhotos.value.len
 const albumCountText = computed(() =>
   hiddenCount.value
     ? `${visiblePhotos.value.length}/${photos.value.length}`
-    : String(photos.value.length),
-)
+    : String(photos.value.length))
 
 const filterToggleTitle = computed(() =>
   hideSmall.value
     ? `显示全部图片（已隐藏 ${hiddenCount.value} 张小图）`
-    : `过滤小图（短边小于 ${SMALL_IMAGE_MIN_SIDE}px）`,
-)
+    : `过滤小图（短边小于 ${SMALL_IMAGE_MIN_SIDE}px）`)
 
 const urls = computed(() => visiblePhotos.value.map(photo => photo.url))
 
 /** 与 urls 严格同序：单图下载按当前张的昵称 / 消息时间命名，与批量下载同风格 */
 const nameMetas = computed(() =>
-  visiblePhotos.value.map(photo => ({ nickname: photo.nickname, timestamp: photo.msgTime })),
-)
+  visiblePhotos.value.map(photo => ({ nickname: photo.nickname, timestamp: photo.msgTime })))
 
 /**
  * 图片 id → 预览列表下标（对齐 Rooms.vue 的 messageImageIndex 模式）。不能按 URL 反查：同一张图被转发两次时

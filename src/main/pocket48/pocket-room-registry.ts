@@ -639,8 +639,7 @@ export async function discoverSmallChannels(
     // 官方账号的副频道以前被误排除，可能留下「刚枚举过但没记录」的 30 分钟缓存：
     // 点选官方账号且尚无小房间记录时绕过一次间隔，让公告等副频道能立即出现
     const officialUnresolved = !!targets && entry.targetOwners.some(owner =>
-      targets.includes(Number(owner)) && officialIds.has(owner) && !data.smallChannels[owner],
-    )
+      targets.includes(Number(owner)) && officialIds.has(owner) && !data.smallChannels[owner])
     if (!force && !userRetry && !officialUnresolved && checkedAt !== undefined && now - checkedAt <= SMALL_DISCOVER_TTL) {
       skipped.push(`${entry.targetOwners.join('+')}(server ${entry.serverId} 距上次枚举 ${Math.round((now - checkedAt) / 1000)}s，未到 ${SMALL_DISCOVER_TTL / 1000}s)`)
       continue

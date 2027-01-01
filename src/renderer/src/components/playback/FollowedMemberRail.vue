@@ -51,11 +51,9 @@ function recordRecent(userId: string | null | undefined) {
 watch(() => props.activeUserId, recordRecent, { immediate: true })
 
 const activeMembers = computed(() =>
-  sortByRecent(props.members.filter(member => member.active), recentIds.value),
-)
+  sortByRecent(props.members.filter(member => member.active), recentIds.value))
 const restMembers = computed(() =>
-  sortByRecent(props.members.filter(member => !member.active), recentIds.value),
-)
+  sortByRecent(props.members.filter(member => !member.active), recentIds.value))
 
 /** 默认排序：在役分组整体在前，非现役分组在后；组内最近选过优先 */
 const orderedMembers = computed(() => [...activeMembers.value, ...restMembers.value])

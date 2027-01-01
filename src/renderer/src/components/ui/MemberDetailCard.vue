@@ -34,8 +34,7 @@ const router = useRouter()
 const STATUS_META = Constants.MemberStatusMeta
 
 const statusMeta = computed(() =>
-  STATUS_META[props.member?.status ?? 1] || STATUS_META[1],
-)
+  STATUS_META[props.member?.status ?? 1] || STATUS_META[1])
 
 /** 队色可能是裸 HEX，统一补 # 再交给 CSS（见 tools.ts 的 toHex） */
 const accentColor = computed(() => Tools.toHex(props.member?.teamColor) || Tools.toHex(props.member?.ringColor))
@@ -57,8 +56,7 @@ const teamBadgeStyle = computed(() => Tools.colorVarStyle('--tb-color', props.me
 
 /** 成员切换键：兼任记录与本人共用 userId，靠 adjunctId 区分；驱动入场动画重放 */
 const memberKey = computed(() =>
-  `${props.member?.userId ?? props.member?.sid ?? ''}-${props.member?.adjunctId ?? ''}`,
-)
+  `${props.member?.userId ?? props.member?.sid ?? ''}-${props.member?.adjunctId ?? ''}`)
 
 /** 指标卡：总选排名 / 期数 / 身高 / 下次生日，空值不占位；排名配皇冠图标 */
 interface StatCell {
@@ -73,8 +71,7 @@ interface StatCell {
 
 /** 距下次生日的天数：缺失 / 解析不出为 null（不展示该项）；恒 >= 0，不会出现「已过」 */
 const birthdayDays = computed(() =>
-  props.member ? memberDaysUntilBirthday(props.member, new Date()) : null,
-)
+  props.member ? memberDaysUntilBirthday(props.member, new Date()) : null)
 
 const stats = computed<StatCell[]>(() => {
   const member = props.member

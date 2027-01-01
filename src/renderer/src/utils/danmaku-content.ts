@@ -4,10 +4,10 @@ import type { DanmakuEmoteMap } from '@common/live-danmaku'
 /** 一条弹幕最多替换的表情数，超出部分按原文本显示（防刷屏） */
 export const DANMAKU_EMOTE_LIMIT = 9
 
-export type DanmakuSegment
-  = | { type: 'text', text: string }
+export type DanmakuSegment =
+  | { type: 'text', text: string }
   /** text 为原始占位符，用于 alt 与加载失败兜底 */
-    | { type: 'emote', text: string, url: string, width: number, height: number }
+  | { type: 'emote', text: string, url: string, width: number, height: number }
 
 /**
  * 按表情表把弹幕文本切成文本 / 表情片段。下标扫描而非正则：表情名含方括号等特殊字符，且要按最长名优先。

@@ -60,8 +60,7 @@ export function sortMembers(list: MemberDetail[], sortKey: SortKey): MemberDetai
     }))
     keyed.sort((a, b) =>
       a.adjunct - b.adjunct
-      || (a.time === b.time ? a.sid - b.sid : a.time - b.time),
-    )
+      || (a.time === b.time ? a.sid - b.sid : a.time - b.time))
     return keyed.map(item => item.member)
   }
   if (sortKey === 'rank') {

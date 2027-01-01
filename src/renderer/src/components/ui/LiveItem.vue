@@ -25,14 +25,12 @@ const emit = defineEmits<{ selectMember: [userId: string] }>()
 const dateText = computed(() =>
   props.dateMode === 'relative'
     ? (formatRelativeDate(props.item.ctime) ?? props.item.date)
-    : props.item.date,
-)
+    : props.item.date)
 
 /** 展示用队伍：预备生的本地升格只在直播 / 录播卡片生效 */
 const { displayTeamOf } = useMemberTeamPromotionStore()
 const team = computed(() =>
-  displayTeamOf(props.item.userInfo.userId, props.item.member?.teamName, props.item.member?.teamColor),
-)
+  displayTeamOf(props.item.userInfo.userId, props.item.member?.teamName, props.item.member?.teamColor))
 
 const liveBadge = computed(() => {
   if (props.item.liveType === 1) {

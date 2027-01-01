@@ -154,8 +154,7 @@ export function statusMembers(members: MemberDetail[], status: StatsStatus): Mem
   if (status === STATS_STATUS_ALL)
     return members
   return members.filter(member =>
-    member.status === Constants.MemberStatus.Active && !isHonoraryMember(member),
-  )
+    member.status === Constants.MemberStatus.Active && !isHonoraryMember(member))
 }
 
 /** 字符串数组 → 计数表（空串与空白串不计入） */
@@ -307,8 +306,7 @@ export function periodStats(members: MemberDetail[]): StatItem[] {
     .sort((a, b) =>
       (groupRank.get(a.group) ?? -1) - (groupRank.get(b.group) ?? -1)
       || a.order - b.order
-      || a.label.localeCompare(b.label, 'zh-Hans-CN'),
-    )
+      || a.label.localeCompare(b.label, 'zh-Hans-CN'))
     .map(item => ({ label: item.label, count: item.count }))
 }
 

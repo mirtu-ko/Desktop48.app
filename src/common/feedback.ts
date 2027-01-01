@@ -79,9 +79,9 @@ export interface FeedbackInput {
 }
 
 /** 校验结果：成功时给出规范化后的输入（已 trim、空联系方式归一为 undefined） */
-export type FeedbackValidation
-  = | { ok: true, value: FeedbackInput }
-    | { ok: false, reason: string }
+export type FeedbackValidation =
+  | { ok: true, value: FeedbackInput }
+  | { ok: false, reason: string }
 
 /**
  * 校验并规范化用户输入。

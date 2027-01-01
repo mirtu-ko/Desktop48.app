@@ -267,8 +267,7 @@ export function useRoomDirectory(options: UseRoomDirectoryOptions) {
       || b.live - a.live
       || b.unread - a.unread
       || b.latest - a.latest
-      || zhCollator.compare(a.room.nickname, b.room.nickname),
-    )
+      || zhCollator.compare(a.room.nickname, b.room.nickname))
     list.splice(0, list.length, ...keyed.map(item => item.room))
     sortedUnreadIds = collectUnreadIds(list)
   }

@@ -81,8 +81,7 @@ const list = computed(() => props.getItems())
 const canExpand = computed(() => Boolean(props.getAllEntries))
 const allTotalCount = computed(() => props.getAllEntries?.().length ?? 0)
 const resolvedExpandedTitle = computed(() =>
-  props.expandedTitle || (props.seekable ? '全部弹幕' : '互动弹幕'),
-)
+  props.expandedTitle || (props.seekable ? '全部弹幕' : '互动弹幕'))
 
 /** 气泡皮肤 URL：优先 Android .9.png 包（含 npTc 官方九宫格与移动端圆角），失败回退 iOS 包；进场横幅不套聊天气泡皮肤 */
 function bubbleSkinUrlsOf(item: { entry?: PocketEntryBanner, decorations?: PocketSenderDecorations }): { primary: string, fallback: string } {
@@ -339,8 +338,7 @@ const showEmptyVodExpand = computed(() =>
   && canExpand.value
   && list.value.length === 0
   && allTotalCount.value > 0
-  && props.controlsVisible,
-)
+  && props.controlsVisible)
 
 const topBarHovered = ref(false)
 let topBarCloseTimer: ReturnType<typeof setTimeout> | null = null

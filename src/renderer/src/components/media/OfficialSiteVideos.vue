@@ -43,8 +43,7 @@ const allItems = computed(() => Object.values(groupData.value).flatMap(group => 
 const filteredItems = computed(() => {
   const items = allItems.value.filter(item =>
     (groupFilter.value === 'all' || item.groupKey === groupFilter.value)
-    && (categoryFilter.value === 'all' || item.categoryKey === categoryFilter.value),
-  )
+    && (categoryFilter.value === 'all' || item.categoryKey === categoryFilter.value))
   return sortOfficialSiteVideos(items)
 })
 
@@ -66,8 +65,7 @@ const hasActiveFilter = computed(() => groupFilter.value !== 'all' || categoryFi
 const emptyDescription = computed(() =>
   hasActiveFilter.value
     ? '当前筛选条件下暂无官网视频，换个分团或栏目试试'
-    : '暂无官网视频，点击右上角刷新试试',
-)
+    : '暂无官网视频，点击右上角刷新试试')
 
 const groupFilterOptions = OFFICIAL_SITE_VIDEO_GROUP_FILTERS.map(option => ({
   ...option,

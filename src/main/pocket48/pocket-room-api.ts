@@ -262,10 +262,10 @@ export interface PocketRoomChannelMeta {
  * - gated：被门禁或业务原因拦截（暗号/鸡腿/贡献/房间关闭中/瞬态业务错），不再靠 Error.cause 传递；
  * - missing：未登录、频道 ID 无效或服务端明确回「频道不存在」。
  */
-export type PocketRoomChannelState
-  = | { status: 'ok', meta: PocketRoomChannelMeta, permission: PocketRoomPermission, closed: boolean }
-    | { status: 'gated', gate: ChannelAccessGate, question: PocketRoomQuestion | null }
-    | { status: 'missing', message: string }
+export type PocketRoomChannelState =
+  | { status: 'ok', meta: PocketRoomChannelMeta, permission: PocketRoomPermission, closed: boolean }
+  | { status: 'gated', gate: ChannelAccessGate, question: PocketRoomQuestion | null }
+  | { status: 'missing', message: string }
 
 /** 统一解析 room/info 的 channelInfo + userChatConfig：房主反查与发言权限共用，大/小/官方频道一致 */
 function parseRoomInfoChannelMeta(

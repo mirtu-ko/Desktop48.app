@@ -85,8 +85,7 @@ export function useDanmakuExpandedWindow(options: UseDanmakuExpandedWindowOption
       return entries
     return entries.filter(item =>
       item.content.toLowerCase().includes(kw)
-      || item.username.toLowerCase().includes(kw),
-    )
+      || item.username.toLowerCase().includes(kw))
   })
 
   const windowStart = ref(0)
@@ -99,16 +98,13 @@ export function useDanmakuExpandedWindow(options: UseDanmakuExpandedWindowOption
   const unreadCount = ref(0)
 
   const windowEntries = computed(() =>
-    displayEntries.value.slice(windowStart.value, windowEnd.value),
-  )
+    displayEntries.value.slice(windowStart.value, windowEnd.value))
 
   const topSpacerHeight = computed(() =>
-    sumEstimatedDanmakuHeight(displayEntries.value, 0, windowStart.value),
-  )
+    sumEstimatedDanmakuHeight(displayEntries.value, 0, windowStart.value))
 
   const bottomSpacerHeight = computed(() =>
-    sumEstimatedDanmakuHeight(displayEntries.value, windowEnd.value, displayEntries.value.length),
-  )
+    sumEstimatedDanmakuHeight(displayEntries.value, windowEnd.value, displayEntries.value.length))
 
   let flashTimer: ReturnType<typeof setTimeout> | undefined
   let flashRow: HTMLElement | null = null

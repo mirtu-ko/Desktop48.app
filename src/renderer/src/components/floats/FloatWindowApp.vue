@@ -388,8 +388,8 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: fp(24px, 28px);
-  height: fp(24px, 28px);
+  width: fp(24px, 28px, 1);
+  height: fp(24px, 28px, 1);
   padding: 0;
   border: none;
   border-radius: 50%;
@@ -429,10 +429,10 @@ onUnmounted(() => {
 .fw-kind {
   position: relative;
   flex-shrink: 0;
-  padding: 2px fp(6px, 8px);
+  padding: 2px fp(6px, 8px, 1);
   border: none;
   border-radius: var(--radius-pill);
-  font-size: fp(10px, 11px);
+  font-size: fp(10px, 11px, 1);
   font-family: inherit;
   line-height: 1.4;
   color: #fff;
@@ -489,8 +489,8 @@ onUnmounted(() => {
 }
 
 .fw-avatar {
-  width: fp(20px, 22px);
-  height: fp(20px, 22px);
+  width: fp(20px, 22px, 1);
+  height: fp(20px, 22px, 1);
   border-radius: 50%;
   flex-shrink: 0;
   object-fit: cover;
@@ -502,7 +502,7 @@ onUnmounted(() => {
 .fw-title {
   flex: 1;
   min-width: 0;
-  font-size: fp(12px, 13px);
+  font-size: fp(12px, 13px, 1);
   font-weight: 500;
   color: var(--el-text-color-primary);
 }

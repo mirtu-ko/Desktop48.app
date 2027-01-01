@@ -48,8 +48,7 @@ const status = ref<StatsStatus>(STATS_STATUS_ALL)
 /** 先全库去重，再按范围 / 状态筛，避免兼任镜像卡重复计数。 */
 const canonical = computed(() => canonicalMembers(props.members))
 const scoped = computed(() =>
-  statusMembers(scopeMembers(canonical.value, props.scope), status.value),
-)
+  statusMembers(scopeMembers(canonical.value, props.scope), status.value))
 
 /** 是否处于「全部」范围：决定分团分布图要不要画、期数是否带团体前缀 */
 const isAll = computed(() => !props.scope || props.scope === STATS_ALL_SCOPE)

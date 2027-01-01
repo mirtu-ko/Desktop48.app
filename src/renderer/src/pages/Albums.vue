@@ -103,23 +103,19 @@ function resetFilters() {
 const filteredAlbums = computed(() =>
   albumList.value.filter(album =>
     (yearFilter.value === '0' || album.year === yearFilter.value)
-    && (tagFilter.value === '0' || album.tag === tagFilter.value),
-  ),
-)
+    && (tagFilter.value === '0' || album.tag === tagFilter.value)))
 
 /** 当前两级筛选的摘要，用于列表末尾计数与空态判断 */
 const filterSummary = computed(() =>
   [
     yearFilter.value === '0' ? '' : `${yearFilter.value} 年`,
     tagFilter.value === '0' ? '' : tagLabel(tagFilter.value),
-  ].filter(Boolean).join(' · '),
-)
+  ].filter(Boolean).join(' · '))
 
 const emptyDescription = computed(() =>
   albumList.value.length
     ? '该筛选条件下暂无专辑，换个年份或类型试试'
-    : '暂无专辑数据，点击右上角刷新试试',
-)
+    : '暂无专辑数据，点击右上角刷新试试')
 
 /** 拉取 CDN 音乐 JSON 并按发行时间倒序 */
 async function fetchAlbums() {
@@ -174,9 +170,7 @@ const songIndex = computed<SongSearchEntry[]>(() =>
       album,
       songKey: song.songs_name.toLowerCase(),
       albumKey: `${album.title} ${album.singer}`.toLowerCase(),
-    })),
-  ),
-)
+    }))))
 
 const keyword = ref('')
 /** 防抖后的搜索词（120 ms）：输入即时回显，过滤/高亮与结果列表合并成一次重算；清空立即生效 */
@@ -420,13 +414,11 @@ watch([() => route.query.album, albumList], consumeAlbumQuery)
 const selectedIndex = computed(() =>
   currentAlbum.value
     ? filteredAlbums.value.findIndex(album => album.sid === currentAlbum.value?.sid)
-    : -1,
-)
+    : -1)
 
 const hasPrevAlbum = computed(() => selectedIndex.value > 0)
 const hasNextAlbum = computed(() =>
-  selectedIndex.value >= 0 && selectedIndex.value < filteredAlbums.value.length - 1,
-)
+  selectedIndex.value >= 0 && selectedIndex.value < filteredAlbums.value.length - 1)
 
 function stepAlbum(delta: number) {
   const next = filteredAlbums.value[selectedIndex.value + delta]

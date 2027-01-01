@@ -171,8 +171,7 @@ export function usePocketRooms() {
   const roomClosed = computed(() =>
     viewMode.value === 'small'
       ? gate.smallRoomClosed.value
-      : directory.closureOf(selectedUserId.value) !== undefined,
-  )
+      : directory.closureOf(selectedUserId.value) !== undefined)
 
   bridge.getSmallChannel = () => gate.smallChannel.value
   bridge.getMessages = () => session.messages.value
@@ -206,8 +205,7 @@ export function usePocketRooms() {
     && !!gate.smallChannel.value
     && !gate.smallRoomClosed.value
     && gate.smallGateLocked.value
-    && (!gate.smallQuestionLoading.value || session.smallPreviewMode.value),
-  )
+    && (!gate.smallQuestionLoading.value || session.smallPreviewMode.value))
 
   /** 同房复查只暂停操作，保留已进入频道的身份，避免误关在途订单 */
   const currentChannelId = computed(() => {

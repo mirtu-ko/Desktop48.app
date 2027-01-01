@@ -13,8 +13,7 @@ const unreadRooms = ref<Record<string, PocketUnreadRoomState>>({})
 
 /** 全部房间未读总数（Dock「房间」角标用） */
 const totalUnread = computed(() =>
-  Object.values(unreadRooms.value).reduce((sum, item) => sum + item.count, 0),
-)
+  Object.values(unreadRooms.value).reduce((sum, item) => sum + item.count, 0))
 
 /** 「房间关闭中」的旧留言频道（主进程快照镜像）：房间页据此标记左列并恢复按日期查看 */
 const closedChannels = ref<PocketRoomChannel[]>([])

@@ -86,9 +86,9 @@ function cleanupListeners(task: TaskState) {
  * resync = 有卡片但监听器已清空，按快照重新对齐（existing 为对应列表项）；
  * mirror = 本窗口没有该任务（在别的窗口发起），新建镜像卡片。
  */
-export type TaskMergeDecision
-  = | { action: 'skip' | 'mirror' }
-    | { action: 'resync', existing: TaskState }
+export type TaskMergeDecision =
+  | { action: 'skip' | 'mirror' }
+  | { action: 'resync', existing: TaskState }
 
 /**
  * 判断「任务已登记」快照如何并入本地列表（纯函数，便于单测）。`unsubscribers.length === 0` 表示本窗口没在跟踪：

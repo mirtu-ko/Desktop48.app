@@ -76,8 +76,7 @@ const decorVariant = ref(0)
 const decorName = computed(() => BIRTHDAY_PALETTES[decorVariant.value % BIRTHDAY_PALETTES.length].name)
 /** 仅同日多位寿星时才提示左右切换 */
 const cardTip = computed(() =>
-  `1080 × 1440 PNG${props.entries.length > 1 ? ' · ← → 切换寿星' : ''} · Esc 关闭`,
-)
+  `1080 × 1440 PNG${props.entries.length > 1 ? ' · ← → 切换寿星' : ''} · Esc 关闭`)
 
 const tiltX = ref(0)
 const tiltY = ref(0)

@@ -9,10 +9,10 @@ const SOUND_COOLDOWN_MS = 5_000
 // macOS 同 id 原地替换会累积原生与 JS 实例；达到上限时换新 id 轮转并回收旧批次，延续计数。
 const MAX_MERGED_TOASTS = 64
 
-export type NotificationTarget
-  = | { type: 'main' }
-    | { type: 'room', userId: number, smallChannelId?: string }
-    | { type: 'live', live: PocketLiveAlert }
+export type NotificationTarget =
+  | { type: 'main' }
+  | { type: 'room', userId: number, smallChannelId?: string }
+  | { type: 'live', live: PocketLiveAlert }
 
 type Notice = { channelId: string, title: string } & (
   | { type: 'room', account: string, userId: number, kind: AlertTarget['kind'], body: string, msgTime: number, increment?: number, test?: boolean }

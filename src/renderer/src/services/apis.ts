@@ -321,9 +321,9 @@ function sleep(ms: number): Promise<void> {
 }
 
 /** 单次请求结果：失败时带上「是否值得重试」与原始异常（网络层错误保留原对象给调用方） */
-type RequestAttempt<T>
-  = | { ok: true, content: T }
-    | { ok: false, message: string, retryable: boolean, cause?: unknown }
+type RequestAttempt<T> =
+  | { ok: true, content: T }
+  | { ok: false, message: string, retryable: boolean, cause?: unknown }
 
 /** 统一请求：解析 JSON 信封，成功返回 content，失败抛 message（瞬时失败由 request 负责重试） */
 async function requestOnce<T>(url: string, data: object, headers: Record<string, string>): Promise<RequestAttempt<T>> {

@@ -24,12 +24,12 @@ const MAX_FOLLOW_PAGES = 20
 /** 首屏拿到 totalPage 后，其余页并发拉取；限制并发避免触发关注接口风控 */
 const FOLLOW_PAGE_CONCURRENCY = 4
 
-export type BilibiliFollowListErrorCode
-  = | 'cookie_missing'
-    | 'cookie_invalid'
-    | 'api_risk'
-    | 'network'
-    | 'api_error'
+export type BilibiliFollowListErrorCode =
+  | 'cookie_missing'
+  | 'cookie_invalid'
+  | 'api_risk'
+  | 'network'
+  | 'api_error'
 
 export class BilibiliFollowListError extends Error {
   constructor(readonly code: BilibiliFollowListErrorCode, message: string) {

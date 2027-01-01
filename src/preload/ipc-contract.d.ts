@@ -298,16 +298,16 @@ export interface FloatWindowOpenResult {
 // ===== 应用更新 =====
 
 /** 更新流程所处的阶段；`available` 专指「只能手动获取」（macOS / 免安装版）。 */
-export type UpdaterPhase
-  = | 'idle'
-    | 'checking'
-    | 'up-to-date'
-    | 'available'
-    | 'downloading'
-    | 'ready'
-    | 'installing'
-    | 'error'
-    | 'unsupported'
+export type UpdaterPhase =
+  | 'idle'
+  | 'checking'
+  | 'up-to-date'
+  | 'available'
+  | 'downloading'
+  | 'ready'
+  | 'installing'
+  | 'error'
+  | 'unsupported'
 
 /** 下载进度：百分比 + 速率 + 已传/总量。 */
 export interface UpdaterProgress {
@@ -547,10 +547,10 @@ export interface PocketRoomChannelMeta {
 }
 
 /** room/info 统一状态契约（权限 / 门禁 / 暗号题面 / 关闭态单出口） */
-export type PocketRoomChannelState
-  = | { status: 'ok', meta: PocketRoomChannelMeta, permission: PocketRoomPermission, closed: boolean }
-    | { status: 'gated', gate: PocketRoomGate, question: PocketRoomQuestion | null }
-    | { status: 'missing', message: string }
+export type PocketRoomChannelState =
+  | { status: 'ok', meta: PocketRoomChannelMeta, permission: PocketRoomPermission, closed: boolean }
+  | { status: 'gated', gate: PocketRoomGate, question: PocketRoomQuestion | null }
+  | { status: 'missing', message: string }
 
 /** 暗号提交结果（主进程对端：pocket-auth.checkRoomAnswer） */
 export interface PocketRoomAnswerResult {
@@ -612,10 +612,10 @@ export interface PocketRoomQChatMessage {
 export type PocketRoomQChatStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected'
 
 /** 房间 QChat 事件批次（对端：pocket-room-qchat.ts，发给订阅了该账号房间会话的窗口） */
-export type PocketRoomBatch
-  = | { kind: 'status', status: PocketRoomQChatStatus, message?: string }
-    | { kind: 'sync-needed', serverId: string, channelId: string }
-    | { kind: 'message', message: PocketRoomQChatMessage }
+export type PocketRoomBatch =
+  | { kind: 'status', status: PocketRoomQChatStatus, message?: string }
+  | { kind: 'sync-needed', serverId: string, channelId: string }
+  | { kind: 'message', message: PocketRoomQChatMessage }
 
 /** 回复态入参：被回复消息的摘要（msgIdClient 必填，服务端据此关联原消息） */
 export interface PocketRoomReplyTarget {

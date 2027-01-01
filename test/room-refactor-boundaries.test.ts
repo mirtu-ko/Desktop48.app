@@ -38,8 +38,7 @@ describe('房间模块重构边界守卫', () => {
     // pocket-auth 必须走 barrel 运行时导入，保证单测 mock 生效（允许 import type）
     const hasRuntimeImport = (source: string, specifier: string) =>
       source.split('\n').some(line =>
-        line.startsWith('import ') && !line.startsWith('import type ') && line.includes(`'${specifier}'`),
-      )
+        line.startsWith('import ') && !line.startsWith('import type ') && line.includes(`'${specifier}'`))
     for (const source of [store, registry, alertPrefs, marks, unread]) {
       expect(hasRuntimeImport(source, './pocket-room-api')).toBe(false)
       expect(hasRuntimeImport(source, './pocket-auth-core')).toBe(false)

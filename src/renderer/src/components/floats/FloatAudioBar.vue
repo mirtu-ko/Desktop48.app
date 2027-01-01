@@ -188,8 +188,7 @@ const barTitle = computed(() => currentTrack.value?.name || '播放列表')
 const barSubTitle = computed(() =>
   currentTrack.value
     ? `${currentTrack.value.singer} · ${currentTrack.value.albumTitle}`
-    : `${playlist.value.length} 首待播`,
-)
+    : `${playlist.value.length} 首待播`)
 
 const coverStyle = computed(() => ({
   '--cover': currentTrack.value?.cover ? `url(${currentTrack.value.cover})` : 'none',

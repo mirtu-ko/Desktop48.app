@@ -83,13 +83,13 @@ export interface RoomGiftOrder {
   quantity: number
 }
 
-export type LiveGiftResult
-  = | { status: 'sent', balance?: number }
-    | { status: 'uncertain', pendingReview: LiveGiftPendingReview }
+export type LiveGiftResult =
+  | { status: 'sent', balance?: number }
+  | { status: 'uncertain', pendingReview: LiveGiftPendingReview }
 
-export type RoomGiftResult
-  = | { status: 'sent', balance?: number }
-    | { status: 'uncertain', pendingReview: RoomGiftPendingReview }
+export type RoomGiftResult =
+  | { status: 'sent', balance?: number }
+  | { status: 'uncertain', pendingReview: RoomGiftPendingReview }
 
 export const MAX_LIVE_GIFT_QUANTITY = 999
 /** APK 房间礼物面板是固定档位 + 自定义；自定义上限按客户端数量对话框的 100 收紧。 */

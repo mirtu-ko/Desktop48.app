@@ -97,9 +97,9 @@ export function sectionTitleOf(rank: number): string {
  * 与上一届相比的名次变动：up / down 为上升 / 下降的名次数（正数），same 持平，new 此前从未入选，
  * return 曾经入选但上一届落选。
  */
-export type RankChange
-  = | { kind: 'up' | 'down', delta: number }
-    | { kind: 'same' | 'new' | 'return' }
+export type RankChange =
+  | { kind: 'up' | 'down', delta: number }
+  | { kind: 'same' | 'new' | 'return' }
 
 /**
  * 计算某成员在某届的名次变动。elections 须按届数升序；首届没有可比较的上一届，返回 undefined

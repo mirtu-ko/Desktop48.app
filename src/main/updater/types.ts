@@ -4,16 +4,16 @@
  */
 
 /** `available` 专指「只能手动获取」（mac / 免安装版）。 */
-export type UpdaterPhase
-  = | 'idle'
-    | 'checking'
-    | 'up-to-date'
-    | 'available'
-    | 'downloading'
-    | 'ready'
-    | 'installing'
-    | 'error'
-    | 'unsupported'
+export type UpdaterPhase =
+  | 'idle'
+  | 'checking'
+  | 'up-to-date'
+  | 'available'
+  | 'downloading'
+  | 'ready'
+  | 'installing'
+  | 'error'
+  | 'unsupported'
 
 export interface DownloadProgress {
   percent: number

@@ -266,8 +266,7 @@ describe('密度信号', () => {
   it('断点只在一处定义，样式侧不再有 max-height 媒体查询', () => {
     expect(DENSITY_BREAKPOINT).toBe(760)
     const leftover = sourceFiles().flatMap(file =>
-      [...read(file).matchAll(HEIGHT_QUERY)].map(() => file),
-    )
+      [...read(file).matchAll(HEIGHT_QUERY)].map(() => file))
     expect(leftover).toEqual([])
   })
 

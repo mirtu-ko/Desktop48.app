@@ -25,11 +25,9 @@ const groupBadgeStyle = computed(() => {
 const categoryClass = computed(() =>
   props.video.categoryKey === 'mv'
     ? 'is-mv'
-    : props.video.categoryKey === 'more' ? 'is-more' : '',
-)
+    : props.video.categoryKey === 'more' ? 'is-more' : '')
 const categoryLabel = computed(() =>
-  officialSiteVideoCategoryLabel(props.video.categoryKey, props.video.catname),
-)
+  officialSiteVideoCategoryLabel(props.video.categoryKey, props.video.catname))
 const date = computed(() => formatOfficialSiteVideoDate(props.video.addTime))
 const platform = computed(() => officialSiteVideoPlatform(props.video.href))
 

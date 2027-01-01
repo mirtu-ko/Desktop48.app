@@ -40,21 +40,17 @@ async function onPickThemeMode(value: string | number | boolean | undefined) {
 
 /** available / ready 态切强调样式，区别于中性文案 */
 const updaterDescClass = computed(() =>
-  state.value.phase === 'available' || state.value.phase === 'ready' ? 'is-update' : '',
-)
+  state.value.phase === 'available' || state.value.phase === 'ready' ? 'is-update' : '')
 
 /** 候选版本：仅 available（需手动获取）时非空 */
 const availableUpdate = computed(() =>
-  state.value.phase === 'available' ? state.value.candidate : null,
-)
+  state.value.phase === 'available' ? state.value.candidate : null)
 /** 下载进度：仅 downloading 态非空 */
 const downloadingUpdate = computed(() =>
-  state.value.phase === 'downloading' ? state.value.download : null,
-)
+  state.value.phase === 'downloading' ? state.value.download : null)
 /** 已下载待安装：ready 态摊开更新内容，Windows 也看得到日志 */
 const readyUpdate = computed(() =>
-  state.value.phase === 'ready' ? state.value.candidate : null,
-)
+  state.value.phase === 'ready' ? state.value.candidate : null)
 
 /** 版本对比行：有当前版本时报「vX → vY」，否则只报最新 */
 const updateVersionLine = computed(() => {
@@ -68,16 +64,14 @@ const updateVersionLine = computed(() => {
 
 /** 更新说明预览：剥掉 markdown 后最多 4 行 */
 const releaseNotesPreview = computed(() =>
-  previewReleaseNotes((availableUpdate.value ?? readyUpdate.value)?.releaseNotes ?? ''),
-)
+  previewReleaseNotes((availableUpdate.value ?? readyUpdate.value)?.releaseNotes ?? ''))
 
 /** 下载进度文字：已传 / 总量 · 速率 */
 const downloadSizeText = computed(() => formatDownloadProgress(downloadingUpdate.value))
 
 /** ready 态只在真有说明时才开提示块：没说明时描述行 + 「立即重启」已经够了 */
 const readyNotes = computed(() =>
-  readyUpdate.value !== null && releaseNotesPreview.value.lines.length > 0,
-)
+  readyUpdate.value !== null && releaseNotesPreview.value.lines.length > 0)
 
 /** 下载进度百分比：进度条与文字共用 */
 const updaterPercent = computed(() => Math.min(100, downloadingUpdate.value?.percent ?? 0))
@@ -205,8 +199,7 @@ const feedbackCooldownUntil = ref(0)
 const feedbackNow = ref(Date.now())
 let feedbackTicker: ReturnType<typeof setInterval> | null = null
 const feedbackCooldownLeft = computed(() =>
-  Math.max(0, Math.ceil((feedbackCooldownUntil.value - feedbackNow.value) / 1000)),
-)
+  Math.max(0, Math.ceil((feedbackCooldownUntil.value - feedbackNow.value) / 1000)))
 
 const feedbackReady = computed(() => feedbackState.value?.endpointReady ?? false)
 /** 剩余可写字数：负数不展示，超长由主进程校验兜底 */

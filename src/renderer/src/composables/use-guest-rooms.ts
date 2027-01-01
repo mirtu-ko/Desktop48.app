@@ -65,13 +65,11 @@ export function useGuestRooms() {
     return list.sort((a, b) =>
       Number(isRoomPinned(b.userId)) - Number(isRoomPinned(a.userId))
       || Number(!!b.live) - Number(!!a.live)
-      || zhCollator.compare(a.nickname, b.nickname),
-    )
+      || zhCollator.compare(a.nickname, b.nickname))
   })
 
   const selectedRoom = computed(() =>
-    rooms.value.find(room => room.userId === selectedUserId.value) ?? null,
-  )
+    rooms.value.find(room => room.userId === selectedUserId.value) ?? null)
 
   /** 把一条本地关注反查成房间条目；不符合「在团且未毕业」或查不到返回 null，名录请求失败向上抛 */
   async function resolveEntry(item: MemberFlag): Promise<PocketRoom | null> {

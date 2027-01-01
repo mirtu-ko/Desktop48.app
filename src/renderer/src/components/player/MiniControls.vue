@@ -93,8 +93,7 @@ const ratePopupOptions = computed<PopupSelectOption[]>(() =>
     key: rate,
     label: `${rate}x`,
     current: rate === props.playbackRate,
-  })),
-)
+  })))
 
 // 控制条淡出时收起浮层，避免面板悬空残留
 watch(() => props.visible, (vis) => {

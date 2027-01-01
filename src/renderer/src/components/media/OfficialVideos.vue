@@ -111,8 +111,7 @@ const hasActiveFilter = computed(() => groupFilter.value !== '0' || typeFilter.v
 const emptyDescription = computed(() =>
   hasActiveFilter.value
     ? '当前筛选条件下暂无官方视频，换个分团或类型试试'
-    : '暂无官方视频，点击右上角刷新试试',
-)
+    : '暂无官方视频，点击右上角刷新试试')
 
 const groupFilterOptions = OFFICIAL_VIDEO_GROUP_FILTERS.map(option => ({
   ...option,

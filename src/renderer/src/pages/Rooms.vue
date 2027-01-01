@@ -47,9 +47,9 @@ const {
   toggleBlockMember,
 } = useMemberDetail()
 
-type ActiveMenuTarget
-  = | { kind: 'room', room: PocketRoom }
-    | { kind: 'message', message: PocketRoomMessageView, items: RoomMenuItem[], onPick: (key: string) => void }
+type ActiveMenuTarget =
+  | { kind: 'room', room: PocketRoom }
+  | { kind: 'message', message: PocketRoomMessageView, items: RoomMenuItem[], onPick: (key: string) => void }
 
 interface ActiveMenu {
   x: number

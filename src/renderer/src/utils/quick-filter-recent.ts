@@ -50,6 +50,5 @@ export function sortByRecent<T extends { userId: string }>(
     return [...members]
   const rank = new Map(recentIds.map((id, index) => [id, index]))
   return [...members].sort((a, b) =>
-    (rank.get(a.userId) ?? rank.size) - (rank.get(b.userId) ?? rank.size),
-  )
+    (rank.get(a.userId) ?? rank.size) - (rank.get(b.userId) ?? rank.size))
 }

@@ -83,8 +83,7 @@ export function useSmallRoomGate(options: UseSmallRoomGateOptions) {
   })
 
   const smallGateClosed = computed(() =>
-    currentSmallGate.value?.closed === true && !options.isOfficialAccount(options.getSelectedUserId()),
-  )
+    currentSmallGate.value?.closed === true && !options.isOfficialAccount(options.getSelectedUserId()))
 
   const smallRoomClosed = computed(() => {
     if (options.isOfficialAccount(options.getSelectedUserId()))
@@ -138,8 +137,7 @@ export function useSmallRoomGate(options: UseSmallRoomGateOptions) {
 
   const smallLocked = computed(() =>
     options.getViewMode() === 'small'
-    && (smallQuestionLoading.value || smallRequiresAnswer.value || smallGateNotice.value !== null),
-  )
+    && (smallQuestionLoading.value || smallRequiresAnswer.value || smallGateNotice.value !== null))
 
   const smallGateLocked = computed(() => smallRequiresAnswer.value || smallGateNotice.value !== null)
 

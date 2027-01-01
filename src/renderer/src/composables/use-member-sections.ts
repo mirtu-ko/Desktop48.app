@@ -39,8 +39,7 @@ export function useMemberSections(options: UseMemberSectionsOptions) {
     const tabKey = activeKey.value
     const scope = members.value.filter(member =>
       (library || String(member.groupId) === tabKey)
-      && (!kw || memberMatchesNormalized(member, kw)),
-    )
+      && (!kw || memberMatchesNormalized(member, kw)))
     const active = buildSections(
       scope.filter(member => member.status === Constants.MemberStatus.Active),
       library,
@@ -65,13 +64,11 @@ export function useMemberSections(options: UseMemberSectionsOptions) {
 
   /** 在团人数（分团 tab 只有这个值有意义） */
   const activeCount = computed(() =>
-    sections.value.filter(section => !section.muted).reduce((sum, section) => sum + section.members.length, 0),
-  )
+    sections.value.filter(section => !section.muted).reduce((sum, section) => sum + section.members.length, 0))
 
   /** 暂休 + 退团人数（分团 tab 恒为 0） */
   const inactiveCount = computed(() =>
-    sections.value.filter(section => section.muted).reduce((sum, section) => sum + section.members.length, 0),
-  )
+    sections.value.filter(section => section.muted).reduce((sum, section) => sum + section.members.length, 0))
 
   const memberCount = computed(() => activeCount.value + inactiveCount.value)
 

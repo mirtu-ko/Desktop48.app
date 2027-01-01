@@ -78,8 +78,7 @@ export function useRoomUnreadDivider(options: UseRoomUnreadDividerOptions) {
   })
 
   const unreadRegionCount = computed(() =>
-    unreadIndex.value >= 0 ? options.messages.value.length - unreadIndex.value : 0,
-  )
+    unreadIndex.value >= 0 ? options.messages.value.length - unreadIndex.value : 0)
 
   const unreadAnchorEl = ref<HTMLElement | null>(null)
   function setUnreadAnchorEl(el: Element | ComponentPublicInstance | null): void {
@@ -87,16 +86,14 @@ export function useRoomUnreadDivider(options: UseRoomUnreadDividerOptions) {
   }
 
   const unreadAnchorBeyond = computed(() =>
-    unreadAnchor.value?.beyond === true && unreadIndex.value === 0,
-  )
+    unreadAnchor.value?.beyond === true && unreadIndex.value === 0)
 
   const unreadShownLabel = computed(() =>
     unreadShownText({
       region: unreadRegionCount.value,
       snapshot: unreadAnchor.value?.count ?? 0,
       beyond: unreadAnchorBeyond.value,
-    }),
-  )
+    }))
 
   const unreadDividerText = computed(() => {
     if (!unreadAnchor.value)

@@ -12,9 +12,9 @@ import { app } from 'electron'
 import { warn } from '../logger'
 import { SafeJSONFileSync } from '../safe-json-file-sync'
 
-type StoredGiftReview
-  = | { version: 1, pending: LiveGiftPendingReview }
-    | { version: 2, pending: RoomGiftPendingReview }
+type StoredGiftReview =
+  | { version: 1, pending: LiveGiftPendingReview }
+  | { version: 2, pending: RoomGiftPendingReview }
 
 const REVIEW_DIR = 'pocket48-live-gift-reviews'
 

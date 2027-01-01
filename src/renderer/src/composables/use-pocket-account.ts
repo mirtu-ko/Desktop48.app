@@ -82,8 +82,7 @@ export function usePocketAccount(onLoginSuccess?: () => void) {
 
   /** 任一账号操作进行中：统一锁住切换 / 移除 / 添加入口 */
   const accountBusy = computed(() =>
-    !!(switchingAccountId.value || removingAccountId.value || switchingUserId.value || switchingToGuest.value),
-  )
+    !!(switchingAccountId.value || removingAccountId.value || switchingUserId.value || switchingToGuest.value))
 
   async function loadAccounts() {
     if (loadingAccounts.value)
@@ -285,8 +284,7 @@ export function usePocketAccount(onLoginSuccess?: () => void) {
    * 反爬问答题待作答：不允许重发（不带答案必然再回同一道题），但题目解析失败时 options 为空，不能因此禁用按钮。
    */
   const captchaPending = computed(() =>
-    !!smsForm.captcha && smsForm.captcha.options.length > 0 && !smsForm.captcha.answer,
-  )
+    !!smsForm.captcha && smsForm.captcha.options.length > 0 && !smsForm.captcha.answer)
 
   /** 手机号是否可发送验证码：中国大陆仍按 11 位校验，其他区号只要求数字主体有效 */
   const smsSendable = computed(() => {
@@ -300,8 +298,7 @@ export function usePocketAccount(onLoginSuccess?: () => void) {
   const tokenLoginable = computed(() => tokenForm.token.trim().length > 0)
   /** 密码登录按钮可用性：官方密码页无区号，仅大陆 11 位 */
   const passwordLoginable = computed(() =>
-    /^\d{11}$/.test(passwordForm.mobile.trim()) && passwordForm.password.trim().length > 0,
-  )
+    /^\d{11}$/.test(passwordForm.mobile.trim()) && passwordForm.password.trim().length > 0)
 
   function openLoginDialog() {
     smsForm.code = ''

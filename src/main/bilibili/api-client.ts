@@ -41,12 +41,12 @@ export async function bilibiliFetch(url: string, init: RequestInit = {}): Promis
   return fetch(url, init)
 }
 
-export type BilibiliApiHttpErrorKind
-  = | 'disallowed'
-    | 'risk'
-    | 'http'
-    | 'network'
-    | 'invalid_json'
+export type BilibiliApiHttpErrorKind =
+  | 'disallowed'
+  | 'risk'
+  | 'http'
+  | 'network'
+  | 'invalid_json'
 
 export class BilibiliApiHttpError extends Error {
   constructor(

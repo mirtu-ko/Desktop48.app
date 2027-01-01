@@ -17,18 +17,18 @@ import { toMessageId } from '@common/pocket-ids'
 import { firstStr, flipAnswerText, flipCardInfo, giftInfoOf, giftSummary, jsonText, messageText, num, parseJson, replyOwnText, str } from '@common/pocket-room-text'
 
 /** 消息类别：决定气泡样式与正文占位文案 */
-export type PocketRoomMessageKind
-  = | 'text'
-    | 'image'
-    | 'audio'
-    | 'video'
-    | 'reply'
-    | 'flip'
-    | 'live'
-    | 'share'
-    | 'gift'
-    | 'vote'
-    | 'system'
+export type PocketRoomMessageKind =
+  | 'text'
+  | 'image'
+  | 'audio'
+  | 'video'
+  | 'reply'
+  | 'flip'
+  | 'live'
+  | 'share'
+  | 'gift'
+  | 'vote'
+  | 'system'
 
 /**
  * 引用信息：消息流渲染引用块（被回复者昵称 + 被引用内容摘要），取自 bodys 的

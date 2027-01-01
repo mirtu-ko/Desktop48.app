@@ -286,8 +286,7 @@ const selectedAlerts = computed(() => roomAlerts.value[selectedUserId.value ?? 0
 const selectedAlertCount = computed(() =>
   Number(selectedAlerts.value.room)
   + Number(selectedAlerts.value.live)
-  + Number(smallAlertsAvailable.value && !!selectedAlerts.value.small),
-)
+  + Number(smallAlertsAvailable.value && !!selectedAlerts.value.small))
 const changingAlert = ref(false)
 
 async function toggleAlert(kind: 'room' | 'small' | 'live') {
@@ -701,8 +700,7 @@ const roomHeadSubtitle = computed(() => {
 
 const showRoomMessages = computed(() => !smallLocked.value || smallPreviewMode.value)
 const scopeSwitchDisabled = computed(() =>
-  viewMode.value === 'small' && (smallSubmitting.value || chatStatus.value === 'loading'),
-)
+  viewMode.value === 'small' && (smallSubmitting.value || chatStatus.value === 'loading'))
 const smallGateResetKey = computed(() =>
   [
     selectedUserId.value ?? '',
@@ -710,8 +708,7 @@ const smallGateResetKey = computed(() =>
     smallChannel.value?.channelId ?? '',
     smallQuestion.value?.questionId ?? '',
     pocketAccountKey(pocketAuthState.value),
-  ].join('|'),
-)
+  ].join('|'))
 
 watch([selectedUserId, viewMode], () => {
   pauseAllVideos()
@@ -919,8 +916,7 @@ const composerMounted = computed(() =>
   loggedIn.value
   && !!selectedRoom.value
   && !smallLocked.value
-  && !roomClosed.value,
-)
+  && !roomClosed.value)
 const composerVisible = computed(() => composerMounted.value && chatStatus.value === 'ready')
 
 const speakBlock = computed<'unfollowed' | 'muted' | null>(() => {
@@ -937,8 +933,7 @@ const composerUsable = computed(() =>
   composerVisible.value
   && !speakBlock.value
   && !sendBusy.value
-  && sendCooldownLeft.value === 0,
-)
+  && sendCooldownLeft.value === 0)
 const canSend = computed(() => composerUsable.value && qchatStatus.value === 'connected')
 
 const qchatConnectingSlow = ref(false)
@@ -967,13 +962,11 @@ const showQChatRetry = computed(() =>
   && !speakBlock.value
   && (qchatStatus.value === 'disconnected'
     || qchatStatus.value === 'reconnecting'
-    || (qchatStatus.value === 'connecting' && qchatConnectingSlow.value)),
-)
+    || (qchatStatus.value === 'connecting' && qchatConnectingSlow.value)))
 
 const qchatRetryChannelKey = ref('')
 const qchatRetryBusy = computed(() =>
-  qchatRetryChannelKey.value !== '' && qchatRetryChannelKey.value === currentChannelId.value,
-)
+  qchatRetryChannelKey.value !== '' && qchatRetryChannelKey.value === currentChannelId.value)
 async function onRetryQChat() {
   const key = currentChannelId.value
   if (!key || qchatRetryBusy.value)
