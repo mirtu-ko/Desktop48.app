@@ -8,7 +8,7 @@
  */
 
 /** 产品主页 Worker 的远程配置路由（见 desktop48-site 仓库的 /api/remote-config） */
-export const REMOTE_CONFIG_URL: string = 'https://48.v2ing.com/api/remote-config'
+export { REMOTE_CONFIG_URL } from './app-endpoints'
 
 /** 单次拉取超时（不阻塞启动，失败保留缓存/回退默认） */
 export const REMOTE_CONFIG_TIMEOUT_MS = 5000

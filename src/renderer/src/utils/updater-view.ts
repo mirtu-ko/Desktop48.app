@@ -1,11 +1,9 @@
 /** 更新界面的文案与按钮推导（纯函数）：主进程只管状态，说什么话由这里决定 */
 import type { UpdaterProgress, UpdaterState } from '@preload/ipc-contract'
+import { DOWNLOAD_PAGE_URL } from '@common/app-endpoints'
 import { formatBytes } from '@renderer/utils/format-bytes'
 
-export { formatBytes }
-
-/** 官网下载页：manual 态的落地页，也是下载失败时的逃生门 */
-export const DOWNLOAD_PAGE_URL = 'https://48.v2ing.com/'
+export { DOWNLOAD_PAGE_URL, formatBytes }
 
 export interface UpdaterAction {
   label: string

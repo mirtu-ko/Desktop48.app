@@ -7,6 +7,8 @@
  * - 刻意不收集：账号凭据、手机号、聊天与房间消息、任何本地文件内容
  */
 
+import { FEEDBACK_API_URL } from './app-endpoints'
+
 /**
  * 上报服务地址（POST JSON）：产品主页 Worker 的反馈路由（见 desktop48-site 仓库的 /api/feedback）。
  *
@@ -15,7 +17,7 @@
  *
  * 显式标注 string：否则字面量类型会让「是否为空」的判断被 TS 判成恒真比较。
  */
-export const FEEDBACK_ENDPOINT: string = 'https://48.v2ing.com/api/feedback'
+export const FEEDBACK_ENDPOINT: string = FEEDBACK_API_URL
 
 /** 反馈正文长度上限（按字符计，超出拒绝而不是静默截断，用户能看到自己写了多少） */
 export const FEEDBACK_CONTENT_MAX = 200

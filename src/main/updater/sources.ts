@@ -3,18 +3,15 @@ import type { UpdateCandidate } from './types'
  * 手动源：只查版本号，下载交给浏览器/系统（mac 未签名、免安装版无 app-update.yml）；镜像
  * latest.json 优先，失败回落 GitHub（API → 页面），下载一律送官网。
  */
+import { DOWNLOAD_PAGE_URL, MIRROR_BASE } from '@common/app-endpoints'
 import { app } from 'electron'
 import { log } from '../logger'
 import { withRetry } from './errors'
 
-/** 镜像站：安装包与 latest*.yml 同源 */
-export const MIRROR_BASE = 'https://dl.v2ing.com'
+export { DOWNLOAD_PAGE_URL, MIRROR_BASE }
 
 /** 发布脚本写的版本清单，主页也读它 */
 export const MIRROR_MANIFEST_URL = `${MIRROR_BASE}/latest.json`
-
-/** 官网下载页：镜像缺包时的兜底，也是 GitHub 来源的落地页 */
-export const DOWNLOAD_PAGE_URL = 'https://48.v2ing.com/'
 
 /**
  * GitHub 仓库地址；只用于版本号探测，不产出下载地址。改仓库需同步 electron-builder 的 publish。

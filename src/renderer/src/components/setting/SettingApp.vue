@@ -2,6 +2,7 @@
 import type { useUpdater } from '@renderer/stores/use-updater'
 
 import { isThemeMode, THEME_MODE_OPTIONS } from '@common/app-config'
+import { FEEDBACK_REPLY_URL } from '@common/app-endpoints'
 import { FEEDBACK_CONTACT_MAX, FEEDBACK_CONTENT_MAX, FEEDBACK_COOLDOWN_MS } from '@common/feedback'
 import { ChatDotRound, Coin, Connection, Download, Moon, Refresh, Top } from '@element-plus/icons-vue'
 import DetailDialog from '@renderer/components/ui/DetailDialog.vue'
@@ -211,10 +212,7 @@ const feedbackReady = computed(() => feedbackState.value?.endpointReady ?? false
 /** 剩余可写字数：负数不展示，超长由主进程校验兜底 */
 const feedbackRemaining = computed(() => FEEDBACK_CONTENT_MAX - feedbackContent.value.length)
 
-/** 反馈回复页：提交后的答复在此公开可查，无需登录 */
-const FEEDBACK_REPLY_URL = 'https://48.v2ing.com/feedback'
-
-/** 打开回复页：同走 window.open → setWindowOpenHandler */
+/** 打开回复页：提交后的答复在此公开可查，无需登录；同走 window.open → setWindowOpenHandler */
 function openFeedbackReplies() {
   window.open(FEEDBACK_REPLY_URL, '_blank', 'noopener')
 }
