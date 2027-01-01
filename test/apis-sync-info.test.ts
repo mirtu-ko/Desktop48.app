@@ -2,6 +2,7 @@ import type { MemberDataContent } from '@preload/ipc-contract'
 import ApiUrls from '@renderer/services/api-urls'
 import Apis from '@renderer/services/apis'
 import EventBus from '@renderer/services/event-bus'
+import { resetCircuitBreaker } from '@renderer/services/net-circuit'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
@@ -59,6 +60,7 @@ function savedPayload(saveMemberData: ReturnType<typeof stubNet>['saveMemberData
 }
 
 beforeEach(() => {
+  resetCircuitBreaker()
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 

@@ -19,6 +19,7 @@ import { normalizeOfficialSiteVideoResponse } from '@renderer/utils/official-sit
 import { ElMessage } from 'element-plus'
 import ApiUrls from './api-urls'
 import EventBus from './event-bus'
+import { CircuitOpenError } from './net-circuit'
 import Request, { HttpError } from './request'
 
 /**
@@ -331,6 +332,9 @@ async function requestOnce<T>(url: string, data: object, headers: Record<string,
     responseBody = await Request.post(url, data, headers)
   }
   catch (e: any) {
+    // 域名熔断打开：直接返回不可重试，避免在冷却期内继续消耗重试退避
+    if (e instanceof CircuitOpenError)
+      return { ok: false, message: e.message, retryable: false, cause: e }
     if (e instanceof HttpError) {
       // 429 是「该停」而不是「该重试」：服务端限流窗口已生效，再打只会把窗口拖长。
       // 主进程已按 Retry-After 让整域冷却（main/net/net-rate-limit.ts）

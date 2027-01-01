@@ -8,6 +8,7 @@ import usePagedList from '@renderer/composables/use-paged-list'
 import Apis from '@renderer/services/apis'
 import { useFloatPlayersStore } from '@renderer/stores/float-players'
 import { debugLog } from '@renderer/utils/debug'
+import { readCachedOfficialVideos, writeCachedOfficialVideos } from '@renderer/utils/media-cache'
 import {
   mergeOfficialVideoTypes,
   normalizeOfficialVideoTypes,
@@ -67,6 +68,7 @@ function absorbVideoTypes(incoming: unknown) {
 
 const {
   list,
+  listNext,
   loading,
   noMore,
   loadFailed,
@@ -75,18 +77,32 @@ const {
   onInfiniteScroll,
 } = usePagedList<OfficialVideo>({
   loadPage: async (next) => {
+    const groupId = Number(groupFilter.value)
+    const typeId = typeFilter.value
     const content = await Apis.officialVideos({
       ctime: Number(next) || 0,
-      typeId: typeFilter.value,
-      groupId: Number(groupFilter.value),
+      typeId,
+      groupId,
       limit: OFFICIAL_VIDEO_PAGE_LIMIT,
     })
     absorbVideoTypes(content.type)
-    return officialVideoPage(content.data || [])
+    const page = officialVideoPage(content.data || [])
+    // 只缓存无筛选的第一页：带筛选/翻页的结果体积大且复用价值低
+    if ((Number(next) || 0) === 0 && groupId === 0 && typeId === 0 && page.items.length)
+      writeCachedOfficialVideos({ next: page.next, items: page.items })
+    return page
   },
   itemKey: video => String(video.videoId),
   scrollbarRef: scrollRef,
 })
+
+// 先用本地缓存的第一页立即渲染；onMounted 的软刷新成功后再整体替换，失败则保留旧内容
+const cachedVideos = readCachedOfficialVideos()
+if (cachedVideos) {
+  list.value = cachedVideos.data.items
+  listNext.value = cachedVideos.data.next
+  noMore.value = cachedVideos.data.next === '0'
+}
 
 const showSkeleton = computed(() =>
   !list.value.length && (firstLoadPending.value || loading.value))

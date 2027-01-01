@@ -25,6 +25,7 @@ import { parseRetryAfterMs, penalizeHost, withNetSlot } from '../net/net-rate-li
 import { guardRedirects } from '../net/net-redirect-guard'
 import { mergeAppIdentity, needsAppIdentity } from '../net/net-request-headers'
 import { pocketAppHeaders } from '../pocket48/pocket-auth'
+import { getRemoteConfigSnapshot } from '../remote-config'
 import { handleTraced } from './trace'
 
 // 网络请求：超时与响应体上限
@@ -314,4 +315,7 @@ export function registerSystemIPC(): void {
     cooldownRemainingMs: feedbackCooldownRemainingMs(),
   }))
   handleTraced('submitFeedback', (_event: IpcMainInvokeEvent, input: FeedbackInput) => submitFeedback(input))
+
+  // 远程配置：主进程持有快照并负责拉取/缓存，渲染层只取当前值并订阅变化（见 remote-config.ts）
+  handleTraced('getRemoteConfig', async () => getRemoteConfigSnapshot())
 }

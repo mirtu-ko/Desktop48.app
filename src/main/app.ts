@@ -25,6 +25,7 @@ import { cleanupPocketDanmakuSessions } from './pocket48/pocket-danmaku'
 import { cleanupRoomQChatSessions, watchRoomChannel } from './pocket48/pocket-room-qchat'
 import { installRoomAlerts, prepareBigRoomAlert, roomAlertTitle, smallAlertChannel, startPocketUnread, stopPocketUnread } from './pocket48/pocket-unread'
 import { liveAlertTitle } from './pocket48/room-alerts'
+import { startRemoteConfig, stopRemoteConfig } from './remote-config'
 import { registerNotificationProtocol, RoomNotifications } from './room-notifications'
 import { cleanupStreamSessions, createFlvStreamProcess } from './stream'
 import { destroyTray, installTray, isTrayActive } from './tray'
@@ -381,6 +382,9 @@ app.whenReady().then(async () => {
 
   setAppUserModelId(APP_USER_MODEL_ID)
 
+  // 远程紧急开关：同步读磁盘缓存、异步刷新，不阻塞窗口创建（拉取失败/过期时渲染层按默认全部展示）
+  startRemoteConfig()
+
   // dev 按 F12 开 DevTools、prod 屏蔽 Ctrl+R
   app.on('browser-window-created', (_, window) => {
     watchWindowShortcuts(window)
@@ -505,6 +509,7 @@ app.on('before-quit', () => {
   cleanupPocketDanmakuSessions()
   cleanupRoomQChatSessions()
   stopPocketUnread()
+  stopRemoteConfig()
   // 对仍在运行的所有 ffmpeg 任务写 'q' 优雅收尾，避免退出后残留孤儿进程
   stopAllFfmpegTasks()
   releaseAllSleepBlockers()

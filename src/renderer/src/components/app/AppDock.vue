@@ -57,9 +57,14 @@ function onItemDblClick(item: DockItem) {
 /** 指示条贴板下沿（y 由自身高度算），横坐标取激活项布局位置 */
 function syncIndicator() {
   const dock = dockRef.value
-  const el = itemEls[props.items.findIndex(item => item.index === props.active)]
-  if (!dock || !el)
+  if (!dock)
     return
+  const el = itemEls[props.items.findIndex(item => item.index === props.active)]
+  // 当前激活项被远程配置从 items 中移除（如隐藏影音入口）：隐藏指示条，等下次导航重新定位
+  if (!el) {
+    indicatorStyle.value = { opacity: 0 }
+    return
+  }
   indicatorStyle.value = {
     transform: `translate(${el.offsetLeft + (el.offsetWidth - INDICATOR_WIDTH) / 2}px, ${dock.offsetHeight - INDICATOR_BOTTOM - INDICATOR_HEIGHT}px)`,
     opacity: 1,

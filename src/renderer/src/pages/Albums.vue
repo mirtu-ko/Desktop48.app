@@ -15,13 +15,20 @@ import BaseSkeleton from '@renderer/components/ui/skeleton/BaseSkeleton.vue'
 import { useAlbumFavorites } from '@renderer/composables/use-album-favorites'
 import { useAlbumPlayer } from '@renderer/composables/use-album-player'
 import Apis from '@renderer/services/apis'
+import { mediaConfig } from '@renderer/stores/remote-config'
 import { RANDOM_PICK_COUNT, tagClass, tagLabel, totalTime, trackKey } from '@renderer/utils/album'
+import { readCachedAlbums, writeCachedAlbums } from '@renderer/utils/media-cache'
 import { useDebounceFn } from '@vueuse/core'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-const albumList = ref<MusicAlbum[]>([])
+// 先用上次成功的本地快照渲染，网络回来后再替换（stale-while-revalidate）
+const albumList = ref<MusicAlbum[]>(readCachedAlbums()?.data ?? [])
 const loading = ref(false)
+/** 本轮可用周期内是否已发起过专辑拉取，用于远程开关重新打开或延迟切回专辑 tab 时补拉 */
+const albumsFetched = ref(false)
+/** 最近一次拉取是否失败：用于区分「加载失败」与「确实没有数据」，有缓存时保留旧列表 */
+const loadFailed = ref(false)
 const route = useRoute()
 const router = useRouter()
 
@@ -37,6 +44,15 @@ const videosMounted = ref(false)
 const videoPanelRef = ref<{ refresh: () => Promise<void> | void } | null>(null)
 const siteVideosMounted = ref(false)
 const siteVideoPanelRef = ref<{ refresh: () => Promise<void> | void } | null>(null)
+/** 远程紧急开关：过滤被关闭的 tab；入口被关闭或全部 tab 关闭时整页展示不可用占位 */
+const availableTabs = computed(() => MEDIA_TABS.filter(tab => mediaConfig.value.tabs[tab.key]))
+const mediaUnavailable = computed(() => !mediaConfig.value.visible || availableTabs.value.length === 0)
+const albumsAvailable = computed(() => !mediaUnavailable.value && mediaConfig.value.tabs.albums)
+const unavailableReason = computed(() => {
+  if (mediaConfig.value.reason)
+    return mediaConfig.value.reason
+  return mediaConfig.value.visible ? '影音内容暂时不可用，请稍后再试' : '影音功能已暂时关闭'
+})
 
 /** 搜索行收藏入口 + 快照对齐 */
 const { isFavorited, toggleFromSong, refreshSnapshots } = useAlbumFavorites()
@@ -107,17 +123,21 @@ const emptyDescription = computed(() =>
 
 /** 拉取 CDN 音乐 JSON 并按发行时间倒序 */
 async function fetchAlbums() {
+  albumsFetched.value = true
   loading.value = true
+  loadFailed.value = false
   try {
     const list: MusicAlbum[] = await Apis.musicAlbums()
     list.sort((a, b) => Number(b.start_time) - Number(a.start_time))
     albumList.value = list
+    writeCachedAlbums(list)
     // 对齐收藏快照（无变化不写盘）
     refreshSnapshots(list)
   }
   catch (error) {
+    loadFailed.value = true
     console.error('获取专辑信息失败:', error)
-    // 失败原因已由 apis.musicAlbums 统一弹窗提示，这里不重复弹
+    // 失败原因已由 apis.musicAlbums 统一弹窗提示，这里不重复弹；旧列表/缓存保持展示
   }
   finally {
     loading.value = false
@@ -303,15 +323,51 @@ function openDetail(album: MusicAlbum) {
   currentAlbum.value = album
 }
 
+/** 远程关闭某个 tab 或整页不可用时复位挂载/拉取标记，避免恢复时在后台自动挂载或跳过拉取 */
+function resetDisabledMediaFlags() {
+  if (!mediaConfig.value.visible || !mediaConfig.value.tabs.videos)
+    videosMounted.value = false
+  if (!mediaConfig.value.visible || !mediaConfig.value.tabs.site)
+    siteVideosMounted.value = false
+  if (!mediaConfig.value.visible || !mediaConfig.value.tabs.albums)
+    albumsFetched.value = false
+}
+
+/** 当前 tab 被远程关闭时自动切到第一个可用 tab；全部关闭则交给整页占位 */
+function ensureActiveMediaTab() {
+  resetDisabledMediaFlags()
+  if (!mediaConfig.value.visible)
+    return
+  if (mediaConfig.value.tabs[activeMediaTab.value])
+    return
+  const first = availableTabs.value[0]
+  if (first)
+    changeMediaTab(first.key)
+}
+
+watch(mediaConfig, ensureActiveMediaTab, { immediate: true })
+
+// 专辑 tab 从关闭/不可用恢复且当前停在专辑 tab 时补一次拉取
+watch(albumsAvailable, (available, wasAvailable) => {
+  if (!wasAvailable && available && activeMediaTab.value === 'albums' && !albumsFetched.value && !loading.value)
+    void fetchAlbums()
+})
+
 /** 一级 tab 切换：离开专辑时收起搜索与详情；两个视频面板首次进入才拉取 */
 function changeMediaTab(key: string) {
+  if (!mediaConfig.value.visible)
+    return
   if (key !== 'albums' && key !== 'videos' && key !== 'site')
+    return
+  if (!mediaConfig.value.tabs[key])
     return
   activeMediaTab.value = key
   if (key === 'videos')
     videosMounted.value = true
   else if (key === 'site')
     siteVideosMounted.value = true
+  else if (!albumsFetched.value && !loading.value)
+    void fetchAlbums()
   if (key !== 'albums') {
     if (searchOpen.value)
       closeSearch()
@@ -321,6 +377,8 @@ function changeMediaTab(key: string) {
 
 /** 双击左上角当前 tab：刷新对应子页 */
 function refreshCurrentMedia() {
+  if (mediaUnavailable.value)
+    return
   if (activeMediaTab.value === 'videos')
     void videoPanelRef.value?.refresh()
   else if (activeMediaTab.value === 'site')
@@ -341,6 +399,8 @@ function vinylCoverStyle(image: string) {
 function consumeAlbumQuery() {
   const sid = typeof route.query.album === 'string' ? route.query.album : ''
   if (!sid || !albumList.value.length)
+    return
+  if (!mediaConfig.value.visible || !mediaConfig.value.tabs.albums)
     return
   activeMediaTab.value = 'albums'
   // 收藏入口打开的专辑可能不在当前筛选里，先回到「全部」保证 ↑ / ↓ 能继续切换
@@ -382,7 +442,8 @@ function onGlobalKeydown(event: KeyboardEvent) {
 }
 
 onMounted(() => {
-  fetchAlbums()
+  if (albumsAvailable.value && activeMediaTab.value === 'albums' && !albumsFetched.value)
+    void fetchAlbums()
   window.addEventListener('keydown', onGlobalKeydown)
 })
 
@@ -393,283 +454,312 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page-root">
-    <!-- 左上角一级切换：专辑 / 官方视频 / 官网精选；双击当前 tab 刷新对应内容 -->
-    <FloatingTabBar
-      :tabs="MEDIA_TABS"
-      :active="activeMediaTab"
-      @change="changeMediaTab"
-      @refresh="refreshCurrentMedia"
-    />
-
-    <div v-show="activeMediaTab === 'albums'" class="media-panel">
-      <div v-if="showSkeleton" class="albums-skeleton" aria-busy="true">
-        <div class="albums-grid">
-          <div
-            v-for="albumSkeleton in 8"
-            :key="albumSkeleton"
-            class="album-skeleton"
-          >
-            <BaseSkeleton
-              class="album-cover"
-              width="var(--album-cover)"
-              height="var(--album-cover)"
-              radius="var(--radius-lg)"
-            />
-            <div class="album-skeleton-info">
-              <BaseSkeleton class="album-title-line" width="72%" height="18px" />
-              <BaseSkeleton class="album-meta-line" width="48%" />
-              <BaseSkeleton class="album-count-line" width="32%" />
-            </div>
-          </div>
-        </div>
-      </div>
-      <el-scrollbar v-else ref="albumsScrollRef" class="scrollbar-wrapper">
-        <!-- 单曲搜索结果：全曲库范围，与年份筛选无关；未打开时走下方专辑网格 -->
-        <div v-if="searchOpen" class="song-results">
-          <div v-if="trimmedKeyword" class="song-results__head">
-            <span>「{{ debouncedKeyword.trim() }}」共 {{ songSearch.total }} 首<template v-if="songSearch.total > songSearch.items.length">（显示前 {{ songSearch.items.length }} 首）</template></span>
-            <span class="song-results__scope">曲名 / 专辑 / 歌手</span>
-          </div>
-          <el-empty
-            v-if="!keyword.trim()"
-            class="page-empty"
-            :image-size="120"
-            description="输入曲名、专辑名或歌手名开始搜索"
-          />
-          <el-empty
-            v-else-if="!searchPending && !songSearch.total"
-            class="page-empty"
-            :image-size="120"
-            description="没有匹配的单曲，试试其他关键词"
-          />
-          <div v-else-if="songSearch.items.length" class="song-result-list">
-            <div
-              v-for="entry in songSearch.items"
-              :key="`${entry.album.sid}:${entry.song.songs_id}`"
-              class="song-result-row"
-              :class="{
-                'is-current': isCurrentTrack(entry.album, entry.song),
-                'is-broken': isBrokenTrack(entry.song),
-              }"
-              @click="onSongResultClick(entry)"
-            >
-              <div class="song-result-cover">
-                <CoverImage class="media-fill" :src="entry.album.image" loading="lazy" />
-              </div>
-              <div class="song-result-main">
-                <div class="song-result-name ellipsis">
-                  <template v-for="(part, i) in entry.nameParts" :key="i">
-                    <mark v-if="part.hit" class="song-hit">{{ part.text }}</mark>
-                    <template v-else>
-                      {{ part.text }}
-                    </template>
-                  </template>
-                </div>
-                <div class="song-result-sub ellipsis">
-                  <template v-for="(part, i) in entry.albumTitleParts" :key="i">
-                    <mark v-if="part.hit" class="song-hit">{{ part.text }}</mark>
-                    <template v-else>
-                      {{ part.text }}
-                    </template>
-                  </template>
-                  <span> · </span>
-                  <template v-for="(part, i) in entry.singerParts" :key="i">
-                    <mark v-if="part.hit" class="song-hit">{{ part.text }}</mark>
-                    <template v-else>
-                      {{ part.text }}
-                    </template>
-                  </template>
-                  <span> · {{ entry.album.year }}</span>
-                </div>
-              </div>
-              <FavoriteButton
-                :active="isFavorited(trackKey(entry.album, entry.song))"
-                size="sm"
-                @toggle="onToggleSongFavorite(entry)"
-              />
-              <span class="song-result-time">{{ entry.song.songs_time || '--:--' }}</span>
-              <span v-if="!isBrokenTrack(entry.song)" class="song-result-play">
-                <el-icon><VideoPlay /></el-icon>
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div v-else class="albums-container">
-          <!-- 两级分类：宽屏高频平铺 + 浮层网格，窄屏渐进折叠为下拉胶囊 -->
-          <FilterBar
-            :primary="yearFilterConfig"
-            :secondary="tagFilterConfig"
-            @select-primary="yearFilter = $event"
-            @select-secondary="tagFilter = $event"
-            @reset="resetFilters"
-          />
-
-          <div
-            class="albums-grid"
-            :class="{ 'is-refreshing': isRefreshing }"
-            :aria-busy="isRefreshing"
-          >
-            <!-- 专辑卡片：唱片套 + 探出的黑胶唱片，悬浮时唱片滑出旋转 -->
-            <div
-              v-for="album in filteredAlbums"
-              :key="album.sid"
-              class="album-card glass-card"
-              :style="vinylCoverStyle(album.image)"
-              @click="openDetail(album)"
-            >
-              <div class="album-cover">
-                <div class="vinyl">
-                  <!-- 盘标复用封面图（悬停时才应用 background，和封面共享缓存，不再额外挂一份 img / CoverImage） -->
-                  <span class="vinyl-label" />
-                </div>
-                <!-- 原生懒加载：视口外不请求，滚动接近时浏览器提前预取，比 el-image 的滚动节流更早就位 -->
-                <div class="cover-img">
-                  <CoverImage class="cover-src media-fill" :src="album.image" loading="lazy">
-                    <div class="cover-fallback">
-                      <el-icon><Headset /></el-icon>
-                    </div>
-                  </CoverImage>
-                </div>
-              </div>
-
-              <div class="album-info">
-                <div class="album-title ellipsis">
-                  {{ album.title }}
-                </div>
-                <div class="album-meta">
-                  <span class="album-tag" :class="tagClass(album.tag)">{{ tagLabel(album.tag) }}</span>
-                  <span class="album-singer ellipsis">{{ album.singer }} · {{ album.year }}</span>
-                </div>
-                <div class="album-count">
-                  {{ album.song.length }} 首<template v-if="totalTime(album)">
-                    · {{ totalTime(album) }}
-                  </template>
-                </div>
-              </div>
-
-              <!-- 悬浮快捷操作列：播放 / 概念 / 购买（hover 滑入，阻止冒泡不打开详情）
-                 用全局 title 浮层（data-title-delay 保持 300ms），避免 83 张卡挂载 249 个 el-tooltip 组件树 -->
-              <div class="card-actions" data-title-delay="300">
-                <button
-                  type="button"
-                  class="quick-btn quick-btn--play"
-                  title="播放专辑"
-                  aria-label="播放专辑"
-                  @click.stop="playWholeAlbum(album)"
-                >
-                  <el-icon><VideoPlay /></el-icon>
-                </button>
-                <button
-                  type="button"
-                  class="quick-btn"
-                  :class="{ 'is-disabled': !album.link }"
-                  title="专辑概念"
-                  aria-label="专辑概念"
-                  @click.stop="openAlbumConcept(album)"
-                >
-                  <el-icon><Link /></el-icon>
-                </button>
-                <button
-                  type="button"
-                  class="quick-btn"
-                  :class="{ 'is-disabled': !album.href }"
-                  title="购买专辑"
-                  aria-label="购买专辑"
-                  @click.stop="openAlbumShop(album)"
-                >
-                  <el-icon><ShoppingCart /></el-icon>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <el-empty
-            v-if="!filteredAlbums.length && !loading"
-            class="page-empty"
-            :image-size="120"
-            :description="emptyDescription"
-          />
-        </div>
-        <div v-if="!searchOpen && filteredAlbums.length" class="list-end">
-          共 {{ filteredAlbums.length }} 张{{ filterSummary ? `（${filterSummary}）` : '' }}
-        </div>
-      </el-scrollbar>
-
-      <!-- 右上角浮动操作条：全曲库随机播放 + 刷新 -->
-      <FloatingRefreshDock
-        :loading="loading"
-        @refresh="fetchAlbums"
-      >
-        <button
-          type="button"
-          class="dock-pill-btn"
-          :disabled="loading || !hasAlbums"
-          :title="`从全曲库随机播放 ${RANDOM_PICK_COUNT} 首`"
-          @click="onRandomPlay"
-        >
-          <MediaIcon name="shuffle" :size="14" />
-          <span>随机播放</span>
-        </button>
-        <button
-          type="button"
-          class="dock-pill-btn search-btn"
-          :class="{ 'is-active': searchOpen }"
-          :disabled="loading || !hasAlbums"
-          title="搜索"
-          @click="toggleSearch"
-        >
-          <MediaIcon name="search" :size="14" />
-          <span>搜索</span>
-        </button>
-      </FloatingRefreshDock>
-
-      <!-- 单曲搜索框：贴在右上角浮动条下方展开，Esc 关闭并退回专辑网格 -->
-      <div v-if="searchOpen" class="song-search-bar frosted-surface">
-        <MediaIcon name="search" :size="14" />
-        <input
-          ref="searchInputRef"
-          v-model="keyword"
-          class="song-search-bar__input"
-          type="text"
-          placeholder="搜索曲名 / 专辑 / 歌手"
-          aria-label="搜索单曲"
-          @keydown.enter="onSearchEnter"
-        >
-        <button
-          v-if="keyword"
-          type="button"
-          class="song-search-bar__clear"
-          title="清空"
-          aria-label="清空搜索"
-          @click="clearKeyword"
-        >
-          <MediaIcon name="close" :size="12" />
-        </button>
-      </div>
-
-      <!-- 专辑详情卡片：全屏蒙版 + 左专辑栏 / 右曲目列表，↑ / ↓ 切专辑 -->
-      <AlbumDetailCard
-        :album="currentAlbum"
-        :has-prev="hasPrevAlbum"
-        :has-next="hasNextAlbum"
-        @close="currentAlbum = null"
-        @prev="stepAlbum(-1)"
-        @next="stepAlbum(1)"
-      />
+    <!-- 远程紧急开关：影音入口被关闭或全部 tab 被关闭时整页展示维护占位 -->
+    <div v-if="mediaUnavailable" class="media-unavailable">
+      <el-empty :image-size="120" :description="unavailableReason" />
     </div>
 
-    <OfficialVideos
-      v-if="videosMounted"
-      v-show="activeMediaTab === 'videos'"
-      ref="videoPanelRef"
-    />
+    <template v-else>
+      <!-- 左上角一级切换：专辑 / 官方视频 / 官网精选；双击当前 tab 刷新对应内容 -->
+      <FloatingTabBar
+        :tabs="availableTabs"
+        :active="activeMediaTab"
+        @change="changeMediaTab"
+        @refresh="refreshCurrentMedia"
+      />
 
-    <OfficialSiteVideos
-      v-if="siteVideosMounted"
-      v-show="activeMediaTab === 'site'"
-      ref="siteVideoPanelRef"
-    />
+      <div v-show="activeMediaTab === 'albums'" class="media-panel">
+        <div v-if="showSkeleton" class="albums-skeleton" aria-busy="true">
+          <div class="albums-grid">
+            <div
+              v-for="albumSkeleton in 8"
+              :key="albumSkeleton"
+              class="album-skeleton"
+            >
+              <BaseSkeleton
+                class="album-cover"
+                width="var(--album-cover)"
+                height="var(--album-cover)"
+                radius="var(--radius-lg)"
+              />
+              <div class="album-skeleton-info">
+                <BaseSkeleton class="album-title-line" width="72%" height="18px" />
+                <BaseSkeleton class="album-meta-line" width="48%" />
+                <BaseSkeleton class="album-count-line" width="32%" />
+              </div>
+            </div>
+          </div>
+        </div>
+        <el-scrollbar v-else ref="albumsScrollRef" class="scrollbar-wrapper">
+          <!-- 单曲搜索结果：全曲库范围，与年份筛选无关；未打开时走下方专辑网格 -->
+          <div v-if="searchOpen" class="song-results">
+            <div v-if="trimmedKeyword" class="song-results__head">
+              <span>「{{ debouncedKeyword.trim() }}」共 {{ songSearch.total }} 首<template v-if="songSearch.total > songSearch.items.length">（显示前 {{ songSearch.items.length }} 首）</template></span>
+              <span class="song-results__scope">曲名 / 专辑 / 歌手</span>
+            </div>
+            <el-empty
+              v-if="!keyword.trim()"
+              class="page-empty"
+              :image-size="120"
+              description="输入曲名、专辑名或歌手名开始搜索"
+            />
+            <el-empty
+              v-else-if="!searchPending && !songSearch.total"
+              class="page-empty"
+              :image-size="120"
+              description="没有匹配的单曲，试试其他关键词"
+            />
+            <div v-else-if="songSearch.items.length" class="song-result-list">
+              <div
+                v-for="entry in songSearch.items"
+                :key="`${entry.album.sid}:${entry.song.songs_id}`"
+                class="song-result-row"
+                :class="{
+                  'is-current': isCurrentTrack(entry.album, entry.song),
+                  'is-broken': isBrokenTrack(entry.song),
+                }"
+                @click="onSongResultClick(entry)"
+              >
+                <div class="song-result-cover">
+                  <CoverImage class="media-fill" :src="entry.album.image" loading="lazy" />
+                </div>
+                <div class="song-result-main">
+                  <div class="song-result-name ellipsis">
+                    <template v-for="(part, i) in entry.nameParts" :key="i">
+                      <mark v-if="part.hit" class="song-hit">{{ part.text }}</mark>
+                      <template v-else>
+                        {{ part.text }}
+                      </template>
+                    </template>
+                  </div>
+                  <div class="song-result-sub ellipsis">
+                    <template v-for="(part, i) in entry.albumTitleParts" :key="i">
+                      <mark v-if="part.hit" class="song-hit">{{ part.text }}</mark>
+                      <template v-else>
+                        {{ part.text }}
+                      </template>
+                    </template>
+                    <span> · </span>
+                    <template v-for="(part, i) in entry.singerParts" :key="i">
+                      <mark v-if="part.hit" class="song-hit">{{ part.text }}</mark>
+                      <template v-else>
+                        {{ part.text }}
+                      </template>
+                    </template>
+                    <span> · {{ entry.album.year }}</span>
+                  </div>
+                </div>
+                <FavoriteButton
+                  :active="isFavorited(trackKey(entry.album, entry.song))"
+                  size="sm"
+                  @toggle="onToggleSongFavorite(entry)"
+                />
+                <span class="song-result-time">{{ entry.song.songs_time || '--:--' }}</span>
+                <span v-if="!isBrokenTrack(entry.song)" class="song-result-play">
+                  <el-icon><VideoPlay /></el-icon>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div v-else class="albums-container">
+            <!-- 两级分类：宽屏高频平铺 + 浮层网格，窄屏渐进折叠为下拉胶囊 -->
+            <FilterBar
+              :primary="yearFilterConfig"
+              :secondary="tagFilterConfig"
+              @select-primary="yearFilter = $event"
+              @select-secondary="tagFilter = $event"
+              @reset="resetFilters"
+            />
+
+            <div
+              v-if="loadFailed && albumList.length"
+              class="albums-warning"
+              role="status"
+            >
+              <span>刷新失败，当前显示上次缓存的内容</span>
+              <button type="button" @click="fetchAlbums">
+                重试
+              </button>
+            </div>
+
+            <div
+              class="albums-grid"
+              :class="{ 'is-refreshing': isRefreshing }"
+              :aria-busy="isRefreshing"
+            >
+              <!-- 专辑卡片：唱片套 + 探出的黑胶唱片，悬浮时唱片滑出旋转 -->
+              <div
+                v-for="album in filteredAlbums"
+                :key="album.sid"
+                class="album-card glass-card"
+                :style="vinylCoverStyle(album.image)"
+                @click="openDetail(album)"
+              >
+                <div class="album-cover">
+                  <div class="vinyl">
+                    <!-- 盘标复用封面图（悬停时才应用 background，和封面共享缓存，不再额外挂一份 img / CoverImage） -->
+                    <span class="vinyl-label" />
+                  </div>
+                  <!-- 原生懒加载：视口外不请求，滚动接近时浏览器提前预取，比 el-image 的滚动节流更早就位 -->
+                  <div class="cover-img">
+                    <CoverImage class="cover-src media-fill" :src="album.image" loading="lazy">
+                      <div class="cover-fallback">
+                        <el-icon><Headset /></el-icon>
+                      </div>
+                    </CoverImage>
+                  </div>
+                </div>
+
+                <div class="album-info">
+                  <div class="album-title ellipsis">
+                    {{ album.title }}
+                  </div>
+                  <div class="album-meta">
+                    <span class="album-tag" :class="tagClass(album.tag)">{{ tagLabel(album.tag) }}</span>
+                    <span class="album-singer ellipsis">{{ album.singer }} · {{ album.year }}</span>
+                  </div>
+                  <div class="album-count">
+                    {{ album.song.length }} 首<template v-if="totalTime(album)">
+                      · {{ totalTime(album) }}
+                    </template>
+                  </div>
+                </div>
+
+                <!-- 悬浮快捷操作列：播放 / 概念 / 购买（hover 滑入，阻止冒泡不打开详情）
+                 用全局 title 浮层（data-title-delay 保持 300ms），避免 83 张卡挂载 249 个 el-tooltip 组件树 -->
+                <div class="card-actions" data-title-delay="300">
+                  <button
+                    type="button"
+                    class="quick-btn quick-btn--play"
+                    title="播放专辑"
+                    aria-label="播放专辑"
+                    @click.stop="playWholeAlbum(album)"
+                  >
+                    <el-icon><VideoPlay /></el-icon>
+                  </button>
+                  <button
+                    type="button"
+                    class="quick-btn"
+                    :class="{ 'is-disabled': !album.link }"
+                    title="专辑概念"
+                    aria-label="专辑概念"
+                    @click.stop="openAlbumConcept(album)"
+                  >
+                    <el-icon><Link /></el-icon>
+                  </button>
+                  <button
+                    type="button"
+                    class="quick-btn"
+                    :class="{ 'is-disabled': !album.href }"
+                    title="购买专辑"
+                    aria-label="购买专辑"
+                    @click.stop="openAlbumShop(album)"
+                  >
+                    <el-icon><ShoppingCart /></el-icon>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="loadFailed && !albumList.length" class="albums-error" role="alert">
+              <p class="albums-error__title">
+                专辑加载失败
+              </p>
+              <p class="albums-error__sub">
+                请检查网络连接后重试
+              </p>
+              <el-button type="primary" round :loading="loading" @click="fetchAlbums">
+                重新加载
+              </el-button>
+            </div>
+            <el-empty
+              v-else-if="!filteredAlbums.length && !loading"
+              class="page-empty"
+              :image-size="120"
+              :description="emptyDescription"
+            />
+          </div>
+          <div v-if="!searchOpen && filteredAlbums.length" class="list-end">
+            共 {{ filteredAlbums.length }} 张{{ filterSummary ? `（${filterSummary}）` : '' }}
+          </div>
+        </el-scrollbar>
+
+        <!-- 右上角浮动操作条：全曲库随机播放 + 刷新 -->
+        <FloatingRefreshDock
+          :loading="loading"
+          @refresh="fetchAlbums"
+        >
+          <button
+            type="button"
+            class="dock-pill-btn"
+            :disabled="loading || !hasAlbums"
+            :title="`从全曲库随机播放 ${RANDOM_PICK_COUNT} 首`"
+            @click="onRandomPlay"
+          >
+            <MediaIcon name="shuffle" :size="14" />
+            <span>随机播放</span>
+          </button>
+          <button
+            type="button"
+            class="dock-pill-btn search-btn"
+            :class="{ 'is-active': searchOpen }"
+            :disabled="loading || !hasAlbums"
+            title="搜索"
+            @click="toggleSearch"
+          >
+            <MediaIcon name="search" :size="14" />
+            <span>搜索</span>
+          </button>
+        </FloatingRefreshDock>
+
+        <!-- 单曲搜索框：贴在右上角浮动条下方展开，Esc 关闭并退回专辑网格 -->
+        <div v-if="searchOpen" class="song-search-bar frosted-surface">
+          <MediaIcon name="search" :size="14" />
+          <input
+            ref="searchInputRef"
+            v-model="keyword"
+            class="song-search-bar__input"
+            type="text"
+            placeholder="搜索曲名 / 专辑 / 歌手"
+            aria-label="搜索单曲"
+            @keydown.enter="onSearchEnter"
+          >
+          <button
+            v-if="keyword"
+            type="button"
+            class="song-search-bar__clear"
+            title="清空"
+            aria-label="清空搜索"
+            @click="clearKeyword"
+          >
+            <MediaIcon name="close" :size="12" />
+          </button>
+        </div>
+
+        <!-- 专辑详情卡片：全屏蒙版 + 左专辑栏 / 右曲目列表，↑ / ↓ 切专辑 -->
+        <AlbumDetailCard
+          :album="currentAlbum"
+          :has-prev="hasPrevAlbum"
+          :has-next="hasNextAlbum"
+          @close="currentAlbum = null"
+          @prev="stepAlbum(-1)"
+          @next="stepAlbum(1)"
+        />
+      </div>
+
+      <OfficialVideos
+        v-if="videosMounted && mediaConfig.tabs.videos"
+        v-show="activeMediaTab === 'videos'"
+        ref="videoPanelRef"
+      />
+
+      <OfficialSiteVideos
+        v-if="siteVideosMounted && mediaConfig.tabs.site"
+        v-show="activeMediaTab === 'site'"
+        ref="siteVideoPanelRef"
+      />
+    </template>
   </div>
 </template>
 
@@ -678,6 +768,63 @@ onBeforeUnmount(() => {
 
 /* ===== 页面骨架：与直播/公演页同构（相对定位 + 裁剪见全局 .page-root；
  * 滚动区给 Dock 的底部预留也由全局 .page-root .el-scrollbar__view 统一提供） ===== */
+
+.media-unavailable {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: var(--page-pad);
+}
+
+.albums-warning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--color-albums) 30%, transparent);
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  color: color-mix(in srgb, var(--color-albums) 60%, var(--ink-deep));
+  background: color-mix(in srgb, var(--color-albums) 8%, var(--el-bg-color));
+
+  button {
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+}
+
+.albums-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 56px 0 24px;
+  text-align: center;
+
+  &__title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--el-text-color-primary);
+  }
+
+  &__sub {
+    margin: 0 0 8px;
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
+  }
+}
 
 .dock-pill-btn {
   display: inline-flex;

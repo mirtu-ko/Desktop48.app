@@ -17,6 +17,7 @@ import EventBus from '@renderer/services/event-bus'
 import { ensureAlbumFavoritesLoaded } from '@renderer/stores/album-favorites'
 import { useMemberTeamPromotionStore } from '@renderer/stores/member-team-promotion'
 import { installPocketUnread, usePocketUnreadStore } from '@renderer/stores/pocket-unread'
+import { mediaConfig } from '@renderer/stores/remote-config'
 import { installRoomAlerts } from '@renderer/stores/room-alerts'
 import Constants from '@renderer/utils/constants'
 import { copyDevPocketToken } from '@renderer/utils/dev-token'
@@ -98,7 +99,7 @@ const dockItems = computed(() => [
   { index: Constants.Menu.MEMBERS, label: '成员', icon: User, color: 'var(--color-members)' },
   { index: Constants.Menu.ELECTIONS, label: '总选', icon: Trophy, color: 'var(--color-elections)' },
   { index: Constants.Menu.SETTING, label: '设置', icon: Setting, color: 'var(--color-setting)' },
-])
+].filter(item => item.index !== Constants.Menu.ALBUMS || mediaConfig.value.visible))
 
 /** 任务中心卡片显隐：入口是右下角常驻的 DownloadsEntry */
 const downloadsOpen = ref(false)

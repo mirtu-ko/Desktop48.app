@@ -1,5 +1,6 @@
 import { SITE_USER_AGENT } from '@common/android-device'
 import { debugLog } from '@renderer/utils/debug'
+import { acquireCircuit, reportCircuitFailure, reportCircuitSuccess } from './net-circuit'
 
 /**
  * 站点请求的 UA 统一取自 `common/android-device.ts`。
@@ -29,21 +30,41 @@ export class HttpError extends Error {
   }
 }
 
+/** 计入熔断失败的 HTTP 状态：网络层错误之外，408/429/5xx 说明域名当前不可用或已限流 */
+function isCircuitFailureStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500
+}
+
 /**
  * dev-only 网络追踪：每个跨进程请求的 url / 状态码 / 耗时 / 失败原因；
  * 排查「接口挂了还是解析挂了」先看这里。
+ *
+ * 域名级熔断在此统一收口：冷却期内直接抛 CircuitOpenError，不发 IPC；任何一次请求落地
+ * 都上报成功/失败，由 net-circuit 维护域名状态。
  */
 async function tracedNetRequest(payload: NetRequestPayload): Promise<string> {
   const startedAt = performance.now()
   const elapsed = () => `${(performance.now() - startedAt).toFixed(0)}ms`
+  try {
+    acquireCircuit(payload.url)
+  }
+  catch (e: any) {
+    debugLog('net', payload.method, payload.url, `熔断跳过(${elapsed()}):`, e?.host || e?.message || e)
+    throw e
+  }
   let response: Awaited<ReturnType<typeof window.mainAPI.netRequest>>
   try {
     response = await window.mainAPI.netRequest(payload)
   }
   catch (e: any) {
+    reportCircuitFailure(payload.url)
     debugLog('net', payload.method, payload.url, payload.body, `失败(${elapsed()}):`, e?.message || e)
     throw e
   }
+  if (isCircuitFailureStatus(response.status))
+    reportCircuitFailure(payload.url)
+  else
+    reportCircuitSuccess(payload.url)
   if (response.status < 200 || response.status >= 300) {
     debugLog('net', payload.method, payload.url, payload.body, `HTTP ${response.status}`, elapsed())
     throw new HttpError(response.status, payload.url)

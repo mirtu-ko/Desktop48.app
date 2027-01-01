@@ -11,6 +11,7 @@ import type { GiftPendingReview, LiveGiftCatalog, LiveGiftOrder, LiveGiftQuantit
 import type { MemberFlag, MemberFlagKind } from '@common/member-flags'
 import type { MemberTeamPromotion } from '@common/member-team-promotion'
 import type { PocketAccountEntry, PocketAccountList } from '@common/pocket-accounts'
+import type { RemoteConfigSnapshot } from '@common/remote-config'
 import type { AllMemberItem, MemberDataContent, OfficialInfoItem, StarAdjunctItem, StarInfoItem } from '../main/data'
 import type { FfmpegProblem, FfmpegSource, FfmpegStatus } from '../main/ffmpeg/ffmpeg-process'
 import type { TaskSnapshot } from '../main/ffmpeg/task-registry'
@@ -861,6 +862,8 @@ interface StaticIpcInvokeMap {
   feedbackMeta: InvokeSpec<[], FeedbackMetaResponse>
   /** 提交问题反馈；校验失败或端点未配置时 reject，成功无返回（对端：main/feedback.ts） */
   submitFeedback: InvokeSpec<[input: FeedbackInput], void>
+  /** 远程配置快照：入口 / tab 级紧急开关（对端：main/remote-config.ts） */
+  getRemoteConfig: InvokeSpec<[], RemoteConfigSnapshot>
   saveMemberData: InvokeSpec<[content: Partial<MemberDataContent>], { ok: true }>
   getAllMembers: InvokeSpec<[], AllMembersPayload>
   hasMembers: InvokeSpec<[], boolean>
@@ -1157,6 +1160,8 @@ export type IpcEventMap = {
   roomMessageDisplayChanged: [payload: { key: RoomMessageDisplayKey, value: RoomMessageDisplayToggle }]
   /** 外观主题模式变化（对端：main/ipc/register-config-ipc.ts，兼容无 portal 的 Linux 环境跨窗同步） */
   themeModeChanged: [mode: ThemeMode]
+  /** 远程配置变化（对端：main/remote-config.ts；刷新成功或缓存过期回退时广播到全部窗口） */
+  remoteConfigChanged: [snapshot: RemoteConfigSnapshot]
   ffmpegDownloadProgress: [progress: FfmpegDownloadProgress]
   /** 相册批量下载逐张进度，仅回推发起窗口 */
   roomAlbumDownloadProgress: [progress: RoomAlbumDownloadProgress]

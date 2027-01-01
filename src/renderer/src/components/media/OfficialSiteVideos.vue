@@ -9,6 +9,7 @@ import FloatingRefreshDock from '@renderer/components/ui/FloatingRefreshDock.vue
 import CardSkeletonGrid from '@renderer/components/ui/skeleton/CardSkeletonGrid.vue'
 import Apis from '@renderer/services/apis'
 import { debugLog } from '@renderer/utils/debug'
+import { readCachedOfficialSiteVideos, writeCachedOfficialSiteVideos } from '@renderer/utils/media-cache'
 import {
   OFFICIAL_SITE_VIDEO_CATEGORY_FILTERS,
   OFFICIAL_SITE_VIDEO_GROUP_FILTERS,
@@ -28,7 +29,10 @@ const loading = ref(false)
 const hasLoaded = ref(false)
 const loadFailed = ref(false)
 const failedGroups = ref<string[]>([])
-const groupData = ref<Record<string, OfficialSiteVideoGroupData>>({})
+// 先用上次成功的本地快照渲染，网络回来后再替换（stale-while-revalidate）
+const groupData = ref<Record<string, OfficialSiteVideoGroupData>>(
+  readCachedOfficialSiteVideos()?.data ?? {},
+)
 
 /** 一级：分团（all = 合并五团）；二级：官网栏目（官方MV / 其他） */
 const groupFilter = ref('all')
@@ -45,9 +49,18 @@ const filteredItems = computed(() => {
 })
 
 const showSkeleton = computed(() =>
-  !hasLoaded.value || (loading.value && allItems.value.length === 0 && !loadFailed.value))
+  !allItems.value.length && (loading.value || !hasLoaded.value) && !loadFailed.value)
 const isRefreshing = computed(() => loading.value && allItems.value.length > 0)
 const failedGroupText = computed(() => failedGroups.value.join('、'))
+/** 全部团都刷新失败且仍有旧数据：说明当前展示的是上次缓存/旧列表，而不是个别团缺数据 */
+const isAllRefreshFailed = computed(() =>
+  failedGroups.value.length > 0
+  && failedGroups.value.length === OFFICIAL_SITE_VIDEO_GROUPS.length
+  && allItems.value.length > 0)
+const failureText = computed(() =>
+  isAllRefreshFailed.value
+    ? '刷新失败，当前显示上次缓存的内容'
+    : `${failedGroupText.value} 加载失败`)
 
 const hasActiveFilter = computed(() => groupFilter.value !== 'all' || categoryFilter.value !== 'all')
 const emptyDescription = computed(() =>
@@ -97,10 +110,12 @@ async function loadAll() {
     const previous = groupData.value
     const next: Record<string, OfficialSiteVideoGroupData> = {}
     const failed: string[] = []
+    let succeeded = 0
     results.forEach((result, index) => {
       const group = OFFICIAL_SITE_VIDEO_GROUPS[index]
       if (result.status === 'fulfilled') {
         next[group.key] = result.value
+        succeeded += 1
         return
       }
       failed.push(group.label)
@@ -111,6 +126,9 @@ async function loadAll() {
     groupData.value = next
     failedGroups.value = failed
     loadFailed.value = Object.keys(next).length === 0
+    // 至少有一个团成功才刷新缓存，避免把保持的旧数据重新标记成最新快照
+    if (succeeded > 0)
+      writeCachedOfficialSiteVideos(next)
   }
   catch (error) {
     debugLog('video', '官网视频加载失败', error)
@@ -177,7 +195,7 @@ defineExpose({ refresh: loadAll })
           class="site-videos-warning"
           role="status"
         >
-          <span>{{ failedGroupText }} 加载失败，点击重试</span>
+          <span>{{ failureText }}</span>
           <button type="button" @click="loadAll">
             重试
           </button>

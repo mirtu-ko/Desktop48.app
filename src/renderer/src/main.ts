@@ -6,6 +6,7 @@ import { installSettingsRouter } from './composables/use-settings-nav'
 import { installElement } from './plugins/element-plus'
 import routes from './routes'
 import { installFloatPlayers } from './stores/float-players'
+import { installRemoteConfig, mediaConfig } from './stores/remote-config'
 import { installTasks } from './stores/tasks'
 import { installThemeSignal } from './stores/theme-mode'
 import { installDensitySignal } from './utils/apply-density'
@@ -46,11 +47,21 @@ if (window.location.hash.slice(1).startsWith(FLOAT_WINDOW_HASH_PATH)) {
   })
 }
 else {
+  installRemoteConfig()
+
   const app = createApp(App)
 
   const router = createRouter({
     history: createWebHashHistory(),
     routes,
+  })
+
+  // 远程紧急开关关闭影音入口后，拦截后续进入；已经停留在影音页的情况由页面展示不可用占位
+  router.beforeEach((to) => {
+    const isAlbums = to.path === '/albums' || to.path.startsWith('/albums/')
+    if (isAlbums && !mediaConfig.value.visible)
+      return '/lives'
+    return true
   })
 
   app.use(router)

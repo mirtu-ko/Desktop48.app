@@ -3,6 +3,7 @@ import type { AppConfig, ConfigKey, DanmakuDisplayKey, DanmakuDisplayToggle, Flo
 import type { FeedbackInput } from '@common/feedback'
 import type { PocketAccountEntry } from '@common/pocket-accounts'
 import type { PocketChatroomDevSession, PocketDanmakuCaptureDevState, PocketDanmakuDevInjectResult } from '@common/pocket-danmaku-dev'
+import type { RemoteConfigSnapshot } from '@common/remote-config'
 import type { RoomQChatHistoryPage, RoomQChatHistoryQuery } from '@common/room-qchat-history-dev'
 import type { DanmakuBatch, FfmpegDownloadProgress, FloatPlayerKind, FloatPlayerPayload, IpcEventArgs, IpcEventChannel, IpcInvokeArgs, IpcInvokeChannel, IpcInvokeReturn, mainAPI, MemberDataContent, MemberFlagKind, MemberTeamPromotion, NetRequestOptions, PocketAuthState, PocketDanmakuBatch, PocketFanpaiCost, PocketFanpaiQuestionInput, PocketGiftEffectRequest, PocketLiveAlert, PocketRoomAlerts, PocketRoomBatch, PocketRoomReplyTarget, PocketUnreadBatch, RoomAlbumDownloadProgress, RoomAlbumDownloadSource, TaskSnapshot, UpdaterState } from './ipc-contract'
 import { describeUncloneableIpcArgs } from '@common/ipc-clone-guard'
@@ -48,6 +49,9 @@ const api = {
   netDiagnose: () => invokeIpc('netDiagnose'),
   feedbackMeta: () => invokeIpc('feedbackMeta'),
   submitFeedback: (input: FeedbackInput) => invokeIpc('submitFeedback', input),
+  getRemoteConfig: () => invokeIpc('getRemoteConfig'),
+  remoteConfigChanged: (callback: (_snapshot: RemoteConfigSnapshot) => void) =>
+    onIpc('remoteConfigChanged', callback),
 
   // ===== 成员与屏蔽名单 =====
   // 对端：main/ipc/register-database-ipc.ts
