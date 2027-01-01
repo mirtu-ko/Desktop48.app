@@ -27,6 +27,7 @@ import {
   text,
 } from './nim-common'
 import { CommonlinkSession, LBS_TIMEOUT_MS, parseTcpAddress, protocolError, RECONNECT_MAX_DELAY_MS } from './nim-session'
+import { countRoomEvent, roomTraceEnabled } from './room-stats'
 
 // ===== 协议常量 =====
 
@@ -51,7 +52,7 @@ const CMD_SUBSCRIBE_MEMBER = 15
 const CHANNEL_SUBSCRIBE_LIMIT = 100
 /**
  * 订阅请求单独用更短超时：实测偶发服务端不回订阅响应，
- * 等满默认 12s 会让用户长时间卡在「正在连接」；2s 无响应即自动重发一次（新 serial），仍超时则由渲染层强制重建会话。
+ * 等满默认 12s 会让用户长时间卡在「正在连接」；2s 无响应即自动重发一次（新 serial），仍超时交给调用方处理单个频道。
  */
 const SUBSCRIBE_TIMEOUT_MS = 2_000
 
@@ -101,8 +102,8 @@ export interface NimQChatClientOptions {
   /** 后台频道交还给限速队列，前台频道仍须恢复成功才能报告 connected。 */
   backgroundOnly?: () => boolean
   deferRestore?: (serverId: string, channelId: string) => boolean
-  /** 两种身份均拒绝恢复时，调用方可接管该频道，其他频道仍正常恢复。 */
-  onRestoreDenied?: (serverId: string, channelId: string) => boolean
+  /** 调用方接管单频道失败，其他频道继续恢复。只有两种身份均被拒才标记 denied。 */
+  onRestoreFailed?: (serverId: string, channelId: string, denied: boolean) => boolean
   /** 已进入过的连接断开：开始重连 */
   onDisconnected?: () => void
   onReconnecting?: (attempt: number) => void
@@ -619,7 +620,10 @@ export class NimQChatClient {
         loginServiceId: SERVICE_NIM,
         loginCommandId: CMD_NIM_LOGIN,
         loginLabel: 'NIM',
-        onPacket: packet => debug(`[nim-qchat] NIM 帧 s=${packet.serviceId} c=${packet.commandId} code=${packet.resultCode}`),
+        onPacket: (packet) => {
+          if (roomTraceEnabled())
+            debug(`[nim-qchat] NIM 帧 s=${packet.serviceId} c=${packet.commandId} code=${packet.resultCode}`)
+        },
         onClose: session => this.handleSessionClose(session),
       })
       this.nimSession = nimSession
@@ -651,11 +655,15 @@ export class NimQChatClient {
         loginServiceId: SERVICE_QCHAT,
         loginCommandId: CMD_QCHAT_LOGIN,
         loginLabel: 'QChat',
+        onReceiveBytes: bytes => countRoomEvent('qchatReceivedBytes', bytes),
         onPacket: (packet) => {
           if (packet.serviceId !== SERVICE_QCHAT || packet.commandId !== CMD_QCHAT_MESSAGE || !packet.body.length)
             return
+          countRoomEvent('pushFrames')
+          countRoomEvent('pushBodyBytes', packet.body.length)
           // 推送帧的 serial 是「会不会撞上在途请求」的唯一实测证据（正常应为 0 或独立序列）
-          debug(`[nim-qchat] 推送 24/11 serial=${packet.serial}`)
+          if (roomTraceEnabled())
+            debug(`[nim-qchat] 推送 24/11 serial=${packet.serial}`)
           try {
             this.options.onMessage?.(normalizeQChatMessage(packet.body))
           }
@@ -711,7 +719,9 @@ export class NimQChatClient {
             required--
             continue
           }
-          if (error instanceof SubscriptionDenied && this.options.onRestoreDenied?.(serverId, channelId)) {
+          if (!this.connected || [302, 422].includes((error as { code?: number })?.code ?? 0))
+            throw error
+          if (this.options.onRestoreFailed?.(serverId, channelId, error instanceof SubscriptionDenied)) {
             this.subscriptions.delete(key)
             required--
             continue
@@ -730,7 +740,7 @@ export class NimQChatClient {
       this.reconnectAttempt = 0
 
       // 恢复期间若连接又断了，不再补报
-      debug(`[nim-qchat] QChat 已连接：账号=${account} 订阅恢复=${restored}/${required}`)
+      debug(`[nim-qchat] QChat 已连接：订阅恢复=${restored}/${required}`)
       if (this.connected)
         this.options.onConnected?.()
     }
@@ -909,8 +919,8 @@ function channelKey(serverId: string, channelId: string): string {
 function isSubscribeRejected(error: unknown): error is { code: number } {
   const code = (error as { code?: number } | null)?.code
   // 首选身份被服务端拒绝时回退另一种身份：除了 403/404，也覆盖其他业务拒绝码；
-  // 超时（408）与认证致命码（302/422）不当作「被拒」，直接失败由上层提示
-  return typeof code === 'number' && code > 0 && code !== 408 && code !== 302 && code !== 422
+  // 超时、限流、服务端异常与认证致命码不触发另一种身份的额外请求。
+  return typeof code === 'number' && code > 0 && !(code >= 500 && code < 600) && ![302, 408, 422, 429].includes(code)
 }
 
 /** 云信不可恢复的认证类致命错误码（302 凭证失效、403 禁止访问、422 账号封禁） */

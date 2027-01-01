@@ -294,13 +294,16 @@ export async function markChannelRead(
     if (pushed.msgTime >= Math.max(mark?.msgTime ?? 0, unread?.latestTime ?? 0))
       confirmed = pushed
   }
+  const markChanged = confirmed && (mark?.msgTime !== confirmed.msgTime
+    || mark.msgIdServer !== confirmed.msgIdServer || mark.fromPush !== confirmed.fromPush || data.seenKeys[channelId] !== undefined)
   if (confirmed) {
     data.readMarks[channelId] = confirmed
     delete data.seenKeys[channelId]
     alignPending.delete(channelId)
   }
-  if (!entry) {
-    if (confirmed)
+  // 同一成员另一频道有未读时，聚合条目仍存在，不能据此判定本频道需要清零。
+  if (!unread?.count) {
+    if (markChanged)
       persist()
     return prev
   }
@@ -311,7 +314,7 @@ export async function markChannelRead(
   persist()
   publish()
   // 推送或进房首页已确认具体消息时无需再拉页。
-  if (!confirmed && unread?.count > 0)
+  if (!confirmed)
     await alignReadMark(clearChannel)
   return prev
 }

@@ -10,6 +10,7 @@ import { installRemoteConfig, mediaConfig } from './stores/remote-config'
 import { installTasks } from './stores/tasks'
 import { installThemeSignal } from './stores/theme-mode'
 import { installDensitySignal } from './utils/apply-density'
+import { syncDevRoomTrace } from './utils/dev-flags'
 import { trackEvent, trackPage } from './utils/umami'
 
 // 只引 Element Plus 的变量层、官方深色变量与基础重置，组件样式随 plugins/element-plus 按需进入；
@@ -47,6 +48,11 @@ if (window.location.hash.slice(1).startsWith(FLOAT_WINDOW_HASH_PATH)) {
   })
 }
 else {
+  if (import.meta.env.DEV) {
+    void syncDevRoomTrace().catch((error: unknown) => {
+      console.error('[main] 同步房间详细日志设置失败', error)
+    })
+  }
   installRemoteConfig()
 
   const app = createApp(App)

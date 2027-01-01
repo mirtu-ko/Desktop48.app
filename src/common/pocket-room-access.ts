@@ -13,6 +13,17 @@ export class RoomAccessChangedError extends Error {
 
 const ROOM_ACCESS_DENIED_RE = /暂无权限访问该频道|暂无权限|无权限|没有权限/
 
+export function isRoomRateLimited(error: unknown): boolean {
+  return (error as { httpStatus?: number })?.httpStatus === 429 || /HTTP 429\b/.test(String(error))
+}
+
+export function isTemporaryRoomFailure(error: unknown): boolean {
+  const failure = error as { httpStatus?: number, networkError?: boolean }
+  const status = failure?.httpStatus
+  return failure?.networkError === true || isRoomRateLimited(error) || status === 408 || (status !== undefined && status >= 500)
+    || /HTTP (?:408|5\d\d)\b|请求超时|网络错误|net::ERR_/.test(String(error))
+}
+
 export function isRoomAccessDeniedMessage(message: unknown): boolean {
   return typeof message === 'string' && ROOM_ACCESS_DENIED_RE.test(message)
 }

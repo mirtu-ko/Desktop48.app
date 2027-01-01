@@ -6,7 +6,7 @@ vi.mock('electron', () => ({ ipcMain: { handle: vi.fn() } }))
 const { formatTracedArgs } = await import('../src/main/ipc/trace')
 
 describe('ipc verbose 参数摘要脱敏', () => {
-  it('登录 / 验证码 / Cookie 通道一律不输出明文参数', () => {
+  it('登录、Cookie、房间暗号与发言通道一律不输出明文参数', () => {
     const sensitive = [
       'saveBilibiliCookie',
       'pocketSendSms',
@@ -14,6 +14,8 @@ describe('ipc verbose 参数摘要脱敏', () => {
       'pocketLoginByPassword',
       'pocketLoginBySigua',
       'pocketLoginByToken',
+      'pocketCheckRoomAnswer',
+      'pocketSendRoomMessage',
     ] as const
 
     for (const channel of sensitive)

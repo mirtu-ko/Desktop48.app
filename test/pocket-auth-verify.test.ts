@@ -48,7 +48,7 @@ interface Env {
   files: Map<string, Record<string, unknown>>
   stored: Record<string, unknown> | null
   written: Record<string, unknown> | null
-  replies: Record<string, { status?: number, body?: unknown, networkError?: boolean, delay?: number }>
+  replies: Record<string, { status?: number, body?: unknown, networkError?: boolean, delay?: number, retryAfter?: string | string[], date?: string | string[] }>
 }
 
 const ACCOUNTS_PATH = join('/tmp/pocket-auth-verify-test', 'pocket48-accounts.json')
@@ -58,7 +58,7 @@ const env = vi.hoisted(() => ({
   files: new Map<string, Record<string, unknown>>(),
   stored: null as Record<string, unknown> | null,
   written: null as Record<string, unknown> | null,
-  replies: {} as Record<string, { status?: number, body?: unknown, networkError?: boolean, delay?: number }>,
+  replies: {} as Record<string, { status?: number, body?: unknown, networkError?: boolean, delay?: number, retryAfter?: string | string[], date?: string | string[] }>,
 }) satisfies Env)
 
 // env.stored 兼容旧用例：映射到多账号文件槽；其它 JSON 文件（如设备 id）各走各的路径
@@ -104,6 +104,7 @@ vi.mock('electron', () => {
           const endHandlers: Array<() => void> = []
           const response = {
             statusCode: reply.status ?? 200,
+            headers: { 'retry-after': reply.retryAfter, 'date': reply.date },
             on: (event: string, callback: (argument?: unknown) => void) => {
               if (event === 'data')
                 dataHandlers.push(callback as (chunk: Buffer) => void)
@@ -664,6 +665,76 @@ describe('pocket-auth 成员房间', () => {
     expect(hasSessionRoomAccess('888', '999')).toBe(false)
   })
 
+  it.each(['seconds', 'date', 'business'])('消息限流 %s 跨范围生效，冷却后允许读取', async (mode) => {
+    const now = 1_800_000_000_000
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      const delay = mode === 'business' ? 30_000 : 90_000
+      env.replies['team/message/list/homeowner'] = mode === 'business'
+        ? { body: { success: false, status: 429 } }
+        : { status: 429, retryAfter: mode === 'seconds' ? ['90'] : new Date(now + delay).toUTCString() }
+      const before = env.requests.length
+      await expect(getRoomMessages('999', '888')).rejects.toMatchObject({ httpStatus: 429, retryAfterMs: delay })
+      clock.mockReturnValue(now + delay - 1)
+      await expect(getRoomMessages('123', '888', 0, 'all')).rejects.toThrow('HTTP 429')
+      expect(env.requests).toHaveLength(before + 1)
+      clock.mockReturnValue(now + delay)
+      env.replies['team/message/list/all'] = { body: { success: true, content: { message: [] } } }
+      await expect(getRoomMessages('123', '888', 0, 'all')).resolves.toMatchObject({ messages: [] })
+      expect(env.requests).toHaveLength(before + 2)
+    }
+    finally {
+      clock.mockRestore()
+    }
+  })
+
+  it.each([
+    { retryAfter: '0', expected: 5000 },
+    { retryAfter: '900', expected: 900_000 },
+    { retryAfter: '99999999999', expected: 3_600_000 },
+    { retryAfter: '9'.repeat(400), expected: 3_600_000 },
+    { retryAfter: 'not a date', expected: 30_000 },
+    { retryAfter: '-1', expected: 30_000 },
+    { retryAfter: 'Sun, 06 Nov 2095 08:49:37 GMT', expected: 3_600_000 },
+    { retryAfter: 'Sun, 06 Nov 1994 08:50:37 GMT', date: ['Sun, 06 Nov 1994 08:49:37 GMT'], expected: 60_000 },
+    { retryAfter: 'Sun, 06 Nov 1994 08:49:36 GMT', date: 'Sun, 06 Nov 1994 08:49:37 GMT', expected: 5000 },
+  ])('处理 Retry-After 边界与服务端时钟偏差 #%#', async ({ retryAfter, date, expected }) => {
+    const now = 1_800_000_000_000
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      env.replies['team/message/list/homeowner'] = { status: 429, retryAfter, date }
+      await expect(getRoomMessages('999', '888')).rejects.toMatchObject({ httpStatus: 429, retryAfterMs: expected })
+      clock.mockReturnValue(now + expected)
+      env.replies['team/message/list/homeowner'] = { body: { success: true } }
+      await expect(getRoomMessages('999', '888')).resolves.toMatchObject({ messages: [] })
+    }
+    finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('并发 429 只升一档，旧请求迟到成功也不能清掉新冷却', async () => {
+    const now = 1_800_000_000_000
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      env.replies['team/message/list/homeowner'] = { body: { success: true }, delay: 15 }
+      const old = getRoomMessages('old', '888')
+      env.replies['team/message/list/homeowner'] = { status: 429 }
+      const errors = await Promise.allSettled([getRoomMessages('a', '888'), getRoomMessages('b', '888')])
+      expect(errors.every(r => r.status === 'rejected')).toBe(true)
+      await old
+      await expect(getRoomMessages('c', '888')).rejects.toMatchObject({ retryAfterMs: 30_000 })
+      clock.mockReturnValue(now + 30_000)
+      await expect(getRoomMessages('c', '888')).rejects.toMatchObject({ retryAfterMs: 60_000 })
+      clock.mockReturnValue(now + 90_000)
+      env.replies['team/message/list/homeowner'] = { body: { success: true } }
+      await expect(getRoomMessages('a', '888')).resolves.toMatchObject({ messages: [] })
+    }
+    finally {
+      clock.mockRestore()
+    }
+  })
+
   it('getRoomMessages：四参请求体，解析 message 数组与 nextTime 游标', async () => {
     env.replies['team/message/list/homeowner'] = {
       status: 200,
@@ -733,6 +804,7 @@ describe('pocket-auth 成员房间', () => {
     expect(list).toHaveLength(2)
     expect(list[0]).toMatchObject({ channelId: '999', starName: '甲', msgTime: 300, unreadCount: 2 })
     expect(list[0].msgContent).toBe('{"messageType":"TEXT","text":"晚安"}')
+    expect(JSON.stringify(loggerMock.debug.mock.calls)).not.toContain('晚安')
     const request = env.requests.find(r => r.url.includes('team/classic/last/message/get'))
     expect(request?.body).toEqual({ serverIdList: [888, 887] })
   })

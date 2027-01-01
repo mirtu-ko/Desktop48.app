@@ -1774,14 +1774,21 @@ describe('use-pocket-rooms / 选中连房与消息流', () => {
     await api.selectRoom(10001)
     await vi.advanceTimersByTimeAsync(0)
     expect(api.chatStatus.value).toBe('ready')
+    const timers = vi.getTimerCount()
 
     api.messageScope.value = 'all'
+    expect(vi.getTimerCount()).toBe(timers - 1)
     await vi.advanceTimersByTimeAsync(0)
 
     // 旧口径的内容留在新档位下会被读成「这一档就这些」，失败即清空
     expect(api.messages.value).toEqual([])
     expect(api.chatStatus.value).toBe('error')
     expect(api.essenceMessages.value.map(item => item.text)).toEqual(['精华留言'])
+    expect(vi.getTimerCount()).toBe(timers - 1)
+    api.messageScope.value = 'member'
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.chatStatus.value).toBe('ready')
+    expect(vi.getTimerCount()).toBe(timers)
   })
 
   it('已解锁时在大房间直接显示小房间提醒开关，不需要先读取小房间消息', async () => {
@@ -3354,7 +3361,7 @@ describe('use-pocket-rooms / 房间发言（QChat 发送与删除）', () => {
 
     expect(await api.sendMessage('我发的消息')).toEqual({ ok: true })
     expect(vi.mocked(window.mainAPI.pocketRoomQChatEnter).mock.calls.at(-1))
-      .toEqual(['srv-10001', 'ch-10001', true, false, false])
+      .toEqual(['srv-10001', 'ch-10001', false, false, false])
     expect(calls.qchatEntered.filter(item => item.channelId === 'ch-10001')).toHaveLength(2)
     expect(api.qchatStatus.value).toBe('connected')
     expect(api.qchatHint.value).toBe('')
@@ -3699,6 +3706,22 @@ describe('use-pocket-rooms / QChat 订阅同步', () => {
     ])
   })
 
+  it('切房订阅超时后释放旧窗口引用，重试成功不重复退订', async () => {
+    const { api, calls } = await setup(syncFixture())
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(0)
+    const enter = vi.mocked(window.mainAPI.pocketRoomQChatEnter)
+    enter.mockResolvedValueOnce({ ok: false, message: '请求超时' }).mockResolvedValueOnce({ ok: false, message: '请求超时' })
+    await api.selectRoom(10002)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.qchatStatus.value).toBe('disconnected')
+    expect(calls.qchatLeft).toEqual([{ serverId: 'srv-10001', channelId: 'ch-10001' }])
+    await expect(api.retryQChatConnection()).resolves.toBe(true)
+    expect(calls.qchatLeft).toHaveLength(1)
+    expect(enter.mock.calls.every(call => !call[2])).toBe(true)
+  })
+
   it('作用域销毁：退订最后一个频道', async () => {
     const { api, calls, scope } = await setup(syncFixture())
     await api.load()
@@ -3720,15 +3743,15 @@ describe('use-pocket-rooms / QChat 订阅同步', () => {
 
     expect(api.qchatStatus.value).toBe('disconnected')
     expect(api.qchatHint.value).toBe('连接超时')
-    // 超时类失败会自动强制重建一次会话再试（仍失败才置 disconnected）
+    // 超时类失败会自动重试一次频道订阅（仍失败才置 disconnected）
     expect(window.mainAPI.pocketRoomQChatEnter).toHaveBeenCalledTimes(2)
-    expect(vi.mocked(window.mainAPI.pocketRoomQChatEnter).mock.calls.at(-1)?.[2]).toBe(true)
+    expect(vi.mocked(window.mainAPI.pocketRoomQChatEnter).mock.calls.at(-1)?.[2]).toBe(false)
     // 实时链路失败只禁发送；HTTP 轮询仍是消息链路兜底
     expect(api.chatStatus.value).toBe('ready')
     expect(api.messages.value).toHaveLength(1)
   })
 
-  it('订阅超时自动强制重建会话后成功，不再等用户点重试', async () => {
+  it('订阅超时自动重试频道后成功，不再等用户点重试', async () => {
     const { api } = await setup(syncFixture())
     await api.load()
     vi.mocked(window.mainAPI.pocketRoomQChatEnter)
@@ -3739,7 +3762,7 @@ describe('use-pocket-rooms / QChat 订阅同步', () => {
     expect(api.qchatStatus.value).toBe('connected')
     expect(api.qchatHint.value).toBe('')
     expect(window.mainAPI.pocketRoomQChatEnter).toHaveBeenCalledTimes(2)
-    expect(vi.mocked(window.mainAPI.pocketRoomQChatEnter).mock.calls.at(-1)?.[2]).toBe(true)
+    expect(vi.mocked(window.mainAPI.pocketRoomQChatEnter).mock.calls.at(-1)?.[2]).toBe(false)
   })
 
   it('旧频道退订挂起时不阻塞下一次切房', async () => {
@@ -3787,7 +3810,7 @@ describe('use-pocket-rooms / QChat 订阅同步', () => {
       .toEqual(['srv-10002', 'ch-10002', false, true, false])
   })
 
-  it('订阅身份：临时房间走访客优先，自动强制重连时保持该身份', async () => {
+  it('订阅身份：临时房间走访客优先，自动重试时保持该身份', async () => {
     const { api } = await setup({
       pocketIds: [10001],
       roomPages: {
@@ -3804,7 +3827,7 @@ describe('use-pocket-rooms / QChat 订阅同步', () => {
     const calls = vi.mocked(window.mainAPI.pocketRoomQChatEnter).mock.calls
     expect(calls).toHaveLength(2)
     expect(calls[0]).toEqual(['srv-10002', 'ch-10002', false, true, false])
-    expect(calls[1]).toEqual(['srv-10002', 'ch-10002', true, true, false])
+    expect(calls[1]).toEqual(['srv-10002', 'ch-10002', false, true, false])
     expect(api.qchatStatus.value).toBe('connected')
   })
 
@@ -3846,7 +3869,7 @@ describe('use-pocket-rooms / QChat 订阅同步', () => {
     expect(api.qchatStatus.value).toBe('connected')
   })
 
-  it('手动重连：卡在 connecting 时也能强制重建会话，旧请求回包不覆盖新状态', async () => {
+  it('手动重连：卡在 connecting 时也能重新请求订阅，旧请求回包不覆盖新状态', async () => {
     const { api } = await setup(syncFixture())
     await api.load()
     let releaseStuck!: (value: { ok: boolean, message?: string }) => void
@@ -3861,7 +3884,7 @@ describe('use-pocket-rooms / QChat 订阅同步', () => {
     await expect(api.retryQChatConnection()).resolves.toBe(true)
     expect(api.qchatStatus.value).toBe('connected')
     expect(vi.mocked(window.mainAPI.pocketRoomQChatEnter).mock.calls.at(-1))
-      .toEqual(['srv-10001', 'ch-10001', true, false, false])
+      .toEqual(['srv-10001', 'ch-10001', false, false, false])
 
     // 旧的在途 enter 晚到失败：代数已变，不得把新连接状态改回 disconnected
     releaseStuck({ ok: false, message: '旧请求失败' })
@@ -4128,7 +4151,51 @@ describe('use-pocket-rooms / 关闭房间的判定与轮询', () => {
     expect(api.messages.value.map(m => m.msgIdClient)).toContain('gap')
   })
 
-  it('兜底轮询失败不占用降频窗口：下一个 tick 立即重试', async () => {
+  it('大房间补查被拒后清空缓存、退出订阅并暂停，重选时可重新读取', async () => {
+    const { api } = await setup({ pocketIds: [10001], roomPages: { 'ch-10001': { 0: { messages: [roomMsg('a', 1000, '消息')], nextTime: 0 } } } })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(1)
+    const get = vi.mocked(window.mainAPI.pocketGetRoomMessages).mockClear().mockRejectedValueOnce(new Error('暂无权限访问该频道'))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(api.chatStatus.value).toBe('error')
+    expect(api.messages.value).toHaveLength(0)
+    expect(window.mainAPI.pocketRoomQChatLeave).toHaveBeenCalledWith('srv-10001', 'ch-10001')
+    await api.selectRoom(10001)
+    expect(api.chatStatus.value).toBe('ready')
+  })
+
+  it('hTTP 429 后强制补查同样退避，一分钟只发两次', async () => {
+    const { api } = await setup({ pocketIds: [10001] })
+    await api.load()
+    await api.selectRoom(10001)
+    await vi.advanceTimersByTimeAsync(1)
+    const get = vi.mocked(window.mainAPI.pocketGetRoomMessages).mockClear().mockRejectedValue(new Error('接口异常（HTTP 429）'))
+    await vi.advanceTimersByTimeAsync(6000)
+    await api.pollRoomMessages(true)
+    expect(get).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(54_000)
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+
+  it('首屏在途切换范围仍会完成订阅，补查后退出轮询', async () => {
+    const { api, calls } = await setup({ pocketIds: [10001] })
+    await api.load()
+    const pending = Promise.withResolvers<{ messages: [], nextTime: number }>()
+    vi.mocked(window.mainAPI.pocketGetRoomMessages).mockReturnValueOnce(pending.promise)
+    const opening = api.selectRoom(10001)
+    await nextTick()
+    api.messageScope.value = 'all'
+    await vi.advanceTimersByTimeAsync(1)
+    pending.resolve({ messages: [], nextTime: 0 })
+    await opening
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(calls.qchatEntered).toHaveLength(1)
+    expect(calls.messageFetched.length).toBeLessThanOrEqual(2)
+  })
+
+  it('兜底轮询连续失败按指数退避，成功后停止补查', async () => {
     const { api, calls } = await setup({
       pocketIds: [10001],
       roomPermissions: { 'ch-10001': openPermission },
@@ -4140,18 +4207,18 @@ describe('use-pocket-rooms / 关闭房间的判定与轮询', () => {
 
     const before = calls.messageFetched.length
     roomMock.messageFail.add('ch-10001')
-    // 补漏失败时按 5s 节奏重试
+    // 补漏失败首次等 5s，再次失败至少等 10s
     await vi.advanceTimersByTimeAsync(12_000)
     const failed = calls.messageFetched.length
     expect(failed).toBe(before + 2)
     await vi.advanceTimersByTimeAsync(5_000)
-    expect(calls.messageFetched.length).toBe(failed + 1)
+    expect(calls.messageFetched.length).toBe(failed)
 
     // 恢复成功后停止轮询
     roomMock.messageFail.delete('ch-10001')
-    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.advanceTimersByTimeAsync(10_000)
     const recovered = calls.messageFetched.length
-    expect(recovered).toBe(failed + 2)
+    expect(recovered).toBe(failed + 1)
     await vi.advanceTimersByTimeAsync(5_000)
     expect(calls.messageFetched.length).toBe(recovered)
   })

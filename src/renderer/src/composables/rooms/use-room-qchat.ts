@@ -159,12 +159,12 @@ export function useRoomQChat(options: UseRoomQChatOptions) {
   async function enterQChatChannel(
     channel: ChannelRef,
     attempt: number,
-    forceReconnect = false,
+    retried = false,
     preferVisitor = options.getPreferVisitor(),
     readOnly = false,
   ): Promise<boolean> {
     try {
-      const result = await window.mainAPI.pocketRoomQChatEnter(channel.serverId, channel.channelId, forceReconnect, preferVisitor, readOnly)
+      const result = await window.mainAPI.pocketRoomQChatEnter(channel.serverId, channel.channelId, false, preferVisitor, readOnly)
       const current = options.getActiveChannel()
       if (attempt !== qchatAttempt || current !== channel) {
         const stillCurrentChannel = current?.serverId === channel.serverId
@@ -174,7 +174,7 @@ export function useRoomQChat(options: UseRoomQChatOptions) {
         return false
       }
       if (!result.ok) {
-        if (!forceReconnect && isRecoverableQChatEnterFailure(result.message ?? ''))
+        if (!retried && isRecoverableQChatEnterFailure(result.message ?? ''))
           return enterQChatChannel(channel, attempt, true, preferVisitor, readOnly)
         qchatStatus.value = 'disconnected'
         qchatHint.value = result.message || '房间连接失败'
@@ -195,6 +195,15 @@ export function useRoomQChat(options: UseRoomQChatOptions) {
       }
       return false
     }
+  }
+
+  // 新频道最终失败时也要释放旧窗口引用，避免旧频道的状态广播覆盖失败提示。
+  function releasePreviousChannel(previous: ChannelRef | null, next: ChannelRef): void {
+    if (!previous || (previous.serverId === next.serverId && previous.channelId === next.channelId))
+      return
+    if (qchatChannel === previous)
+      qchatChannel = null
+    void leaveQChatChannel(previous)
   }
 
   async function reconcileQChatChannel(): Promise<void> {
@@ -229,8 +238,7 @@ export function useRoomQChat(options: UseRoomQChatOptions) {
     await enterQChatChannel(next, attempt, false, options.getPreferVisitor(), readOnly)
     if (attempt !== qchatAttempt || options.getActiveChannel() !== next)
       return
-    if (previous && qchatChannel !== previous)
-      void leaveQChatChannel(previous)
+    releasePreviousChannel(previous, next)
   }
 
   function syncQChatChannel(): Promise<void> {
@@ -247,9 +255,12 @@ export function useRoomQChat(options: UseRoomQChatOptions) {
     const attempt = ++qchatAttempt
     qchatStatus.value = 'connecting'
     qchatHint.value = ''
-    qchatChannel = null
+    const previous = qchatChannel
     const ok = await enterQChatChannel(channel, attempt, true, options.getPreferVisitor(), options.getIsPreviewMode())
-    if (ok && attempt === qchatAttempt && options.getActiveChannel() === channel && options.messagePollAllowed())
+    if (attempt !== qchatAttempt || options.getActiveChannel() !== channel)
+      return false
+    releasePreviousChannel(previous, channel)
+    if (ok && options.messagePollAllowed())
       void options.pollRoomMessages(true)
     return ok
   }

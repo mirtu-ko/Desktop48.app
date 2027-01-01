@@ -2,8 +2,13 @@ import type { WirePacket } from '../src/main/pocket48/nim-common'
 import type { NimSession, SessionOptions } from '../src/main/pocket48/nim-session'
 import { Buffer } from 'node:buffer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { setVerboseEnabled } from '../src/common/log'
 import { decodeProperties, encodeProperties, encodeVarint } from '../src/main/pocket48/nim-common'
 import { NimQChatClient } from '../src/main/pocket48/nim-qchat'
+import { setRoomTraceEnabled } from '../src/main/pocket48/room-stats'
+
+const debug = vi.hoisted(() => vi.fn())
+vi.mock('./stubs/logger', async importOriginal => ({ ...await importOriginal<object>(), debug }))
 
 /**
  * QChat 断线重连（nim-qchat.ts 的 establish）：订阅恢复与 connected 广播的先后。
@@ -138,6 +143,10 @@ class FakeSession implements NimSession {
     this.connected = false
   }
 
+  simulatePacket(frame: WirePacket): void {
+    this.options.onPacket?.(frame)
+  }
+
   simulateClose(): void {
     this.connected = false
     this.options.onClose(this)
@@ -167,7 +176,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function createClient(onRestoreDenied?: (serverId: string, channelId: string) => boolean): NimQChatClient {
+function createClient(onRestoreFailed?: (serverId: string, channelId: string, denied: boolean) => boolean): NimQChatClient {
   return new NimQChatClient({
     appKey: 'app-key',
     account: 'acc-1',
@@ -179,7 +188,7 @@ function createClient(onRestoreDenied?: (serverId: string, channelId: string) =>
       return session
     },
     onConnected: () => events.push('connected'),
-    onRestoreDenied,
+    onRestoreFailed,
     onDisconnected: () => events.push('disconnected'),
     onReconnecting: attempt => events.push(`reconnecting:${attempt}`),
     onError: error => events.push(`error:${error.message}`),
@@ -187,6 +196,30 @@ function createClient(onRestoreDenied?: (serverId: string, channelId: string) =>
 }
 
 describe('nim-qchat / 断线重连', () => {
+  it('已连接的 NIM 会话不重连即可切换逐帧日志', async () => {
+    setVerboseEnabled(true)
+    setRoomTraceEnabled(false)
+    try {
+      const client = createClient()
+      await client.connect()
+      const nim = sessions[0]
+      debug.mockClear()
+      nim.simulatePacket(packet(1, 2))
+      expect(debug).not.toHaveBeenCalled()
+      setRoomTraceEnabled(true)
+      nim.simulatePacket(packet(1, 2))
+      expect(debug).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('NIM 帧'))
+      setRoomTraceEnabled(false)
+      nim.simulatePacket(packet(1, 2))
+      expect(debug).toHaveBeenCalledTimes(1)
+      expect(sessions).toHaveLength(2)
+    }
+    finally {
+      setRoomTraceEnabled(false)
+      setVerboseEnabled(false)
+    }
+  })
+
   it('断线后旧连接的订阅立即作废，恢复失败不能沿用旧确认', async () => {
     const client = createClient()
     await client.connect()
@@ -404,7 +437,7 @@ describe('nim-qchat / 断线重连', () => {
     sessions[1].simulateClose()
     await vi.advanceTimersByTimeAsync(2000)
 
-    expect(denied).toHaveBeenCalledExactlyOnceWith('1001', '2002')
+    expect(denied).toHaveBeenCalledExactlyOnceWith('1001', '2002', true)
     expect(sessions.at(-1)!.requests).toContainEqual(VISITOR_SUBSCRIBE)
     expect(client.connected).toBe(true)
     expect(events.at(-1)).toBe('connected')
@@ -412,6 +445,25 @@ describe('nim-qchat / 断线重连', () => {
     sessions.at(-1)!.simulateClose()
     await vi.advanceTimersByTimeAsync(2000)
     expect(sessions.at(-1)!.requests).toEqual([MEMBER_SUBSCRIBE])
+  })
+
+  it.each([408, 429, 503])('单频道恢复报 %i 时不切身份，其他频道在当前连接继续恢复', async (code) => {
+    const failed = vi.fn(() => true)
+    const client = createClient(failed)
+    await client.connect()
+    await client.subscribeChannel('1001', '2002')
+    await client.subscribeChannel('1001', '2003')
+    subscribeHook = async () => {
+      subscribeHook = null
+      throw Object.assign(new Error('订阅失败'), { code })
+    }
+    sessions[1].simulateClose()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(failed).toHaveBeenCalledExactlyOnceWith('1001', '2002', false)
+    expect(sessions.at(-1)!.requests).toEqual([MEMBER_SUBSCRIBE, MEMBER_SUBSCRIBE])
+    expect(client.confirmedConnection('1001', '2002')).toBeUndefined()
+    expect(client.confirmedConnection('1001', '2003')).toBeDefined()
+    expect(events.at(-1)).toBe('connected')
   })
 
   it('恢复在途退订，迟到的拒绝不再通知，也不影响其余频道', async () => {

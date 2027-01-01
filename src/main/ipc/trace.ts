@@ -24,6 +24,8 @@ const SENSITIVE_IPC_CHANNELS = new Set<IpcInvokeChannel>([
   'pocketLoginByPassword',
   'pocketLoginBySigua',
   'pocketLoginByToken',
+  'pocketCheckRoomAnswer',
+  'pocketSendRoomMessage',
 ])
 
 /** 参数摘要：截断长字符串与大对象，避免 verbose 日志被 payload 淹没 */

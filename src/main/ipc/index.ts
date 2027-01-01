@@ -4,6 +4,7 @@
  */
 import { registerDevPocketDanmakuIPC } from '../dev/pocket-danmaku-debug'
 import { registerDevRoomQChatHistoryIPC } from '../dev/room-qchat-history'
+import { registerDevRoomTraceIPC } from '../dev/room-trace'
 import { registerDevTokenDebugIPC } from '../dev/token-debug'
 import { registerFfmpegDownloadIPC } from '../ffmpeg/ffmpeg-download'
 import { roomFollowsChanged } from '../pocket48/pocket-unread'
@@ -37,4 +38,5 @@ export function registerAllIPC(testAlert: Parameters<typeof registerPocketIPC>[0
   registerDevTokenDebugIPC()
   registerDevPocketDanmakuIPC()
   registerDevRoomQChatHistoryIPC()
+  registerDevRoomTraceIPC()
 }

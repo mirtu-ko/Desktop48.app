@@ -93,6 +93,7 @@ export interface SessionOptions {
   loginCommandId: number
   /** 登录名（诊断用）：NIM / QChat，拒绝时报「哪次登录」被拒 */
   loginLabel: string
+  onReceiveBytes?: (bytes: number) => void
   onPacket?: (packet: WirePacket) => void
   /** 已登录过的会话断开；带上会话自身，供上层识别「是不是当前这条」（非当前会话的关闭要忽略） */
   onClose: (session: NimSession) => void
@@ -189,6 +190,7 @@ export class CommonlinkSession implements NimSession {
 
       socket.on('data', (chunk: Buffer) => {
         try {
+          this.options.onReceiveBytes?.(chunk.length)
           this.handleChunk(chunk, (packet) => {
             if (timer)
               clearTimeout(timer)

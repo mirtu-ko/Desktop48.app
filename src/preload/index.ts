@@ -341,6 +341,7 @@ if (import.meta.env.DEV) {
       ipcRenderer.invoke('dev:pocket-danmaku:capture') as Promise<PocketDanmakuCaptureDevState>,
     setPocketDanmakuCapture: (enabled: boolean) =>
       ipcRenderer.invoke('dev:pocket-danmaku:capture-set', enabled) as Promise<PocketDanmakuCaptureDevState>,
+    roomTrace: (enabled?: boolean) => ipcRenderer.invoke('dev:room-trace', enabled) as Promise<boolean>,
     // 小房间 QChat 只读历史预览：仅开发模式注册对应主进程通道
     roomQChatHistory: (query: RoomQChatHistoryQuery) =>
       ipcRenderer.invoke('dev:pocket-room-qchat-history', query) as Promise<RoomQChatHistoryPage>,

@@ -12,6 +12,7 @@ import type { PocketRoomChannel } from '@preload/ipc-contract'
 import type { PocketRoomMessageView } from '@renderer/utils/pocket-room-message'
 import type { ChannelRef, PocketRoomChatStatus, PocketRoomViewMode, RoomMessagePageSource } from './rooms/types'
 import { pocketAccountKey } from '@common/pocket-accounts'
+import { isRoomAccessDeniedError } from '@common/pocket-room-access'
 import { createRoomQChatPreview } from '@renderer/dev/room-qchat-preview'
 import { resolveMemberRoomChannel } from '@renderer/services/room-channel'
 import { useMemberDirectoryStore } from '@renderer/stores/member-directory'
@@ -137,7 +138,7 @@ export function usePocketRooms() {
     onAppendPreview: (text, msgTime) => directory.updateSelectedRoomPreview(selectedUserId.value, text, msgTime),
     onPermissionCleared: channelId => gate.markChannelPermissionCleared(channelId),
     applyRoomClosure: directory.applyRoomClosure,
-    handleSmallRoomAccessDenied: (channel, error) => gate.handleSmallRoomAccessDenied(channel, error),
+    handleAccessDenied,
     onUserScopeChange: handleUserScopeChange,
     onClearChatExtra: () => bridge.resetQChatSessionState(),
     previewSource,
@@ -279,6 +280,21 @@ export function usePocketRooms() {
     }
   }
 
+  function handleAccessDenied(channel: ChannelRef, error: unknown): boolean {
+    if (session.getActiveChannel() !== channel || !isRoomAccessDeniedError(error))
+      return false
+    if (!gate.handleSmallRoomAccessDenied(channel, error)) {
+      session.clearChat()
+      session.chatStatus.value = 'error'
+      session.chatStatusText.value = '暂无权限访问该频道'
+      session.syncMessagePoll()
+    }
+    // clearChat 会保存可见消息，必须在清理会话之后移除所有范围的缓存。
+    session.invalidateChannelCache(channel.serverId, channel.channelId)
+    void qchat.syncQChatChannel()
+    return true
+  }
+
   async function openChannel(userId: number, channel: ChannelRef, fromNotification = false): Promise<void> {
     if (session.smallPreviewMode.value)
       session.leaveSmallPreview()
@@ -298,10 +314,8 @@ export function usePocketRooms() {
     }
     catch (error) {
       if (session.isCurrentEpoch(epoch)) {
-        if (gate.handleSmallRoomAccessDenied(channel, error)) {
-          session.invalidateChannelCache(channel.serverId, channel.channelId)
+        if (handleAccessDenied(channel, error))
           return
-        }
         if (viewMode.value === 'small' && gate.smallChannel.value?.channelId === channel.channelId && isChannelMissing(error)) {
           session.invalidateChannelCache(channel.serverId, channel.channelId)
           const next = await gate.refreshAfterDrop(userId, channel.channelId, channel.serverId)
@@ -524,7 +538,13 @@ export function usePocketRooms() {
       void reopenActiveView()
       return
     }
-    void session.reloadMessagesForScope()
+    const reload = session.reloadMessagesForScope()
+    const epoch = session.captureEpoch()
+    void reload.then(() => {
+      // 切换范围会使在途的首屏失效，由最终成功的请求接手订阅。
+      if (session.isCurrentEpoch(epoch) && session.chatStatus.value === 'ready' && !session.smallPreviewMode.value)
+        void qchat.syncQChatChannel()
+    })
   }
 
   function syncLiveStatusPolling(): void {

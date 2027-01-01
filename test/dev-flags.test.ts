@@ -36,6 +36,42 @@ describe('dev-flags', () => {
     expect(devFlags.hasStoredDevPocketDanmakuCapture()).toBe(false)
   })
 
+  it('启动时读取主进程默认值，其他开关不会持久化临时的详细日志', async () => {
+    const roomTrace = vi.fn().mockResolvedValue(true)
+    Object.assign(window, { __desktop48Dev: { roomTrace } })
+    expect(devFlags.devFlags.roomTrace.value).toBe(false)
+    await devFlags.syncDevRoomTrace()
+    expect(roomTrace).toHaveBeenCalledWith(undefined)
+    expect(devFlags.devFlags.roomTrace.value).toBe(true)
+    devFlags.setDevPerfSampler(false)
+    expect(JSON.parse(store.get(STORAGE_KEY)!)).not.toHaveProperty('roomTrace')
+  })
+
+  it.each([true, false])('保存房间日志选择并在主窗口重启后同步（%s）', async (enabled) => {
+    const roomTrace = vi.fn(async (value: boolean) => value)
+    Object.assign(window, { __desktop48Dev: { roomTrace } })
+    await devFlags.syncDevRoomTrace(enabled)
+    expect(devFlags.devFlags.roomTrace.value).toBe(enabled)
+    expect(JSON.parse(store.get(STORAGE_KEY)!)).toMatchObject({ roomTrace: enabled, roomMessageDump: false })
+    vi.resetModules()
+    const reloaded = await import('../src/renderer/src/utils/dev-flags')
+    await reloaded.syncDevRoomTrace()
+    expect(roomTrace.mock.calls).toEqual([[enabled], [enabled]])
+  })
+
+  it('主进程未确认时不写入房间日志偏好，失败后可再次切换', async () => {
+    const roomTrace = vi.fn().mockRejectedValueOnce(new Error('IPC error')).mockResolvedValueOnce(true)
+    Object.assign(window, { __desktop48Dev: { roomTrace } })
+    const pending = devFlags.syncDevRoomTrace(true)
+    expect(devFlags.roomTraceSyncing.value).toBe(true)
+    await expect(pending).rejects.toThrow('IPC error')
+    expect(devFlags.devFlags.roomTrace.value).toBe(false)
+    expect(devFlags.roomTraceSyncing.value).toBe(false)
+    expect(store.has(STORAGE_KEY)).toBe(false)
+    await devFlags.syncDevRoomTrace(true)
+    expect(devFlags.devFlags.roomTrace.value).toBe(true)
+  })
+
   it('切换开关会更新内存状态并写入 localStorage', () => {
     devFlags.setDevRoomMessageDump(true)
     devFlags.setDevPerfSampler(false)

@@ -18,6 +18,7 @@ import { debug, log } from '../logger'
 import { SafeJSONFileSync } from '../safe-json-file-sync'
 import { setTrayUnread } from '../tray'
 import { getAuthState } from './pocket-auth'
+import { countRoomEvent } from './room-stats'
 
 /** 单个房间的未读快照 */
 export interface UnreadRoomState {
@@ -168,6 +169,20 @@ let latestPreviews: PreviewMessage[] = []
 
 /** 各频道上次探测时刻（仅本进程内）：超过每轮名额时按它轮转，先挑最久没查的；重启后全视为最久没查 */
 export const lastProbeAt = new Map<string, number>()
+/** 只读官方副频道连续命中已确认预览的次数，仅当前会话有效。 */
+export const stableAnnouncements = new Map<string, number>()
+/** 等待首次水位的新频道及发现时刻。被拒后仍需初始化，但不能按原发现时刻回算未读。 */
+export const pendingInitialAt = new Map<string, number | null>()
+
+export function resetPendingInitialTime(channelId: string): void {
+  if (pendingInitialAt.has(channelId))
+    pendingInitialAt.set(channelId, null)
+}
+
+/** 临时故障的复核期限与上次成功解析时间分开，补探与定期复核共用。 */
+export const ownerRetry = new Map<string, { at: number, failures: number }>()
+/** 预览中待反查的未知频道。仅保存排队顺序，不跨账号或重启保留。 */
+export const ownerCheckQueue = new Set<string>()
 /** 门禁拒绝 / 暂无权限访问的频道冷却截止时刻（仅本进程内）：冷却期跳过探测，到期自动重试一次 */
 export const accessDeniedUntil = new Map<string, number>()
 /** 待对齐水位的频道（仅本进程内）：markRead 对齐失败时挂起，下一轮先对齐再计数（期间不计数） */
@@ -277,6 +292,10 @@ export function resetRuntimeState(accountId: string | null): void {
   latestPreviews = []
   alignPending.clear()
   lastProbeAt.clear()
+  stableAnnouncements.clear()
+  pendingInitialAt.clear()
+  ownerRetry.clear()
+  ownerCheckQueue.clear()
   accessDeniedUntil.clear()
   markEpoch.clear()
   uncertainDiscoverServers.clear()
@@ -378,19 +397,23 @@ export function persist(): void {
       alertsByUserId: Object.fromEntries(alertGroups),
       pendingAlerts: !alertOwner && enabled ? { savedAt: alertSavedAt, alerts } : undefined,
     })
+    countRoomEvent('unreadWrites')
   }
   catch (error) {
     log('[pocket-unread] 未读状态落盘失败（内存中不受影响）', error)
   }
 }
 
-/** 清掉某频道的未读 / 水位 / 触发锚：频道失效或换成新频道时调用，大房间不走这里 */
+/** 清掉某频道的未读 / 水位 / 触发锚：频道失效、换房或取关时调用 */
 export function clearChannelRuntimeState(channelId: string): void {
   const data = store()
   delete data.unreadChannels[channelId]
   delete data.readMarks[channelId]
   delete data.seenKeys[channelId]
   lastProbeAt.delete(channelId)
+  stableAnnouncements.delete(channelId)
+  pendingInitialAt.delete(channelId)
+  ownerRetry.delete(channelId)
   accessDeniedUntil.delete(channelId)
   alignPending.delete(channelId)
   markEpoch.delete(channelId)
@@ -502,8 +525,9 @@ function trayRooms(state: PocketUnreadBatch): TrayUnreadRoom[] {
 export function publish(): void {
   refreshStoredAlerts()
   const state = snapshot()
-  debug('[pocket-unread] 广播未读快照 total:', state.total, 'rooms:', JSON.stringify(state.rooms))
+  debug('[pocket-unread] 广播未读快照 total:', state.total, 'rooms:', Object.keys(state.rooms).length)
   broadcastIpc('pocketUnreadBatch', state)
+  countRoomEvent('unreadBroadcasts')
   try {
     app.setBadgeCount(state.total)
   }
@@ -575,6 +599,10 @@ export function clearAccountUnread(): void {
   latestPreviews = []
   alignPending.clear()
   lastProbeAt.clear()
+  stableAnnouncements.clear()
+  pendingInitialAt.clear()
+  ownerRetry.clear()
+  ownerCheckQueue.clear()
   accessDeniedUntil.clear()
   markEpoch.clear()
   // 轮次计数归零：新账号的首轮同样享受首轮名额与并发（lastProbeAt 刚清空，轮转也没依据了）

@@ -75,7 +75,7 @@ export async function markRoomRead(userId: number, target: 'room' | 'small' = 'r
   const key = String(userId)
   const entry = unreadRooms.value[key]
   // 乐观清零：只清目标频道，另一路保留（主进程同样按频道拆分，广播稍后到达，值一致）
-  if (entry) {
+  if (entry && (target === 'small' ? entry.smallCount : entry.bigCount) > 0) {
     const kept = target === 'small' ? entry.bigCount : entry.smallCount
     const next = { ...unreadRooms.value }
     if (kept > 0) {

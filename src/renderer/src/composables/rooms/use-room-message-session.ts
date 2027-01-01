@@ -10,7 +10,7 @@
 import type { PocketRoomPermission } from '@preload/ipc-contract'
 import type { PocketRoomMessageView } from '@renderer/utils/pocket-room-message'
 import type { ChannelRef, PocketRoomChatStatus, PocketRoomMessageScope, PocketRoomViewMode, RoomMessagePageResult, RoomMessagePageSource } from './types'
-import { isRoomAccessDeniedError } from '@common/pocket-room-access'
+import { isRoomAccessDeniedError, isRoomRateLimited } from '@common/pocket-room-access'
 import { OFFICIAL_POCKET_USER_ID, ROOM_MESSAGE_LIMIT } from '@common/pocket-rooms'
 import { debugLog, perfLog } from '@renderer/utils/debug'
 import { normalizePocketRoomMessage, normalizePocketRoomQChatMessage } from '@renderer/utils/pocket-room-message'
@@ -36,6 +36,8 @@ export interface ChannelSession {
   historyExcludeId: string
   historyRetryAt: number
   loadingMessages: PocketRoomMessageView[]
+  pollFailures: number
+  pollRetryAt: number
   poll?: { catchUp: boolean }
   historyMissStreak: number
   needsCatchUp: boolean
@@ -54,7 +56,7 @@ export interface UseRoomMessageSessionOptions {
   onAppendPreview: (text: string, msgTime: number) => void
   onPermissionCleared: (channelId: string) => void
   applyRoomClosure: (userId: number, channelId: string, closed: boolean) => void
-  handleSmallRoomAccessDenied: (channel: { channelId: string }, error: unknown) => boolean
+  handleAccessDenied: (channel: ChannelRef, error: unknown) => boolean
   onUserScopeChange: () => void
   onClearChatExtra: () => void
   previewSource: RoomMessagePageSource
@@ -196,6 +198,8 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
       historyRetryAt: 0,
       loadingMessages: [],
       historyMissStreak: 0,
+      pollFailures: 0,
+      pollRetryAt: 0,
       // 首屏 HTTP 返回到窗口加入频道之间有空隙，首次检查时补一次。
       needsCatchUp: true,
     }
@@ -258,6 +262,7 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
   }
 
   function invalidateChannelCache(serverId: string, channelId: string): void {
+    essenceCache.delete(`${serverId}:${channelId}`)
     const prefix = `${serverId}:${channelId}:`
     for (const key of messageCache.keys()) {
       if (key.startsWith(prefix))
@@ -558,6 +563,8 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
     const session = activeSession.value
     if (!session || chatStatus.value !== 'ready' || options.isRoomClosed() || options.isSmallLocked() || smallPreviewMode.value)
       return
+    if (Date.now() < session.pollRetryAt)
+      return
     if (session.poll) {
       if (force)
         session.poll.catchUp = true
@@ -579,21 +586,37 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
           session.needsCatchUp = true
           return
         }
+        if (state.status === 'gated') {
+          const { kind, status, message } = state.gate
+          if (kind !== 'unknown' || status === 403)
+            throw new Error('暂无权限访问该频道')
+          throw new Error(message || '无法确认房间访问权限')
+        }
         if (state.status !== 'ok')
-          throw new Error(state.status === 'gated' ? state.gate.message || '获取房间发言权限失败' : state.message || '无法确认房间访问权限')
+          throw new Error(state.message || '无法确认房间访问权限')
         const permission = state.permission
         if (permission.channelId !== channel.channelId || (permission.serverId && permission.serverId !== channel.serverId))
           throw new Error('无法确认房间访问权限')
       }
       await fetchRoomPage(channel, 0, 'append')
-      if (needsSync && activeSession.value === session && session.poll === poll && !session.needsCatchUp)
+      if (activeSession.value !== session || session.poll !== poll)
+        return
+      session.pollFailures = 0
+      session.pollRetryAt = 0
+      if (needsSync && !session.needsCatchUp)
         options.clearRoomSyncPending()
     }
     catch (error) {
-      if (activeSession.value !== session || session.poll !== poll || options.handleSmallRoomAccessDenied(channel, error))
+      if (activeSession.value !== session || session.poll !== poll || options.handleAccessDenied(channel, error))
         return
       session.needsCatchUp = true
-      debugLog('pocket-rooms', '房间新消息轮询失败', error)
+      // 断线、窗口激活与定时补漏共用退避，主进程另按接口执行 Retry-After。
+      const base = isRoomRateLimited(error) ? 30_000 : MESSAGE_POLL_MS
+      const backoff = base * 2 ** session.pollFailures++
+      const jitter = backoff > MESSAGE_POLL_MS ? Math.random() * backoff * 0.2 : 0
+      const delay = Math.min(300_000, Math.round(backoff + jitter))
+      session.pollRetryAt = Date.now() + delay
+      debugLog('pocket-rooms', '房间新消息轮询失败', delay, error)
     }
     finally {
       if (session.poll === poll) {
@@ -609,12 +632,13 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
     if (!session || chatStatus.value !== 'ready' || loadingMore.value || historyExhausted.value)
       return
     const channel = session.channel
+    const epoch = sessionEpoch
     loadingMore.value = true
     try {
       await fetchRoomPage(channel, session.historyCursor, 'prepend')
     }
     catch (error) {
-      if (options.handleSmallRoomAccessDenied(channel, error))
+      if (epoch !== sessionEpoch || options.handleAccessDenied(channel, error))
         return
       chatStatusText.value = error instanceof Error ? error.message : String(error)
       debugLog('pocket-rooms', '房间历史加载失败', error)
@@ -640,6 +664,7 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
     essenceLoading.value = false
     historyExhausted.value = false
     chatStatus.value = 'loading'
+    pauseMessagePoll()
     chatStatusText.value = ''
     if (!session.readOnlyPreview)
       restoreCachedMessages(session.channel)
@@ -649,7 +674,7 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
     catch (error) {
       if (epoch !== sessionEpoch)
         return
-      if (options.handleSmallRoomAccessDenied(session.channel, error))
+      if (options.handleAccessDenied(session.channel, error))
         return
       messages.value = []
       session.seenKeys = new Set()
@@ -659,6 +684,8 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
     }
     if (epoch !== sessionEpoch)
       return
+    session.pollFailures = 0
+    session.pollRetryAt = 0
     chatStatus.value = 'ready'
     chatStatusText.value = ''
     syncMessagePoll()

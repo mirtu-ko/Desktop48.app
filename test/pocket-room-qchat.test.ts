@@ -349,6 +349,18 @@ describe('pocket-room-qchat / 进房订阅', () => {
     ])
   })
 
+  it('强制重连请求不能拆掉其他窗口或后台使用的连接', async () => {
+    const win = fakeSender()
+    const interest = { wanted: () => true, receive: vi.fn(), lost: vi.fn() }
+    const stop = await watchRoomChannel('111', '222', false, interest)
+    await handleRoomQChatEnter('111', '333', win, true)
+    expect(interest.lost).not.toHaveBeenCalled()
+    stop()
+    await handleRoomQChatEnter('111', '444', fakeSender(), true)
+    expect(clientMock.instances).toHaveLength(1)
+    expect(hasRoomQChatSubscription('111', '333', win)).toBe(true)
+  })
+
   it('forceReconnect：销毁旧会话（含旧频道与订阅）并重建新会话', async () => {
     const sender = fakeSender()
     await handleRoomQChatEnter('111', '222', sender)
@@ -1502,11 +1514,11 @@ describe('房间提醒与窗口共享连接', () => {
     await handleRoomQChatEnter('111', '222', preview, false, false, true)
     await handleRoomQChatEnter('111', '333', other)
     const client = clientMock.instances[0]
-    const deny = client.options.onRestoreDenied as (server: string, channel: string) => boolean
-    expect(deny('111', '333')).toBe(false)
+    const deny = client.options.onRestoreFailed as (server: string, channel: string, denied: boolean) => boolean
+    expect(deny('111', 'missing', true)).toBe(false)
     sendMock.calls = []
     const sending = sendRoomMessage('111', '222', win, '在途消息')
-    expect(deny('111', '222')).toBe(true)
+    expect(deny('111', '222', true)).toBe(true)
     ;(client.options.onConnected as () => void)()
     ;(client.options.onMessage as (message: unknown) => void)({ serverId: '111', channelId: '222' })
     expect(interest.lost).toHaveBeenCalledExactlyOnceWith(true)
@@ -1532,17 +1544,19 @@ describe('房间提醒与窗口共享连接', () => {
     expect(() => assertRoomWriteAllowed(preview, '222')).toThrow('当前窗口未进入房间')
   })
 
-  it('已取消提醒或已切号的共享频道忽略迟到拒绝', async () => {
+  it('仅前台频道恢复超时也隔离处理，已切号忽略迟到拒绝', async () => {
     const win = fakeSender()
     const interest = { wanted: () => true, receive: vi.fn(), lost: vi.fn() }
     await handleRoomQChatEnter('111', '222', win)
     const stop = await watchRoomChannel('111', '222', false, interest)
-    const deny = clientMock.instances[0].options.onRestoreDenied as (server: string, channel: string) => boolean
+    const deny = clientMock.instances[0].options.onRestoreFailed as (server: string, channel: string, denied: boolean) => boolean
     stop()
-    expect(deny('111', '222')).toBe(false)
+    expect(deny('111', '222', false)).toBe(true)
+    expect(win.listenerCount()).toBe(0)
+    await handleRoomQChatEnter('111', '222', win)
     await watchRoomChannel('111', '222', false, interest)
     authMock.generation += 1
-    expect(deny('111', '222')).toBe(false)
+    expect(deny('111', '222', true)).toBe(false)
     expect(interest.lost).not.toHaveBeenCalled()
     expect(win.listenerCount()).toBe(1)
   })

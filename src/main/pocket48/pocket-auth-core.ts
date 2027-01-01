@@ -321,6 +321,23 @@ export async function pocketAppHeaders(withToken = false): Promise<Record<string
   return pocketHeaders(withToken ? getToken() || undefined : undefined, requestPa())
 }
 
+function parseRetryAfter(headers: IncomingHttpHeaders | undefined): number | undefined {
+  const first = (header: string | string[] | undefined) => (Array.isArray(header) ? header[0] : header)?.trim()
+  const value = first(headers?.['retry-after'])
+  if (!value)
+    return
+  // 0 表示允许立即重试。溢出的纯数字仍按超长等待处理，由调用方设置保护上限。
+  if (/^\d+$/.test(value))
+    return Math.min(Number.MAX_SAFE_INTEGER, Number(value) * 1000)
+  // Date.parse 会把负数、小数也当日期解析，只接受带星期和时间的 HTTP 日期。
+  const httpDate = (s?: string) => s && /^[a-z]{3,9},? .+\d{2}:\d{2}:\d{2}/i.test(s) ? Date.parse(s) : Number.NaN
+  const until = httpDate(value)
+  if (!Number.isFinite(until))
+    return
+  const serverNow = httpDate(first(headers?.date))
+  return Math.max(0, until - (Number.isFinite(serverNow) ? serverNow : Date.now()))
+}
+
 /** 主进程直连 pocketapi：POST JSON 并解析信封。网络层异常抛 Error，业务错误原样返回信封 */
 export async function postPocket<T>(
   url: string,
@@ -368,7 +385,7 @@ export async function postPocket<T>(
       settled = true
       clearTimeout(timer)
       debug(`[pocket-auth] ✕ POST ${apiPath} 网络错误 ${(performance.now() - startedAt).toFixed(1)}ms:`, err)
-      reject(err)
+      reject(Object.assign(err, { networkError: true }))
     }
 
     const onResponse = (response: NodeJS.EventEmitter & Pick<IncomingMessage, 'headers' | 'statusCode'>) => {
@@ -393,7 +410,8 @@ export async function postPocket<T>(
         const body = Buffer.concat(chunks).toString('utf8')
         if (status < 200 || status >= 300) {
           debug(`[pocket-auth] ✕ POST ${apiPath} HTTP ${status} ${(performance.now() - startedAt).toFixed(1)}ms:`, clipForLog(body))
-          reject(Object.assign(new Error(`接口异常（HTTP ${status}）`), { httpStatus: status }))
+          const retryAfterMs = parseRetryAfter(response.headers)
+          reject(Object.assign(new Error(`接口异常（HTTP ${status}）`), { httpStatus: status, retryAfterMs }))
           return
         }
         try {

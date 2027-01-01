@@ -218,6 +218,165 @@ afterEach(() => {
 })
 
 describe('pocket-unread（房间未读检测）', () => {
+  it('未读过期批量校对', async () => {
+    const { mod, auth } = await freshModule()
+    stubOnline(auth, [])
+    const ids = Array.from({ length: 36 }, (_, i) => i + 1)
+    const map = (key: string, fn: (i: number) => unknown) => Object.fromEntries(ids.map(i => [key + i, fn(i)]))
+    writeUnread({
+      channels: map('', i => ({
+        channelId: `c${i}`,
+        serverId: `s${i}`,
+        resolvedAt: Date.now(),
+      })),
+      smallDiscoverAt: map('s', () => Date.now()),
+      unreadChannels: map('c', () => ({ count: 1, latestTime: 1000 })),
+      readMarks: map('c', () => ({ msgTime: 100, msgIdServer: 'm1' })),
+    })
+    auth.getFollowedIds.mockResolvedValue(ids)
+    auth.getRoomMessages.mockResolvedValue(pageOf('m2', 'm1'))
+    let flying = 0
+    let peak = 0
+    auth.getRoomChannel.mockImplementation(async (i) => {
+      peak = Math.max(peak, ++flying)
+      await Promise.resolve()
+      --flying
+      return { channelId: `c${i}`, serverId: `s${i}` }
+    })
+    mod.installRoomAlerts(
+      {
+        watch: () => new Promise<() => void>(() => {}),
+        show: vi.fn(),
+        hint: vi.fn(),
+        clear: vi.fn(),
+      },
+      () => false,
+    )
+    vi.useFakeTimers()
+    try {
+      mod.startPocketUnread()
+      await vi.advanceTimersByTimeAsync(100)
+      peak = 0
+      auth.getRoomMessages.mockClear()
+      auth.getRoomChannel.mockClear()
+      await vi.advanceTimersByTimeAsync(1_800_000)
+      expect(auth.getRoomMessages).toHaveBeenCalledTimes(12)
+      expect(auth.getRoomChannel).toHaveBeenCalledTimes(12)
+      expect(peak).toBeLessThanOrEqual(4)
+    }
+    finally {
+      mod.stopPocketUnread()
+      vi.useRealTimers()
+    }
+  })
+  it.each(['无权限记录', '已确认可读', '排队期间来消息', '首次超时', '首次拒绝'])('冷启动 60 个大房间并发现 8 个新小房间，顺延后仍初始化水位（%s）', async (scenario) => {
+    const { mod, auth } = await freshModule()
+    stubOnline(auth, [])
+    const ids = Array.from({ length: 60 }, (_, i) => i + 1)
+    auth.getFollowedIds.mockResolvedValue(ids)
+    auth.getRoomChannel.mockImplementation(async i => ({
+      channelId: `c${i}`,
+      serverId: `s${i}`,
+    }))
+    auth.getServerChannels.mockImplementation(async s => [
+      { channelId: `c${s.slice(1)}` },
+      { channelId: `x${s.slice(1)}` },
+    ])
+    auth.inspectRoomChannel.mockImplementation(async c =>
+      okState({
+        channelId: c,
+        ownerId: Number(c.slice(1)),
+        serverId: `s${c.slice(1)}`,
+        functionType: 'CHAT_CHANNEL',
+        channelPocketType: 1,
+        serverType: 1,
+      }))
+    auth.hasUnlockedRoomGate.mockReturnValue(true)
+    const pages = new Set(scenario === '无权限记录' ? [] : ['x1'])
+    auth.hasSessionRoomAccess.mockImplementation((_s, c) => pages.has(c))
+    let firstAt = 0
+    let attempts = 0
+    auth.getRoomMessages.mockImplementation(async (c) => {
+      pages.add(c)
+      if (c !== 'x1')
+        return pageOf('m1')
+      attempts++
+      if (attempts === 1 && scenario === '首次拒绝')
+        throw new Error('暂无权限访问该频道')
+      if (attempts === 1 && scenario === '首次超时')
+        throw new Error('请求超时')
+      if (!firstAt)
+        return pageOf()
+      const first = { ...msg('new', 0, '1'), msgTime: firstAt }
+      return { messages: scenario === '排队期间来消息' ? [first, msg('old', 1, '1')] : [first], nextTime: 0 }
+    })
+    mod.installRoomAlerts(
+      {
+        watch: () => new Promise<() => void>(() => {}),
+        show: vi.fn(),
+        hint: vi.fn(),
+        clear: vi.fn(),
+      },
+      () => false,
+    )
+    vi.useFakeTimers()
+    try {
+      mod.startPocketUnread()
+      await vi.advanceTimersByTimeAsync(100)
+      expect(auth.getRoomMessages).toHaveBeenCalledTimes(60)
+      expect(attempts).toBe(0)
+      if (scenario === '排队期间来消息')
+        firstAt = Date.now()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(attempts).toBe(1)
+      if (scenario === '首次超时')
+        await vi.advanceTimersByTimeAsync(5 * 60_000)
+      const { store } = await import('../src/main/pocket48/pocket-unread-store')
+      if (scenario === '首次拒绝') {
+        firstAt = Date.now()
+        await vi.advanceTimersByTimeAsync(29 * 60_000)
+        expect(attempts).toBe(1)
+        await vi.advanceTimersByTimeAsync(5 * 60_000)
+        expect(attempts).toBe(2)
+        expect(store().readMarks.x1).toEqual({ msgTime: firstAt, msgIdServer: 'new' })
+        expect(mod.getState().total).toBe(0)
+        return
+      }
+      if (!firstAt) {
+        expect(store().readMarks.x1).toEqual({ msgTime: 0, msgIdServer: '' })
+        firstAt = Date.now()
+        auth.getRoomLastMessages.mockResolvedValue(lastOf('new', 'x1', 's1'))
+        await vi.advanceTimersByTimeAsync(5 * 60_000)
+      }
+      expect(mod.getState().rooms['1']?.smallCount).toBe(1)
+      expect(attempts).toBe(scenario === '排队期间来消息' ? 1 : scenario === '首次超时' ? 3 : 2)
+    }
+    finally {
+      mod.stopPocketUnread()
+      vi.useRealTimers()
+    }
+  })
+  it('大房间已读且小房间有未读，重复确认大房间不应引起全量刷新', async () => {
+    const { mod } = await freshModule()
+    writeUnread({
+      channels: {
+        1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() },
+      },
+      smallChannels: {
+        1: { serverId: 's1', channelId: 'x1', resolvedAt: Date.now() },
+      },
+      unreadChannels: { x1: { count: 2, latestTime: 100 } },
+      unread: { 1: { count: 2, smallCount: 2, bigCount: 0, latestTime: 100 } },
+    })
+    mod.getState()
+    const { SafeJSONFileSync } = await import('../src/main/safe-json-file-sync')
+    const writes = vi.spyOn(SafeJSONFileSync.prototype, 'write')
+    const before = broadcasts.length
+    for (let i = 0; i < 10; i++)
+      await mod.markRead(1, 'room')
+    expect([writes.mock.calls.length, broadcasts.length - before]).toEqual([0, 0])
+  })
+
   it('首见频道：拉一页列表锚定已读水位，历史不算未读', async () => {
     const { mod, auth } = await freshModule()
     stubOnline(auth, lastOf('k1'))
@@ -933,6 +1092,81 @@ describe('pocket-unread（房间未读检测）', () => {
     })
   })
 
+  it.each(['稳定后变化', '主动进入', '主频道掉线', '预览丢失', '预览失败', '普通频道', '持续稳定'])('只读公告按需降频，保留主频道补漏与未读（%s）', async (scenario) => {
+    const { mod, auth } = await freshModule()
+    const now = Date.now()
+    officialIds = [1]
+    const main = { serverId: 's1', channelId: 'c1', resolvedAt: now }
+    const announcement = {
+      ...main,
+      channelId: 'c2',
+      serverType: scenario === '普通频道' ? 1 : 2,
+      channelPocketType: 1,
+      hasMsgBoard: false,
+      closed: false,
+    }
+    writeUnread({
+      channels: { 1: main },
+      smallChannels: { 1: announcement },
+      smallDiscoverAt: { s1: now },
+      seenKeys: { c1: 'main', c2: 'old' },
+      readMarks: { c2: { msgTime: 999_000, msgIdServer: 'old' } },
+    })
+    const preview = (key: string) => [...lastOf('main'), ...lastOf(key, 'c2')]
+    stubOnline(auth, preview('old'))
+    auth.getRoomMessages.mockResolvedValue(pageOf('new', 'old'))
+    const watch = vi.fn<import('../src/main/pocket48/room-alerts').AlertPorts['watch']>(async () => vi.fn<() => void>())
+    mod.installRoomAlerts({ watch, show: vi.fn(), hint: vi.fn(), clear: vi.fn() }, () => false)
+    vi.useFakeTimers()
+    try {
+      mod.startPocketUnread()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(watch).toHaveBeenCalledExactlyOnceWith('s1', 'c1', false, expect.any(Object))
+      auth.getRoomLastMessages.mockClear()
+      await vi.advanceTimersByTimeAsync(4 * 60_000)
+      if (scenario === '普通频道') {
+        expect(auth.getRoomLastMessages).toHaveBeenCalledTimes(4)
+        return
+      }
+      expect(auth.getRoomLastMessages.mock.calls.length).toBeLessThan(4)
+      expect(auth.getRoomMessages).not.toHaveBeenCalled()
+      expect(mod.getState().previews?.map(p => p.channelId)).toEqual(['c1'])
+      auth.getRoomLastMessages.mockClear()
+      if (scenario === '持续稳定') {
+        await vi.advanceTimersByTimeAsync(15 * 60_000)
+        expect(auth.getRoomLastMessages).toHaveBeenCalledTimes(3)
+        expect(auth.getRoomMessages).not.toHaveBeenCalled()
+        return
+      }
+      if (scenario === '主动进入') {
+        await mod.getWindowRoomPage({ id: 1 }, 'c2', 's1', 'all')
+        expect(auth.getRoomMessages).toHaveBeenCalledExactlyOnceWith('c2', 's1', 0, 'all')
+      }
+      else if (scenario === '主频道掉线') {
+        watch.mock.calls[0][3].connectionChanged?.(false)
+      }
+      else {
+        if (scenario === '预览失败')
+          auth.getRoomLastMessages.mockRejectedValueOnce(new Error('请求超时'))
+        else if (scenario === '预览丢失')
+          auth.getRoomLastMessages.mockResolvedValueOnce(lastOf('main'))
+        else
+          auth.getRoomLastMessages.mockResolvedValue(preview('new'))
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(auth.getRoomLastMessages).toHaveBeenCalledTimes(1)
+        if (scenario === '稳定后变化')
+          expect(mod.getState().rooms['1']?.smallCount).toBe(1)
+        auth.getRoomLastMessages.mockClear()
+      }
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(auth.getRoomLastMessages).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      mod.stopPocketUnread()
+      vi.useRealTimers()
+    }
+  })
+
   it('已解锁小房间 hasMsgBoard=0：缓存关闭态，探测轮跳过消息拉取', async () => {
     writeUnread({
       channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt: Date.now() } },
@@ -1177,6 +1411,26 @@ describe('pocket-unread（房间未读检测）', () => {
     expect(mod.getState()).toMatchObject({ rooms: {}, total: 0, closedChannels: [] })
   })
 
+  it('限流、服务端错误和断网不计入频道失效次数，不清除已有未读', async () => {
+    const { mod, auth } = await freshModule()
+    stubOnline(auth, lastOf('k1'))
+    auth.getRoomMessages.mockResolvedValue(pageOf('m1'))
+    await runTick(auth, mod)
+    auth.getRoomLastMessages.mockResolvedValue(lastOf('k2'))
+    auth.getRoomMessages.mockResolvedValue(pageOf('m2', 'm1'))
+    await runTick(auth, mod)
+    auth.getRoomLastMessages.mockResolvedValue(lastOf('k3'))
+    auth.getRoomMessages
+      .mockRejectedValueOnce(new Error('接口异常（HTTP 429）'))
+      .mockRejectedValueOnce(new Error('接口异常（HTTP 503）'))
+      .mockRejectedValueOnce(Object.assign(new Error('断网'), { networkError: true }))
+    for (let i = 0; i < 3; i++)
+      await runTick(auth, mod)
+    expect(auth.getRoomMessages).toHaveBeenCalledTimes(5)
+    expect(mod.getState().total).toBe(1)
+    expect(auth.getRoomChannel).toHaveBeenCalledTimes(1)
+  })
+
   it('大房间频道连续探测失败：达上限即作废重解析，未读不再冻结在死频道上', async () => {
     const { mod, auth } = await freshModule()
     stubOnline(auth, lastOf('k1'))
@@ -1188,7 +1442,7 @@ describe('pocket-unread（房间未读检测）', () => {
     expect(mod.getState().total).toBe(2)
 
     // 频道失效：每轮预览键都变（保证每轮都探测），列表一直失败
-    auth.getRoomMessages.mockRejectedValue(new Error('接口异常（HTTP 500）'))
+    auth.getRoomMessages.mockRejectedValue(new Error('频道不存在'))
     for (let round = 0; round < 3; round += 1) {
       auth.getRoomLastMessages.mockResolvedValue(lastOf(`k${round + 3}`))
       await runTick(auth, mod)
@@ -1382,7 +1636,7 @@ describe('pocket-unread（房间未读检测）', () => {
     stubOnline(auth, lastOf('k1', 'c1'))
     auth.getRoomMessages.mockResolvedValue(pageOf('m1'))
     auth.inspectRoomChannel.mockResolvedValue(okState({ channelId: 'c1', serverId: 's1', ownerId: 0 }))
-    // 接口抖动：复核失败保留旧缓存，只把 resolvedAt 顺延到 TTL 之后
+    // 接口抖动：复核失败保留旧缓存，进入独立退避
     auth.getRoomChannel.mockRejectedValue(new Error('接口异常（HTTP 500）'))
 
     await runTick(auth, mod)
@@ -1400,6 +1654,45 @@ describe('pocket-unread（房间未读检测）', () => {
     await settle()
     expect(mod.getState().rooms['1']).toMatchObject({ count: 2 })
     expect(auth.getRoomChannel).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { minutes: 10, retryAfterMs: 0, wait: 5 },
+    { minutes: 61, retryAfterMs: 0, wait: 5 },
+    { minutes: 61, retryAfterMs: 12 * 60_000, wait: 12 },
+    { minutes: 61, retryAfterMs: Number.MAX_SAFE_INTEGER, wait: 60 },
+  ])('补探归属临时故障独立退避，避免同轮重复 jump（已解析 $minutes 分钟，等待 $wait 分钟）', async ({ minutes, retryAfterMs, wait }) => {
+    const { mod, auth } = await freshModule()
+    const resolvedAt = Date.now() - minutes * 60_000
+    writeUnread({
+      channels: { 1: { serverId: 's1', channelId: 'c1', resolvedAt } },
+      seenKeys: { c1: 'k1' },
+      readMarks: { c1: { msgTime: 999_000, msgIdServer: 'm1' } },
+      unreadChannels: { c1: { count: 1, latestTime: 1_000_000 } },
+    })
+    stubOnline(auth, lastOf('k1'))
+    auth.getRoomMessages.mockResolvedValue(pageOf('m2', 'm1'))
+    auth.getRoomChannel.mockRejectedValueOnce(Object.assign(new Error('接口异常（HTTP 429）'), { retryAfterMs }))
+      .mockRejectedValueOnce(new Error('网络错误'))
+    const { store } = await import('../src/main/pocket48/pocket-unread-store')
+    vi.useFakeTimers()
+    try {
+      mod.startPocketUnread()
+      await vi.advanceTimersByTimeAsync(wait * 60_000 - 1)
+      expect(auth.getRoomChannel).toHaveBeenCalledTimes(1)
+      expect(store().channels['1'].resolvedAt).toBe(resolvedAt)
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(auth.getRoomChannel).toHaveBeenCalledTimes(2)
+      expect(store().channels['1'].resolvedAt).toBe(resolvedAt)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(auth.getRoomChannel).toHaveBeenCalledTimes(3)
+      expect(store().channels['1'].resolvedAt).toBe(Date.now())
+      expect(mod.getState().total).toBe(1)
+    }
+    finally {
+      mod.stopPocketUnread()
+      vi.useRealTimers()
+    }
   })
 
   it('补探已校验的频道不在同轮复核重复 jump：未变化时顺延 resolvedAt', async () => {
@@ -2226,6 +2519,16 @@ describe('pocket-unread / 未归属频道自愈元数据过滤', () => {
     await runTick(auth, mod)
     await settle()
     expect(auth.inspectRoomChannel.mock.calls.filter(([cid]) => cid === 'cGone')).toHaveLength(1)
+  })
+
+  it('未归属频道反查每轮最多 12 个，前一批全部失败仍会轮到后面的频道', async () => {
+    const { mod, auth } = await freshModule()
+    stubOnline(auth, Array.from({ length: 24 }, (_, i) => lastOf('k', `unknown-${i}`)[0]))
+    auth.inspectRoomChannel.mockRejectedValue(new Error('网络错误'))
+    await runTick(auth, mod)
+    expect(auth.inspectRoomChannel).toHaveBeenCalledTimes(12)
+    await runTick(auth, mod)
+    expect(new Set(auth.inspectRoomChannel.mock.calls.map(call => call[0])).size).toBe(24)
   })
 
   it('未归属频道的 server 元数据标明非聊天频道时，跳过 room/info 反查并记负缓存', async () => {

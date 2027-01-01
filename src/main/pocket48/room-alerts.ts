@@ -5,6 +5,7 @@ import { toMessageId } from '@common/pocket-ids'
 import { isRoomAccessDeniedError } from '@common/pocket-room-access'
 import { messageText, parseJson } from '@common/pocket-room-text'
 import { debug } from '../logger'
+import { countRoomEvent } from './room-stats'
 
 // 单连接 100 个频道，前台进房、切房和临时房间预留 5 个。
 const BACKGROUND_LIMIT = 95
@@ -176,6 +177,15 @@ export class RoomAlerts {
       this.byChannel.set(target.channelId, entry)
     }
     this.schedule()
+  }
+
+  onlineCount(): number {
+    let count = 0
+    for (const entry of this.entries.values()) {
+      if (entry.release && entry.online)
+        count++
+    }
+    return count
   }
 
   isRealtime(channelId: string): boolean {
@@ -472,8 +482,10 @@ export class RoomAlerts {
     const keys = [toMessageId(msg.msgIdServer), toMessageId(msg.msgIdClient)].filter(Boolean)
     if (!keys.length || !remember(seen, keys))
       return
-    if (realtime)
+    if (realtime) {
+      countRoomEvent('ownerPreviews')
       this.ports.preview(target, msg)
+    }
     // 前台仍更新预览并去重，切到后台不补弹。后台每条发言立即更新对应房间的通知。
     if (!target.room || !SPEECH.has(type) || !recent || msg.msgTime < room.since)
       return

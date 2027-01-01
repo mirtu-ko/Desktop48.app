@@ -3,7 +3,7 @@ import type { PocketChatroomDevSession } from '@common/pocket-danmaku-dev'
 import { ChatDotRound, Cpu, Tools } from '@element-plus/icons-vue'
 import { pocketAuthState } from '@renderer/stores/pocket-auth'
 import { debugLog } from '@renderer/utils/debug'
-import { devFlags, hasStoredDevPocketDanmakuCapture, setDevPerfSampler, setDevPocketDanmakuCapture, setDevRoomMessageDump, setDevSmallRoomQChatPreview } from '@renderer/utils/dev-flags'
+import { devFlags, hasStoredDevPocketDanmakuCapture, roomTraceSyncing, setDevPerfSampler, setDevPocketDanmakuCapture, setDevRoomMessageDump, setDevSmallRoomQChatPreview, syncDevRoomTrace } from '@renderer/utils/dev-flags'
 import { copyDevPocketToken } from '@renderer/utils/dev-token'
 import { ElMessage } from 'element-plus'
 import { computed, onActivated, onMounted, ref } from 'vue'
@@ -26,6 +26,15 @@ function onCopyToken() {
 const roomMessageDump = computed({
   get: () => devFlags.roomMessageDump.value,
   set: (value: boolean) => setDevRoomMessageDump(value),
+})
+
+const roomTrace = computed({
+  get: () => devFlags.roomTrace.value,
+  set: (enabled: boolean) => {
+    void syncDevRoomTrace(enabled).catch((error: unknown) => {
+      ElMessage.error(`切换房间详细日志失败：${error instanceof Error ? error.message : String(error)}`)
+    })
+  },
 })
 
 const perfSampler = computed({
@@ -526,6 +535,22 @@ onActivated(refreshSessions)
           </div>
         </div>
         <el-switch v-model="roomMessageDump" />
+      </div>
+      <div class="dev-switch-row">
+        <div class="dev-switch-text">
+          <div class="dev-switch-title">
+            房间详细日志
+          </div>
+          <div class="dev-switch-desc">
+            在主进程终端输出 QChat 逐帧日志、频道详情和枚举记录。可能包含个人资料，排查后请关闭。
+          </div>
+        </div>
+        <el-switch
+          v-model="roomTrace"
+          aria-label="房间详细日志"
+          :loading="roomTraceSyncing"
+          :disabled="roomTraceSyncing"
+        />
       </div>
       <div class="dev-switch-row">
         <div class="dev-switch-text">

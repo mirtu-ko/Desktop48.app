@@ -24,6 +24,7 @@ import { isFatalAuthError, NimQChatClient } from './nim-qchat'
 import { detachPendingRoomPages, expireStoredAuth, getImCredentials, getRoomEffectiveDressUp, getRoomSenderProfile, getSessionGeneration, IM_APP_KEY, inspectRoomChannel } from './pocket-auth'
 import { buildRoomSendInput } from './room-message-payload'
 import { requestRoomHistory } from './room-qchat-history'
+import { countRoomEvent } from './room-stats'
 
 /** 冷却下限；实际取 max(本值, 服务端房间级 cdTime)——cdTime 才是真限流窗口（常规房间 10s） */
 const SEND_INTERVAL_MS = 1500
@@ -174,7 +175,7 @@ function disposeIdleSession(session: RoomSession, accid: string): void {
   clearIdleTimer(session)
   session.client.destroy()
   sessions.delete(accid)
-  debug(`[pocket-room-qchat] 账号 ${accid} 无订阅会话空闲，连接已断开`)
+  debug('[pocket-room-qchat] 无订阅会话空闲，连接已断开')
 }
 
 function scheduleIdleDestroy(session: RoomSession, accid: string, idleMs: number): void {
@@ -214,10 +215,10 @@ function createRoomSession(accid: string, token: string, generation: number): Ro
       channel.background.lost()
       return true
     },
-    onRestoreDenied: (serverId, channelId) => {
+    onRestoreFailed: (serverId, channelId, denied) => {
       const key = channelKey(serverId, channelId)
       const channel = session.channels.get(key)
-      if (!isCurrentSession(session) || !channel?.background?.wanted())
+      if (!isCurrentSession(session) || !channel)
         return false
       // 从状态广播与实时推送中摘除，避免其它频道恢复时误报本窗口已连接。
       session.channels.delete(key)
@@ -226,11 +227,12 @@ function createRoomSession(accid: string, token: string, generation: number): Ro
         detachSubscriber(channel, sender)
         if (sender.isDestroyed())
           continue
-        const denied = revoked.get(sender) ?? new Set<string>()
-        revoked.set(sender, denied.add(channelId))
-        sendIpc(sender, 'pocketRoomBatch', { kind: 'status', status: 'disconnected', message: '暂无权限访问该频道，请重新进入房间' })
+        const blocked = revoked.get(sender) ?? new Set<string>()
+        revoked.set(sender, blocked.add(channelId))
+        const message = denied ? '暂无权限访问该频道，请重新进入房间' : '频道订阅恢复失败，请重试'
+        sendIpc(sender, 'pocketRoomBatch', { kind: 'status', status: 'disconnected', message })
       }
-      channel.background.lost(true)
+      channel.background?.lost(denied)
       return true
     },
     backgroundOnly: () => [...session.channels.values()].every(channel => !channel.subscribers.size),
@@ -362,8 +364,11 @@ async function pushMessage(session: RoomSession, batch: Extract<PocketRoomBatch,
   // 纯后台频道的粉丝消息在权限查询前丢弃，避免热门房间触发大量 room/info。
   if (background?.accepts && !background.accepts(batch.message))
     background = undefined
-  if (!targets.length && !background)
+  if (!targets.length && !background) {
+    if (channel.background)
+      countRoomEvent('backgroundFiltered')
     return
+  }
   let event: PocketRoomBatch = batch
   try {
     const state = await inspectChannel(channel, false, PUSH_BIG_ROOM_INFO_TTL_MS)
@@ -453,7 +458,7 @@ function releaseUnusedChannel(session: RoomSession, key: string, channel: Channe
     // 身份守卫：登出重登后旧会话的钩子可能晚到，不能顺手删掉同账号的新会话
     if (sessions.get(session.accid) === session)
       sessions.delete(session.accid)
-    debug(`[pocket-room-qchat] 账号 ${session.accid} 无剩余订阅，连接已断开`)
+    debug('[pocket-room-qchat] 无剩余订阅，连接已断开')
   }
 }
 
@@ -490,7 +495,7 @@ function discardSession(session: RoomSession, except?: WebContents, message = '�
 /**
  * 进房：确保当前账号的 QChat 会话存在、连接就绪、频道已订阅；
  * 连接状态经 pocketRoomBatch 送达，失败返回 !ok 与原因，不抛给渲染层。
- * forceReconnect=true：先丢弃该账号旧会话（含半开/无响应连接与所有旧频道订阅）再重建。
+ * forceReconnect=true：仅允许重建未共享的连接。
  * preferVisitor=true：本地关注 / 临时房间按官方客户端口径优先访客订阅（25/9）。
  */
 export async function handleRoomQChatEnter(
@@ -512,7 +517,11 @@ export async function handleRoomQChatEnter(
       return { ok: false, message: '窗口已关闭' }
     const auth = currentLogin()
     const existing = activeSession(auth)
-    if (existing && !forceReconnect) {
+    // 兼容旧窗口的强制重连请求。凭据查询期间也可能有其他窗口或后台订阅加入。
+    const shared = () => existing && ((existing.client.connected && existing.leases > 0)
+      || [...existing.channels.values()].some(channel =>
+        channel.background || [...channel.subscribers.keys()].some(win => win !== sender)))
+    if (existing && (!forceReconnect || shared())) {
       session = existing
     }
     else {
@@ -520,7 +529,7 @@ export async function handleRoomQChatEnter(
       if (sender.isDestroyed())
         return { ok: false, message: '窗口已关闭' }
       // 强制重建只丢弃调用时的旧连接，不误杀并发进房已建好的新连接。
-      if (existing && isCurrentSession(existing))
+      if (existing && isCurrentSession(existing) && !shared())
         discardSession(existing, sender)
       session = sessionForCredentials(auth, credentials)
     }

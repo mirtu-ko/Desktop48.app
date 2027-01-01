@@ -26,9 +26,10 @@
   - `pushBatch` 对 `kind === 'message'` 只投递给订阅了对应 `(serverId, channelId)` 的窗口；`kind === 'status'` 对同一 `WebContents` 去重后投递。
 - **重连与失效清理**：
   - 网络断开后按退避自动重连，重连时轮询切换 `qchatAddresses` 候选地址，断开前通过 `destroySessions()` 释放旧会话引用；重连成功后按内部订阅表自动恢复频道。
-  - 订阅请求单独用 2s 超时；超时（`code 0`）同一连接自动重发一次（新 serial），仍超时由渲染层判断为可恢复失败，自动以 `forceReconnect` 重建一次会话再试。
-  - 发送遇到「房间连接已失效 / 房间连接已断开」时，渲染层自动强制重建当前频道会话（`pocketRoomQChatEnter(..., true)`）再重发一次（这类错误发生在请求发出前，重发不会重复）；重连失败则把原因写入 `qchatHint` 并置 `disconnected`。
-  - **手动重试与 `forceReconnect`**：主进程 `handleRoomQChatEnter(..., forceReconnect=true)` 先 `discardSession` 丢弃该账号旧会话（含半开连接与旧频道订阅，并通知其他窗口 `disconnected`），再重建；渲染层用 `qchatAttempt` 代数防止旧 enter 回包覆盖新状态。重试入口为输入条发送钮旁的独立圆形图标按钮，正常 `connecting` 不显示，仅 `disconnected`、`reconnecting` 或 `connecting` 超过 8 秒时显示，不额外占行避免切房布局跳动。
+  - 订阅请求超时为 2 秒。`code 0` 在同一连接重发一次，渲染层对可恢复的进房失败再尝试一次普通订阅。手动重试也复用账号连接。
+  - 恢复期间，单频道拒绝、超时或限流只摘除受影响的订阅并通知对应窗口。后台引用交还限速队列。连接中断和账号认证失败仍由会话层处理。
+  - 发送遇到「房间连接已失效 / 房间连接已断开」时，渲染层重新进入当前频道，成功后重发一次。失败时把原因写入 `qchatHint` 并置 `disconnected`。
+  - **手动重试与 `forceReconnect`**　保留兼容参数，主进程保护其他窗口、后台频道或已连接租约使用的会话。渲染层用 `qchatAttempt` 防止旧 enter 回包覆盖新状态。重试入口为输入条发送钮旁的独立圆形图标按钮，正常 `connecting` 不显示，仅 `disconnected`、`reconnecting` 或 `connecting` 超过 8 秒时显示，不额外占行避免切房布局跳动。
   - 同房重选会尝试恢复断开的连接。
   - 登出或 token 失效时调用 `resetRoomQChatSessions()` 销毁全部会话；应用退出时调用 `cleanupRoomQChatSessions()`。
 - **凭据隔离**：`getImCredentials()` 仅在主进程内部调用，IM token 不出主进程。
@@ -47,7 +48,7 @@
 
 > **订阅身份（APK 证据，Pocket48 7.1.44）**：`ChannelMsgViewModel` 按 `visitor` 选择 `MessageManger.subscribeChannel`（成员，`QChatSubscribeChannelParam(CHANNEL_MSG, SUB)` → `24/15`）或 `subscribeChannelAsVisitor`（访客，`QChatSubscribeChannelAsVisitorParam` → `25/9`）；进房入口按 `JumpResp.isFriend()` 计算 `visitor`（非好友/未关注为访客，好友为成员）。SDK 报文操作属性：成员 `{1:1, 2:1}`、访客 `{1:6, 2:1}`。官方 server（`serverType=2`）在 QChat 订阅上没有特殊分支。
 >
-> 本应用按房间关注来源选择首选订阅身份：口袋关注（`followSource` 为 `pocket` / `both`）走成员订阅；本地关注（`local`）与临时房间在服务端不是好友，按官方客户端口径走访客订阅；首选身份被业务拒绝（非超时 408 / 非认证致命码 302/422）才回退另一种身份，`followSource` 缺失时保守走成员优先。官方客户端实际按 `room/info` 的 `followFlag` 选边（false → `25/10` + `25/9`）；本应用暂以关注来源近似，即使选错也会在业务拒绝后回退到正确身份。订阅超时（`code 0`）在同一连接重发一次，不当作被拒；断线重连时按上次成功的身份优先恢复。
+> 本应用按房间关注来源选择首选订阅身份：口袋关注（`followSource` 为 `pocket` / `both`）走成员订阅；本地关注（`local`）与临时房间在服务端不是好友，按官方客户端口径走访客订阅；首选身份被业务拒绝（排除超时 408、限流 429、5xx 和认证致命码 302/422）才回退另一种身份，`followSource` 缺失时保守走成员优先。官方客户端实际按 `room/info` 的 `followFlag` 选边（false → `25/10` + `25/9`）；本应用暂以关注来源近似，即使选错也会在业务拒绝后回退到正确身份。订阅超时（`code 0`）在同一连接重发一次，不当作被拒；断线重连时按上次成功的身份优先恢复。
 >
 > **订阅回包格式（APK SDK 证据）**：25/9 访客订阅回包为 `varint failedCount + failedCount × 属性表 {1: serverId, 2: channelId}`（`qchat/d/c/df`）；24/15 成员订阅回包先给 `varint unreadCount + unreadCount × 未读属性表`，随后可选 `varint failedCount + failedCount × 失败属性表`（`qchat/d/c/dg`）。失败清单命中当前 `channelId` 视为订阅被拒，按业务拒绝回退另一种身份；不能把回包误当属性表或嵌套长度清单解析。
 >

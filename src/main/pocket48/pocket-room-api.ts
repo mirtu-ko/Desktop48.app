@@ -19,12 +19,83 @@ import {
  * 对外入口统一是 `./pocket-auth`（barrel），消费方不要直接引用本文件。
  */
 import { revivePocketId, toApiId, toMessageId } from '@common/pocket-ids'
-import { isRoomAccessDeniedMessage, ROOM_ACCESS_DENIED_CODE, RoomAccessChangedError } from '@common/pocket-room-access'
+import { isRoomAccessDeniedMessage, isRoomRateLimited, ROOM_ACCESS_DENIED_CODE, RoomAccessChangedError } from '@common/pocket-room-access'
 import { ROOM_MESSAGE_LIMIT } from '@common/pocket-rooms'
 import { isRecord } from '@common/type-guards'
 import { debug, log } from '../logger'
 import { seineClientHeaders } from './client-profile'
 import { getSessionGeneration, getToken, onSessionReset, postPocket, throwAuthExpired, TOKEN_INVALID_STATUSES } from './pocket-auth-core'
+
+import { countRoomEvent, countRoomRead, roomTraceEnabled } from './room-stats'
+
+function readGroup(url: string) {
+  switch (url) {
+    case ROOM_MESSAGE_URLS.member:
+    case ROOM_MESSAGE_URLS.all:
+      return 'messages'
+    case ROOM_INFO_URL:
+      return 'info'
+    case ROOM_LAST_MESSAGE_URL:
+      return 'previews'
+    case ROOM_ESSENCE_MESSAGE_URL:
+      return 'essence'
+    case SERVER_JUMP_URL:
+      return 'jump'
+    default:
+      return 'directory'
+  }
+}
+
+const MAX_RETRY_AFTER_MS = 60 * 60_000
+
+// 同一登录会话内按接口共享限流期限，前台、后台与强制刷新均遵守。写请求不参与。
+let readCooldowns = new Map<string, { until: number, failures: number }>()
+
+async function postRoomRead(...args: Parameters<typeof postPocket>) {
+  const cooldowns = readCooldowns
+  const [url] = args
+  const group = readGroup(url)
+  const key = group === 'messages' ? group : url
+  const previous = cooldowns.get(key)
+  const remaining = (previous?.until ?? 0) - Date.now()
+  if (remaining > 0) {
+    countRoomEvent('cooldownSkips')
+    throw rateLimitError(remaining)
+  }
+  countRoomRead(group)
+  try {
+    const result = await postPocket<Record<string, unknown>>(...args)
+    if (result.status === 429)
+      throw Object.assign(new Error('业务限流'), { httpStatus: 429 })
+    // 同批较晚成功的请求不能取消另一请求刚建立的冷却。
+    if (previous && cooldowns.get(key) === previous)
+      cooldowns.delete(key)
+    return result
+  }
+  catch (error) {
+    if (!isRoomRateLimited(error))
+      throw error
+    if (cooldowns === readCooldowns)
+      countRoomEvent('rateLimited')
+    // 同一批并发请求只增加一档退避，后到的短冷却不能缩短已有期限。
+    const now = Date.now()
+    const current = cooldowns.get(key)
+    const failures = Math.max(current?.failures ?? 0, (previous?.failures ?? 0) + 1)
+    const retryAfterMs = (error as { retryAfterMs?: number }).retryAfterMs
+    if (retryAfterMs !== undefined && retryAfterMs > MAX_RETRY_AFTER_MS)
+      debug('[pocket-room] Retry-After 超出上限，按 1 小时冷却', group, retryAfterMs)
+    const delay = retryAfterMs === undefined
+      ? Math.min(300_000, 30_000 * 2 ** (failures - 1))
+      : Math.min(MAX_RETRY_AFTER_MS, Math.max(5000, retryAfterMs))
+    const until = Math.max(current?.until ?? 0, now + delay)
+    cooldowns.set(key, { until, failures })
+    throw rateLimitError(until - now)
+  }
+}
+
+function rateLimitError(retryAfterMs: number): Error {
+  return Object.assign(new Error(`请求过于频繁（HTTP 429），请在 ${Math.ceil(retryAfterMs / 1000)} 秒后重试`), { httpStatus: 429, retryAfterMs })
+}
 
 /** 频道与 server 详情缓存：渲染层取频道名/图标/资料卡与主进程枚举小房间共用一次 server/detail；5 分钟减少重复请求，失效 / 新频道由 force 纠正 */
 const SERVER_CHANNEL_TTL = 5 * 60 * 1000
@@ -161,6 +232,7 @@ export function hasUnlockedRoomGate(serverId: string, channelId: string, userId:
 
 // 换号后缓存必须失效：登出 / 失效时由 core 统一回调（onSessionReset）
 onSessionReset(() => {
+  readCooldowns = new Map()
   roomAccess.clear()
   recentPages.clear()
   pendingPreviews.clear()
@@ -201,8 +273,9 @@ export interface PocketRoomMessages {
 }
 
 async function fetchRoomChannel(userId: number, token: string): Promise<PocketRoomChannel> {
-  debug('[pocket-auth] 获取频道详情请求：', JSON.stringify({ userId: Number(userId) }))
-  const envelope = await postPocket<Record<string, unknown>>(
+  if (roomTraceEnabled())
+    debug('[pocket-auth] 获取频道详情请求：', JSON.stringify({ userId: Number(userId) }))
+  const envelope = await postRoomRead(
     SERVER_JUMP_URL,
     { starId: Number(userId), targetType: 1 },
     token,
@@ -309,7 +382,8 @@ function parseRoomInfoChannelMeta(
 
 /** 排查用：打印 room/info 完整回包（请求 channelId + 调用方 + 原始信封），dev 模式生效 */
 function debugRoomInfoEnvelope(channelId: string, caller: string, envelope: unknown): void {
-  debug('[pocket-auth] room/info 完整回包：', JSON.stringify({ channelId: String(channelId), caller, envelope }))
+  if (roomTraceEnabled())
+    debug('[pocket-auth] room/info 完整回包：', JSON.stringify({ channelId: String(channelId), caller, envelope }))
 }
 
 /** 仅对已确认的公开大房间允许调用方按需放宽推送复核缓存；小房间、门禁和已关闭频道始终走 5s 短缓存。 */
@@ -350,8 +424,9 @@ async function postRoomInfo(channelId: string, caller: string, force = false, bi
   if (!token)
     throw new Error('未登录口袋48账号')
   const generation = roomInfoGeneration
-  debug('[pocket-auth] room/info 请求：', JSON.stringify({ channelId: String(channelId), caller }))
-  const task = postPocket<Record<string, unknown>>(
+  if (roomTraceEnabled())
+    debug('[pocket-auth] room/info 请求：', JSON.stringify({ channelId: String(channelId), caller }))
+  const task = postRoomRead(
     ROOM_INFO_URL,
     { channelId: String(channelId) },
     token,
@@ -448,7 +523,7 @@ export function parseStarServerMap(content: unknown): Record<string, string> {
 }
 
 async function fetchStarServerMap(token: string): Promise<Record<string, string>> {
-  const envelope = await postPocket<Record<string, unknown>>(TEAM_STAR_SERVER_MAP_URL, {}, token)
+  const envelope = await postRoomRead(TEAM_STAR_SERVER_MAP_URL, {}, token)
   if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
     throwAuthExpired()
   if (!envelope.success)
@@ -528,7 +603,7 @@ export function parseServerTabIds(content: unknown): number[] {
 }
 
 async function fetchServerTabIds(token: string): Promise<number[]> {
-  const envelope = await postPocket<Record<string, unknown>>(TEAM_TAB_LIST_URL, {}, token)
+  const envelope = await postRoomRead(TEAM_TAB_LIST_URL, {}, token)
   if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
     throwAuthExpired()
   if (!envelope.success)
@@ -555,7 +630,7 @@ async function getServerTabIds(token: string): Promise<number[]> {
 }
 
 async function fetchServerTabIcons(token: string, tabId: number): Promise<Record<string, string>> {
-  const envelope = await postPocket<Record<string, unknown>>(TEAM_SERVER_LIST_URL, { tabId }, token)
+  const envelope = await postRoomRead(TEAM_SERVER_LIST_URL, { tabId }, token)
   if (envelope.status !== undefined && TOKEN_INVALID_STATUSES.has(envelope.status))
     throwAuthExpired()
   if (!envelope.success)
@@ -845,8 +920,9 @@ async function fetchServerDetail(serverId: string): Promise<PocketServerDetail> 
   const token = getToken()
   if (!token || !serverId)
     return { serverId, channels: [] }
-  debug('[pocket-auth] 拉取频道列表请求：', JSON.stringify({ serverId: String(serverId) }))
-  const envelope = await postPocket<Record<string, unknown>>(
+  if (roomTraceEnabled())
+    debug('[pocket-auth] 拉取频道列表请求：', JSON.stringify({ serverId: String(serverId) }))
+  const envelope = await postRoomRead(
     SEINE_SERVER_DETAIL_URL,
     { serverId: toApiId(serverId) },
     token,
@@ -884,7 +960,8 @@ async function fetchServerDetail(serverId: string): Promise<PocketServerDetail> 
     channels,
   }
   // 排查用：字段结构未公开，回包里的频道名列表直接打印对照（verbose）
-  debug('[pocket-auth] 获取频道列表回包：', JSON.stringify(detail))
+  if (roomTraceEnabled())
+    debug('[pocket-auth] 获取频道列表回包：', JSON.stringify(detail))
   return detail
 }
 
@@ -1019,7 +1096,7 @@ export async function checkRoomAnswer(
       invalidateRoomInfoCache(channelId)
       return { ok: true, via: 'server' }
     }
-    debug('[pocket-auth] 暗号校验未通过：', channelId, JSON.stringify(envelope))
+    debug('[pocket-auth] 暗号校验未通过', envelope.status)
     return { ok: false, reason: 'wrong', message: envelope.message || '回答错误' }
   }
   catch (error) {
@@ -1080,6 +1157,8 @@ function toRoomMessages(list: unknown): PocketRoomMessage[] {
 function roomMessageError(message: string | undefined, status: number | undefined, fallback: string): Error {
   const error = new Error(message || fallback) as Error & { code?: string, status?: number }
   if (status === 403 || isRoomAccessDeniedMessage(message)) {
+    if (!isRoomAccessDeniedMessage(message))
+      error.message = '暂无权限访问该频道'
     error.code = ROOM_ACCESS_DENIED_CODE
     error.status = 403
   }
@@ -1139,7 +1218,7 @@ async function fetchRoomMessages(
     limit: ROOM_MESSAGE_LIMIT,
   }
   // debug('[pocket-auth] 获取频道消息请求：', JSON.stringify({ ...request, scope }))
-  const envelope = await postPocket<Record<string, unknown>>(
+  const envelope = await postRoomRead(
     ROOM_MESSAGE_URLS[scope],
     request,
     token,
@@ -1173,8 +1252,9 @@ export async function getRoomEssenceMessages(
     nextTime: Number(nextTime) || 0,
     limit: ROOM_MESSAGE_LIMIT,
   }
-  debug('[pocket-auth] 获取房间精华消息请求：', JSON.stringify(request))
-  const envelope = await postPocket<Record<string, unknown>>(
+  if (roomTraceEnabled())
+    debug('[pocket-auth] 获取房间精华消息请求：', JSON.stringify(request))
+  const envelope = await postRoomRead(
     ROOM_ESSENCE_MESSAGE_URL,
     request,
     token,
@@ -1240,8 +1320,9 @@ export async function getRoomLastMessages(serverIds: string[], fresh = false): P
 }
 
 async function fetchRoomLastMessages(ids: number[], token: string): Promise<PocketRoomLastMessage[]> {
-  debug('[pocket-auth] 获取频道预览列表请求：', JSON.stringify({ serverIds: ids }))
-  const envelope = await postPocket<Record<string, unknown>>(
+  if (roomTraceEnabled())
+    debug('[pocket-auth] 获取频道预览列表请求：', JSON.stringify({ serverIds: ids }))
+  const envelope = await postRoomRead(
     ROOM_LAST_MESSAGE_URL,
     { serverIdList: ids },
     token,
@@ -1279,17 +1360,9 @@ async function fetchRoomLastMessages(ids: number[], token: string): Promise<Pock
         : null,
     }
   })
-  debug('[pocket-auth] 获取频道预览列表回包：', JSON.stringify({
-    count: result.length,
-    channels: result.map(({ channelId: id, serverId: sid, starName, unreadCount, msgTime, msgContent }) => ({
-      channelId: id,
-      serverId: sid,
-      starName,
-      unreadCount,
-      // msgContent 就是左列房间条展示的那条最新消息：正文截断，够对照即可
-      msgTime,
-      msgContent: msgContent.length > 120 ? `${msgContent.slice(0, 120)}…` : msgContent,
-    })),
-  }))
+  if (roomTraceEnabled()) {
+    const channels = result.map(({ channelId, serverId, unreadCount, msgTime }) => ({ channelId, serverId, unreadCount, msgTime }))
+    debug('[pocket-auth] 获取频道预览列表回包：', JSON.stringify({ count: result.length, channels }))
+  }
   return result
 }

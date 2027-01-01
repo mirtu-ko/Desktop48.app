@@ -17,7 +17,7 @@ import type { EntryPage, RoomWindow } from './pocket-unread-marks'
 import type { AccountIdentityChange, PreviewMessage } from './pocket-unread-store'
 import type { AlertPorts, AlertTarget } from './room-alerts'
 import { mapWithConcurrency } from '@common/concurrency'
-import { RoomAccessChangedError } from '@common/pocket-room-access'
+import { isTemporaryRoomFailure, RoomAccessChangedError } from '@common/pocket-room-access'
 import { mergeFollowedIds } from '@common/pocket-rooms'
 import { Database } from '../database'
 import { debug, log, perfLog } from '../logger'
@@ -75,21 +75,26 @@ import {
   getAccountRevision,
   getCurrentAccountId,
   getLatestPreviews,
+  getProbeRound,
   lastProbeAt,
   markEpoch,
   nextProbeRound,
+  pendingInitialAt,
   persist,
   previewSignature,
   publish,
+  resetPendingInitialTime,
   sameSnapshot,
   setLatestPreviews,
   setActiveAccount as setStoredAccount,
   setUnreadAlertHooks,
   snapshot,
+  stableAnnouncements,
   store,
   trayRoomLabel,
 } from './pocket-unread-store'
 import { RoomAlerts } from './room-alerts'
+import { startRoomStats, stopRoomStats } from './room-stats'
 
 let alerts: RoomAlerts | undefined
 let alertFocused = () => false
@@ -170,6 +175,7 @@ async function probeChannels(candidates: ProbeCandidate[], concurrency = PROBE_C
         if (revision !== getAccountRevision() || (smallOwner && data.smallChannels[smallOwner]?.channelId !== channelId))
           return
         if (state.status !== 'ok' || state.closed) {
+          resetPendingInitialTime(channelId)
           if (state.status === 'gated' && state.gate.status === 403)
             accessDeniedUntil.set(channelId, Date.now() + ACCESS_DENIED_COOLDOWN_MS)
           return
@@ -197,7 +203,7 @@ async function probeChannels(candidates: ProbeCandidate[], concurrency = PROBE_C
       alerts?.reconcile(channelId, messages)
       const list = countableMessages(messages)
       const newest = list[0]
-      const mark = data.readMarks[channelId]
+      let mark = data.readMarks[channelId]
       // 新推送可能比 HTTP 副本更新，不能用旧页抹掉它的计数。
       const previous = data.unreadChannels[channelId]
       if (previous?.pushed && (newest?.msgTime ?? 0) < previous.latestTime && Date.now() - previous.latestTime < POLL_MS)
@@ -205,12 +211,18 @@ async function probeChannels(candidates: ProbeCandidate[], concurrency = PROBE_C
       // 首订可能在初始化请求途中成功。旧页可以建立初始水位，不能清掉之后才排入的补查。
       if (request === catchUp.get(channelId))
         catchUp.delete(channelId)
+      const discoveredAt = pendingInitialAt.get(channelId)
+      // 首次读取可能已排队多轮。仅在确认可读后使用发现时间，把等待期间的发言计入未读。
+      if (!mark && typeof discoveredAt === 'number' && newest && newest.msgTime > discoveredAt && !alignPending.has(channelId)) {
+        mark = { msgTime: discoveredAt, msgIdServer: '' }
+        data.readMarks[channelId] = mark
+      }
       if (!mark || alignPending.has(channelId)) {
         // 首见锚定 / 上一轮 markRead 对齐失败：把水位推到当下，本轮不计未读
         if (newest)
           data.readMarks[channelId] = { msgTime: newest.msgTime, msgIdServer: newest.msgIdServer }
         // 已确认首页为空，交接期间的首条发言也要计入未读。
-        else if (!mark && request?.reason === 'initial' && alerts && !alignPending.has(channelId))
+        else if (!mark && alerts && !alignPending.has(channelId))
           data.readMarks[channelId] = { msgTime: 0, msgIdServer: '' }
         data.unreadChannels[channelId] = { count: 0, latestTime: newest?.msgTime ?? 0 }
         alignPending.delete(channelId)
@@ -222,6 +234,8 @@ async function probeChannels(candidates: ProbeCandidate[], concurrency = PROBE_C
         if (count > 0)
           debug('[pocket-unread] 计未读（消息列表数条数）', channelId, '=', count)
       }
+      if (data.readMarks[channelId])
+        pendingInitialAt.delete(channelId)
       // 触发锚只在探测成功后推进（预览缺条时保留旧锚，下一轮再触发）
       if (previewKey)
         data.seenKeys[channelId] = previewKey
@@ -233,6 +247,9 @@ async function probeChannels(candidates: ProbeCandidate[], concurrency = PROBE_C
       // token 失效上抛：整轮放弃；其余失败不推进触发锚，下一轮重试同一频道
       if (error instanceof Error && error.message.includes('登录已过期'))
         throw error
+      // 限流与网络故障不说明频道失效，不撤销归属或实时订阅。
+      if (isTemporaryRoomFailure(error))
+        return
       // 小房间频道已被房主更新：作废归属，下一轮自愈重新发现，
       // 否则每轮都要对着死频道重打一次请求
       if (isChannelGone(error) && dropSmallChannelByChannelId(channelId))
@@ -240,6 +257,7 @@ async function probeChannels(candidates: ProbeCandidate[], concurrency = PROBE_C
       // 门禁拒绝（鸡腿 / 贡献 / 守护…）或「暂无权限访问该频道」不是「频道坏了」：频道活着只是
       // 本账号进不去，作废重解析也换不来能读的频道。不吃失败额度，改进入冷却期
       if (isPermissionDenied(error)) {
+        resetPendingInitialTime(channelId)
         accessDeniedUntil.set(channelId, Date.now() + ACCESS_DENIED_COOLDOWN_MS)
         refreshAlertTargets()
         debug('[pocket-unread] 暂无权限访问频道，进入冷却', channelId, error instanceof Error ? error.message : String(error))
@@ -305,20 +323,6 @@ async function tick(subscriptionCheck = false): Promise<void> {
     // 未读与小房间却永远没有」。
     const pocketSet = new Set(pocketIds)
     alertFollows = pocketSet
-    const localOnly = localIds.filter(id => !pocketSet.has(id) && !blockedIds.has(id))
-    debug(
-      '[pocket-unread] 本轮关注名单',
-      followedIds.length,
-      '人（口袋',
-      pocketIds.length,
-      '+ 本地',
-      localIds.length,
-      '，已剔除屏蔽',
-      blockedIds.size,
-      '）：',
-      followedIds.join(','),
-      localOnly.length ? `；仅本地关注 ${localOnly.length} 人：${localOnly.join(',')}` : '',
-    )
     const { dirty: channelDirty, unreadChanged: unfollowChanged } = await ensureChannels(followedIds)
     if (revision !== getAccountRevision())
       return
@@ -345,13 +349,6 @@ async function tick(subscriptionCheck = false): Promise<void> {
       channelOwner.set(channel.channelId, userId)
       channelServer.set(channel.channelId, channel.serverId)
     }
-    debug(
-      '[pocket-unread] 本轮查询',
-      serverIds.size,
-      '个 server；频道归属：',
-      [...channelOwner.entries()].map(([cid, uid]) => `${cid}=${uid}`).join(' ') || '空',
-    )
-
     if (!serverIds.size) {
       const previewsCleared = getLatestPreviews().length > 0
       setLatestPreviews([])
@@ -365,16 +362,39 @@ async function tick(subscriptionCheck = false): Promise<void> {
     // 同一个 server 可挂多个房间。只查询缺少实时覆盖的 server，并保留健康频道的实时预览。
     const fallback = new Set<string>()
     const fallbackServers = new Set<string>()
+    let deferredAnnouncements = 0
+    const announcements = new Map<string, string>()
+    const smallRound = !subscriptionCheck && getProbeRound() % SMALL_PROBE_EVERY_ROUNDS === 0
     for (const [id, serverId] of channelServer) {
       if (alerts?.isRealtime(id) && !catchUp.has(id) && !alignPending.has(id))
         continue
       const small = data.smallChannels[channelOwner.get(id) ?? '']
       if (alerts && small?.channelId === id && (small.closed || (small.gate && small.gate !== 'unknown')))
         continue
+      // 官方只读公告不会订阅。连续两次命中已探测的预览后，与小房间五轮补查对齐。
+      // 不影响同 server 主频道断线、首订补查及手动已读对齐。
+      if (small?.channelId === id && small.serverType === 2 && small.channelPocketType === 1
+        && small.hasMsgBoard === false && small.closed === false && !small.gate
+        && !catchUp.has(id) && !alignPending.has(id) && !pendingInitialAt.has(id)
+        && data.readMarks[id] && data.seenKeys[id]) {
+        announcements.set(id, serverId)
+        if (!smallRound && stableAnnouncements.get(id) === 2)
+          continue
+      }
+      else {
+        stableAnnouncements.delete(id)
+      }
       fallback.add(id)
       fallbackServers.add(serverId)
       if (!lastProbeAt.has(id) && !catchUp.has(id) && !accessDeniedUntil.has(id))
         initialProbes.set(id, { reason: 'initial' })
+    }
+    // 同服其他频道需要查询时，直接使用这次回包，不额外发请求。
+    for (const [id, serverId] of announcements) {
+      if (fallbackServers.has(serverId))
+        fallback.add(id)
+      else
+        deferredAnnouncements++
     }
     let lastMessages: PocketRoomLastMessage[] = []
     if (fallbackServers.size) {
@@ -394,8 +414,8 @@ async function tick(subscriptionCheck = false): Promise<void> {
     if (revision !== getAccountRevision())
       return
     previewMs = lap()
-    debug('[pocket-unread] lastMsgList 回包', lastMessages.length, '条')
     const pending = new Map<string, ProbeCandidate>()
+    const unchangedAnnouncements = new Set<string>()
     for (const item of lastMessages) {
       if (!fallback.has(item.channelId))
         continue
@@ -408,21 +428,38 @@ async function tick(subscriptionCheck = false): Promise<void> {
       if (seenKey === undefined || seenKey !== msgKey) {
         pending.set(item.channelId, { channelId: item.channelId, serverId, previewKey: msgKey, previewTime: item.msgTime })
       }
+      else if (announcements.has(item.channelId)) {
+        unchangedAnnouncements.add(item.channelId)
+      }
       else if (recoveries.get(item.channelId)?.reason === 'queue' && recoveries.get(item.channelId) === catchUp.get(item.channelId)) {
         // 仅本轮开始前已订阅的频道可以按未变的预览键跳过整页查询。
         catchUp.delete(item.channelId)
       }
     }
+    // 预览缺失、查询失败或内容变化均恢复常规检查。预览变更当轮就补消息页。
+    for (const [id, serverId] of announcements) {
+      if (!fallbackServers.has(serverId))
+        continue
+      if (unchangedAnnouncements.has(id) && !pending.has(id))
+        stableAnnouncements.set(id, Math.min(2, (stableAnnouncements.get(id) ?? 0) + 1))
+      else
+        stableAnnouncements.delete(id)
+    }
+    // 已确认访问权限不代表已经建立水位。没有预览、首订未完成时也必须重排未完成的初始化。
+    for (const id of pendingInitialAt.keys()) {
+      if (!channelServer.has(id) || data.readMarks[id])
+        pendingInitialAt.delete(id)
+    }
     // 访问确认按关注频道进行，与是否弹通知无关。门禁与消息页读权限分别确认。
     if (alerts) {
       for (const [key, c] of Object.entries(data.channels)) {
         if (c.channelId && !pending.has(c.channelId) && !closedChannels.has(c.channelId) && !c.closed && c.hasMsgBoard !== false
-          && (accessDeniedUntil.has(c.channelId) || !hasSessionRoomAccess(c.serverId, c.channelId))) {
+          && (pendingInitialAt.has(c.channelId) || accessDeniedUntil.has(c.channelId) || !hasSessionRoomAccess(c.serverId, c.channelId))) {
           pending.set(c.channelId, { channelId: c.channelId, serverId: c.serverId, previewKey: '', previewTime: 0 })
         }
         const small = data.smallChannels[key]
         if (!small?.channelId || small.closed || small.hasMsgBoard === false
-          || (small.gate && small.gate !== 'unknown') || smallAlertReady(Number(key))) {
+          || (small.gate && small.gate !== 'unknown') || (!pendingInitialAt.has(small.channelId) && smallAlertReady(Number(key)))) {
           continue
         }
         const { channelId, serverId } = small
@@ -442,7 +479,7 @@ async function tick(subscriptionCheck = false): Promise<void> {
     // 补探：频道停更后预览键不再变化，计数会冻在旧值上，有未读又久未探测的一律重探一次
     // （频道已无内容时这一探会把计数归零）。同时记下这些频道——停更也可能是成员换房（见下）。
     const staleBefore = Date.now() - STALE_UNREAD_PROBE_MS
-    const staleChannels: string[] = []
+    const staleChannels = new Set<string>()
     for (const [channelId, entry] of Object.entries(data.unreadChannels)) {
       if (entry.count <= 0 || pending.has(channelId) || alerts?.isRealtime(channelId))
         continue
@@ -452,22 +489,23 @@ async function tick(subscriptionCheck = false): Promise<void> {
       // previewKey 留空：补探不推进触发锚，只重算计数
       if (serverId) {
         pending.set(channelId, { channelId, serverId, previewKey: '', previewTime: 0 })
-        staleChannels.push(channelId)
+        staleChannels.add(channelId)
       }
     }
 
     // 小房间降频：非小房间轮次把已探过的小房间从队列摘掉（不推进 seenKey，留给下一轮）
     // 首订额外补查不推进其他小房间的五轮复核周期。
     const round = subscriptionCheck ? -1 : nextProbeRound()
-    const smallRound = round % SMALL_PROBE_EVERY_ROUNDS === 0
     // 本进程内的首轮（lastProbeAt 全空、轮转没有依据）：名额与并发放宽，一次拉够
     const bootRound = round === 0
     const smallChannelIds = new Set(Object.values(data.smallChannels).map(channel => channel.channelId))
     // 从未探测过（刚发现）或已读对齐挂起（alignPending）的小房间不降频：都要尽快锚定 / 补对齐
     if (!smallRound) {
       for (const channelId of [...pending.keys()]) {
-        if (smallChannelIds.has(channelId) && lastProbeAt.has(channelId) && !alignPending.has(channelId) && !catchUp.has(channelId))
+        if (smallChannelIds.has(channelId) && !announcements.has(channelId) && lastProbeAt.has(channelId)
+          && !alignPending.has(channelId) && !catchUp.has(channelId)) {
           pending.delete(channelId)
+        }
       }
     }
 
@@ -499,9 +537,9 @@ async function tick(subscriptionCheck = false): Promise<void> {
     refreshAlertTargets()
     probeMs = lap()
 
-    const staleToCheck = smallRound
-      ? staleChannels
-      : staleChannels.filter(channelId => !smallChannelIds.has(channelId))
+    // 只校对本轮入选的补探，避免未入选或已被门禁拦截的频道触发额外 jump。
+    const staleToCheck = probes.map(probe => probe.channelId)
+      .filter(id => staleChannels.has(id) && !accessDeniedUntil.has(id))
     if (await recheckStaleChannels(staleToCheck, channelOwner, revision))
       dirty = true
     if (revision !== getAccountRevision())
@@ -532,24 +570,29 @@ async function tick(subscriptionCheck = false): Promise<void> {
     maintainMs = staleMs + recheckMs + healMs + discoverMs
 
     // 立即给新发现的频道补齐权限和水位。小房间经常没有批量预览条目。
+    let probeCount = probes.length
     if (bootRound || alerts) {
-      const knownAtStart = new Set(channelServer.keys())
       const tail: ProbeCandidate[] = []
       for (const [key, channel] of [...Object.entries(data.channels), ...Object.entries(data.smallChannels)]) {
-        if (!channel.channelId || knownAtStart.has(channel.channelId))
+        const { channelId, serverId } = channel
+        if (!channelId || !serverId || channelServer.has(channelId))
           continue
         const small = data.smallChannels[key]
         const smallOwner = alerts && small === channel ? Number(key) : undefined
-        if (smallOwner && (channel.closed || (small.gate && small.gate !== 'unknown')))
+        if (alerts && (channel.closed || channel.hasMsgBoard === false || closedChannels.has(channelId)
+          || (smallOwner && small.gate && small.gate !== 'unknown'))) {
           continue
-        const until = accessDeniedUntil.get(channel.channelId)
-        if (until !== undefined && until > Date.now())
+        }
+        // 即使名额用完，也要登记其余频道。下轮仍共享正常探测预算和门禁检查。
+        if (alerts && !data.readMarks[channelId] && !pendingInitialAt.has(channelId))
+          pendingInitialAt.set(channelId, accessDeniedUntil.has(channelId) ? null : Date.now())
+        if (tail.length >= probeLimit - probeCount || (accessDeniedUntil.get(channelId) ?? 0) > Date.now())
           continue
-        tail.push({ channelId: channel.channelId, serverId: channel.serverId, previewKey: '', previewTime: 0, smallOwner })
+        tail.push({ channelId, serverId, previewKey: '', previewTime: 0, smallOwner })
       }
-      debug('[pocket-unread] 收尾探测新发现的频道', tail.length, '个')
       const tailStartedAt = performance.now()
-      if (tail.length && await probeChannels(tail.slice(0, probeLimit), probeConcurrency))
+      probeCount += tail.length
+      if (tail.length && await probeChannels(tail, probeConcurrency))
         dirty = true
       if (revision !== getAccountRevision())
         return
@@ -592,16 +635,6 @@ async function tick(subscriptionCheck = false): Promise<void> {
     if (unreadChanged || unfollowChanged || closedChanged || previewChanged)
       publish()
     persistMs = Math.round(performance.now() - persistStartedAt)
-    debug(
-      '[pocket-unread] 本轮结束 dirty:',
-      dirty,
-      'unreadChanged:',
-      unreadChanged,
-      'unfollowChanged:',
-      unfollowChanged,
-      '当前未读总数:',
-      snapshot().total,
-    )
     perfLog('room-unread', {
       totalMs: Math.round(performance.now() - startedAt),
       resolveMs,
@@ -613,9 +646,12 @@ async function tick(subscriptionCheck = false): Promise<void> {
       healMs,
       discoverMs,
       persistMs,
+      followed: followedIds.length,
       servers: serverIds.size,
+      previewServers: fallbackServers.size,
+      deferredAnnouncements,
       previews: lastMessages.length,
-      probes: probes.length,
+      probes: probeCount,
       pending: pending.size,
       unread: snapshot().total,
     })
@@ -639,6 +675,7 @@ async function tick(subscriptionCheck = false): Promise<void> {
 // ===== 对渲染层暴露（对端：register-pocket-ipc.ts） =====
 
 function resetAlerts(): void {
+  stopRoomStats()
   alerts?.reset()
   alertFollows = undefined
   resetReadMarkState()
@@ -650,6 +687,7 @@ function resetAlerts(): void {
   clearTimeout(previewTimer)
   previewTimer = undefined
   livePreviews.clear()
+  stableAnnouncements.clear()
 }
 
 function flushPendingTick(): void {
@@ -718,6 +756,7 @@ function alertAllowed(target: AlertTarget, directory?: { followed: Set<number>, 
 
 /** 用户主动读取普通消息首页成功，也可结束该频道的后台冷却。 */
 export function confirmRoomPage(serverId: string, channelId: string): void {
+  stableAnnouncements.delete(channelId)
   if (hasSessionRoomAccess(serverId, channelId))
     accessDeniedUntil.delete(channelId)
   refreshAlertTargets()
@@ -854,8 +893,10 @@ export async function markAllRead(): Promise<PocketMarkAllReadResult> {
 export function setActiveAccount(accountId: string | null, force = false, clearUnread = false, identity?: AccountIdentityChange): void {
   const revision = getAccountRevision()
   setStoredAccount(accountId, force, clearUnread, identity)
-  if (timer && revision !== getAccountRevision() && accountId && accountId === activeAccountId())
+  if (timer && revision !== getAccountRevision() && accountId && accountId === activeAccountId()) {
+    startRoomStats(() => alerts?.onlineCount() ?? 0)
     void tick()
+  }
 }
 
 /** 启动关注订阅并恢复离线未读，之后定期同步目录和兜底频道。 */
@@ -865,6 +906,8 @@ export function startPocketUnread(): void {
   // 首次启动：按当前激活账号挂载对应未读文件（登录态此前已 ensureAuthLoaded）
   if (!getCurrentAccountId())
     setActiveAccount(activeAccountId())
+  if (getCurrentAccountId())
+    startRoomStats(() => alerts?.onlineCount() ?? 0)
   timer = setInterval(() => void tick(), POLL_MS)
   // 启动先发布一次持久化快照，重启后角标不用等第一轮网络轮询才恢复
   publish()
