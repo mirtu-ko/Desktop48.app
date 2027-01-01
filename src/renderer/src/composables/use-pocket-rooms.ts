@@ -384,6 +384,10 @@ export function usePocketRooms() {
       return
     }
 
+    await openMemberRoom(userId, smallChannelId)
+  }
+
+  async function openMemberRoom(userId: number, smallChannelId?: string): Promise<void> {
     const epoch = session.captureEpoch()
     session.chatStatus.value = 'loading'
     session.chatStatusText.value = ''
@@ -470,14 +474,14 @@ export function usePocketRooms() {
       return
     }
     viewMode.value = 'room'
-    await selectRoom(userId)
+    await openMemberRoom(userId)
   }
 
   async function setViewMode(mode: PocketRoomViewMode): Promise<void> {
     if (viewMode.value === mode)
       return
     viewMode.value = mode
-    if (mode === 'small')
+    if (mode === 'small' && !gate.smallGateRetrySeconds.value)
       gate.smallAccessDeniedMessage.value = ''
     if (selectedUserId.value === null)
       return
@@ -538,13 +542,34 @@ export function usePocketRooms() {
       void reopenActiveView()
       return
     }
+    void reloadCurrentMessages()
+  }
+
+  async function reloadCurrentMessages(): Promise<void> {
     const reload = session.reloadMessagesForScope()
     const epoch = session.captureEpoch()
-    void reload.then(() => {
-      // 切换范围会使在途的首屏失效，由最终成功的请求接手订阅。
-      if (session.isCurrentEpoch(epoch) && session.chatStatus.value === 'ready' && !session.smallPreviewMode.value)
-        void qchat.syncQChatChannel()
-    })
+    await reload
+    // 切换范围会使在途的首屏失效，由最终成功的请求接手订阅。
+    if (session.isCurrentEpoch(epoch) && session.chatStatus.value === 'ready' && !session.smallPreviewMode.value)
+      void qchat.syncQChatChannel()
+  }
+
+  async function retryRoomMessages(): Promise<void> {
+    const userId = selectedUserId.value
+    if (userId === null || session.chatStatus.value !== 'error' || roomClosed.value)
+      return
+    if (session.smallPreviewMode.value) {
+      if (smallPreviewAvailable.value && gate.smallChannel.value)
+        await openSmallPreview(userId, gate.smallChannel.value)
+      return
+    }
+    if (gate.smallLocked.value)
+      return
+    // 已有会话只重拉消息，避免重置消息范围、发言冷却或重复请求权限与精华。
+    if (session.getActiveChannel())
+      await reloadCurrentMessages()
+    else
+      await reopenActiveView()
   }
 
   function syncLiveStatusPolling(): void {
@@ -683,6 +708,7 @@ export function usePocketRooms() {
     smallQuestion: gate.smallQuestion,
     smallQuestionLoading: gate.smallQuestionLoading,
     smallGateNotice: gate.smallGateNotice,
+    smallGateRetrySeconds: gate.smallGateRetrySeconds,
     smallRoomClosed: gate.smallRoomClosed,
     smallRoomPreview: gate.smallRoomPreview,
     chatStatus: session.chatStatus,
@@ -692,6 +718,7 @@ export function usePocketRooms() {
     isOfficialAccount: directory.isOfficialAccount,
     archiveChannelOf: directory.archiveChannelOf,
     historyExhausted: session.historyExhausted,
+    historyError: session.historyError,
     loadingMore: session.loadingMore,
     essenceMessages: session.essenceMessages,
     essenceLoading: session.essenceLoading,
@@ -702,6 +729,8 @@ export function usePocketRooms() {
     selectRoom,
     setViewMode,
     unlockSmall: gate.unlockSmall,
+    retrySmallGate: gate.retrySmallGate,
+    retryRoomMessages,
     openTemporaryRoom,
     closeTemporaryRoom: directory.closeTemporaryRoom,
     pollRoomMessages: session.pollRoomMessages,

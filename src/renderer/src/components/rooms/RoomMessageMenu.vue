@@ -1,21 +1,32 @@
 <script setup lang="ts">
 // 消息右键菜单：光标处弹出、越界回弹到视口内，点空白 / 滚动 / Esc / 缩放窗口即关闭；
-// 动作由父组件按 item.key 分发。
+// 父组件关闭菜单后再执行选中项。
 
+import type { PocketRoom } from '@renderer/composables/use-pocket-rooms'
 import type { Component } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { nextTick, onMounted, ref, watch } from 'vue'
+
+export interface RoomMenuItem {
+  key: string
+  label: string
+  icon: Component
+  danger?: boolean
+  run: () => void
+}
+
+export type RoomMenuTarget = { kind: 'room', room: PocketRoom } | { kind: 'message', items: RoomMenuItem[] }
 
 const props = defineProps<{
   /** 右键时的光标视口坐标 */
   x: number
   y: number
   /** danger = 破坏性动作（删除），配色与普通动作分开 */
-  items: Array<{ key: string, label: string, icon: Component, danger?: boolean }>
+  items: RoomMenuItem[]
 }>()
 
 const emit = defineEmits<{
-  pick: [key: string]
+  pick: [item: RoomMenuItem]
   close: []
 }>()
 
@@ -84,7 +95,7 @@ useEventListener(window, 'resize', () => emit('close'))
         role="menuitem"
         class="msg-menu-item"
         :class="{ 'msg-menu-item--danger': item.danger }"
-        @click="emit('pick', item.key)"
+        @click="emit('pick', item)"
       >
         <el-icon :size="13">
           <component :is="item.icon" />

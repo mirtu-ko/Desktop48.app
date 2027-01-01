@@ -22,6 +22,7 @@ export interface UseRoomViewportScrollOptions {
   pageVisible: ComputedRef<boolean>
   loadingMore: Ref<boolean>
   historyExhausted: Ref<boolean>
+  historyError: Ref<string>
   loadMoreHistory: () => Promise<void>
   markRead: (userId: number, target: PocketRoomViewMode) => Promise<unknown>
   isEntryBusy: () => boolean
@@ -41,6 +42,7 @@ export function useRoomViewportScroll(options: UseRoomViewportScrollOptions) {
 
   let lastSeenScrollTop = -1
   let preservingScroll = false
+  let scrollEpoch = 0
   let savedScrollTop = 0
   let savedAtBottom = true
   let restoringScroll = false
@@ -144,24 +146,40 @@ export function useRoomViewportScroll(options: UseRoomViewportScrollOptions) {
       markBottomReached()
   }
 
-  async function onLoadMore(): Promise<void> {
+  async function loadHistory(trigger: 'manual' | 'scroll' | 'unread'): Promise<void> {
+    if (options.loadingMore.value || options.historyExhausted.value || options.chatStatus.value !== 'ready'
+      || (trigger !== 'manual' && options.historyError.value)) {
+      return
+    }
     const el = listRef.value
     if (!el) {
       await options.loadMoreHistory()
       return
     }
+    const epoch = scrollEpoch
     const prevHeight = el.scrollHeight
     const prevTop = el.scrollTop
+    const wasShort = prevHeight <= el.clientHeight
     preservingScroll = true
     try {
       await options.loadMoreHistory()
+      await nextTick()
     }
     finally {
-      preservingScroll = false
+      if (epoch === scrollEpoch)
+        preservingScroll = false
     }
-    await nextTick()
+    if (epoch !== scrollEpoch || listRef.value !== el || options.historyError.value)
+      return
     if (smoothRaf === 0) {
-      if (atBottom.value) {
+      if (trigger === 'manual' && wasShort && el.scrollHeight > el.clientHeight) {
+        // 短列表没有滚动事件，主动翻页后让用户看到新加载的历史。
+        atBottom.value = false
+        options.onUserScrollUp()
+        el.scrollTop = 0
+        lastSeenScrollTop = 0
+      }
+      else if (atBottom.value) {
         scrollToBottom()
       }
       else {
@@ -169,35 +187,8 @@ export function useRoomViewportScroll(options: UseRoomViewportScrollOptions) {
         lastSeenScrollTop = el.scrollTop
       }
     }
-    if (options.historyExhausted.value)
+    if (trigger !== 'unread' && options.historyExhausted.value)
       ElMessage.info('没有更早的消息了')
-  }
-
-  async function fillLoadPage(): Promise<void> {
-    const el = listRef.value
-    if (!el) {
-      await options.loadMoreHistory()
-      return
-    }
-    const stickBottom = atBottom.value
-    const prevHeight = el.scrollHeight
-    const prevTop = el.scrollTop
-    preservingScroll = true
-    try {
-      await options.loadMoreHistory()
-    }
-    finally {
-      preservingScroll = false
-    }
-    await nextTick()
-    if (stickBottom && atBottom.value) {
-      scrollToBottom()
-      return
-    }
-    if (smoothRaf !== 0)
-      return
-    el.scrollTop = prevTop + (el.scrollHeight - prevHeight)
-    lastSeenScrollTop = el.scrollTop
   }
 
   function evaluateListScroll(): void {
@@ -223,7 +214,7 @@ export function useRoomViewportScroll(options: UseRoomViewportScrollOptions) {
       newCount.value = 0
     if (!preservingScroll && smoothRaf === 0 && el.scrollTop < 60
       && options.chatStatus.value === 'ready' && !options.loadingMore.value && !options.historyExhausted.value) {
-      void onLoadMore()
+      void loadHistory('scroll')
     }
   }
 
@@ -261,6 +252,16 @@ export function useRoomViewportScroll(options: UseRoomViewportScrollOptions) {
     cancelSmoothScroll()
     lastSeenScrollTop = -1
   }
+
+  watch(options.chatStatus, (status) => {
+    if (status !== 'ready') {
+      // 切换频道或消息范围会替换整页，旧视图的滚动状态和新消息数不能带过去。
+      resetForRoomSwitch()
+      scrollEpoch++
+      preservingScroll = false
+      flushPendingScroll()
+    }
+  }, { flush: 'sync' })
 
   watch(options.viewMode, cancelSmoothScroll)
 
@@ -332,8 +333,8 @@ export function useRoomViewportScroll(options: UseRoomViewportScrollOptions) {
     prefersReducedMotion,
     onListScroll,
     onMediaLoad,
-    onLoadMore,
-    fillLoadPage,
+    onLoadMore: () => loadHistory('manual'),
+    fillLoadPage: () => loadHistory('unread'),
     scrollToBottom,
     cancelSmoothScroll,
     onListVideoPlay,

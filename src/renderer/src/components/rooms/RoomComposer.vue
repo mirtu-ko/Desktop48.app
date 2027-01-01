@@ -15,14 +15,11 @@ defineProps<{
   /** 发送中（按钮 loading） */
   sendBusy: boolean
   draft: string
-  /** 阻断态：输入框转为警告色，说明为什么发不出去 */
+  /** 未关注或禁言时，用单行说明替代编辑和发送控件 */
   blocked: boolean
-  muted: boolean
-  placeholder: string
-  /** 允许编辑（连接未就绪时为 false） */
-  canSend: boolean
-  /** 能否发送（草稿为空 / 冷却 / 未连接时为 false） */
-  usable: boolean
+  status: string
+  canEdit: boolean
+  canSubmit: boolean
   sendHint: string
   sendLabel: string
   /** 实时连接未就绪时展示独立的重试连接图标按钮 */
@@ -45,6 +42,7 @@ const emit = defineEmits<{
 }>()
 
 const draftInput = ref<InputInstance | null>(null)
+const lockNotice = ref<HTMLButtonElement | null>(null)
 
 /** Enter 发送（阻止默认换行）、Shift+Enter 正常换行；组词态不拦截 */
 function onKeydown(event: KeyboardEvent | Event) {
@@ -58,7 +56,8 @@ function onKeydown(event: KeyboardEvent | Event) {
 
 /** 供页面点「回复」后把焦点交回输入框 */
 function focus(): void {
-  draftInput.value?.focus()
+  const target = draftInput.value ?? lockNotice.value
+  target?.focus()
 }
 
 defineExpose({ focus })
@@ -66,7 +65,7 @@ defineExpose({ focus })
 
 <template>
   <div class="chat-composer">
-    <div v-if="replyTarget" class="composer-reply">
+    <div v-if="replyTarget && !blocked" class="composer-reply">
       <span class="composer-reply-name">回复 {{ replyTarget.senderName }}</span>
       <span class="composer-reply-text">{{ replyTarget.text || '消息' }}</span>
       <button
@@ -81,6 +80,9 @@ defineExpose({ focus })
         </el-icon>
       </button>
     </div>
+    <div v-if="status && !blocked" class="composer-status" role="status">
+      {{ status }}
+    </div>
     <div class="composer-row">
       <button
         v-if="canGift"
@@ -94,52 +96,60 @@ defineExpose({ focus })
       >
         <MediaIcon name="gift" />
       </button>
-      <el-input
-        ref="draftInput"
-        :model-value="draft" class="composer-input"
-        :class="{ 'is-blocked': blocked }"
-        :placeholder="placeholder"
-        :readonly="!canSend"
-        maxlength="500"
-        clearable
-        @update:model-value="emit('update:draft', $event)"
-        @click="emit('composerClick')"
-        @keydown="onKeydown"
-      >
-        <!-- 禁言状态合并进输入框：即使草稿仍占着 placeholder，左侧标记也能持续说明原因 -->
-        <template #prefix>
-          <span v-if="muted" class="composer-muted-mark">
-            <el-icon :size="12">
-              <Lock />
-            </el-icon>
-            全员禁言
-          </span>
-        </template>
-      </el-input>
       <button
-        v-if="showRetry"
+        v-if="blocked"
+        ref="lockNotice"
+        class="composer-lock"
         type="button"
-        class="composer-retry"
-        :disabled="retryBusy"
-        :title="retryBusy ? '正在重新连接房间' : '连接未就绪，点击重试连接'"
-        :aria-label="retryBusy ? '正在重新连接房间' : '重试连接'"
-        @click="emit('retry')"
-      >
-        <el-icon :size="15" :class="{ 'is-loading': retryBusy }">
-          <Refresh />
-        </el-icon>
-      </button>
-      <el-button
-        class="composer-send"
-        type="primary"
-        round
-        :loading="sendBusy"
-        :disabled="!usable"
         :title="sendHint"
-        @click="emit('send')"
+        @click="emit('composerClick')"
       >
-        {{ sendLabel }}
-      </el-button>
+        <el-icon :size="14" aria-hidden="true">
+          <Lock />
+        </el-icon>
+        {{ status }}
+      </button>
+      <template v-else>
+        <el-input
+          ref="draftInput"
+          type="textarea"
+          class="composer-input"
+          aria-label="房间消息"
+          :model-value="draft"
+          :autosize="{ minRows: 1, maxRows: 4 }"
+          resize="none"
+          :placeholder="canEdit ? '说点什么…（Shift + Enter 换行）' : ''"
+          :readonly="!canEdit"
+          maxlength="500"
+          :show-word-limit="draft.length >= 450"
+          @update:model-value="emit('update:draft', $event)"
+          @keydown="onKeydown"
+        />
+        <button
+          v-if="showRetry"
+          type="button"
+          class="composer-retry"
+          :disabled="retryBusy"
+          :title="retryBusy ? '正在重新连接房间' : '连接未就绪，点击重试连接'"
+          :aria-label="retryBusy ? '正在重新连接房间' : '重试连接'"
+          @click="emit('retry')"
+        >
+          <el-icon :size="15" :class="{ 'is-loading': retryBusy }">
+            <Refresh />
+          </el-icon>
+        </button>
+        <el-button
+          class="composer-send"
+          type="primary"
+          round
+          :loading="sendBusy"
+          :disabled="!canSubmit"
+          :title="sendHint"
+          @click="emit('send')"
+        >
+          {{ sendLabel }}
+        </el-button>
+      </template>
     </div>
   </div>
 </template>
@@ -147,8 +157,6 @@ defineExpose({ focus })
 <style scoped lang="scss">
 @use '../../assets/css/fluid' as *;
 
-/* 发言输入条：房间就绪后常驻消息区底部（与 .main-foot 互斥）。
- * 禁用态不置灰整条——占位文案即连接状态，用户要能看到「为什么发不了」 */
 .chat-composer {
   flex: none;
   padding: fluid(8px, 10px) var(--chat-pad-x) calc(fluid(8px, 10px) + env(safe-area-inset-bottom, 0px));
@@ -202,28 +210,42 @@ defineExpose({ focus })
   }
 }
 
-.composer-input.is-blocked :deep(.el-input__wrapper) {
-  background: var(--el-color-warning-light-9);
-  box-shadow: 0 0 0 1px var(--el-color-warning-light-5) inset;
+.composer-input {
+  min-width: 0;
+  flex: 1;
+
+  :deep(.el-textarea__inner) {
+    line-height: 22px;
+  }
 }
 
-.composer-input.is-blocked :deep(.el-input__inner),
-.composer-input.is-blocked :deep(.el-input__inner::placeholder) {
-  color: var(--el-color-warning-dark-2);
-}
-
-.composer-muted-mark {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  margin-right: 6px;
-  padding-right: 8px;
-  border-right: 1px solid var(--el-color-warning-light-5);
+.composer-status {
+  margin-bottom: 6px;
+  color: var(--el-text-color-regular);
   font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  color: var(--el-color-warning-dark-2);
+  overflow-wrap: anywhere;
+}
+
+.composer-lock {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  line-height: 20px;
+  cursor: help;
+
+  &:focus-visible {
+    outline: 2px solid var(--el-color-primary);
+    outline-offset: 2px;
+  }
 }
 
 .composer-row {

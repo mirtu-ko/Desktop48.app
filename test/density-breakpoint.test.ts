@@ -27,10 +27,9 @@ const WIDTH_BREAKPOINTS = [
   'pages/Lives.vue:760px',
   'pages/Messages.vue:620px',
   'pages/Playbacks.vue:960px',
-  // AuthenticatedRoomsPane.vue 这两档是 @container 查询，量的是聊天列宽而不是窗口宽：620 收起按钮文字、520 再收精华条
-  'components/rooms/AuthenticatedRoomsPane.vue:520px',
-  'components/rooms/AuthenticatedRoomsPane.vue:620px',
-  'components/rooms/room-layout.scss:960px',
+  // RoomMessageToolbar.vue 这两档是 @container 查询，量的是聊天列宽而不是窗口宽：620 收起按钮文字、520 再收精华条
+  'components/rooms/RoomMessageToolbar.vue:520px',
+  'components/rooms/RoomMessageToolbar.vue:620px',
   'components/setting/SettingContent.vue:640px',
   'pages/Setting.vue:1000px',
 ]

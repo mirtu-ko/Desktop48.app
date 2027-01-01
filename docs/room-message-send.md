@@ -69,9 +69,10 @@
 
 ## 4. 权限、冷却与 IPC 契约
 
+- **编辑与提交**　房间就绪且允许发言时，连接中、重连、发送中和冷却期间均可编辑草稿。发送按钮和 Enter 共用提交条件，要求连接正常、发送空闲、冷却结束且正文含非空白字符。Shift + Enter 换行，输入法组词时不拦截 Enter。输入框自动扩展至四行，接近 500 字符时显示计数。回执成功仅清理发送时对应的草稿和回复，失败保留输入。
 - **发言阻断（`speakBlock`）**：
-  - `unfollowed`：成员仅在本地关注或为临时房间（未在口袋账号关注），服务端不接受发言。
-  - `muted`：`im/team/room/info` 的 `userFunction.sendText === false`（房间级或个人禁言），输入框直接展示禁言态并拦截点击。
+  - `unfollowed`：成员仅在本地关注或为临时房间（未在口袋账号关注），底栏提示「请关注后发言」。关注操作统一在「成员资料」中完成。
+  - `muted`：`im/team/room/info` 的 `userFunction.sendText === false`（房间级或个人禁言），底栏显示禁言说明。
 - **发言冷却与写前复核**：主进程进房时异步预热服务端 `cdTime`（常规房间 10s / 禁言房 30s），实际冷却取 `max(1500ms, cdTime)`；冷却起点在拉取发言资料完成后记录，发送失败即清零冷却。渲染层同步镜像倒数与禁用态。发送只允许发起窗口自己的普通订阅（非只读、当前连接已确认），并在发出前复核 `room/info` 的 `sendText`；删除自己消息前后复核访问权限与登录账号代际，防止等待期间切房/换号/重锁。
 - **IPC 通道**（`ipc-contract.d.ts` ↔ `preload/index.ts` ↔ `register-pocket-ipc.ts`）：
   - `pocketRoomQChatEnter(serverId, channelId, forceReconnect?, preferVisitor?, readOnly?)`：`readOnly=true` 用于 dev 只读历史预览（沿用普通订阅的频道进入流程，但主进程不投递实时消息、写操作统一拒绝）

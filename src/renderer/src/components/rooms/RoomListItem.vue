@@ -3,7 +3,7 @@ import type { PocketRoom } from '@renderer/composables/use-pocket-rooms'
 </script>
 
 <script setup lang="ts">
-import { BellFilled, Close } from '@element-plus/icons-vue'
+import { Bell, Close } from '@element-plus/icons-vue'
 import TeamBadge from '@renderer/components/rooms/TeamBadge.vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 
@@ -18,8 +18,6 @@ export interface RoomListEntry extends PocketRoom {
   displayTeam: { teamName: string, teamColor: string }
   /** 未读角标文案；空串表示不展示 */
   unreadText: string
-  /** 悬浮说明（进房 / 双击回底 / 右键菜单） */
-  hint: string
   /** 房间已关闭 */
   closed: boolean
   /** 官方频道（袋王 / 各团官方号，无队伍归属） */
@@ -51,7 +49,7 @@ const emit = defineEmits<{
       type="button"
       class="room-item"
       :class="{ 'is-active': active, 'is-live': !!room.live }"
-      :title="room.hint"
+      :aria-current="active ? 'true' : undefined"
       @click="emit('select')"
     >
       <span class="room-avatar">
@@ -65,6 +63,9 @@ const emit = defineEmits<{
           <i />
           <i />
         </span>
+        <span v-if="room.pinned" class="room-pin" role="img" aria-label="已置顶">
+          <MediaIcon name="roomPinFilled" :size="11" />
+        </span>
         <!-- 未读角标（主进程未读检测 → stores/pocket-unread 镜像）：开播光环只绕头像外周，不抢这个角 -->
         <span
           v-if="room.unreadText"
@@ -74,24 +75,6 @@ const emit = defineEmits<{
       <span class="room-meta">
         <span class="room-name-row">
           <span class="room-name ellipsis">{{ room.nickname }}</span>
-          <!-- 置顶标记紧跟名字：名字不撑满整行（见 .room-name），标记才贴得住，
-             名字起始位置也不因置顶而变 -->
-          <el-tooltip
-            v-if="room.pinned"
-            content="已置顶（右键可取消）"
-            placement="top"
-          >
-            <MediaIcon class="room-pin-ico" name="pushpinFilled" :size="13" />
-          </el-tooltip>
-          <el-tooltip
-            v-if="room.alertHint"
-            :content="room.alertHint"
-            placement="top"
-          >
-            <el-icon class="room-alert-ico" :size="13" :aria-label="room.alertHint">
-              <BellFilled />
-            </el-icon>
-          </el-tooltip>
           <span
             v-if="room.followSource === 'local'"
             class="room-local-tag"
@@ -104,16 +87,22 @@ const emit = defineEmits<{
 
         <span v-if="room.preview" class="room-preview ellipsis">{{ room.preview }}</span>
       </span>
-      <!-- 右缘：队伍徽标（官方号显示「官方」） -->
+      <!-- 右缘：队伍徽标与通知状态 -->
       <span
-        v-if="room.displayTeam.teamName || room.official"
+        v-if="room.displayTeam.teamName || room.official || room.alertHint"
         class="room-side-tags"
+        :class="{ 'has-preview': !!room.preview }"
       >
         <TeamBadge
           :team-name="room.displayTeam.teamName"
           :team-color="room.displayTeam.teamColor"
           :official="room.official"
         />
+        <span v-if="room.alertHint" class="room-alert-ico" role="img" :aria-label="room.alertHint">
+          <el-icon :size="13">
+            <Bell />
+          </el-icon>
+        </span>
       </span>
     </button>
 
@@ -141,8 +130,8 @@ const emit = defineEmits<{
   position: relative;
 
   /* 临时条目右侧留出关闭钮的位置，昵称与预览不会压到按钮底下 */
-  &.is-temp .room-meta {
-    padding-right: 18px;
+  &.is-temp .room-item {
+    padding-right: 30px;
   }
 }
 
@@ -204,7 +193,7 @@ const emit = defineEmits<{
   }
 
   &.is-active {
-    background: color-mix(in srgb, var(--color-rooms) 14%, transparent);
+    background: color-mix(in srgb, var(--color-rooms) 9%, transparent);
 
     .room-name {
       color: var(--color-rooms);
@@ -404,6 +393,23 @@ const emit = defineEmits<{
 
 /* 页面不可见（窗口最小化 / 被遮挡）时暂停整页直播特效的规则在 pages/Rooms.vue，不在本组件 */
 
+/* 贴左下沿，避开右上未读数和底部中央的直播光柱。 */
+.room-pin {
+  position: absolute;
+  bottom: -2px;
+  left: -3px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  color: var(--el-bg-color);
+  background: var(--color-rooms);
+  box-shadow: 0 0 0 1.5px var(--el-bg-color);
+  pointer-events: none;
+}
+
 .room-unread {
   position: absolute;
   top: -5px;
@@ -423,8 +429,6 @@ const emit = defineEmits<{
   min-width: 0;
 }
 
-/* 名字不撑满整行：置顶图钉要贴得住名字，撑满会把标记推到行尾。
- * 过长时照常收缩截断（min-width: 0 + ellipsis），不挤掉右侧标记 */
 .room-name {
   flex: 0 1 auto;
   min-width: 0;
@@ -438,12 +442,10 @@ const emit = defineEmits<{
   margin-left: auto;
 }
 
-/* 置顶与消息通知标记：紧跟名字，与右栏头部按钮复用同一套图标和房间主题色。
- * 13px 是下限——11px 时针脚缩到不足一个物理像素，糊成小圆点 */
-.room-pin-ico,
 .room-alert-ico {
-  flex: none;
-  color: var(--color-rooms);
+  display: flex;
+  color: var(--el-text-color-secondary);
+  pointer-events: none;
 }
 
 /* 本机收藏标记：与其他房间状态标签同规格 */
@@ -474,10 +476,18 @@ const emit = defineEmits<{
   flex: none;
   flex-direction: column;
   align-items: center;
-  /* 徽标 16，低于头像 42，不撑高行 */
   gap: 2px;
   width: 38px;
-  margin-left: 6px;
+  /* 有消息预览时，队徽始终与昵称对齐，铃铛与预览对齐。 */
+  &.has-preview {
+    display: grid;
+    grid-template-rows: 18px 15px;
+    justify-items: center;
+
+    .room-alert-ico {
+      grid-row: 2;
+    }
+  }
 
   :deep(.team-badge) {
     max-width: 100%;

@@ -42,7 +42,7 @@ function createMemberFlagStore(kind: MemberFlagKind) {
   /** 是否已成功加载过：空名单也是有效状态，不该反复重拉 */
   let loaded = false
   /** 进行中的首灌请求：并发调用方共用，只发一次 IPC */
-  let inflight: Promise<void> | null = null
+  let inflight: Promise<boolean> | null = null
 
   function createEntry(target: MemberFlagTarget, userId: number): MemberFlag {
     return { ...target, userId, teamColor: target.teamColor || '' }
@@ -52,10 +52,12 @@ function createMemberFlagStore(kind: MemberFlagKind) {
     try {
       members.value = (await window.mainAPI.getMemberFlags(kind)) || []
       loaded = true
+      return true
     }
     catch (error) {
       console.error(message.updateError, error)
       ElMessage.error(message.failure)
+      return false
     }
   }
 
@@ -63,9 +65,9 @@ function createMemberFlagStore(kind: MemberFlagKind) {
    * 幂等首灌：保证名单至少加载过一次——store 是模块级单例，消费方直接读 `has`（如列表过滤）
    * 而不先 refresh 会拿到初始空名单、过滤静默失效。失败的 refresh 不置位，下次调用仍会重试。
    */
-  function ensureLoaded(): Promise<void> {
+  function ensureLoaded(): Promise<boolean> {
     if (loaded)
-      return Promise.resolve()
+      return Promise.resolve(true)
     inflight ??= refresh().finally(() => {
       inflight = null
     })

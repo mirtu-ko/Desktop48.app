@@ -268,15 +268,17 @@ export function useRoomQChat(options: UseRoomQChatOptions) {
   async function deliverRoomMessage(
     channel: ChannelRef,
     body: string,
-    reply: ReturnType<typeof replyPayloadOf>,
+    target: PocketRoomReplyTarget | null,
   ): Promise<{ ok: boolean, message?: string }> {
+    const reply = replyPayloadOf(target)
     const result = await window.mainAPI.pocketSendRoomMessage(channel.serverId, channel.channelId, body, reply ?? undefined)
     if (options.getActiveChannel() !== channel)
       return { ok: true }
     const view = normalizePocketRoomQChatMessage(result.message)
     if (view)
       options.mergeMessages([view], 'append')
-    replyTarget.value = null
+    if (replyTarget.value === target)
+      replyTarget.value = null
     startSendCooldown()
     return { ok: true }
   }
@@ -302,11 +304,11 @@ export function useRoomQChat(options: UseRoomQChatOptions) {
     const body = text.trim()
     if (!body)
       return { ok: false }
-    const reply = replyPayloadOf(replyTarget.value)
+    const target = replyTarget.value
     sendBusy.value = true
     try {
       try {
-        return await deliverRoomMessage(channel, body, reply)
+        return await deliverRoomMessage(channel, body, target)
       }
       catch (error) {
         const message = error instanceof Error ? error.message : String(error)
@@ -322,7 +324,7 @@ export function useRoomQChat(options: UseRoomQChatOptions) {
         if (options.getActiveChannel() !== channel)
           return { ok: false, message: '房间已切换，请重新发送' }
         try {
-          return await deliverRoomMessage(channel, body, reply)
+          return await deliverRoomMessage(channel, body, target)
         }
         catch (retryError) {
           return { ok: false, message: retryError instanceof Error ? retryError.message : String(retryError) }

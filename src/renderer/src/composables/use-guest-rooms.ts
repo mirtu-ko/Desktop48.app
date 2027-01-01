@@ -37,6 +37,7 @@ export function useGuestRooms() {
   const loading = ref(false)
   /** 是否已完成过一次首灌（空列表也是有效结果） */
   const loaded = ref(false)
+  const loadFailed = ref(false)
   /** 成员名录反查失败：与「没有在团成员」区分，避免把名录故障误报成空列表 */
   const directoryFailed = ref(false)
   /** 页面激活态：决定是否持有共享直播轮询 */
@@ -125,6 +126,7 @@ export function useGuestRooms() {
       return
     const seq = ++loadSeq
     loading.value = true
+    loadFailed.value = false
     try {
       // 先等登录态落库：冷启动首帧 loggedIn 还是 false，避免已登录用户被当成游客读取本机名单
       await refreshPocketAuthState()
@@ -133,15 +135,21 @@ export function useGuestRooms() {
         return
       if (seq !== loadSeq)
         return
-      await Promise.all([ensureFollowedLoaded(), ensureBlockedLoaded()])
+      const results = await Promise.all([ensureFollowedLoaded(), ensureBlockedLoaded()])
       if (seq !== loadSeq)
         return
+      if (results.includes(false)) {
+        loadFailed.value = true
+        return
+      }
       await rebuild()
       if (seq !== loadSeq)
         return
       loaded.value = true
     }
     catch (error) {
+      if (seq === loadSeq)
+        loadFailed.value = true
       debugLog('guest-rooms', '游客关注列表加载失败', error)
     }
     finally {
@@ -157,10 +165,15 @@ export function useGuestRooms() {
       return
     const seq = ++loadSeq
     loading.value = true
+    loadFailed.value = false
     try {
-      await Promise.all([refreshFollowedMembers(), ensureBlockedLoaded()])
+      const results = await Promise.all([refreshFollowedMembers(), ensureBlockedLoaded()])
       if (seq !== loadSeq)
         return
+      if (results.includes(false)) {
+        loadFailed.value = true
+        return
+      }
       await rebuild()
       if (seq !== loadSeq)
         return
@@ -169,6 +182,8 @@ export function useGuestRooms() {
         await refreshLiveStatus(true).catch(error => debugLog('guest-rooms', '直播状态刷新失败', error))
     }
     catch (error) {
+      if (seq === loadSeq)
+        loadFailed.value = true
       debugLog('guest-rooms', '游客关注列表刷新失败', error)
     }
     finally {
@@ -219,13 +234,13 @@ export function useGuestRooms() {
   }
 
   watch([followedMembers, blockedMembers], () => {
-    if (authChecked && !loggedIn.value)
+    if (authChecked && loaded.value && !loggedIn.value)
       void rebuild()
   }, { immediate: true })
 
   // 成员名录同步后状态 / 队伍可能变化；游客列表按在团口径筛选，必须跟着重建（seq 保证旧结果不覆盖）
   const onMembersUpdated = () => {
-    if (authChecked && !loggedIn.value)
+    if (authChecked && loaded.value && !loggedIn.value)
       void rebuild()
   }
   EventBus.on('members-updated', onMembersUpdated)
@@ -279,6 +294,7 @@ export function useGuestRooms() {
   return {
     loading,
     loaded,
+    loadFailed,
     directoryFailed,
     rooms,
     selectedUserId,

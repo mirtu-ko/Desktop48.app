@@ -4,7 +4,7 @@
 import type { PocketRoomChannel, PocketRoomGate, PocketRoomQuestion } from '@preload/ipc-contract'
 import type { ChannelRef, GateSnapshot, PocketRoomChatStatus, PocketRoomViewMode } from './types'
 import { pocketAccountKey } from '@common/pocket-accounts'
-import { isRoomAccessDeniedError } from '@common/pocket-room-access'
+import { isRoomAccessDeniedError, isRoomRateLimited } from '@common/pocket-room-access'
 import { pocketAuthState } from '@renderer/stores/pocket-auth'
 import { usePocketUnreadStore } from '@renderer/stores/pocket-unread'
 import { debugLog } from '@renderer/utils/debug'
@@ -13,6 +13,7 @@ import { isRoomClosed } from '@renderer/utils/room-status'
 import { isSmallRoomUnlocked, markSmallRoomUnlocked, unmarkSmallRoomUnlocked } from '@renderer/utils/small-room-unlock'
 import { useIntervalFn } from '@vueuse/core'
 import { computed, ref, shallowReactive } from 'vue'
+import { useRoomLoadFeedback } from './use-room-load-feedback'
 
 /** 同房重选时强制重枚举小房间的最小间隔（同一成员） */
 const SAME_ROOM_RECHECK_MS = 60_000
@@ -58,6 +59,12 @@ export function useSmallRoomGate(options: UseSmallRoomGateOptions) {
   const smallQuestionLoading = ref(false)
   const smallGate = ref<PocketRoomGate | null>(null)
   const smallAccessDeniedMessage = ref('')
+  // 冷却只影响重试和提示。保留消息接口的拒绝记录，到期后仍须复核权限。
+  const { retrySeconds: smallGateRetrySeconds } = useRoomLoadFeedback(
+    () => smallGate.value?.status === 429 ? smallGate.value.message : '',
+    () => smallQuestionLoading.value,
+  )
+  const smallGateCooling = computed(() => smallGateRetrySeconds.value > 0)
 
   /** userId → 已发现的小房间频道缓存（只缓存命中；失效时由 refreshAfterDrop 删除） */
   const smallChannelCache = new Map<number, PocketRoomChannel>()
@@ -127,6 +134,8 @@ export function useSmallRoomGate(options: UseSmallRoomGateOptions) {
   const smallGateNotice = computed<PocketRoomGate | null>(() => {
     if (smallGateClosed.value)
       return null
+    if (smallGateCooling.value)
+      return smallGate.value
     if (smallAccessDeniedMessage.value)
       return { kind: 'unknown', status: 403, message: smallAccessDeniedMessage.value }
     const gate = smallGate.value
@@ -181,6 +190,8 @@ export function useSmallRoomGate(options: UseSmallRoomGateOptions) {
       invalidateSmallGateRequest(channel?.channelId)
       return
     }
+    if (smallGateCooling.value)
+      return
     const channelId = channel.channelId
     if (!force) {
       const existing = smallQuestionInflight.get(channelId)
@@ -264,13 +275,17 @@ export function useSmallRoomGate(options: UseSmallRoomGateOptions) {
           && (cached.gate === null || cached.gate.kind !== 'unknown' || cached.question !== null || cached.closed))
         || (smallChannel.value?.channelId === channelId
           && ((smallGate.value !== null && smallGate.value.kind !== 'unknown') || smallQuestion.value !== null))
-        if (hasConfirmedState) {
+        // 消息 403 后的首次复核可能缓存了放行快照，不能让它吞掉后续 429。
+        const limited = isRoomRateLimited(error)
+        if (hasConfirmedState && !(limited && smallAccessDeniedMessage.value)) {
           debugLog('pocket-rooms', '房间门禁重查失败（保留已确认状态）', channelId, error)
           return
         }
         debugLog('pocket-rooms', '房间门禁拉取失败（按未知处理）', channelId, error)
         commit({
-          gate: { kind: 'unknown', status: 0, message: '暂时无法确认入房权限，请重试' },
+          gate: limited
+            ? { kind: 'unknown', status: 429, message: error instanceof Error ? error.message : String(error) }
+            : { kind: 'unknown', status: 0, message: '暂时无法确认入房权限，请重试' },
           question: null,
           closed: false,
           at: Date.now(),
@@ -423,7 +438,7 @@ export function useSmallRoomGate(options: UseSmallRoomGateOptions) {
   }
 
   async function refreshLockedSmallGate(allowAccessDeniedRecovery = false): Promise<void> {
-    if (smallGateRechecking)
+    if (smallGateRechecking || smallQuestionLoading.value || smallGateCooling.value)
       return
     const channel = smallChannel.value
     const userId = options.getSelectedUserId()
@@ -433,13 +448,18 @@ export function useSmallRoomGate(options: UseSmallRoomGateOptions) {
     const hadGate = smallGate.value !== null
     smallGateRechecking = true
     try {
-      await ensureSmallQuestion(true)
-      if (options.getViewMode() !== 'small'
-        || options.getSelectedUserId() !== userId
-        || smallChannel.value?.channelId !== channel.channelId) {
+      const previous = currentSmallGate.value
+      const inspection = ensureSmallQuestion(true)
+      const requestId = smallGateRequestId
+      await inspection
+      if (requestId !== smallGateRequestId || options.getViewMode() !== 'small'
+        || options.getSelectedUserId() !== userId || smallRoomClosed.value
+        || smallChannel.value?.channelId !== channel.channelId
+        || smallChannel.value.serverId !== channel.serverId) {
         return
       }
-      if (smallGate.value !== null || smallQuestion.value !== null)
+      // 只有本次检查明确放行才可恢复，网络失败时不能沿用旧的放行快照。
+      if (currentSmallGate.value === previous || currentSmallGate.value?.gate !== null)
         return
       if (!allowAccessDeniedRecovery && (hadAccessDenied || !hadGate))
         return
@@ -603,6 +623,7 @@ export function useSmallRoomGate(options: UseSmallRoomGateOptions) {
     smallRoomPreview,
     smallRequiresAnswer,
     smallGateNotice,
+    smallGateRetrySeconds,
     smallLocked,
     smallGateLocked,
     smallAlertsAvailable,
@@ -616,6 +637,7 @@ export function useSmallRoomGate(options: UseSmallRoomGateOptions) {
     ensureSmallQuestion,
     markChannelPermissionCleared,
     handleSmallRoomAccessDenied,
+    retrySmallGate: () => refreshLockedSmallGate(true),
     unlockSmall,
     syncSmallGateRecheck,
     pauseSmallGateRecheck,

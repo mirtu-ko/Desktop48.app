@@ -27,6 +27,7 @@ const ROOMS = [
   readSource('../src/renderer/src/pages/Rooms.vue'),
   readSource('../src/renderer/src/components/rooms/AuthenticatedRoomsPane.vue'),
   readSource('../src/renderer/src/components/rooms/GuestRoomsPane.vue'),
+  readSource('../src/renderer/src/composables/rooms/use-room-follow.ts'),
 ].join('\n')
 const MEMBERS = readSource('../src/renderer/src/pages/Members.vue')
 const MEMBER_DETAIL = readSource('../src/renderer/src/composables/use-member-detail.ts')
@@ -118,14 +119,13 @@ describe('房间入口与关注要能分清来源', () => {
 
   it('房间页关注/取关上报，并区分口袋关注与本机关注', () => {
     expectSourceContains(ROOMS, 'trackEvent(\'member:follow\', { action, from: \'room\', target, starName')
-    // 两个开关各自的失败分支都要带 result；starName 由调用方传（取关会清空选中项）
-    expectSourceContains(ROOMS, 'trackRoomFollow(willFollow ? \'follow\' : \'unfollow\', \'pocket\', room.nickname, true)')
-    expectSourceMatch(ROOMS, /trackRoomFollow\('(?:follow|unfollow)', 'local', room\.nickname, !ok\)/)
+    // 本地和口袋操作共用同一处理函数，失败时保留操作目标及原成员名。
+    expectSourceContains(ROOMS, 'trackRoomFollow(willFollow ? \'follow\' : \'unfollow\', kind, room.nickname, true)')
   })
 
   it('置顶/取消置顶两个入口都上报，区分来源且带房主名 starName', () => {
     expectSourceContains(ROOMS, 'trackEvent(\'room:pin\', { action, from, starName })')
-    expectSourceContains(ROOMS, 'onToggleRoomPin(target.room.userId, \'menu\')')
+    expectSourceContains(ROOMS, 'onToggleRoomPin(room.userId, \'menu\', room.nickname)')
     expectSourceContains(ROOMS, 'onToggleRoomPin(selectedRoom.userId, \'header\')')
     // 页面内只允许经 handler 调 store：绕过它就是一条无埋点的置顶
     expect(ROOMS.match(/toggleRoomPin\(/g) ?? []).toHaveLength(1)

@@ -9,6 +9,7 @@
 | 层级     | 模块                                                                 | 职责                                                    |
 | -------- | -------------------------------------------------------------------- | ------------------------------------------------------- |
 | 页面层   | `src/renderer/src/pages/Rooms.vue` / `components/rooms/{AuthenticatedRoomsPane,GuestRoomsPane,RoomSmallGateCard,RoomDialogMessageList}.vue` | 按登录态分流挂载、置顶/菜单共享壳、双栏展示、门禁卡片与弹层共用列表 |
+| 房间操作 | `components/rooms/{RoomAlertSettings,RoomMessageToolbar,RoomMessageMenu}.vue` / `composables/rooms/use-room-follow.ts` | 通知偏好、工具栏、共用菜单与关注操作。当前查看频道由页面上报，弹层开关不改变消息订阅 |
 | 视口交互 | `src/renderer/src/composables/rooms/{use-room-viewport-scroll,use-room-unread-divider,use-room-long-text,use-room-arrivals}.ts` | 滚动钉底与 KeepAlive 视口还原、未读分割线补页、长文折叠与到达高亮 |
 | 编排层   | `src/renderer/src/composables/use-pocket-rooms.ts` / `composables/rooms/{types,use-room-directory,use-small-room-gate,use-room-message-session,use-room-qchat}.ts` | 薄门面组装名单排序、小房间门禁、一等 `ChannelSession` 分页轮询与 QChat 订阅 |
 | 协议归一 | `src/renderer/src/utils/pocket-room-message.ts`                      | HTTP 与 QChat 消息统一归一为 `PocketRoomMessageView`    |
@@ -61,6 +62,9 @@
 ### 消息加载与更新
 
 - **双链路收消息**：
+  - **房间布局**　登录与游客视图共用 `RoomWorkspace`。点击顶部的头像或昵称切换房间资料。主栏可用宽度达到 792px 时并排显示可折叠的资料栏，更窄时打开抽屉。两种布局复用同一组资料和相册组件，抽屉覆盖消息时暂停贴底自动已读。多频道在主栏不足 650px 时改用下拉菜单，角标优先显示另一频道的未读数。频道切换仍由 `onViewModeChange` 处理。离开底部后可点击「回到最新」，若有新消息则同一入口显示条数。
+  - **失败恢复**　首屏失败时可在原频道和当前消息范围重试。已有会话只重拉消息，未解析到频道时重新解析。小房间门禁卡支持手动复查，仍须服务端确认放行。只读预览重试沿用预览数据源。
+  - **历史翻页**　触顶自动加载，列表较短时也能手动加载。失败后保留已有消息和游标，暂停滚动触发的翻页及未读自动补页，用户可在列表顶部重试。主进程返回 HTTP 429 和等待秒数时，重试按钮显示倒计时，到期后由用户主动重试。
   - **实时推送**　进入房间时窗口加入当前账号的 QChat 频道，复用后台已建立或正在建立的订阅。切房只释放窗口引用，后台仍在监听的频道保持连接。聊天列表合并推送、发送回显和 HTTP 补拉结果并去重。新消息和历史页按时间顺序衔接时直接拼接，迟到的消息或重叠的分页按发送时间归位，再进行窗口裁剪。见 [room-message-send.md](./room-message-send.md)。
   - **首屏与历史**　成员房间默认用 HTTP `homeowner`。已关注的大房间切到「全部消息」时，若当前窗口在本次连接上已有普通订阅、五分钟内普通消息接口确认可读且通过房间权限复核，则优先用 QChat `24/16`。每页最多 50 条，上翻带最早时间和排除 ID。连接不可用、访问记录过期、首屏空白或请求超时会回到 HTTP。明确的权限拒绝或账号变更直接终止读取。即使门禁类型是 `unknown`，`room/info` 的业务码 403 或明确的无权限提示也会终止读取。拒绝前已经发出的旧请求不能恢复读取权限。小房间、精华、按日期查看沿用原入口。
   - **HTTP 补漏**　前台每 5 秒检查一次。QChat 首次订阅成功后，需再发起一次 HTTP 补查，成功后才停止定时拉取。断线时继续检查。补查失败从 5 秒起指数退避，429 从 30 秒起，超过 5 秒的等待加入最多 20% 随机延迟，客户端退避上限为 5 分钟。窗口隐藏或离开页面时暂停，恢复可见和重连成功触发的补查也遵守退避。若已有请求在途，等它结束后合并补拉一次。切房或隐藏窗口会取消这次补拉。相同账号、频道和范围的并发首页请求共享一份结果。

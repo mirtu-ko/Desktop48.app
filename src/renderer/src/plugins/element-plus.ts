@@ -7,7 +7,7 @@
  */
 import type { App } from 'vue'
 
-import { ElAvatar, ElButton, ElCarousel, ElCarouselItem, ElCascader, ElDatePicker, ElDialog, ElEmpty, ElIcon, ElImage, ElInput, ElInputNumber, ElOption, ElPopover, ElProgress, ElRadio, ElRadioButton, ElRadioGroup, ElScrollbar, ElSelect, ElSwitch, ElTabPane, ElTabs, ElTag, ElText, ElTooltip } from 'element-plus'
+import { ElAvatar, ElButton, ElCarousel, ElCarouselItem, ElCascader, ElDatePicker, ElDialog, ElDropdown, ElDropdownItem, ElDropdownMenu, ElEmpty, ElIcon, ElImage, ElInput, ElInputNumber, ElOption, ElPopover, ElProgress, ElRadio, ElRadioButton, ElRadioGroup, ElScrollbar, ElSelect, ElSwitch, ElTabPane, ElTabs, ElTag, ElText, ElTooltip } from 'element-plus'
 
 import 'element-plus/es/components/avatar/style/css'
 import 'element-plus/es/components/button/style/css'
@@ -16,6 +16,9 @@ import 'element-plus/es/components/carousel-item/style/css'
 import 'element-plus/es/components/cascader/style/css'
 import 'element-plus/es/components/date-picker/style/css'
 import 'element-plus/es/components/dialog/style/css'
+import 'element-plus/es/components/dropdown/style/css'
+import 'element-plus/es/components/dropdown-item/style/css'
+import 'element-plus/es/components/dropdown-menu/style/css'
 import 'element-plus/es/components/empty/style/css'
 import 'element-plus/es/components/icon/style/css'
 import 'element-plus/es/components/image/style/css'
@@ -54,6 +57,9 @@ export const ELEMENT_COMPONENTS = {
   ElCascader,
   ElDatePicker,
   ElDialog,
+  ElDropdown,
+  ElDropdownItem,
+  ElDropdownMenu,
   ElEmpty,
   ElIcon,
   ElImage,

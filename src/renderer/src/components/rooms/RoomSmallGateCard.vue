@@ -2,6 +2,7 @@
 // 小房间门禁卡片：暗号作答表单与不可作答门禁说明两种形态，支持普通居中门牌与只读预览底部紧凑输入行。
 import type { PocketRoomGate, PocketRoomQuestion } from '@preload/ipc-contract'
 import { Lock } from '@element-plus/icons-vue'
+import { roomLoadErrorReason } from '@renderer/composables/rooms/use-room-load-feedback'
 import { trackEvent } from '@renderer/utils/umami'
 import { computed, ref, watch } from 'vue'
 
@@ -10,6 +11,7 @@ const props = defineProps<{
   channelName: string
   preview: { text: string, starName: string, msgTime: number } | null
   gateNotice: PocketRoomGate | null
+  retrySeconds: number
   question: PocketRoomQuestion | null
   questionLoading: boolean
   /** 复位键（成员 / 视图 / 频道 / 题目 / 账号变化时清空输入与报错） */
@@ -19,8 +21,10 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   submittingChange: [busy: boolean]
+  retry: []
 }>()
 
+const gateMessage = computed(() => roomLoadErrorReason(props.gateNotice?.message ?? ''))
 const smallAnswer = ref('')
 const smallSubmitting = ref(false)
 const smallAnswerError = ref('')
@@ -40,7 +44,7 @@ const smallGateHint = computed(() => {
   if (kind === 'contribution')
     return '这是成员设置的小房间贡献 / 守护门槛；条件满足后可进入'
   if (kind === 'unknown')
-    return '暂时无法确认入房权限，请稍后重试或重新选择房间'
+    return '确认权限后可进入小房间'
   return '当前账号未通过该小房间的准入条件，本应用无法代为解锁'
 })
 
@@ -73,7 +77,9 @@ async function submitSmallAnswer() {
         </el-icon>
       </span>
       <p class="small-lock-title">
-        {{ compact ? (gateNotice ? '入房权限' : '入房暗号') : questionLoading ? '正在确认入房权限…' : `「${channelName || '小房间'}」${gateNotice ? '需要权限' : '需要暗号'}` }}
+        {{ compact
+          ? (questionLoading && !gateNotice && !question ? '正在确认入房权限…' : gateNotice ? '入房权限' : '入房暗号')
+          : questionLoading ? '正在确认入房权限…' : `「${channelName || '小房间'}」${gateNotice ? '需要权限' : '需要暗号'}` }}
       </p>
       <div v-if="!compact && preview" class="small-lock-preview">
         <span class="small-lock-preview-head">
@@ -83,20 +89,20 @@ async function submitSmallAnswer() {
         <span class="small-lock-preview-text">{{ preview.text }}</span>
       </div>
       <template v-if="gateNotice">
-        <blockquote v-if="gateNotice.message" class="small-lock-question">
-          {{ gateNotice.message }}
+        <blockquote v-if="gateMessage" class="small-lock-question">
+          {{ gateMessage }}
         </blockquote>
         <p class="small-lock-hint">
           {{ smallGateHint }}
         </p>
+        <el-button size="small" :loading="questionLoading" :disabled="!!retrySeconds" @click="emit('retry')">
+          {{ questionLoading ? '检查中…' : retrySeconds ? `${retrySeconds} 秒后重试` : '重新检查权限' }}
+        </el-button>
       </template>
-      <template v-else>
-        <blockquote v-if="question?.question" class="small-lock-question">
+      <template v-else-if="question">
+        <blockquote v-if="question.question" class="small-lock-question">
           {{ question.question }}
         </blockquote>
-        <p v-else-if="questionLoading" class="small-lock-hint">
-          正在获取暗号问题…
-        </p>
         <p v-else class="small-lock-hint">
           未取到暗号问题，可直接输入暗号
         </p>
@@ -123,6 +129,14 @@ async function submitSmallAnswer() {
         <p v-if="smallAnswerError" class="small-lock-error">
           {{ smallAnswerError }}
         </p>
+      </template>
+      <template v-else-if="!questionLoading">
+        <p class="small-lock-hint">
+          暂时无法确认入房权限
+        </p>
+        <el-button size="small" :disabled="!!retrySeconds" @click="emit('retry')">
+          {{ retrySeconds ? `${retrySeconds} 秒后重试` : '重新检查权限' }}
+        </el-button>
       </template>
     </div>
   </div>

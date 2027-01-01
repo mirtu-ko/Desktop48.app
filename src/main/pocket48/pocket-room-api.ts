@@ -93,6 +93,7 @@ async function postRoomRead(...args: Parameters<typeof postPocket>) {
   }
 }
 
+// 渲染层 use-room-load-feedback.ts 依赖「请在 N 秒后重试」解析倒计时，改文案需同步更新正则。
 function rateLimitError(retryAfterMs: number): Error {
   return Object.assign(new Error(`请求过于频繁（HTTP 429），请在 ${Math.ceil(retryAfterMs / 1000)} 秒后重试`), { httpStatus: 429, retryAfterMs })
 }

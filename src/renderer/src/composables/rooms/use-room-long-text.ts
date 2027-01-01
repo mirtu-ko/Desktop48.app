@@ -4,7 +4,7 @@
 import type { MessageFontSize } from '@common/app-config'
 import type { PocketRoomMessageView } from '@renderer/utils/pocket-room-message'
 import type { Ref, ShallowRef } from 'vue'
-import { useDebounceFn, useEventListener } from '@vueuse/core'
+import { useDebounceFn, useResizeObserver } from '@vueuse/core'
 import { nextTick, ref, watch } from 'vue'
 
 /** 折叠行数：注入 CSS 变量 --collapse-lines */
@@ -125,8 +125,23 @@ export function useRoomLongText(options: {
     expandedTextIds.value = new Set()
   }
 
-  const measureLongTextDebounced = useDebounceFn(() => measureLongText(true), 150)
-  useEventListener(window, 'resize', measureLongTextDebounced)
+  // 资料栏折叠会改变列表宽度，但不会触发 window.resize。只按宽度重测，忽略输入框增高。
+  let measuredWidth = 0
+  const measureLongTextDebounced = useDebounceFn(async () => {
+    measureLongText(true)
+    await nextTick()
+    if (options.atBottom.value)
+      options.scrollToBottom()
+  }, 150)
+  useResizeObserver(options.listRef, ([entry]) => {
+    const width = entry?.contentRect.width
+    if (!width || width === measuredWidth)
+      return
+    measuredWidth = width
+    if (options.atBottom.value)
+      options.scrollToBottom()
+    void measureLongTextDebounced()
+  })
 
   watch(options.messageFontSize, () => {
     measuredTextIds.clear()

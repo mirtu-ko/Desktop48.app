@@ -155,6 +155,7 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
   const chatStatusText = ref('')
   const historyExhausted = ref(false)
   const loadingMore = ref(false)
+  const historyError = ref('')
   const chatEpoch = ref(0)
   const messageTrimAllowed = ref(true)
   const smallPreviewMode = ref(false)
@@ -278,6 +279,8 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
     messages.value = []
     chatEpoch.value++
     historyExhausted.value = false
+    loadingMore.value = false
+    historyError.value = ''
     essenceMessages.value = []
     essenceCursor = 0
     essenceExhausted.value = false
@@ -633,6 +636,7 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
       return
     const channel = session.channel
     const epoch = sessionEpoch
+    historyError.value = ''
     loadingMore.value = true
     try {
       await fetchRoomPage(channel, session.historyCursor, 'prepend')
@@ -640,11 +644,12 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
     catch (error) {
       if (epoch !== sessionEpoch || options.handleAccessDenied(channel, error))
         return
-      chatStatusText.value = error instanceof Error ? error.message : String(error)
+      historyError.value = (error instanceof Error ? error.message : String(error)) || '历史消息加载失败'
       debugLog('pocket-rooms', '房间历史加载失败', error)
     }
     finally {
-      loadingMore.value = false
+      if (epoch === sessionEpoch)
+        loadingMore.value = false
     }
   }
 
@@ -663,6 +668,8 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
     session.historyMissStreak = 0
     essenceLoading.value = false
     historyExhausted.value = false
+    loadingMore.value = false
+    historyError.value = ''
     chatStatus.value = 'loading'
     pauseMessagePoll()
     chatStatusText.value = ''
@@ -703,6 +710,7 @@ export function useRoomMessageSession(options: UseRoomMessageSessionOptions) {
     chatStatus,
     chatStatusText,
     historyExhausted,
+    historyError,
     loadingMore,
     chatEpoch,
     messageTrimAllowed,

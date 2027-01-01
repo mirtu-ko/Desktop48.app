@@ -122,12 +122,6 @@
     background: var(--color-lives);
   }
 
-  .main-body {
-    display: flex;
-    flex: 1;
-    min-height: 0;
-  }
-
   .main-chat {
     position: relative;
     display: flex;
@@ -135,24 +129,6 @@
     flex-direction: column;
     min-width: 0;
     container-type: inline-size;
-  }
-
-  .rooms-aside {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    gap: 12px;
-    box-sizing: border-box;
-    width: clamp(200px, 18.86vw, 264px);
-    padding: 12px;
-    overflow-y: auto;
-    border-left: 1px solid var(--el-border-color-lighter);
-  }
-
-  @media (max-width: 960px) {
-    .rooms-aside {
-      display: none;
-    }
   }
 
   .msg-empty,
@@ -215,25 +191,39 @@
   }
 
   .rooms-main .chat-shell__main-sub {
+    display: block;
     line-height: 1.4;
   }
 
   /* 右栏变窄时头部不折行：先把通知 / 置顶按钮收成纯图标，再收起副标题 */
-  @container rooms-main (max-width: 700px) {
+  @container rooms-main (max-width: 760px) {
     .rooms-main .head-pin-btn {
+      width: 30px;
+      height: 30px;
       min-width: 0;
-      padding-inline: 7px;
+      padding: 0;
       gap: 0;
     }
 
     .rooms-main .head-pin-label {
       display: none;
     }
+
+    .rooms-main .chat-shell__main-head {
+      gap: 6px;
+    }
+
+    .rooms-main .chat-shell__main-name-row {
+      gap: 4px;
+    }
+
+    .rooms-main .main-head-team {
+      display: none;
+    }
   }
 
   @container rooms-main (max-width: 620px) {
-    .rooms-main .chat-shell__main-sub,
-    .rooms-main .main-head-team {
+    .rooms-main .chat-shell__main-sub {
       display: none;
     }
   }
@@ -256,136 +246,4 @@
   border-radius: var(--radius-md);
   background: var(--el-bg-color);
   box-shadow: var(--shadow-md);
-}
-
-.room-alerts {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  --el-switch-on-color: var(--color-rooms);
-
-  &.is-busy .room-alert-row {
-    cursor: not-allowed;
-    opacity: 0.72;
-  }
-}
-
-.room-alerts-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 4px 8px 6px;
-  margin-bottom: 2px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
-}
-
-.room-alerts-title {
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--el-text-color-primary);
-}
-
-.room-alerts-state {
-  font-size: 11px;
-  line-height: 1.4;
-  color: var(--el-text-color-placeholder);
-
-  &.is-on {
-    font-weight: 500;
-    color: var(--color-rooms);
-  }
-}
-
-.room-alert-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 6px 8px;
-  border-radius: var(--radius-sm);
-  font-size: 12.5px;
-  line-height: 1.4;
-  color: var(--el-text-color-regular);
-  cursor: pointer;
-  user-select: none;
-  transition:
-    background-color 0.15s ease,
-    color 0.15s ease;
-
-  &:hover {
-    background: var(--el-fill-color-light);
-  }
-
-  &.is-on {
-    font-weight: 500;
-    color: var(--el-text-color-primary);
-  }
-}
-
-.room-alert-label {
-  flex: 1;
-  min-width: 0;
-}
-
-.room-alert-tests {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  margin-top: 4px;
-  padding: 6px 4px 2px;
-  border-top: 1px dashed var(--el-border-color-lighter);
-}
-
-.msg-font-menu {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.msg-font-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 6px 8px;
-  border: none;
-  border-radius: var(--radius-xs);
-  font-family: inherit;
-  font-size: var(--msg-font-2xs);
-  color: var(--el-text-color-regular);
-  text-align: left;
-  background: none;
-  cursor: pointer;
-
-  &:hover {
-    background: var(--el-fill-color-light);
-  }
-
-  &.is-active {
-    color: var(--color-rooms);
-    background: color-mix(in srgb, var(--color-rooms) 12%, transparent);
-  }
-}
-
-.msg-font-sample {
-  flex: none;
-  width: 26px;
-  font-weight: 600;
-  line-height: 1.3;
-}
-
-.msg-font-name {
-  flex: 1;
-}
-
-.msg-font-px {
-  color: var(--el-text-color-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.msg-font-item.is-active .msg-font-px {
-  color: inherit;
 }

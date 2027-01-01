@@ -1,39 +1,43 @@
 <script setup lang="ts">
+import type { RoomChannelTab } from '@renderer/components/rooms/RoomChannelNav.vue'
 // 已登录用户的房间双栏视图：组装 usePocketRooms 与视口滚动/未读分割线/长文折叠/到达高亮 composables。
 // 仅在 authReady && loggedIn 时挂载，游客模式不实例化完整房间编排层。
-import type { MessageFontSize } from '@common/app-config'
+import type { RoomMenuItem, RoomMenuTarget } from '@renderer/components/rooms/RoomMessageMenu.vue'
 import type { PocketRoom } from '@renderer/composables/use-pocket-rooms'
 import type { PocketRoomCopyKey, PocketRoomMessageKind, PocketRoomMessageView, PocketRoomQuoteTone } from '@renderer/utils/pocket-room-message'
 import type { MessageImageMeta } from '@renderer/utils/room-message-layout'
 import type { Component } from 'vue'
-import { MESSAGE_FONT_TIERS } from '@common/app-config'
 import { pocketAccountKey } from '@common/pocket-accounts'
-import { ArrowRight, BellFilled, Calendar, ChatDotRound, Delete, DocumentCopy, Link, Lock, Microphone, Picture, Refresh, StarFilled, VideoCamera } from '@element-plus/icons-vue'
+import { ArrowRight, ChatDotRound, Delete, DocumentCopy, Link, Microphone, Picture, Refresh, StarFilled, VideoCamera } from '@element-plus/icons-vue'
 import LiveGiftPanel from '@renderer/components/player/LiveGiftPanel.vue'
 import FanpaiComposer from '@renderer/components/rooms/FanpaiComposer.vue'
 import RoomAlbum from '@renderer/components/rooms/RoomAlbum.vue'
+import RoomAlertSettings from '@renderer/components/rooms/RoomAlertSettings.vue'
 import RoomChannelCard from '@renderer/components/rooms/RoomChannelCard.vue'
+import RoomChannelNav from '@renderer/components/rooms/RoomChannelNav.vue'
 import RoomComposer from '@renderer/components/rooms/RoomComposer.vue'
 import RoomDateDialog from '@renderer/components/rooms/RoomDateDialog.vue'
+import RoomDirectoryList from '@renderer/components/rooms/RoomDirectoryList.vue'
 import RoomEssenceDialog from '@renderer/components/rooms/RoomEssenceDialog.vue'
 import RoomListItem from '@renderer/components/rooms/RoomListItem.vue'
 import RoomMessageRow from '@renderer/components/rooms/RoomMessageRow.vue'
+import RoomMessageToolbar from '@renderer/components/rooms/RoomMessageToolbar.vue'
 import RoomProfileCard from '@renderer/components/rooms/RoomProfileCard.vue'
 import RoomSmallGateCard from '@renderer/components/rooms/RoomSmallGateCard.vue'
-import RoomsSectionSwitch from '@renderer/components/rooms/RoomsSectionSwitch.vue'
+import RoomWorkspace from '@renderer/components/rooms/RoomWorkspace.vue'
 import TeamBadge from '@renderer/components/rooms/TeamBadge.vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
 import { useRoomArrivals } from '@renderer/composables/rooms/use-room-arrivals'
+import { useRoomFollow } from '@renderer/composables/rooms/use-room-follow'
+import { useRoomLoadFeedback } from '@renderer/composables/rooms/use-room-load-feedback'
 import { useRoomLongText } from '@renderer/composables/rooms/use-room-long-text'
 import { useRoomUnreadDivider } from '@renderer/composables/rooms/use-room-unread-divider'
 import { useRoomViewportScroll } from '@renderer/composables/rooms/use-room-viewport-scroll'
-import { setPocketFollow } from '@renderer/composables/use-pocket-follow'
 import { hasUnreadPocketMessages, refreshUnreadPocketMessages } from '@renderer/composables/use-pocket-messages'
 import { usePocketRooms } from '@renderer/composables/use-pocket-rooms'
 import { useMemberDirectoryStore } from '@renderer/stores/member-directory'
-import { useFollowedMembersStore } from '@renderer/stores/member-flags'
 import { useMemberTeamPromotionStore } from '@renderer/stores/member-team-promotion'
-import { ensureMessageFontSize, messageFontSize, setMessageFontSize } from '@renderer/stores/message-font'
+import { ensureMessageFontSize, messageFontSize } from '@renderer/stores/message-font'
 import { pocketAuthState } from '@renderer/stores/pocket-auth'
 import { markAllRoomsRead, markRoomRead, unreadChannelOf, unreadCountOf, usePocketUnreadStore } from '@renderer/stores/pocket-unread'
 import { ensureRoomMessageDisplay, roomMessageDisplay } from '@renderer/stores/room-message-display'
@@ -43,9 +47,7 @@ import { confirmDanger } from '@renderer/utils/confirm'
 import { debugLog } from '@renderer/utils/debug'
 import { isDevRoomMessageDumpEnabled } from '@renderer/utils/dev-flags'
 import { startPerfSampler } from '@renderer/utils/perf-sampler'
-import { pocketAvatarUrl } from '@renderer/utils/pocket-avatar'
 import { POCKET_ROOM_COPY_LABELS, pocketRoomCopyTargets, resolvePocketRoomQuoteTone } from '@renderer/utils/pocket-room-message'
-import { sendingLiveTest, sendTestLiveNotification, sendTestNotification } from '@renderer/utils/room-alert-test'
 import { resolveRoomBackground, resolveRoomBackgroundValue, roomBackgroundPositionForSize } from '@renderer/utils/room-background'
 import { resolveDateChannel, resolveRoomArchiveStart } from '@renderer/utils/room-date-jump'
 import { shouldTrackRoomEnter } from '@renderer/utils/room-enter-tracker'
@@ -58,17 +60,10 @@ import { ElMessage } from 'element-plus'
 import { computed, nextTick, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-export interface RoomMenuItem {
-  key: string
-  label: string
-  icon: Component
-  danger?: boolean
-}
-
 const emit = defineEmits<{
   togglePin: [userId: number, from: 'menu' | 'header', starName: string]
   openDetail: [userId: number]
-  openMenu: [event: MouseEvent, payload: { kind: 'message', message: PocketRoomMessageView, items: RoomMenuItem[], onPick: (key: string) => void } | { kind: 'room', room: PocketRoom }]
+  openMenu: [event: MouseEvent, payload: RoomMenuTarget]
   closeMenu: []
 }>()
 
@@ -106,6 +101,7 @@ const {
   smallQuestion,
   smallQuestionLoading,
   smallGateNotice,
+  smallGateRetrySeconds,
   smallRoomClosed,
   smallRoomPreview,
   chatStatus,
@@ -115,6 +111,7 @@ const {
   isOfficialAccount,
   archiveChannelOf,
   historyExhausted,
+  historyError,
   loadingMore,
   essenceMessages,
   essenceLoading,
@@ -122,6 +119,8 @@ const {
   loadMoreEssence,
   load,
   selectRoom,
+  retryRoomMessages,
+  retrySmallGate,
   setViewMode,
   unlockSmall,
   handleSmallRoomAccessDenied,
@@ -154,7 +153,8 @@ const docVisibility = useDocumentVisibility()
 const pageVisible = computed(() => pageActive.value && docVisibility.value === 'visible')
 // 切到别的应用时房间仍可能可见。此时贴底自动已读会立刻撤回刚弹出的通知。
 const windowFocused = useWindowFocus()
-const readingRoom = computed(() => pageVisible.value && windowFocused.value)
+const detailsDrawerOpen = ref(false)
+const readingRoom = computed(() => pageVisible.value && windowFocused.value && !detailsDrawerOpen.value)
 
 // 房间页性能采样（仅开发模式）
 let roomPerfSampler: ReturnType<typeof startPerfSampler> | null = null
@@ -207,12 +207,7 @@ function trackRoomEnter(userId: number, from: 'list' | 'query') {
     trackEvent('rooms:enter', { starName, from })
 }
 
-function trackRoomFollow(action: 'follow' | 'unfollow', target: 'pocket' | 'local', starName: string, failed = false) {
-  trackEvent('member:follow', { action, from: 'room', target, starName, ...(failed ? { result: 'fail' } : {}) })
-}
-
 const { findMemberByUserId } = useMemberDirectoryStore()
-const { followMember, unfollowMember } = useFollowedMembersStore()
 const { displayTeamOf } = useMemberTeamPromotionStore()
 const { isRoomPinned } = useRoomPinsStore()
 const { unreadRooms, roomAlerts } = usePocketUnreadStore()
@@ -238,17 +233,6 @@ function roomAlertHint(room: PocketRoom, official: boolean): string {
   return enabled.length ? `已开启${enabled.join('、')}通知` : ''
 }
 
-function roomItemHint(room: PocketRoom): string {
-  const hints = [`进入「${room.nickname}」的房间`]
-  if (room.userId === selectedUserId.value)
-    hints.push('双击回到最新消息')
-  if (unreadCountOf(room.userId))
-    hints.push('右键置顶 / 标为已读')
-  else
-    hints.push('右键置顶')
-  return hints.join(' · ')
-}
-
 const displayRooms = computed(() => rooms.value.map((room) => {
   const unread = unreadCountOf(room.userId)
   const official = isOfficialAccount(room.userId)
@@ -269,7 +253,6 @@ const displayRooms = computed(() => rooms.value.map((room) => {
     alertHint: roomAlertHint(room, official),
     displayTeam: displayTeamOf(room.userId, room.teamName, room.teamColor),
     unreadText: unread ? unreadBadgeText(unread) : '',
-    hint: roomItemHint(room),
     closed: isRoomClosedOf(room.userId),
     official,
   }
@@ -280,35 +263,6 @@ const selectedRoomTeam = computed(() => selectedRoom.value
 const selectedRoomOfficial = computed(() =>
   !!selectedRoom.value && !selectedRoomTeam.value.teamName && isOfficialAccount(selectedRoom.value.userId))
 const selectedRoomPinned = computed(() => !!selectedRoom.value && isRoomPinned(selectedRoom.value.userId))
-
-const isDev = import.meta.env.DEV
-const selectedAlerts = computed(() => roomAlerts.value[selectedUserId.value ?? 0] ?? { room: false, live: false, small: false })
-const selectedAlertCount = computed(() =>
-  Number(selectedAlerts.value.room)
-  + Number(selectedAlerts.value.live)
-  + Number(smallAlertsAvailable.value && !!selectedAlerts.value.small))
-const changingAlert = ref(false)
-
-async function toggleAlert(kind: 'room' | 'small' | 'live') {
-  const id = selectedUserId.value
-  if (!id || changingAlert.value)
-    return
-  const channel = kind === 'small' ? smallChannel.value : null
-  const account = pocketAccountKey(pocketAuthState.value)
-  changingAlert.value = true
-  try {
-    const prefs = selectedAlerts.value
-    await window.mainAPI.pocketSetRoomAlerts(account, id, { ...prefs, [kind]: !prefs[kind] })
-  }
-  catch (error) {
-    if (channel && account === pocketAccountKey(pocketAuthState.value))
-      handleSmallRoomAccessDenied(channel, error)
-    ElMessage.error(error instanceof Error ? error.message : '保存提醒设置失败')
-  }
-  finally {
-    changingAlert.value = false
-  }
-}
 
 // 按频道区分正在查看的房间，避免读大房间时漏计小房间未读。
 watch([pageVisible, selectedUserId, viewMode, chatStatus, smallAlertsAvailable], ([active, id, mode, status, small]) => {
@@ -406,90 +360,12 @@ watch(smallLocked, (locked) => {
   }
 })
 
-const newestEssence = computed(() => essenceMessages.value[0] ?? null)
-const essenceSummary = computed(() => newestEssence.value?.text || (newestEssence.value ? '[消息]' : ''))
-const essenceBarTitle = computed(() => newestEssence.value
-  ? `查看精华 · ${newestEssence.value.nick}：${essenceSummary.value}`
-  : '查看房间精华消息')
-
-function isPocketFollowed(source: PocketRoom['followSource']): boolean {
-  return source === 'pocket' || source === 'both'
-}
-function isLocallyFollowed(source: PocketRoom['followSource']): boolean {
-  return source === 'local' || source === 'both'
-}
-const selectedPocketFollowed = computed(() => isPocketFollowed(selectedRoom.value?.followSource))
-const selectedLocalFollowed = computed(() => isLocallyFollowed(selectedRoom.value?.followSource))
-const pocketFollowBusy = ref(false)
-const localFollowBusy = ref(false)
-
-async function toggleFollow(kind: 'pocket' | 'local') {
-  const room = selectedRoom.value
-  const pocketUnavailable = kind === 'pocket' && !!pocketFollowError.value
-  if (!room || loading.value || pocketFollowBusy.value || localFollowBusy.value || pocketUnavailable)
-    return
-  const owner = pocketAccountKey(pocketAuthState.value)
-  if (kind === 'pocket') {
-    const willFollow = !selectedPocketFollowed.value
-    const keepLocal = selectedLocalFollowed.value
-    if (!willFollow) {
-      const ok = await confirmDanger(
-        `确定在口袋账号取消关注「${room.nickname}」吗？该操作会同步到你的口袋账号。`,
-        '取消口袋关注',
-        { confirmButtonText: '取消关注', cancelButtonText: '再想想' },
-      )
-      if (!ok)
-        return
-    }
-    pocketFollowBusy.value = true
-    try {
-      if (!await setPocketFollow(room.userId, willFollow, owner))
-        return
-      const nextSource = willFollow
-        ? (keepLocal ? 'both' : 'pocket')
-        : (keepLocal ? 'local' : undefined)
-      applyRoomFollowSource(room.userId, nextSource)
-      trackRoomFollow(willFollow ? 'follow' : 'unfollow', 'pocket', room.nickname)
-      ElMessage.success(willFollow ? '已在口袋账号关注' : '已取消口袋关注')
-    }
-    catch (error) {
-      trackRoomFollow(willFollow ? 'follow' : 'unfollow', 'pocket', room.nickname, true)
-      ElMessage.error(willFollow ? '口袋关注失败，请稍后重试' : '口袋取关失败，请稍后重试')
-      debugLog('pocket-rooms', '口袋关注/取关失败', error)
-    }
-    finally {
-      pocketFollowBusy.value = false
-    }
-    return
-  }
-
-  const inPocket = selectedPocketFollowed.value
-  const willFollow = !selectedLocalFollowed.value
-  localFollowBusy.value = true
-  try {
-    const ok = willFollow
-      ? await followMember({ userId: room.userId, realName: room.nickname, teamColor: room.teamColor })
-      : await unfollowMember(room.userId)
-    if (willFollow)
-      trackRoomFollow('follow', 'local', room.nickname, !ok)
-    else
-      trackRoomFollow('unfollow', 'local', room.nickname, !ok)
-    if (!ok) {
-      ElMessage.error(willFollow ? '本地关注失败，请稍后重试' : '本地取关失败，请稍后重试')
-      return
-    }
-    if (owner === pocketAccountKey(pocketAuthState.value)) {
-      const nextSource = willFollow
-        ? (inPocket ? 'both' : 'local')
-        : (inPocket ? 'pocket' : undefined)
-      applyRoomFollowSource(room.userId, nextSource)
-    }
-    ElMessage({ message: willFollow ? '已在本机关注该成员' : '已移出本机收藏', type: 'success' })
-  }
-  finally {
-    localFollowBusy.value = false
-  }
-}
+const { selectedPocketFollowed, selectedLocalFollowed, pocketFollowBusy, localFollowBusy, toggleFollow } = useRoomFollow({
+  selectedRoom,
+  loading,
+  pocketFollowError,
+  applyRoomFollowSource,
+})
 
 // ===== 视口滚动 / 未读分割线 / 长文折叠 / 到达高亮 =====
 let longTextMeasureRef = () => {}
@@ -503,6 +379,7 @@ const {
   newCount,
   prefersReducedMotion,
   onListScroll,
+  onLoadMore,
   onMediaLoad,
   scrollToBottom,
   cancelSmoothScroll,
@@ -519,6 +396,7 @@ const {
   pageVisible: readingRoom,
   loadingMore,
   historyExhausted,
+  historyError,
   loadMoreHistory,
   markRead: markRoomRead,
   isEntryBusy: () => unreadIsEntryBusyRef(),
@@ -597,6 +475,7 @@ resetCardStateRef = () => {
 }
 
 async function onViewModeChange(mode: 'room' | 'small') {
+  detailsDrawerOpen.value = false
   if (mode === viewMode.value)
     return
   const userId = selectedUserId.value
@@ -640,12 +519,12 @@ async function onViewModeChange(mode: 'room' | 'small') {
   }
 }
 
-const roomTabs = computed<Array<{ mode: 'room' | 'small', name: string, icon: string, unread: number, locked: boolean, closed: boolean }>>(() => {
+const roomTabs = computed<RoomChannelTab[]>(() => {
   const userId = selectedRoom.value?.userId
   if (userId === undefined)
     return []
   const unread = unreadChannelOf(userId)
-  const tabs: Array<{ mode: 'room' | 'small', name: string, icon: string, unread: number, locked: boolean, closed: boolean }> = [
+  const tabs: RoomChannelTab[] = [
     { mode: 'room', name: roomChannelName.value || '房间', icon: roomChannelIcon.value, unread: unread.big, locked: false, closed: isRoomClosedOf(userId) },
   ]
   if (smallChannel.value) {
@@ -661,41 +540,10 @@ const roomTabs = computed<Array<{ mode: 'room' | 'small', name: string, icon: st
   return tabs
 })
 
-function roomTabTitle(tab: { mode: 'room' | 'small', name: string, locked: boolean, closed: boolean }): string {
-  const lockHint = tab.mode === 'small' && smallRequiresAnswer.value
-    ? '需要暗号，点击后输入'
-    : '需要满足成员设置的访问条件，点击查看'
-  if (tab.locked && tab.closed)
-    return `「${tab.name}」已关闭（${lockHint}）`
-  if (tab.locked)
-    return `「${tab.name}」${lockHint}`
-  if (tab.closed)
-    return `「${tab.name}」已关闭`
-  return `切换到「${tab.name}」`
-}
-
-const failedTabIcons = ref<Set<string>>(new Set())
-function tabIconUrl(tab: { icon: string }): string {
-  if (!tab.icon || failedTabIcons.value.has(tab.icon))
-    return ''
-  return pocketAvatarUrl(tab.icon)
-}
-function markTabIconFailed(tab: { icon: string }): void {
-  if (!tab.icon)
-    return
-  const next = new Set(failedTabIcons.value)
-  next.add(tab.icon)
-  failedTabIcons.value = next
-}
-
 const roomHeadSubtitle = computed(() => {
   if (selectedRoom.value?.live?.title)
     return selectedRoom.value.live.title
-  const serverName = selectedServerMeta.value?.serverName || ''
-  const channelName = viewMode.value === 'small' ? smallChannelName.value : roomChannelName.value
-  if (serverName && channelName)
-    return `${serverName} · ${channelName}`
-  return serverName || channelName || '房间留言'
+  return selectedServerMeta.value?.serverName || '房间留言'
 })
 
 const showRoomMessages = computed(() => !smallLocked.value || smallPreviewMode.value)
@@ -787,6 +635,7 @@ async function settleEnteredRoom(
 }
 
 async function enterRoom(userId: number, from: 'list' | 'query' = 'list', smallChannelId?: string) {
+  detailsDrawerOpen.value = false
   trackRoomEnter(userId, from)
   const hadUnread = unreadChannelOf(userId)
   const targetMode = smallChannelId ? 'small' : 'room'
@@ -884,12 +733,6 @@ const quoteToneByMessageId = computed(() => {
 
 void ensureMessageFontSize()
 void ensureRoomMessageDisplay()
-const messageFontLabel = computed(
-  () => MESSAGE_FONT_TIERS.find(tier => tier.value === messageFontSize.value)?.label ?? '标准',
-)
-function pickMessageFont(value: MessageFontSize) {
-  void setMessageFontSize(value)
-}
 
 // ===== 发言输入条 =====
 const roomDrafts = ref<Record<string, string>>({})
@@ -922,19 +765,20 @@ const composerVisible = computed(() => composerMounted.value && chatStatus.value
 const speakBlock = computed<'unfollowed' | 'muted' | null>(() => {
   if (!composerVisible.value)
     return null
-  if (!pocketFollowError.value && !isPocketFollowed(selectedRoom.value?.followSource))
+  if (!pocketFollowError.value && !selectedPocketFollowed.value)
     return 'unfollowed'
   return canSpeak.value ? null : 'muted'
 })
-const composerMuted = computed(() => speakBlock.value === 'muted')
 let speakBlockToastAt = 0
 
-const composerUsable = computed(() =>
-  composerVisible.value
-  && !speakBlock.value
+// 草稿始终留在本地。连接、发送回执和冷却只影响提交。
+const composerUsable = computed(() => composerVisible.value && !speakBlock.value)
+const canSubmit = computed(() =>
+  composerUsable.value
   && !sendBusy.value
-  && sendCooldownLeft.value === 0)
-const canSend = computed(() => composerUsable.value && qchatStatus.value === 'connected')
+  && sendCooldownLeft.value === 0
+  && qchatStatus.value === 'connected'
+  && !!draft.value.trim())
 
 const qchatConnectingSlow = ref(false)
 let qchatSlowTimer: ReturnType<typeof setTimeout> | undefined
@@ -982,24 +826,20 @@ async function onRetryQChat() {
   }
 }
 
-const composerPlaceholder = computed(() => {
+const composerStatus = computed(() => {
   if (!composerVisible.value)
     return ''
   if (speakBlock.value === 'unfollowed')
     return '请关注后发言'
   if (speakBlock.value === 'muted')
-    return '暂时不能发言'
+    return '禁言中，暂不能发言'
   if (sendBusy.value)
-    return '正在发送…'
-  if (sendCooldownLeft.value > 0)
-    return `发送冷却中（${Math.ceil(sendCooldownLeft.value / 1000)}s）…`
+    return ''
   if (qchatStatus.value === 'connecting')
-    return qchatConnectingSlow.value ? '连接较慢，可点击重试' : '正在连接房间…'
-  if (qchatStatus.value === 'reconnecting')
-    return qchatHint.value || '连接断开，正在重连…'
+    return qchatConnectingSlow.value ? '连接较慢，可重试连接' : '正在连接房间…'
   if (qchatStatus.value !== 'connected')
-    return qchatHint.value || '房间未连接，暂不能发言'
-  return '说点什么…'
+    return qchatHint.value || (qchatStatus.value === 'reconnecting' ? '正在重连…' : '房间未连接，可重试连接')
+  return ''
 })
 
 const sendButtonLabel = computed(() => {
@@ -1047,14 +887,16 @@ const sendButtonHint = computed(() => {
   if (speakBlock.value === 'unfollowed')
     return '该成员未在口袋账号关注，关注后才能发言'
   if (speakBlock.value === 'muted')
-    return '全员禁言，暂不能发言'
+    return '禁言中，暂不能发言'
   if (sendBusy.value)
     return '正在发送消息'
   if (sendCooldownLeft.value > 0)
     return `发言冷却中，${Math.ceil(sendCooldownLeft.value / 1000)}s 后可继续发送`
   if (qchatStatus.value !== 'connected')
     return '房间连接未就绪，暂不能发送'
-  return '发送消息（也可按 Enter）'
+  if (!draft.value.trim())
+    return '请输入消息内容'
+  return 'Enter 发送，Shift + Enter 换行'
 })
 
 function noticeSpeakBlock(): void {
@@ -1065,7 +907,7 @@ function noticeSpeakBlock(): void {
   trackEvent('room:send_blocked', { reason: block })
   ElMessage.info(block === 'unfollowed'
     ? '该成员未在口袋账号关注，关注后才能发言'
-    : '房主已开启全员禁言，暂时不能发言')
+    : '当前处于禁言状态，暂时不能发言')
 }
 
 function onComposerClick(): void {
@@ -1085,19 +927,12 @@ async function onSendClick(via: 'enter' | 'button') {
       noticeSpeakBlock()
     return
   }
-  if (!canSend.value) {
-    if (qchatStatus.value !== 'connected') {
-      const fallback = qchatStatus.value === 'disconnected'
-        ? '房间未连接，暂不能发言'
-        : '房间正在连接，请稍候'
-      ElMessage.info(qchatHint.value || fallback)
-    }
+  if (!canSubmit.value)
     return
-  }
   const sendKey = draftKey.value
-  const text = draft.value.trim()
-  if (!text)
-    return
+  const drafts = roomDrafts.value
+  const original = draft.value
+  const text = original.trim()
   const hasReply = replyTarget.value ? 'yes' : 'no'
   const result = await sendMessage(text)
   trackEvent('room:send', {
@@ -1106,8 +941,9 @@ async function onSendClick(via: 'enter' | 'button') {
     hasReply,
   })
   if (result.ok) {
-    if (sendKey)
-      delete roomDrafts.value[sendKey]
+    // 回执可能晚于下一次编辑或换号，只清理原账号下未改动的草稿。
+    if (sendKey && drafts[sendKey] === original)
+      delete drafts[sendKey]
     return
   }
   if (result.message)
@@ -1115,7 +951,11 @@ async function onSendClick(via: 'enter' | 'button') {
 }
 
 async function confirmDeleteOwn(message: PocketRoomMessageView) {
+  const channel = currentChannelId.value
+  const owner = pocketAccountKey(pocketAuthState.value)
   if (!await confirmDanger('删除后所有人都看不到这条消息，确定删除吗？', '删除消息', { confirmButtonText: '删除' }))
+    return
+  if (channel !== currentChannelId.value || owner !== pocketAccountKey(pocketAuthState.value))
     return
   const result = await deleteOwnMessage(message)
   if (result.ok)
@@ -1130,6 +970,8 @@ useResizeObserver(
     composerHeight.value = entries[0]?.borderBoxSize?.[0]?.blockSize
       ?? entries[0]?.contentRect.height
       ?? 0
+    if (atBottom.value && chatStatus.value === 'ready')
+      scrollToBottom()
   },
   { box: 'border-box' },
 )
@@ -1138,65 +980,40 @@ const newMsgFloatStyle = computed(() => ({
 }))
 
 // ===== 消息复制与右键菜单 =====
-const COPY_ITEMS: Record<PocketRoomCopyKey, { label: string, icon: Component }> = {
-  text: { label: POCKET_ROOM_COPY_LABELS.text, icon: DocumentCopy },
-  image: { label: POCKET_ROOM_COPY_LABELS.image, icon: Picture },
-  audio: { label: POCKET_ROOM_COPY_LABELS.audio, icon: Microphone },
-  video: { label: POCKET_ROOM_COPY_LABELS.video, icon: VideoCamera },
-  link: { label: POCKET_ROOM_COPY_LABELS.link, icon: Link },
+const copyIcons: Record<PocketRoomCopyKey, Component> = {
+  text: DocumentCopy,
+  image: Picture,
+  audio: Microphone,
+  video: VideoCamera,
+  link: Link,
 }
 
-function copyMenuItems(message: PocketRoomMessageView): RoomMenuItem[] {
-  return pocketRoomCopyTargets(message).map(item => ({ key: item.key, ...COPY_ITEMS[item.key] }))
-}
-
-function messageMenuItems(message: PocketRoomMessageView): RoomMenuItem[] {
-  const items: RoomMenuItem[] = []
-  if (canReplyMessage(message))
-    items.push({ key: 'reply', label: '回复', icon: ChatDotRound })
-  items.push(...copyMenuItems(message))
-  if (canDeleteMessage(message))
-    items.push({ key: 'delete', label: '删除', icon: Delete, danger: true })
-  return items
-}
-
-async function runCopy(key: PocketRoomCopyKey, message: PocketRoomMessageView) {
-  const target = pocketRoomCopyTargets(message).find(item => item.key === key)
-  if (!target)
-    return
-  const ok = await copyText(target.text)
-  if (ok)
-    ElMessage.success(`已${COPY_ITEMS[key].label}`)
+async function runCopy({ key, text }: { key: PocketRoomCopyKey, text: string }) {
+  const label = POCKET_ROOM_COPY_LABELS[key]
+  if (await copyText(text))
+    ElMessage.success(`已${label}`)
   else
-    ElMessage.error(`${COPY_ITEMS[key].label}失败`)
+    ElMessage.error(`${label}失败`)
 }
 
 function copyPrimary(message: PocketRoomMessageView) {
   const first = pocketRoomCopyTargets(message)[0]
   if (first)
-    void runCopy(first.key, message)
+    void runCopy(first)
 }
 
 function openMessageMenu(event: MouseEvent, message: PocketRoomMessageView) {
-  if (!canReplyMessage(message) && !canDeleteMessage(message) && !pocketRoomCopyTargets(message).length)
-    return
-  emit('openMenu', event, {
-    kind: 'message',
-    message,
-    items: messageMenuItems(message),
-    onPick: (key: string) => {
-      if (key === 'reply') {
-        startReply(message)
-        void nextTick(() => composerEl.value?.focus())
-        return
-      }
-      if (key === 'delete') {
-        void confirmDeleteOwn(message)
-        return
-      }
-      void runCopy(key as PocketRoomCopyKey, message)
-    },
-  })
+  const items: RoomMenuItem[] = []
+  if (canReplyMessage(message))
+    items.push({ key: 'reply', label: '回复', icon: ChatDotRound, run: () => onQuickReply(message) })
+  for (const target of pocketRoomCopyTargets(message)) {
+    const { key } = target
+    items.push({ key, label: POCKET_ROOM_COPY_LABELS[key], icon: copyIcons[key], run: () => runCopy(target) })
+  }
+  if (canDeleteMessage(message))
+    items.push({ key: 'delete', label: '删除', icon: Delete, danger: true, run: () => confirmDeleteOwn(message) })
+  if (items.length)
+    emit('openMenu', event, { kind: 'message', items })
 }
 
 function onRoomContextMenu(room: PocketRoom, event: MouseEvent) {
@@ -1263,35 +1080,64 @@ const compactSet = computed(() => {
 })
 
 function onQuickReply(message: PocketRoomMessageView) {
+  if (speakBlock.value) {
+    noticeSpeakBlock()
+    return
+  }
   startReply(message)
   void nextTick(() => composerEl.value?.focus())
 }
 
-const statusText = computed(() => {
-  if (chatStatus.value === 'error')
-    return chatStatusText.value || '房间消息加载失败'
-  return roomSyncPending.value ? '实时消息可能有延迟，正在重新同步…' : ''
-})
+const { reason: loadErrorText, retrySeconds } = useRoomLoadFeedback(() =>
+  chatStatus.value === 'error' ? chatStatusText.value : historyError.value)
+
+async function onRetryRoomMessages() {
+  const userId = selectedUserId.value
+  if (userId === null || retrySeconds.value || chatStatus.value !== 'error')
+    return
+  if (smallPreviewMode.value) {
+    await retryRoomMessages()
+    return
+  }
+  const mode = viewMode.value
+  const scope = messageScope.value
+  const counts = unreadChannelOf(userId)
+  beginEntryMark()
+  try {
+    await retryRoomMessages()
+    if (messageScope.value === scope && !smallLocked.value && !smallPreviewMode.value)
+      await settleRoomEnter(userId, mode === 'small' ? counts.small : counts.big, mode)
+  }
+  finally {
+    endEntryMark()
+  }
+}
 </script>
 
 <template>
   <!-- 左栏：关注成员房间 -->
   <aside class="chat-shell__side rooms-side">
-    <header class="chat-shell__side-head">
-      <span class="chat-shell__side-icon icon-tile" :style="{ '--tile-color': 'var(--color-rooms)' }">
-        <el-icon :size="18"><ChatDotRound /></el-icon>
-      </span>
-      <div class="chat-shell__side-text">
-        <h2 class="chat-shell__side-title">
-          关注房间
-        </h2>
-        <p class="chat-shell__side-sub ellipsis">
-          {{ rooms.length }} 个房间<template v-if="liveCount">
-            · {{ liveCount }} 直播
-          </template>
-        </p>
-      </div>
-      <div class="side-head-actions">
+    <RoomDirectoryList
+      :key="pocketAccountKey(pocketAuthState)"
+      :rooms="loadError ? [] : displayRooms"
+      :hidden-count="hiddenRoomCount"
+    >
+      <template #heading>
+        <span class="chat-shell__side-icon icon-tile" :style="{ '--tile-color': 'var(--color-rooms)' }">
+          <el-icon :size="18"><ChatDotRound /></el-icon>
+        </span>
+        <div class="chat-shell__side-text">
+          <h2 class="chat-shell__side-title">
+            关注房间
+          </h2>
+          <p class="chat-shell__side-sub ellipsis">
+            {{ rooms.length }} 个房间<template v-if="liveCount">
+              · {{ liveCount }} 直播
+            </template>
+          </p>
+        </div>
+      </template>
+      <template #actions>
         <el-tooltip :content="markAllReadHint" placement="top">
           <span class="side-mark-all-wrap">
             <el-button
@@ -1312,6 +1158,7 @@ const statusText = computed(() => {
             class="side-refresh"
             size="small"
             circle
+            aria-label="刷新列表与直播状态"
             :loading="loading"
             @click="load(true)"
           >
@@ -1320,177 +1167,107 @@ const statusText = computed(() => {
             </el-icon>
           </el-button>
         </el-tooltip>
-      </div>
-    </header>
-
-    <RoomsSectionSwitch active="rooms" />
-
-    <p v-if="pocketFollowError" class="side-warn">
-      口袋关注获取失败，暂时仅显示本地关注
-    </p>
-
-    <div v-if="loadError" class="side-error">
-      <p>{{ loadError }}</p>
-      <el-button size="small" @click="load()">
-        重试
-      </el-button>
-    </div>
-
-    <div v-else-if="rooms.length" class="room-list detail-scroll">
-      <RoomListItem
-        v-for="room in displayRooms"
-        :key="room.userId"
-        :room="room"
-        :active="selectedRoom?.userId === room.userId"
-        @select="enterRoom(room.userId)"
-        @dblclick="onRoomWrapDblClick(room, $event)"
-        @contextmenu="onRoomContextMenu(room, $event)"
-        @close-temp="closeTempRoom"
-      />
-      <p v-if="hiddenRoomCount" class="room-list-hidden">
-        已隐藏 {{ hiddenRoomCount }} 个未开通 / 已关闭房间
-      </p>
-    </div>
-
-    <div v-else-if="!loading" class="side-empty">
-      <el-icon :size="30">
-        <StarFilled />
-      </el-icon>
-      <template v-if="hiddenRoomCount">
-        <p>关注的成员暂未开通房间</p>
-        <p class="side-empty-hint">
-          已过滤 {{ hiddenRoomCount }} 个未开通 / 已关闭的房间
+      </template>
+      <template #notice>
+        <p v-if="pocketFollowError && rooms.length" class="side-warn">
+          口袋关注获取失败，暂时仅显示本地关注
         </p>
       </template>
-      <template v-else>
-        <p>还没有关注任何成员</p>
-        <p class="side-empty-hint">
-          在成员页点「关注」，或到设置页同步口袋关注
-        </p>
+      <template #default="{ room }">
+        <RoomListItem
+          :room="room"
+          :active="selectedRoom?.userId === room.userId"
+          @select="enterRoom(room.userId)"
+          @dblclick="onRoomWrapDblClick(room, $event)"
+          @contextmenu="onRoomContextMenu(room, $event)"
+          @close-temp="closeTempRoom"
+        />
       </template>
-    </div>
+      <template #empty>
+        <div v-if="loadError" class="side-error">
+          <p>{{ loadError }}</p>
+          <el-button size="small" @click="load()">
+            重试
+          </el-button>
+        </div>
+        <div v-else-if="!loading" class="side-empty">
+          <el-icon :size="30">
+            <StarFilled />
+          </el-icon>
+          <template v-if="pocketFollowError">
+            <p>口袋关注获取失败</p>
+            <p class="side-empty-hint">
+              本机也没有可显示的房间
+            </p>
+            <el-button size="small" @click="load(true)">
+              重新加载
+            </el-button>
+          </template>
+          <template v-else-if="hiddenRoomCount">
+            <p>暂无可进入的房间</p>
+            <p class="side-empty-hint">
+              已隐藏 {{ hiddenRoomCount }} 个未开通或已关闭的房间
+            </p>
+          </template>
+          <template v-else>
+            <p>暂无关注房间</p>
+            <p class="side-empty-hint">
+              关注成员后，已开通的房间会显示在这里
+            </p>
+          </template>
+        </div>
 
-    <div v-else class="side-loading">
-      <el-icon class="is-loading" :size="22">
-        <Refresh />
-      </el-icon>
-    </div>
+        <div v-else class="side-loading">
+          <el-icon class="is-loading" :size="22">
+            <Refresh />
+          </el-icon>
+        </div>
+      </template>
+    </RoomDirectoryList>
   </aside>
 
   <!-- 右栏：房间消息 -->
   <main class="chat-shell__main rooms-main">
-    <template v-if="selectedRoom">
-      <header class="chat-shell__main-head">
-        <span class="chat-shell__main-avatar">
-          <img v-if="selectedRoom.avatar" :src="selectedRoom.avatar" :alt="selectedRoom.nickname" referrerpolicy="no-referrer">
-          <span v-else class="chat-shell__main-avatar-fallback">{{ selectedRoom.nickname.slice(0, 1) }}</span>
+    <RoomWorkspace
+      v-if="selectedRoom"
+      v-model:drawer-open="detailsDrawerOpen"
+      :user-id="selectedRoom.userId"
+      :nickname="selectedRoom.nickname"
+      :avatar="selectedRoom.avatar"
+      :subtitle="roomHeadSubtitle"
+    >
+      <template #badges>
+        <span
+          v-if="selectedRoomTeam.teamName || selectedRoomOfficial"
+          class="main-head-team"
+        >
+          <TeamBadge
+            :team-name="selectedRoomTeam.teamName"
+            :team-color="selectedRoomTeam.teamColor"
+            :official="selectedRoomOfficial"
+          />
         </span>
-        <div class="chat-shell__main-text">
-          <div class="chat-shell__main-name-row">
-            <h3 class="chat-shell__main-name">
-              {{ selectedRoom.nickname }}
-            </h3>
-            <span
-              v-if="selectedRoomTeam.teamName || selectedRoomOfficial"
-              class="main-head-team"
-            >
-              <TeamBadge
-                :team-name="selectedRoomTeam.teamName"
-                :team-color="selectedRoomTeam.teamColor"
-                :official="selectedRoomOfficial"
-              />
-            </span>
-            <span v-if="selectedRoom.temporary" class="room-temp-tag">临时</span>
-            <span v-if="selectedRoom.live" class="main-live-tag">直播中</span>
-          </div>
-          <p class="chat-shell__main-sub">
-            {{ roomHeadSubtitle }}
-          </p>
-        </div>
+        <span v-if="selectedRoom.temporary" class="room-temp-tag">临时</span>
+        <span v-if="selectedRoom.live" class="main-live-tag">直播中</span>
+      </template>
 
-        <div
-          v-if="roomTabs.length > 0"
-          class="room-tabs"
-          role="tablist"
-          aria-label="房间频道"
-        >
-          <button
-            v-for="tab in roomTabs"
-            :key="tab.mode"
-            type="button"
-            role="tab"
-            class="room-tab"
-            :class="{ 'is-active': viewMode === tab.mode, 'is-closed': tab.closed }"
-            :aria-selected="viewMode === tab.mode"
-            :title="roomTabTitle(tab)"
-            @click="onViewModeChange(tab.mode)"
-          >
-            <img
-              v-if="tabIconUrl(tab)"
-              class="room-tab-icon"
-              :src="tabIconUrl(tab)"
-              alt=""
-              referrerpolicy="no-referrer"
-              @error="markTabIconFailed(tab)"
-            >
-            <el-icon v-else class="room-tab-icon-fallback" :size="13">
-              <ChatDotRound />
-            </el-icon>
-            <span class="room-tab-name">{{ tab.name }}</span>
-            <el-icon v-if="tab.locked" :size="12" class="room-tab-lock">
-              <Lock />
-            </el-icon>
-            <MediaIcon v-if="tab.closed" class="room-tab-closed" name="ban" :size="14" />
-            <span v-if="tab.unread" class="unread-badge">{{ unreadBadgeText(tab.unread) }}</span>
-          </button>
-        </div>
+      <template #header="{ compact }">
+        <RoomChannelNav
+          :key="selectedRoom.userId"
+          :tabs="roomTabs"
+          :mode="viewMode"
+          :compact="compact"
+          :requires-answer="smallRequiresAnswer"
+          @select="onViewModeChange"
+        />
 
-        <el-popover
+        <RoomAlertSettings
           v-if="!selectedRoom.temporary && !isOfficialAccount(selectedRoom.userId)"
-          placement="bottom-end"
-          trigger="click"
-          :width="232"
-          popper-class="room-alerts-popper"
-        >
-          <template #reference>
-            <button type="button" class="head-pin-btn" :class="{ 'is-on': selectedAlertCount > 0 }" aria-label="管理这位成员的消息通知" title="管理这位成员的消息通知">
-              <el-icon><BellFilled /></el-icon>
-              <span class="head-pin-label">通知</span>
-            </button>
-          </template>
-          <div class="room-alerts" :class="{ 'is-busy': changingAlert }">
-            <div class="room-alerts-head">
-              <span class="room-alerts-title">消息通知</span>
-              <span class="room-alerts-state" :class="{ 'is-on': selectedAlertCount > 0 }">
-                {{ selectedAlertCount ? `已开 ${selectedAlertCount} 项` : '未开启' }}
-              </span>
-            </div>
-            <label class="room-alert-row" :class="{ 'is-on': selectedAlerts.room }">
-              <span class="room-alert-label">大房间消息通知</span>
-              <el-switch size="small" :model-value="selectedAlerts.room" :disabled="changingAlert" @change="toggleAlert('room')" />
-            </label>
-            <label v-if="smallAlertsAvailable" class="room-alert-row" :class="{ 'is-on': !!selectedAlerts.small }">
-              <span class="room-alert-label">小房间消息通知</span>
-              <el-switch size="small" :model-value="!!selectedAlerts.small" :disabled="changingAlert" @change="toggleAlert('small')" />
-            </label>
-            <label class="room-alert-row" :class="{ 'is-on': selectedAlerts.live }">
-              <span class="room-alert-label">开播通知</span>
-              <el-switch size="small" :model-value="selectedAlerts.live" :disabled="changingAlert" @change="toggleAlert('live')" />
-            </label>
-            <div v-if="isDev" class="room-alert-tests">
-              <el-button link size="small" type="primary" @click="sendTestNotification(selectedRoom.userId, viewMode === 'small' && smallAlertsAvailable ? 'small' : 'room')">
-                发送测试通知
-              </el-button>
-              <el-button
-                link size="small" type="primary" :loading="sendingLiveTest"
-                :title="selectedRoom.live ? '用本场直播测试，点击通知打开播放器' : '用最近一场直播测试，点击通知查看结束页'"
-                @click="sendTestLiveNotification(selectedRoom)"
-              >
-                测试开播通知
-              </el-button>
-            </div>
-          </div>
-        </el-popover>
+          :room="selectedRoom"
+          :view-mode="viewMode"
+          :small-channel="smallAlertsAvailable ? smallChannel : null"
+          @small-access-error="handleSmallRoomAccessDenied"
+        />
 
         <button
           type="button"
@@ -1503,10 +1280,10 @@ const statusText = computed(() => {
           <MediaIcon name="pushpinFilled" :size="13" />
           <span class="head-pin-label">{{ selectedRoomPinned ? '已置顶' : '置顶' }}</span>
         </button>
-      </header>
+      </template>
 
-      <div class="main-body">
-        <section class="main-chat" :data-bg-tone="roomBackgroundTone">
+      <template #chat="{ drawerOpen }">
+        <section :inert="drawerOpen" class="main-chat" :data-bg-tone="roomBackgroundTone">
           <div
             v-if="roomBackground?.kind === 'color'"
             class="room-bg"
@@ -1530,96 +1307,15 @@ const statusText = computed(() => {
               @error="roomBackgroundImageState = 'error'"
             >
           </div>
-          <div v-if="showRoomMessages" class="chat-tools">
-            <button
-              v-if="!smallLocked && newestEssence"
-              type="button"
-              class="essence-bar"
-              :title="essenceBarTitle"
-              @click="essenceOpen = true"
-            >
-              <span class="essence-tag">
-                <el-icon :size="11"><StarFilled /></el-icon>
-                精华
-              </span>
-              <span class="essence-bar-nick">{{ newestEssence.nick }}：</span>
-              <span class="essence-bar-text">{{ essenceSummary }}</span>
-              <span v-if="essenceMessages.length > 1" class="essence-bar-count">{{ essenceMessages.length }}</span>
-            </button>
-            <button
-              v-if="!smallLocked"
-              type="button"
-              class="date-jump-btn"
-              aria-label="按日期查看历史消息"
-              title="按日期查看历史消息"
-              @click="openDateDialog"
-            >
-              <el-icon :size="12">
-                <Calendar />
-              </el-icon>
-              <span class="tool-label">按日期</span>
-            </button>
-            <el-popover
-              placement="bottom-end"
-              :width="168"
-              trigger="click"
-              popper-class="msg-font-popper"
-            >
-              <template #reference>
-                <button
-                  type="button"
-                  class="font-btn"
-                  :aria-label="`消息字号：${messageFontLabel}`"
-                  :title="`消息字号：${messageFontLabel}，点击切换`"
-                >
-                  <span class="font-btn-sample">Aa</span>
-                  <span class="tool-label">{{ messageFontLabel }}</span>
-                </button>
-              </template>
-              <div class="msg-font-menu" role="radiogroup" aria-label="消息字号">
-                <button
-                  v-for="tier in MESSAGE_FONT_TIERS"
-                  :key="tier.value"
-                  type="button"
-                  role="radio"
-                  class="msg-font-item"
-                  :class="{ 'is-active': messageFontSize === tier.value }"
-                  :aria-checked="messageFontSize === tier.value"
-                  @click="pickMessageFont(tier.value)"
-                >
-                  <span class="msg-font-sample" :style="{ fontSize: `${tier.px}px` }">Aa</span>
-                  <span class="msg-font-name">{{ tier.label }}</span>
-                  <span class="msg-font-px">{{ tier.px }}px</span>
-                </button>
-              </div>
-            </el-popover>
-            <div class="scope-tabs" role="tablist" aria-label="消息范围">
-              <button
-                type="button"
-                role="tab"
-                class="scope-tab"
-                :class="{ 'is-active': messageScope === 'member' }"
-                :aria-selected="messageScope === 'member'"
-                :disabled="scopeSwitchDisabled"
-                title="查看该成员的发言，保留自己发送的消息"
-                @click="messageScope = 'member'"
-              >
-                只看成员
-              </button>
-              <button
-                type="button"
-                role="tab"
-                class="scope-tab"
-                :class="{ 'is-active': messageScope === 'all' }"
-                :aria-selected="messageScope === 'all'"
-                :disabled="scopeSwitchDisabled"
-                title="全部消息：包含粉丝发言、回复与其他成员串门；切换后重新拉取"
-                @click="messageScope = 'all'"
-              >
-                全部消息
-              </button>
-            </div>
-          </div>
+          <RoomMessageToolbar
+            v-if="showRoomMessages"
+            v-model:scope="messageScope"
+            :essence-messages="essenceMessages"
+            :small-locked="smallLocked"
+            :scope-switch-disabled="scopeSwitchDisabled"
+            @open-essence="essenceOpen = true"
+            @open-date="openDateDialog"
+          />
 
           <div
             v-if="messages.length && showRoomMessages"
@@ -1637,6 +1333,14 @@ const statusText = computed(() => {
                 正在加载更早的消息…
               </span>
               <span v-else-if="historyExhausted" class="msg-more-text">没有更早的消息了</span>
+              <template v-else-if="chatStatus === 'ready'">
+                <span v-if="historyError" class="msg-more-error" role="status" :title="loadErrorText">
+                  {{ loadErrorText || '历史消息加载失败' }}
+                </span>
+                <el-button link type="primary" size="small" :disabled="!!retrySeconds" @click="onLoadMore">
+                  {{ retrySeconds ? `${retrySeconds} 秒后重试` : historyError ? '重试加载' : '加载更早的消息' }}
+                </el-button>
+              </template>
             </div>
             <RoomMessageRow
               v-for="(message, index) in messages"
@@ -1677,10 +1381,12 @@ const statusText = computed(() => {
             :channel-name="smallChannelName"
             :preview="smallRoomPreview"
             :gate-notice="smallGateNotice"
+            :retry-seconds="smallGateRetrySeconds"
             :question="smallQuestion"
             :question-loading="smallQuestionLoading"
             :reset-key="smallGateResetKey"
             :unlock-small="unlockSmall"
+            @retry="retrySmallGate()"
             @submitting-change="smallSubmitting = $event"
           />
 
@@ -1688,10 +1394,17 @@ const statusText = computed(() => {
             <el-icon :size="30">
               <ChatDotRound />
             </el-icon>
-            <p>{{ chatStatusText || '房间消息加载失败' }}</p>
-            <p class="msg-empty-hint">
-              {{ smallPreviewMode ? '只读预览加载失败，可稍后重试或通过下方入房验证恢复' : '点击左侧房间可重试' }}
+            <p role="status">
+              {{ roomClosed ? '该房间已关闭' : loadErrorText || '房间消息加载失败' }}
             </p>
+            <template v-if="!roomClosed">
+              <p v-if="smallPreviewMode" class="msg-empty-hint">
+                只读预览加载失败，可重试或通过下方入房验证恢复
+              </p>
+              <el-button type="primary" plain :disabled="!!retrySeconds || smallQuestionLoading && smallPreviewMode" @click="onRetryRoomMessages">
+                {{ retrySeconds ? `${retrySeconds} 秒后重试` : smallPreviewMode ? '重试预览' : '重新加载' }}
+              </el-button>
+            </template>
           </div>
 
           <div v-if="showRoomMessages && !messages.length && chatStatus !== 'error'" class="msg-empty">
@@ -1713,12 +1426,15 @@ const statusText = computed(() => {
                 房间关闭后不再有新消息
               </p>
             </template>
-            <template v-else>
-              <p>暂无消息</p>
-              <p class="msg-empty-hint">
-                成员在房间里发送的文字、图片、语音与回复会显示在这里
-              </p>
+            <template v-else-if="chatStatus === 'ready' && messageScope === 'member'">
+              <p>暂时没有成员消息</p>
+              <el-button size="small" :disabled="scopeSwitchDisabled" @click="messageScope = 'all'">
+                查看全部消息
+              </el-button>
             </template>
+            <p v-else>
+              暂无消息
+            </p>
           </div>
 
           <RoomComposer
@@ -1728,10 +1444,9 @@ const statusText = computed(() => {
             :reply-target="replyTarget"
             :send-busy="sendBusy"
             :blocked="!!speakBlock"
-            :muted="composerMuted"
-            :placeholder="composerPlaceholder"
-            :can-send="canSend"
-            :usable="composerUsable"
+            :status="composerStatus"
+            :can-edit="composerUsable"
+            :can-submit="canSubmit"
             :send-hint="sendButtonHint"
             :send-label="sendButtonLabel"
             :show-retry="showQChatRetry"
@@ -1762,8 +1477,8 @@ const statusText = computed(() => {
             />
           </div>
 
-          <footer v-if="statusText" class="main-foot">
-            {{ statusText }}
+          <footer v-if="roomSyncPending && chatStatus === 'ready'" class="main-foot">
+            实时消息可能有延迟，正在重新同步…
           </footer>
 
           <Transition name="msg-float">
@@ -1784,9 +1499,10 @@ const statusText = computed(() => {
 
           <Transition name="msg-float">
             <button
-              v-if="newCount > 0 && !atBottom"
+              v-if="!atBottom && showRoomMessages && messages.length && chatStatus === 'ready'"
               type="button"
               class="new-msg-float"
+              :class="{ 'new-msg-float--quiet': !newCount }"
               :style="newMsgFloatStyle"
               title="回到最新消息"
               @click="scrollToBottom(true)"
@@ -1794,38 +1510,38 @@ const statusText = computed(() => {
               <el-icon :size="12">
                 <ArrowRight />
               </el-icon>
-              {{ newCount }} 条新消息
+              {{ newCount ? `${newCount} 条新消息` : '回到最新' }}
             </button>
           </Transition>
         </section>
+      </template>
 
-        <aside class="rooms-aside detail-scroll">
-          <RoomChannelCard
-            v-if="selectedServerMeta || channelMetaLoading"
-            :server="selectedServerMeta"
-            :loading="channelMetaLoading && !selectedServerMeta"
-          />
-          <RoomProfileCard
-            :user-id="selectedRoom.userId"
-            :nickname="selectedRoom.nickname"
-            :avatar="selectedRoom.avatar"
-            :team-name="selectedRoom.teamName"
-            :team-color="selectedRoom.teamColor"
-            :official="selectedRoomOfficial"
-            :live="selectedRoom.live"
-            :pocket-followed="selectedPocketFollowed"
-            :local-followed="selectedLocalFollowed"
-            :pocket-follow-busy="pocketFollowBusy"
-            :local-follow-busy="localFollowBusy"
-            :pocket-unavailable="loading || !!pocketFollowError"
-            @toggle-pocket-follow="toggleFollow('pocket')"
-            @toggle-local-follow="toggleFollow('local')"
-            @open-detail="emit('openDetail', selectedRoom.userId)"
-            @open-fanpai="fanpaiOpen = true"
-          />
-          <RoomAlbum :messages="messages" :owner-name="selectedRoom?.nickname ?? ''" />
-        </aside>
-      </div>
+      <template #details>
+        <RoomChannelCard
+          v-if="selectedServerMeta || channelMetaLoading"
+          :server="selectedServerMeta"
+          :loading="channelMetaLoading && !selectedServerMeta"
+        />
+        <RoomProfileCard
+          :user-id="selectedRoom.userId"
+          :nickname="selectedRoom.nickname"
+          :avatar="selectedRoom.avatar"
+          :team-name="selectedRoom.teamName"
+          :team-color="selectedRoom.teamColor"
+          :official="selectedRoomOfficial"
+          :live="selectedRoom.live"
+          :pocket-followed="selectedPocketFollowed"
+          :local-followed="selectedLocalFollowed"
+          :pocket-follow-busy="pocketFollowBusy"
+          :local-follow-busy="localFollowBusy"
+          :pocket-unavailable="loading || !!pocketFollowError"
+          @toggle-pocket-follow="toggleFollow('pocket')"
+          @toggle-local-follow="toggleFollow('local')"
+          @open-detail="emit('openDetail', selectedRoom.userId)"
+          @open-fanpai="fanpaiOpen = true"
+        />
+        <RoomAlbum :messages="messages" :owner-name="selectedRoom?.nickname ?? ''" />
+      </template>
 
       <FanpaiComposer
         v-if="!selectedRoomOfficial && selectedPocketFollowed"
@@ -1853,23 +1569,33 @@ const statusText = computed(() => {
         :archive-start="roomArchiveStart"
         :empty-reason="dateTarget.missing ? '该房间已关闭，暂未取到关闭前的留言频道' : ''"
       />
-    </template>
+    </RoomWorkspace>
 
     <div v-else class="main-placeholder">
       <el-icon :size="34">
         <ChatDotRound />
       </el-icon>
-      <p>从左侧选择一位关注的成员</p>
-      <p class="main-placeholder-hint">
-        查看 TA 的房间，浏览成员们发送的消息
+      <p v-if="loadError || (!rooms.length && pocketFollowError)">
+        房间列表加载失败，请在左侧重试
       </p>
+      <p v-else-if="rooms.length">
+        从左侧选择成员，查看房间消息
+      </p>
+      <p v-else-if="loading" role="status">
+        正在加载房间列表…
+      </p>
+      <template v-else>
+        <p>去成员页发现更多房间</p>
+        <el-button size="small" @click="router.push('/members')">
+          浏览成员
+        </el-button>
+      </template>
     </div>
   </main>
 </template>
 
 <style scoped lang="scss">
 @use '../../assets/css/fluid' as *;
-@use './room-tokens' as *;
 
 .main-chat {
   isolation: isolate;
@@ -1984,151 +1710,6 @@ const statusText = computed(() => {
   }
 }
 
-.chat-tools {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: flex-end;
-  gap: fluid(8px, 12px);
-  padding: fluid(6px, 10px) var(--chat-pad-x) 0;
-}
-
-.essence-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow: hidden;
-  min-width: 0;
-  max-width: min(520px, 66%);
-  margin-right: auto;
-  padding: 4px 10px;
-  border: none;
-  border-radius: var(--radius-pill);
-  font-family: inherit;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--el-text-color-regular);
-  background: color-mix(in srgb, var(--color-follow) 16%, var(--el-fill-color-light));
-  cursor: pointer;
-  transition: background-color 0.15s ease;
-
-  &:hover {
-    background: color-mix(in srgb, var(--color-follow) 26%, var(--el-fill-color-light));
-  }
-}
-
-.essence-tag {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 3px;
-  font-weight: 600;
-  color: color-mix(in srgb, var(--color-follow) 62%, var(--ink-deep));
-}
-
-.essence-bar-nick {
-  flex: 0 1 auto;
-  overflow: hidden;
-  min-width: 0;
-  color: var(--el-text-color-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.essence-bar-text {
-  overflow: hidden;
-  min-width: 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.essence-bar-count {
-  flex: none;
-  padding: 0 6px;
-  border-radius: var(--radius-pill);
-  font-size: 11px;
-  color: var(--el-text-color-secondary);
-  background: var(--el-bg-color);
-}
-
-.scope-tabs {
-  @extend %segmented;
-}
-
-.scope-tab:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
-}
-
-.scope-tab {
-  @extend %pill-tab;
-
-  flex: none;
-  white-space: nowrap;
-
-  &:hover {
-    color: var(--el-text-color-primary);
-  }
-
-  &.is-active {
-    font-weight: 600;
-    color: var(--el-text-color-primary);
-    background: var(--el-bg-color);
-    box-shadow: 0 1px 3px rgb(0 0 0 / 10%);
-  }
-}
-
-.main-chat[data-bg-tone='dark'] .scope-tab.is-active {
-  box-shadow:
-    0 1px 3px rgb(0 0 0 / 35%),
-    inset 0 0 0 1px rgb(255 255 255 / 16%);
-}
-
-.date-jump-btn,
-.font-btn {
-  @extend %pill-tab;
-
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-  background: var(--el-fill-color-light);
-
-  &:hover {
-    color: var(--el-text-color-primary);
-    background: color-mix(in srgb, var(--color-rooms) 18%, var(--el-fill-color-light));
-  }
-}
-
-.font-btn {
-  gap: 5px;
-}
-
-.font-btn-sample {
-  font-size: var(--msg-font-sm);
-  font-weight: 600;
-  line-height: 1;
-}
-
-@container (max-width: 620px) {
-  .tool-label {
-    display: none;
-  }
-
-  .date-jump-btn,
-  .font-btn {
-    padding: 3px 8px;
-  }
-}
-
-@container (max-width: 520px) {
-  .essence-bar-nick,
-  .essence-bar-text {
-    display: none;
-  }
-}
-
 .room-gift-layer {
   position: absolute;
   inset: 0;
@@ -2138,97 +1719,6 @@ const statusText = computed(() => {
   :deep(.gift-panel) {
     pointer-events: auto;
   }
-}
-
-.room-tabs {
-  @extend %segmented;
-
-  flex: 0 1 auto;
-  flex-wrap: nowrap;
-  min-width: 0;
-  max-width: 100%;
-  margin-left: auto;
-  overflow-x: auto;
-  scrollbar-width: none;
-
-  &::-webkit-scrollbar {
-    display: none;
-  }
-}
-
-.room-tab {
-  @extend %pill-tab;
-
-  display: inline-flex;
-  flex: none;
-  min-width: 0;
-  max-width: 100%;
-  align-items: center;
-  gap: 4px;
-
-  &:hover {
-    color: var(--color-rooms);
-  }
-
-  &.is-active {
-    font-weight: 600;
-    color: #fff;
-    background: linear-gradient(135deg, color-mix(in srgb, var(--color-rooms) 74%, #fff), var(--color-rooms));
-    box-shadow: 0 3px 10px -4px color-mix(in srgb, var(--color-rooms) 60%, transparent);
-  }
-
-  .unread-badge {
-    flex: none;
-  }
-}
-
-.room-tab-icon,
-.room-tab-icon-fallback {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  border-radius: 4px;
-}
-
-.room-tab-icon {
-  object-fit: cover;
-}
-
-.room-tab-icon-fallback {
-  color: var(--color-rooms);
-  opacity: 0.8;
-}
-
-.room-tab.is-active .room-tab-icon-fallback {
-  color: inherit;
-  opacity: 0.92;
-}
-
-.room-tab-lock {
-  flex: none;
-  color: var(--el-color-warning);
-}
-
-.room-tab.is-active .room-tab-lock {
-  color: inherit;
-}
-
-.room-tab.is-closed .room-tab-name {
-  opacity: 0.6;
-}
-
-.room-tab-closed {
-  flex: none;
-  color: var(--el-text-color-regular);
-}
-
-.room-tab.is-active .room-tab-closed {
-  color: inherit;
-}
-
-.room-tab-name {
-  white-space: nowrap;
-  text-align: left;
 }
 
 .msg-scroll {
@@ -2249,6 +1739,15 @@ const statusText = computed(() => {
   align-items: center;
   justify-content: center;
   height: 28px;
+  gap: 8px;
+}
+
+.msg-more-error {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--el-text-color-regular);
+  font-size: 12px;
 }
 
 .msg-more-text {
@@ -2283,6 +1782,14 @@ const statusText = computed(() => {
   &:hover {
     opacity: 0.9;
   }
+}
+
+.new-msg-float--quiet {
+  color: var(--el-text-color-primary);
+  background: var(--el-bg-color-overlay);
+  box-shadow:
+    inset 0 0 0 1px var(--el-border-color-lighter),
+    var(--el-box-shadow-light);
 }
 
 .new-msg-float--up .el-icon {

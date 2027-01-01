@@ -202,6 +202,38 @@ afterEach(async () => {
 })
 
 describe('use-guest-rooms / 左列口径', () => {
+  it('首灌失败后结束等待，重试成功时清除错误', async () => {
+    const { api } = await setup()
+    authMock.onRefresh = async () => {
+      throw new Error('读取失败')
+    }
+    await api.load()
+    expect(api.loading.value).toBe(false)
+    expect(api.loadFailed.value).toBe(true)
+    expect(api.loaded.value).toBe(false)
+    authMock.onRefresh = async () => {}
+    await api.load()
+    expect(api.loadFailed.value).toBe(false)
+    expect(api.loaded.value).toBe(true)
+  })
+
+  it('本机名单刷新失败保留旧列表，允许再次刷新', async () => {
+    const { api } = await setup({ followed: [{ userId: 1 }], members: { 1: {} } })
+    await api.load()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      vi.mocked(window.mainAPI.getMemberFlags).mockRejectedValueOnce(new Error('读取失败'))
+      await api.refresh(false)
+      expect(api.loadFailed.value).toBe(true)
+      expect(api.rooms.value.map(room => room.userId)).toEqual([1])
+      await api.refresh(false)
+      expect(api.loadFailed.value).toBe(false)
+    }
+    finally {
+      error.mockRestore()
+    }
+  })
+
   it('只展示本机关注里在团且未毕业的成员，屏蔽与暂休/荣誉不显示，条目不携带房间字段', async () => {
     const { api, directoryCalls } = await setup({
       followed: [

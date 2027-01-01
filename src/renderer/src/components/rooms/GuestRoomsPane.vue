@@ -2,9 +2,10 @@
 // 未登录游客的房间双栏视图：仅在 authReady && !loggedIn 时挂载，避免登录态白实例化 useGuestRooms。
 import type { PocketRoom } from '@renderer/composables/use-pocket-rooms'
 import { ChatDotRound, Refresh, StarFilled, VideoCamera } from '@element-plus/icons-vue'
+import RoomDirectoryList from '@renderer/components/rooms/RoomDirectoryList.vue'
 import RoomListItem from '@renderer/components/rooms/RoomListItem.vue'
 import RoomProfileCard from '@renderer/components/rooms/RoomProfileCard.vue'
-import RoomsSectionSwitch from '@renderer/components/rooms/RoomsSectionSwitch.vue'
+import RoomWorkspace from '@renderer/components/rooms/RoomWorkspace.vue'
 import TeamBadge from '@renderer/components/rooms/TeamBadge.vue'
 import LoginGate from '@renderer/components/ui/LoginGate.vue'
 import MediaIcon from '@renderer/components/ui/MediaIcon.vue'
@@ -32,6 +33,8 @@ const gatePoints = [
 const {
   loading: guestLoading,
   loaded: guestLoaded,
+  loadFailed: guestLoadFailed,
+  load: loadGuestRooms,
   directoryFailed: guestDirectoryFailed,
   rooms: guestRooms,
   selectedRoom: guestSelectedRoom,
@@ -41,6 +44,15 @@ const {
   unfollow: unfollowGuest,
 } = useGuestRooms()
 
+const guestError = computed(() => guestLoadFailed.value ? '本机关注读取失败' : guestDirectoryFailed.value ? '成员名录读取失败' : '')
+const guestPending = computed(() => guestLoading.value || (!guestLoaded.value && !guestLoadFailed.value))
+function reloadGuestRooms() {
+  if (guestLoaded.value)
+    void refreshGuestRooms(true)
+  else
+    void loadGuestRooms()
+}
+
 const { displayTeamOf } = useMemberTeamPromotionStore()
 const { isRoomPinned } = useRoomPinsStore()
 
@@ -49,7 +61,6 @@ const guestDisplayRooms = computed(() => guestRooms.value.map(room => ({
   pinned: isRoomPinned(room.userId),
   displayTeam: displayTeamOf(room.userId, room.teamName, room.teamColor),
   unreadText: '',
-  hint: `查看「${room.nickname}」的资料与房间登录引导`,
   closed: false,
   official: false,
 })))
@@ -74,100 +85,99 @@ watch(() => route.query.member, (value) => {
 
 <template>
   <aside class="chat-shell__side rooms-side">
-    <header class="chat-shell__side-head">
-      <span class="chat-shell__side-icon icon-tile" :style="{ '--tile-color': 'var(--color-rooms)' }">
-        <el-icon :size="18"><ChatDotRound /></el-icon>
-      </span>
-      <div class="chat-shell__side-text">
-        <h2 class="chat-shell__side-title">
-          关注房间
-        </h2>
-        <p class="chat-shell__side-sub ellipsis">
-          {{ guestDisplayRooms.length }} 位本机关注<template v-if="guestLiveCount">
-            · {{ guestLiveCount }} 直播
-          </template>
+    <RoomDirectoryList :rooms="guestDisplayRooms">
+      <template #heading>
+        <span class="chat-shell__side-icon icon-tile" :style="{ '--tile-color': 'var(--color-rooms)' }">
+          <el-icon :size="18"><ChatDotRound /></el-icon>
+        </span>
+        <div class="chat-shell__side-text">
+          <h2 class="chat-shell__side-title">
+            关注房间
+          </h2>
+          <p class="chat-shell__side-sub ellipsis">
+            {{ guestDisplayRooms.length }} 位本机关注<template v-if="guestLiveCount">
+              · {{ guestLiveCount }} 直播
+            </template>
+          </p>
+        </div>
+      </template>
+      <template #actions>
+        <el-tooltip content="刷新本机关注与直播状态" placement="top">
+          <el-button
+            class="side-refresh"
+            size="small"
+            circle
+            :loading="guestLoading"
+            aria-label="刷新本机关注与直播状态"
+            @click="reloadGuestRooms"
+          >
+            <el-icon v-if="!guestLoading">
+              <Refresh />
+            </el-icon>
+          </el-button>
+        </el-tooltip>
+      </template>
+      <template #notice>
+        <p v-if="guestError && guestDisplayRooms.length" class="guest-stale-hint">
+          {{ guestError }}，当前显示上次结果，可刷新重试
         </p>
-      </div>
-      <el-tooltip content="刷新本机关注与直播状态" placement="top">
-        <el-button
-          class="side-refresh"
-          size="small"
-          circle
-          :loading="guestLoading"
-          @click="refreshGuestRooms(true)"
-        >
-          <el-icon v-if="!guestLoading">
+      </template>
+      <template #default="{ room }">
+        <RoomListItem
+          :room="room"
+          :active="guestSelectedRoom?.userId === room.userId"
+          @select="selectGuestRoom(room.userId)"
+          @contextmenu="emit('roomContextMenu', room, $event)"
+        />
+      </template>
+      <template #empty>
+        <div v-if="guestPending" class="side-loading">
+          <el-icon class="is-loading" :size="22">
             <Refresh />
           </el-icon>
-        </el-button>
-      </el-tooltip>
-    </header>
+        </div>
 
-    <RoomsSectionSwitch active="rooms" />
-
-    <p v-if="guestDirectoryFailed && guestDisplayRooms.length" class="guest-stale-hint">
-      成员名录读取失败，当前显示上次结果，可点右上角刷新重试
-    </p>
-
-    <div v-if="guestDisplayRooms.length" class="room-list detail-scroll">
-      <RoomListItem
-        v-for="room in guestDisplayRooms"
-        :key="room.userId"
-        :room="room"
-        :active="guestSelectedRoom?.userId === room.userId"
-        @select="selectGuestRoom(room.userId)"
-        @contextmenu="emit('roomContextMenu', room, $event)"
-      />
-    </div>
-
-    <div v-else-if="guestLoading || !guestLoaded" class="side-loading">
-      <el-icon class="is-loading" :size="22">
-        <Refresh />
-      </el-icon>
-    </div>
-
-    <div v-else class="side-empty">
-      <el-icon :size="30">
-        <StarFilled />
-      </el-icon>
-      <p v-if="guestDirectoryFailed">
-        成员名录读取失败
-      </p>
-      <p v-else>
-        还没有本机关注的在团成员
-      </p>
-      <p class="side-empty-hint">
-        {{ guestDirectoryFailed ? '本机关注仍在，点击右上角刷新重试' : '在成员页点「关注」收藏成员；暂休、退团与荣誉毕业生不显示' }}
-      </p>
-    </div>
+        <div v-else class="side-empty">
+          <el-icon :size="30">
+            <StarFilled />
+          </el-icon>
+          <template v-if="guestError">
+            <p>{{ guestError }}</p>
+            <el-button size="small" @click="reloadGuestRooms">
+              重新加载
+            </el-button>
+          </template>
+          <template v-else>
+            <p>暂无可显示的本机关注</p>
+            <p class="side-empty-hint">
+              游客模式仅显示本机关注的在团成员
+            </p>
+          </template>
+        </div>
+      </template>
+    </RoomDirectoryList>
   </aside>
 
   <main class="chat-shell__main rooms-main">
-    <template v-if="guestSelectedRoom">
-      <header class="chat-shell__main-head">
-        <span class="chat-shell__main-avatar">
-          <img v-if="guestSelectedRoom.avatar" :src="guestSelectedRoom.avatar" :alt="guestSelectedRoom.nickname" referrerpolicy="no-referrer">
-          <span v-else class="chat-shell__main-avatar-fallback">{{ guestSelectedRoom.nickname.slice(0, 1) }}</span>
+    <RoomWorkspace
+      v-if="guestSelectedRoom"
+      :user-id="guestSelectedRoom.userId"
+      :nickname="guestSelectedRoom.nickname"
+      :avatar="guestSelectedRoom.avatar"
+      :subtitle="guestSelectedRoom.live?.title || '本机关注 · 游客模式'"
+    >
+      <template #badges>
+        <span v-if="guestSelectedTeam.teamName" class="main-head-team">
+          <TeamBadge
+            :team-name="guestSelectedTeam.teamName"
+            :team-color="guestSelectedTeam.teamColor"
+          />
         </span>
-        <div class="chat-shell__main-text">
-          <div class="chat-shell__main-name-row">
-            <h3 class="chat-shell__main-name">
-              {{ guestSelectedRoom.nickname }}
-            </h3>
-            <span v-if="guestSelectedTeam.teamName" class="main-head-team">
-              <TeamBadge
-                :team-name="guestSelectedTeam.teamName"
-                :team-color="guestSelectedTeam.teamColor"
-              />
-            </span>
-            <span class="guest-tag">游客</span>
-            <span v-if="guestSelectedRoom.live" class="main-live-tag">直播中</span>
-          </div>
-          <p class="chat-shell__main-sub">
-            {{ guestSelectedRoom.live?.title || '本机关注 · 游客模式' }}
-          </p>
-        </div>
+        <span class="guest-tag">游客</span>
+        <span v-if="guestSelectedRoom.live" class="main-live-tag">直播中</span>
+      </template>
 
+      <template #header>
         <button
           type="button"
           class="head-pin-btn"
@@ -179,10 +189,10 @@ watch(() => route.query.member, (value) => {
           <MediaIcon name="pushpinFilled" :size="13" />
           <span class="head-pin-label">{{ guestSelectedPinned ? '已置顶' : '置顶' }}</span>
         </button>
-      </header>
+      </template>
 
-      <div class="main-body">
-        <section class="main-chat guest-chat">
+      <template #chat="{ drawerOpen }">
+        <section :inert="drawerOpen" class="main-chat guest-chat">
           <LoginGate
             color="var(--color-rooms)"
             :icon="ChatDotRound"
@@ -192,33 +202,51 @@ watch(() => route.query.member, (value) => {
             @login="router.push('/setting')"
           />
         </section>
+      </template>
 
-        <aside class="rooms-aside detail-scroll">
-          <RoomProfileCard
-            guest
-            :user-id="guestSelectedRoom.userId"
-            :nickname="guestSelectedRoom.nickname"
-            :avatar="guestSelectedRoom.avatar"
-            :team-name="guestSelectedRoom.teamName"
-            :team-color="guestSelectedRoom.teamColor"
-            :live="guestSelectedRoom.live"
-            :local-followed="true"
-            :local-follow-busy="guestFollowBusy"
-            @toggle-local-follow="unfollowGuest(guestSelectedRoom.userId)"
-            @open-detail="emit('openDetail', guestSelectedRoom.userId)"
-          />
-        </aside>
-      </div>
-    </template>
+      <template #details>
+        <RoomProfileCard
+          guest
+          :user-id="guestSelectedRoom.userId"
+          :nickname="guestSelectedRoom.nickname"
+          :avatar="guestSelectedRoom.avatar"
+          :team-name="guestSelectedRoom.teamName"
+          :team-color="guestSelectedRoom.teamColor"
+          :live="guestSelectedRoom.live"
+          :local-followed="true"
+          :local-follow-busy="guestFollowBusy"
+          @toggle-local-follow="unfollowGuest(guestSelectedRoom.userId)"
+          @open-detail="emit('openDetail', guestSelectedRoom.userId)"
+        />
+      </template>
+    </RoomWorkspace>
 
     <div v-else class="main-placeholder">
       <el-icon :size="34">
         <ChatDotRound />
       </el-icon>
-      <p>从左侧选择一位本机关注的成员</p>
-      <p class="main-placeholder-hint">
-        {{ guestLoaded ? '游客模式可查看成员资料与直播状态；登录后可查看房间消息' : '正在读取本机关注…' }}
+      <p v-if="!guestDisplayRooms.length && guestPending" role="status">
+        正在读取本机关注…
       </p>
+      <template v-else>
+        <p v-if="guestDisplayRooms.length">
+          从左侧选择成员，查看资料与直播状态
+        </p>
+        <p v-else-if="guestError">
+          {{ guestError }}，请在左侧重试
+        </p>
+        <p v-else>
+          浏览成员资料，或登录后查看房间消息
+        </p>
+        <div>
+          <el-button v-if="!guestDisplayRooms.length && !guestError" size="small" @click="router.push('/members')">
+            浏览成员
+          </el-button>
+          <el-button size="small" @click="router.push('/setting')">
+            去设置登录
+          </el-button>
+        </div>
+      </template>
     </div>
   </main>
 </template>
